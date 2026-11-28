@@ -50,13 +50,13 @@ class TranscriptStorage::GcsClientTest < ActiveSupport::TestCase
     assert_equal "metadata of t.jsonl failed after 3 attempts: Net::OpenTimeout", error.message
     assert_equal TranscriptStorage::GcsClient::MAX_ATTEMPTS - 1, @pauses.size
     assert_operator @pauses[0], :>=, 0.5
+    assert_operator @pauses[0], :<=, 0.75
     assert_operator @pauses[1], :>=, 1.0
     assert_operator @pauses[1], :<=, 1.5
     assert_empty verbs
   end
 
   test "a refused connect is tried again" do
-    FakeGcs::ConnectTimeouts.disarm
     Net::HTTP.any_instance.stubs(:connect).raises(Errno::ECONNREFUSED).then.raises(Errno::ECONNRESET)
 
     assert_raises(TranscriptStorage::RequestFailed) { @client.generation("t.jsonl") }

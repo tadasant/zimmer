@@ -120,6 +120,7 @@ module TranscriptStorage
         super(error.class.name)
       end
     end
+    private_constant :Unsent
 
     private
 
@@ -224,6 +225,7 @@ module TranscriptStorage
         Rails.logger.info("[TranscriptStorage] #{what}: #{reason} on attempt #{attempt} of #{MAX_ATTEMPTS}; again in #{delay.round(2)}s")
         pause(delay)
       end
+      raise RequestFailed, "#{what} failed after #{MAX_ATTEMPTS} attempts"
     end
 
     def transient?(response) = response.code.to_i == 429 || response.code.to_i >= 500

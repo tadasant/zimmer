@@ -392,8 +392,9 @@ A session whose chunks disagree with its own row is set aside at that digest and
 not hold up the ones behind it, and is counted too. Three failures of the store in a row end a tick.
 
 A failure of the store is one that outlasted `GcsClient`'s retries. It tries each call three times,
-backing off about 0.5 s and then 1 s, when the connection failed before any of the request was sent:
-a connect that timed out, was refused or was reset. A call that is safe to repeat is also tried again
+backing off 0.5–0.75 s and then 1–1.5 s, when the connection failed before any of the request was
+sent: a connect that timed out, was refused or was reset, a DNS lookup that failed, or a TLS
+handshake error. A call that is safe to repeat is also tried again
 on a 429 or a 5xx: a metadata lookup, starting an upload, and a read that has not yielded a byte yet.
 The upload's `PUT` is not tried again once its body has been sent. Net::HTTP's own retry stays off,
 because it would resend a half-read body. The attempts in between are logged at INFO, which
