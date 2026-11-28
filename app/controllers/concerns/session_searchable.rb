@@ -130,6 +130,11 @@ module SessionSearchable
       WHERE stc.session_id = sessions.id AND stc.content ILIKE :q
       OFFSET 0
     )
+    OR EXISTS (
+      SELECT 1 FROM session_conversation_texts sct
+      WHERE sct.session_id = sessions.id AND sct.content ILIKE :q
+      OFFSET 0
+    )
   SQL
   CONTENT_PREDICATE = "#{METADATA_PREDICATE} OR #{TRANSCRIPT_PREDICATE}"
 

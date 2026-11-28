@@ -3,7 +3,7 @@
 # What was said in a session: user and assistant messages, with tool calls, tool output
 # and bookkeeping left out. Rendered through the session's runtime, so it means the same
 # for every one of them.
-class SessionConversationText
+class SessionConversationTextRenderer
   def initialize(session)
     @session = session
     @source = TranscriptRuntime.source_for(session)

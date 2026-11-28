@@ -179,7 +179,7 @@ class TranscriptCopier
   # cannot render must not stop a transcript being copied.
   class ConversationMeter
     def initialize(session)
-      @text = SessionConversationText.new(session)
+      @text = SessionConversationTextRenderer.new(session)
       @deflate = Zlib::Deflate.new
       @raw = 0
       @compressed = 0

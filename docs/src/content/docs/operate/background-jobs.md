@@ -417,6 +417,42 @@ row is at `/supervisor/transcript_copies`.
 
 **Deleting a session keeps its copy.** The row has no foreign key and outlives the session.
 
+### Purging and restoring
+
+`TranscriptPurgeJob` takes copied transcripts out of Postgres when the database needs the room.
+**It is off** unless all three hold: `TRANSCRIPT_PURGE_ENABLED` is `true`, transcript storage is
+configured, and `DATABASE_CAPACITY_GIB` is set. Every 10 minutes, it then:
+
+1. **Drills a restore**, unless one passed in the last 30 days. It purges the smallest eligible
+   session, restores it from its copy, and checks the restored chunks hash to the row's digest. A
+   failed drill stops all purging until a later one passes, and turns `/health` yellow.
+2. **Purges under pressure.** When the space in use reaches 60% of capacity, it purges archived
+   sessions, oldest archive first, until the space in use is under 55% or its 3-minute slice ends.
+
+The size estimate only decides when to start and stop. What is purged is decided by the copies:
+`TranscriptPurger` reads the copy back in full and checks it against the row's digest, then, with the
+row locked and the digest checked again, keeps the conversation text, deletes the chunks, and sets
+`transcript_purged_at` and `transcript_purge_copy_id`. It never purges a session that is not archived
+or that is being unarchived, and it writes nothing to the bucket.
+
+**What a purged session keeps.** The row's size, line count and digest. Its human and assistant
+messages, in `session_conversation_texts`, so session search still finds them. Tool calls and tool
+output are only in the copy. `Session#transcript` reads as `nil`, and nothing fetches from the bucket
+on a read.
+
+**Restoring.** `TranscriptRestorer` reads the copy, checks it against the row's digest, writes the
+chunks back with the row locked, and clears the marker. Unarchiving a purged session restores it
+first, and fails rather than resume a session with no conversation. The session page shows a
+**Restore transcript** button, and the `action_session` MCP tool has `restore_transcript`; both queue
+`TranscriptRestoreJob`.
+
+**The transcript archive zip** keeps whatever entry a purged session already had, and is not rebuilt
+for it.
+
+**Is it running?** The *Transcript Storage* panel on `/health`, `GET /api/v1/health` and
+`get_system_health` say whether the purge is on and why not, how many transcripts it has purged, and
+how the last drill went.
+
 ## A deleted session takes its directories with it
 
 Archiving a session runs it through the trash pipeline, which reaps its clone, its scratch

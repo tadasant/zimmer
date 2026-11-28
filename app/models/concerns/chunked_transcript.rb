@@ -76,6 +76,10 @@ module ChunkedTranscript
 
   # The whole transcript, as the JSONL String every caller has always received.
   #
+  # nil when there is none, and also when it has been purged to object storage
+  # (`transcript_purged?`): `transcript_present?` and the row's counters still describe
+  # it then, and TranscriptRestorer brings it back. A read never fetches from the store.
+  #
   # Pre-backfill rows can still hand back the legacy `json` column's value, which for
   # the oldest sessions is an Array rather than a String — that is why the Array
   # branches in `parsed_transcript` and friends are still there. Nothing WRITES an
@@ -84,8 +88,22 @@ module ChunkedTranscript
     return @staged_transcript if defined?(@staged_transcript)
     return @chunked_transcript_text if defined?(@chunked_transcript_text)
     return legacy_transcript_column unless chunked_transcript?
+    return nil if transcript_purged?
 
-    @chunked_transcript_text = transcript_chunk_contents.join
+    text = transcript_chunk_contents.join
+    # A row that vouches for bytes while holding no chunks was purged, and was read
+    # through a `select` that left `transcript_purged_at` out.
+    return nil if text.empty?
+
+    @chunked_transcript_text = text
+  end
+
+  # True when TranscriptPurger has deleted this transcript's chunks, its verified copy
+  # in object storage being what is left. The row keeps its byte size, line count and
+  # digest.
+  def transcript_purged?
+    has_attribute?(:transcript_purged_at) && read_attribute(:transcript_purged_at).present? &&
+      chunked_transcript?
   end
 
   def transcript=(value)
@@ -103,6 +121,7 @@ module ChunkedTranscript
     # authoritative. Clearing it here is what keeps "written empty" from reading back
     # as "never migrated, here is the stale column".
     self[:transcript] = nil if normalized.nil? && has_attribute?(:transcript)
+    self[:transcript_purged_at] = nil if normalized.nil? && has_attribute?(:transcript_purged_at)
 
     value
   end
@@ -201,6 +220,8 @@ module ChunkedTranscript
     return enum_for(__method__, from, to, reverse: reverse) unless block
 
     from = [ from.to_i, 0 ].max
+    return if transcript_purged?
+
     if defined?(@staged_transcript) || defined?(@chunked_transcript_text) || !chunked_transcript?
       lines = transcript_document_lines
       yield_line_range(lines, 0, from, [ to.to_i, lines.size ].min, reverse, &block)
@@ -236,7 +257,8 @@ module ChunkedTranscript
   # legacy value), or when the first line alone is longer than the prefix: the
   # caller then has to read the transcript the long way.
   def transcript_head_lines(chars)
-    return [] if defined?(@staged_transcript) || defined?(@chunked_transcript_text) || !chunked_transcript?
+    return [] if defined?(@staged_transcript) || defined?(@chunked_transcript_text) || !chunked_transcript? ||
+                 transcript_purged?
 
     prefix = Arel::Nodes::NamedFunction.new(
       "substr", [ SessionTranscriptChunk.arel_table[:content], Arel::Nodes.build_quoted(1), Arel::Nodes.build_quoted(Integer(chars)) ]
@@ -428,6 +450,22 @@ module ChunkedTranscript
 
     SessionTranscriptChunk.where(session_id: id).delete_all
     append_transcript_bytes(value)
+    clear_transcript_purge_marker if base_bytes.zero?
+  end
+
+  # Chunks written for a session that had none: if it had been purged, the chunk table
+  # is the authority again from this write on. Asked of the row, because a record loaded
+  # before the purge has nil in memory. Rare: the first write of any session, and a
+  # write after a purge.
+  def clear_transcript_purge_marker
+    return unless has_attribute?(:transcript_purged_at)
+
+    self.class.where(id: id).where.not(transcript_purged_at: nil)
+      .update_all(transcript_purged_at: nil, transcript_purge_copy_id: nil)
+    %i[transcript_purged_at transcript_purge_copy_id].each do |column|
+      write_attribute(column, nil)
+      clear_attribute_change(column)
+    end
   end
 
   # Append +delta+ to the end of the chunk sequence, topping up the open tail chunk

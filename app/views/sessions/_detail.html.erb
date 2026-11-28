@@ -314,6 +314,17 @@
             broadcast while the page was away, which can be more than a tail's
             worth — so it asks for a page-sized tail instead (see
             stream_visibility_recovery_controller#backfillDeferredPanels). %>
+        <% if @session.transcript_purged? %>
+          <%# The transcript is in object storage, not Postgres: TranscriptPurgeJob. %>
+          <div class="px-4 sm:px-6 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between bg-gray-50" data-testid="transcript-purged">
+            <p class="text-sm text-gray-700 min-w-0">
+              This transcript was moved to object storage to keep the database small.
+              What was said is still searchable. Restore it to read it here; unarchiving restores it too.
+            </p>
+            <%= button_to "Restore transcript", restore_transcript_session_path(@session), method: :post,
+                  class: "flex-shrink-0 inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
+          </div>
+        <% end %>
         <%= turbo_frame_tag "session_#{@session.id}_transcript",
                             src: transcript_panel_session_path(@session, filter: @filter_level),
                             data: { deferred_panel: true, transcript_panel_target: "frame",

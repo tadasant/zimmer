@@ -844,6 +844,7 @@ Rails.application.routes.draw do
     member do
       post :archive
       post :unarchive
+      post :restore_transcript
       post :undo_archive
       post :follow_up
       post :refresh

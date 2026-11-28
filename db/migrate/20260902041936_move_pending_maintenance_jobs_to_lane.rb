@@ -30,6 +30,7 @@ class MovePendingMaintenanceJobsToLane < ActiveRecord::Migration[8.1]
     TokenUsageBackfillJob
     TranscriptArchiveJob
     TranscriptCopyJob
+    TranscriptPurgeJob
     TriggerPromotionReleaseJob
     WarmClonePoolReplenishJob
     WarmProcessPoolReplenishJob
