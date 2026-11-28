@@ -140,6 +140,8 @@ module ApiSessionSerialization
     # wrote: it does not go stale, and is demoted only by a later judgement.
     json[:carplay_engaged_at] = session.carplay_engaged_at&.iso8601
     json[:transcript] = session.transcript if include_transcript
+    # nil above means "in object storage", not "empty", when this is set.
+    json[:transcript_purged_at] = session.transcript_purged? ? session.transcript_purged_at&.iso8601 : nil
 
     json
   end

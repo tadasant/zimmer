@@ -927,6 +927,18 @@ class SessionsController < ApplicationController
   # `flash_stream` and `respond_with_flash` — used by the actions below and by
   # UncleLinksController — live in TurboFlash, included above.
 
+  # Brings a purged transcript back from object storage, in the background.
+  def restore_transcript
+    @session = find_session
+    unless @session.transcript_purged?
+      redirect_to @session, notice: "This transcript is already in Zimmer."
+      return
+    end
+
+    TranscriptRestoreJob.perform_later(@session.id)
+    redirect_to @session, notice: "Restoring the transcript from object storage. Reload in a minute."
+  end
+
   def unarchive
     @session = find_session
     # No per-user authorization: single circle of trust, no owner to check

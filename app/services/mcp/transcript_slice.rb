@@ -110,6 +110,7 @@ module Mcp
     # The markdown section `get_session` appends. Always begins with a heading and
     # the navigation bullets, then the events in chronological order in a fence.
     def render
+      return purged_section if @session.transcript_purged?
       return render_last_messages if @messages
 
       lo, hi, backward = requested_range
@@ -130,6 +131,18 @@ module Mcp
     end
 
     private
+
+    # A purged transcript is in object storage, not here, and saying "no messages"
+    # would be false.
+    def purged_section
+      [
+        "", "### Transcript",
+        "- **Purged:** this transcript (#{TextBudget.delimited(total)} events) was moved to object storage " \
+        "on #{@session.transcript_purged_at.utc.iso8601} to keep the database small. Nothing is lost.",
+        "- **To read it:** call action_session with `restore_transcript` on this session, then read it again " \
+        "in a minute. Unarchiving the session restores it too."
+      ].join("\n")
+    end
 
     # The `messages: N` rendering: walk back from the newest event, keep user and
     # assistant text (and compaction markers, which explain a gap in memory), and

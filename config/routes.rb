@@ -159,6 +159,9 @@ Rails.application.routes.draw do
     resources :session_transcript_chunks, only: [ :index, :show ]
     # Read-only: a row says verified bytes are in object storage, which an edit cannot make true.
     resources :transcript_copies, only: [ :index, :show ]
+    # Read-only, like the copies: what a purge kept, and how each restore drill went.
+    resources :session_conversation_texts, only: [ :index, :show ]
+    resources :transcript_restore_drills, only: [ :index, :show ]
     resources :trigger_conditions
     resources :triggers
     # The roster of named humans. Full CRUD: this is where a Slack user ID is
@@ -844,6 +847,7 @@ Rails.application.routes.draw do
     member do
       post :archive
       post :unarchive
+      post :restore_transcript
       post :undo_archive
       post :follow_up
       post :refresh

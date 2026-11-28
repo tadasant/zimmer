@@ -9975,12 +9975,18 @@ The pin to the approved commit is in the message the merging session gets (`gh p
 --match-head-commit`). Zimmer checks the head before it sends that message; after that, an agent that
 pushes and merges anyway is stopped only by the repository's branch protection.
 
-## Copied transcripts cannot be restored from inside Zimmer
+## Copied transcripts are kept forever, and purged ones only search by conversation
 
-[Transcript storage](/operate/background-jobs/#transcript-storage) copies old transcripts to a bucket
-and Zimmer does not read them back: there is no restore, and nothing in Postgres is freed. Deleting a
-session does not delete its copy, and neither does anything else in Zimmer; a retention period is the
-bucket's to enforce. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
+[Transcript storage](/operate/background-jobs/#transcript-storage) copies old transcripts to a bucket.
+Deleting a session does not delete its copy, and neither does anything else in Zimmer: the agreed rule
+of expiring a deleted session's copy 45 days after deletion is not built, and Zimmer's credential cannot
+delete. After a [purge](/operate/background-jobs/#purging-and-restoring), search matches what was said
+in a session, not its tool calls or tool output, and the transcript shows only after a restore.
+Restoring holds about three times the transcript in memory. The copy in object storage is never
+redacted: `open_transcripts:redact_stored` redacts a purged session's kept conversation text, but a
+restore brings back the stored bytes, and redacting a copied session leaves the older copy in the
+bucket. Nothing re-checks that a purged session's copy
+is still in the bucket; a lifecycle rule or a manual delete would go unnoticed until a restore. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
 the oldest archived sessions, whose rows predate `archived_at`.
 
 ## Open questions

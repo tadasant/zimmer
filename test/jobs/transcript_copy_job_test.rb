@@ -314,7 +314,7 @@ class TranscriptCopyJobTest < ActiveJob::TestCase
 
   test "an unrenderable line costs the measurement, not the copy" do
     archived_session(content: "not json\n" * 3)
-    SessionConversationText.any_instance.stubs(:line).raises("no")
+    SessionConversationTextRenderer.any_instance.stubs(:line).raises("no")
 
     assert_equal 1, TranscriptCopyJob.perform_now[:copied]
     assert_nil TranscriptCopy.last.conversation_byte_size
@@ -427,7 +427,7 @@ class TranscriptCopyJobTest < ActiveJob::TestCase
     session = archived_session(content: "my private words\n")
     Rails.logger.expects(:warn).never
 
-    assert_equal "", SessionConversationText.new(session).line("my private words\n", 0)
+    assert_equal "", SessionConversationTextRenderer.new(session).line("my private words\n", 0)
   end
 
   test "a connection dropped during the read-back is the store's failure, not the session's" do

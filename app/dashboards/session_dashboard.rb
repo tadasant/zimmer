@@ -85,6 +85,11 @@ class SessionDashboard < Administrate::BaseDashboard
     # to "how big is this session" that the transcript itself is not.
     transcript_byte_size: Field::Number,
     transcript_line_count: Field::Number,
+    # Set when TranscriptPurger deleted the chunks; the copy it verified, and that a
+    # restore reads back, is transcript_purge_copy_id.
+    transcript_purged_at: Field::DateTime,
+    transcript_purge_copy_id: Field::Number,
+    transcript_restored_at: Field::DateTime,
     created_at: Field::DateTime,
     updated_at: Field::DateTime
   }.freeze

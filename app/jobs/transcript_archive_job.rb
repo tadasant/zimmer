@@ -235,6 +235,9 @@ class TranscriptArchiveJob < ApplicationJob
       transcript_session_markers.find_each(batch_size: BATCH_SIZE) do |session_metadata|
         session_id = session_metadata.id.to_s
         removed_session_ids.delete(session_id)
+        # Purged to object storage: its entry here is kept as it was, never rebuilt
+        # from a transcript Postgres no longer holds.
+        next if session_metadata.transcript_purged_at
 
         last_updated = archive_stamp(session_metadata.updated_at, subagent_maxima[session_metadata.id])
         previously_archived_at = previous_sessions[session_id]
@@ -276,8 +279,9 @@ class TranscriptArchiveJob < ApplicationJob
       # this is about not having a corpus-sized ceiling on a job whose whole point is to
       # no longer have one.
       candidate_ids.each_slice(BIND_SLICE_SIZE) do |slice|
-        Session.where(id: slice).pluck(:id, :updated_at).each do |sid, session_updated_at|
+        Session.where(id: slice).pluck(:id, :updated_at, :transcript_purged_at).each do |sid, session_updated_at, purged_at|
           removed_session_ids.delete(sid.to_s)
+          next if purged_at
           next if previous_sessions[sid.to_s] == archive_stamp(session_updated_at, subagent_maxima[sid])
 
           session_ids_to_archive << sid
@@ -363,7 +367,7 @@ class TranscriptArchiveJob < ApplicationJob
     # by a partial index on `id` (`index_sessions_on_id_where_transcript_stored`
     # and `..._present`), which is what keeps this scan off the transcript bytes.
     Session.where("sessions.transcript_byte_size > 0 OR sessions.transcript IS NOT NULL")
-      .select(:id, :updated_at)
+      .select(:id, :updated_at, :transcript_purged_at)
   end
 
   # The freshness stamp the sidecar records for one session: the newest write across

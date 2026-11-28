@@ -72,7 +72,7 @@ class TranscriptCopyJob < ApplicationJob
     private
 
     def eligible(now:)
-      Session.archived.where(archived_at: ...(now - copy_after_days.days))
+      Session.archived.where(archived_at: ...(now - copy_after_days.days)).where(transcript_purged_at: nil)
         .where("sessions.transcript_byte_size > 0").where.not(transcript_digest: nil)
     end
   end
