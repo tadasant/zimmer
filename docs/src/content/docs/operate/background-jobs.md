@@ -432,7 +432,8 @@ configured, and `DATABASE_CAPACITY_GIB` is set. Every 10 minutes, it then:
 2. **Purges under pressure.** When the space in use reaches 60% of capacity, it purges archived
    sessions, oldest archive first, until the space in use is under 55% or its 3-minute slice ends.
    The next tick starts again only at 60%. It purges nothing while the transcript table's statistics
-   have no vacuum behind them, because the estimate cannot fall then.
+   have no vacuum behind them, because the estimate cannot fall then; after a crash or failover that
+   lasts until autovacuum next visits the table.
 
 A session restored in the last 30 days is not purged again.
 
@@ -449,7 +450,7 @@ on a read.
 
 **Restoring.** `TranscriptRestorer` reads the copy, checks it against the row's digest, writes the
 chunks back with the row locked, drops the kept conversation text, and clears the marker. It holds
-the transcript in memory once. A restore that fails from the button or MCP says why on the session's
+about three times the transcript in memory. A restore that fails from the button or MCP says why on the session's
 timeline. Unarchiving a purged session restores it
 first, and fails rather than resume a session with no conversation. The session page shows a
 **Restore transcript** button, and the `action_session` MCP tool has `restore_transcript`; both queue

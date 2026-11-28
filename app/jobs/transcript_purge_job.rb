@@ -68,9 +68,15 @@ class TranscriptPurgeJob < ApplicationJob
       last && !last.succeeded && last.created_at > now - DRILL_RETRY_AFTER
     end
 
-    # Sessions an earlier failed drill purged and did not put back.
+    # Sessions a failed drill purged and did not put back: purged after that drill began
+    # and before anything else could purge, which a failed drill holds off for a day.
     def stranded_drill_sessions
-      Session.where(id: TranscriptRestoreDrill.where(succeeded: false).select(:session_id)).where.not(transcript_purged_at: nil)
+      Session.where.not(transcript_purged_at: nil).where(<<~SQL.squish, DRILL_RETRY_AFTER.to_i)
+        EXISTS (SELECT 1 FROM transcript_restore_drills d
+          WHERE d.session_id = sessions.id AND NOT d.succeeded
+            AND sessions.transcript_purged_at >= d.created_at
+            AND sessions.transcript_purged_at < d.created_at + make_interval(secs => ?))
+      SQL
     end
 
     # Why the purge is not running, or nil when it may.
@@ -95,7 +101,8 @@ class TranscriptPurgeJob < ApplicationJob
       return finish(result) if self.class.drill_blocked?
 
       result[:drilled] = true
-      return finish(result) unless recover_stranded(restorer) && drill(purger, restorer, storage.bucket)
+      recovered = recover_stranded(restorer)
+      return finish(result) if recovered.nil? || !drill(purger, restorer, storage.bucket, recovered: recovered)
     end
     return finish(result) unless estimate_trusted?
 
@@ -117,40 +124,56 @@ class TranscriptPurgeJob < ApplicationJob
 
   private
 
-  # Restore what failed drills left purged. True when nothing is left stranded.
+  # Restore what failed drills left purged. How many it put back, or nil when one would
+  # not come back, which ends the tick.
   def recover_stranded(restorer)
-    self.class.stranded_drill_sessions.pluck(:id).all? do |session_id|
+    ids = self.class.stranded_drill_sessions.pluck(:id)
+    ids.each do |session_id|
       restorer.restore(session_id)
-      true
     rescue TranscriptRestorer::Failed, TranscriptStorage::Error => e
-      record_drill(session_id, false, "still cannot restore: #{e.class}: #{e.message}")
+      TranscriptRestoreDrill.create!(session_id: session_id, succeeded: false,
+        detail: "still cannot restore: #{e.class}: #{e.message}".truncate(250))
+      Rails.logger.error("[TranscriptPurgeJob] still cannot restore drilled session #{session_id}: #{e.message}")
+      return nil
     end
+    ids.size
   end
 
   # Purge one session and put it back. The smallest candidate of at least two chunks,
   # so a drill is cheap and still crosses a chunk boundary, and never one an earlier
   # drill failed on.
-  def drill(purger, restorer, bucket)
+  #
+  # The drill's record is written FIRST, as a failure, and only marked passed at the end.
+  # Anything that stops it in between, an error nobody expected or the process being
+  # killed, leaves a failed drill behind, which holds the purge and is recovered from.
+  def drill(purger, restorer, bucket, recovered: 0)
     failed = TranscriptRestoreDrill.where(succeeded: false).select(:session_id)
     pool = self.class.candidates(bucket: bucket).where.not(id: failed)
     multi = pool.where("sessions.transcript_byte_size > ?", SessionTranscriptChunk::TARGET_BYTES)
     session_id = with_db_retry { (multi.order(:transcript_byte_size, :id).pick(:id) || pool.order(:transcript_byte_size, :id).pick(:id)) }
-    return false if session_id.nil?
+    if session_id.nil?
+      return false if recovered.zero?
 
+      # Putting back what a failed drill stranded is a restore that worked.
+      return record_drill(TranscriptRestoreDrill.new(session_id: 0), true, "restored #{recovered} session(s) a failed drill left purged")
+    end
+
+    drill = TranscriptRestoreDrill.create!(session_id: session_id, succeeded: false, detail: "in progress")
     digest = Session.where(id: session_id).pick(:transcript_digest)
     purger.purge(session_id)
     restorer.restore(session_id)
     restored = SessionTranscriptChunk.where(session_id: session_id).order(:seq).pluck(:content).join
     ok = Digest::SHA256.hexdigest(restored) == digest && Session.where(id: session_id).pick(:transcript_purged_at).nil?
-    record_drill(session_id, ok, ok ? "restored byte for byte" : "restored chunks do not hash to the row's digest")
+    record_drill(drill, ok, ok ? "restored byte for byte" : "restored chunks do not hash to the row's digest")
   rescue TranscriptPurger::Ineligible, TranscriptRestorer::Failed, TranscriptStorage::Error => e
-    record_drill(session_id, false, "#{e.class}: #{e.message}")
+    record_drill(drill || TranscriptRestoreDrill.new(session_id: session_id), false, "#{e.class}: #{e.message}")
   end
 
-  def record_drill(session_id, ok, detail)
-    copy_id = Session.where(id: session_id).pick(:transcript_purge_copy_id) ||
-              TranscriptCopy.where(session_id: session_id).order(verified_at: :desc).pick(:id)
-    TranscriptRestoreDrill.create!(session_id: session_id, transcript_copy_id: copy_id, succeeded: ok, detail: detail.truncate(250))
+  def record_drill(drill, ok, detail)
+    session_id = drill.session_id
+    drill.transcript_copy_id = Session.where(id: session_id).pick(:transcript_purge_copy_id) ||
+                               TranscriptCopy.where(session_id: session_id).order(verified_at: :desc).pick(:id)
+    drill.update!(succeeded: ok, detail: detail.truncate(250))
     log = ok ? :warn : :error
     Rails.logger.public_send(log, "[TranscriptPurgeJob] restore drill on session #{session_id}: #{detail}")
     ok
@@ -162,7 +185,7 @@ class TranscriptPurgeJob < ApplicationJob
   def estimate_trusted?
     vacuumed = ActiveRecord::Base.connection.select_value(<<~SQL.squish)
       SELECT COALESCE(pg_stat_get_last_vacuum_time(reltoastrelid), pg_stat_get_last_autovacuum_time(reltoastrelid))
-      FROM pg_class WHERE relname = 'session_transcript_chunks' AND reltoastrelid <> 0
+      FROM pg_class WHERE oid = 'session_transcript_chunks'::regclass AND reltoastrelid <> 0
     SQL
     return true if vacuumed
 

@@ -322,11 +322,11 @@
               What was said is still searchable. Restore it to read it here; unarchiving restores it too.
             </p>
             <%# Recorded by the copy job: a page render must not resolve the secret store. %>
-            <% if TranscriptStorage.recorded_configuration&.configured? %>
+            <% if TranscriptStorage.recorded_configuration&.off? %>
+              <span class="flex-shrink-0 text-sm text-gray-500">Object storage is not configured here, so it cannot be restored.</span>
+            <% else %>
               <%= button_to "Restore transcript", restore_transcript_session_path(@session), method: :post,
                     class: "flex-shrink-0 inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
-            <% else %>
-              <span class="flex-shrink-0 text-sm text-gray-500">Object storage is not configured here, so it cannot be restored.</span>
             <% end %>
           </div>
         <% end %>

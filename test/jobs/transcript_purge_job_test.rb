@@ -370,4 +370,44 @@ class TranscriptPurgeJobTest < ActiveJob::TestCase
     assert_equal :restored, TranscriptRestoreJob.perform_now(session.id)
     assert_equal jsonl(3), Session.find(session.id).transcript
   end
+
+  test "a drill that dies with an unexpected error still holds the purge, and is recovered" do
+    first = copied_session(content: jsonl(2))
+    second = copied_session(content: jsonl(3))
+    TranscriptRestorer.any_instance.stubs(:restore).raises(ActiveRecord::StatementInvalid, "boom")
+
+    assert_raises(ActiveRecord::StatementInvalid) { TranscriptPurgeJob.perform_now }
+    assert first.reload.transcript_purged?
+    assert_equal [ [ first.id, false, "in progress" ] ], TranscriptRestoreDrill.pluck(:session_id, :succeeded, :detail)
+
+    assert_equal 0, TranscriptPurgeJob.perform_now[:purged]
+    assert_not second.reload.transcript_purged?, "no second session is drilled"
+
+    TranscriptRestorer.any_instance.unstub(:restore)
+    travel(25.hours) { TranscriptPurgeJob.perform_now }
+    assert_not first.reload.transcript_purged?
+    assert TranscriptRestoreDrill.order(:id).last.succeeded
+  end
+
+  test "a session purged legitimately after an old failed drill is not taken for stranded" do
+    session = copied_session(content: jsonl(2))
+    TranscriptRestoreDrill.create!(session_id: session.id, succeeded: false, detail: "transient", created_at: 5.days.ago)
+    TranscriptPurger.new(@storage.client).purge(session.id)
+
+    assert_empty TranscriptPurgeJob.stranded_drill_sessions
+  end
+
+  test "recovering stranded sessions with nothing left to drill counts as a passed drill" do
+    session = copied_session(content: jsonl(2))
+    drill = TranscriptRestoreDrill.create!(session_id: session.id, succeeded: false, detail: "in progress", created_at: 2.days.ago)
+    TranscriptPurger.new(@storage.client).purge(session.id)
+    Session.where(id: session.id).update_all(transcript_purged_at: drill.created_at + 1.minute)
+
+    TranscriptPurgeJob.perform_now
+
+    assert_not session.reload.transcript_purged?
+    last = TranscriptRestoreDrill.order(:id).last
+    assert last.succeeded
+    assert_match(/restored 1 session/, last.detail)
+  end
 end
