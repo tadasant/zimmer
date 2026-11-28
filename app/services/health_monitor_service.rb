@@ -1026,10 +1026,20 @@ class HealthMonitorService
       off_reason: TranscriptPurgeJob.off_reason(storage),
       purged_sessions: Session.where.not(transcript_purged_at: nil).count,
       purged_bytes: Session.where.not(transcript_purged_at: nil).sum(:transcript_byte_size).to_i,
+      # Purged, with no copy in the configured bucket to restore from: the bucket changed,
+      # or a copy record was removed. Restores of these fail.
+      unrestorable: storage.configured? ? transcript_unrestorable_count(storage.bucket) : 0,
       last_drill_at: last_drill&.created_at,
       last_drill_succeeded: last_drill&.succeeded,
       last_drill_detail: last_drill&.detail
     }
+  end
+
+  def transcript_unrestorable_count(bucket)
+    Session.where.not(transcript_purged_at: nil).where(<<~SQL.squish, bucket).count
+      NOT EXISTS (SELECT 1 FROM transcript_copies tc WHERE tc.session_id = sessions.id
+        AND tc.transcript_digest = sessions.transcript_digest AND tc.bucket = ?)
+    SQL
   end
 
   def transcript_storage_status(storage, counts)
@@ -1041,6 +1051,9 @@ class HealthMonitorService
     if waiting.positive? && counts[:oldest_awaiting_since] < stalled_since &&
        (counts[:last_verified_at].nil? || counts[:last_verified_at] < stalled_since)
       return HealthStatus.new(status: :warning, message: "#{waiting} transcript(s) waiting and none copied in the last hour")
+    end
+    if storage.configured? && (unrestorable = transcript_unrestorable_count(storage.bucket)).positive?
+      return HealthStatus.new(status: :warning, message: "#{unrestorable} purged transcript(s) have no copy in #{storage.bucket} to restore from")
     end
     if TranscriptPurgeJob.enabled? && TranscriptRestoreDrill.order(:created_at).last&.succeeded == false
       return HealthStatus.new(status: :warning, message: "The last restore drill failed, so nothing is being purged")

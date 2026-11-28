@@ -48,6 +48,17 @@ namespace :open_transcripts do
       session.update!(transcript: redacted) unless dry_run
     end
 
+    # A purged session's transcript is in object storage and reads as nil above; what
+    # it keeps here is its conversation text, which search reads, so redact that.
+    SessionConversationText.find_each(batch_size: 50) do |kept|
+      redacted = TranscriptRedactor.redact(kept.content)
+      next if redacted == kept.content
+
+      changed_sessions += 1
+      puts "  conversation text of session ##{kept.session_id}: #{added_markers.call(kept.content, redacted)} redaction(s)"
+      kept.update!(content: redacted, byte_size: redacted.bytesize) unless dry_run
+    end
+
     changed_subagents = 0
     SubagentTranscript.where.not(transcript: [ nil, "" ]).find_each(batch_size: 50) do |subagent|
       redacted = TranscriptRedactor.redact(subagent.transcript)

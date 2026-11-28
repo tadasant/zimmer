@@ -9,6 +9,7 @@ class TranscriptRestoreJob < ApplicationJob
     storage = TranscriptStorage.configuration
     unless storage.configured?
       Rails.logger.error("[TranscriptRestoreJob] session #{session_id}: transcript storage is not configured")
+      Session.find_by(id: session_id)&.logs&.create!(level: "error", content: "The transcript is in object storage, which this Zimmer is not configured to read.")
       return :not_configured
     end
 
@@ -17,6 +18,8 @@ class TranscriptRestoreJob < ApplicationJob
     end
   rescue TranscriptRestorer::Failed, TranscriptStorage::Error => e
     Rails.logger.error("[TranscriptRestoreJob] session #{session_id}: #{e.message}")
+    # On the session's own timeline, so whoever pressed Restore can see why nothing came back.
+    Session.find_by(id: session_id)&.logs&.create!(level: "error", content: "Restoring the transcript from object storage failed: #{e.message}")
     :failed
   end
 end

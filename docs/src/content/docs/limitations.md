@@ -9982,7 +9982,8 @@ Deleting a session does not delete its copy, and neither does anything else in Z
 of expiring a deleted session's copy 45 days after deletion is not built, and Zimmer's credential cannot
 delete. After a [purge](/operate/background-jobs/#purging-and-restoring), search matches what was said
 in a session, not its tool calls or tool output, and the transcript shows only after a restore.
-Restoring holds the whole transcript in memory once. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
+Restoring holds the whole transcript in memory once. Nothing re-checks that a purged session's copy
+is still in the bucket; a lifecycle rule or a manual delete would go unnoticed until a restore. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
 the oldest archived sessions, whose rows predate `archived_at`.
 
 ## Open questions

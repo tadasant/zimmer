@@ -321,8 +321,12 @@
               This transcript was moved to object storage to keep the database small.
               What was said is still searchable. Restore it to read it here; unarchiving restores it too.
             </p>
-            <%= button_to "Restore transcript", restore_transcript_session_path(@session), method: :post,
-                  class: "flex-shrink-0 inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
+            <% if TranscriptStorage.configuration.configured? %>
+              <%= button_to "Restore transcript", restore_transcript_session_path(@session), method: :post,
+                    class: "flex-shrink-0 inline-flex items-center justify-center rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500" %>
+            <% else %>
+              <span class="flex-shrink-0 text-sm text-gray-500">Object storage is not configured here, so it cannot be restored.</span>
+            <% end %>
           </div>
         <% end %>
         <%= turbo_frame_tag "session_#{@session.id}_transcript",

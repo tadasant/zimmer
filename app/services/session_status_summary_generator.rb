@@ -339,6 +339,8 @@ class SessionStatusSummaryGenerator
   def unavailable_reason
     if session.status_summary_fork?
       Result.new(outcome: :skipped, message: "A status-summary fork does not summarize itself.")
+    elsif session.transcript_purged?
+      Result.new(outcome: :skipped, message: "The transcript is in object storage; restore it (restore_transcript) first.")
     elsif !RuntimeConversationPresence.stored_transcript_conversation?(session)
       # Line count is the wrong question here for the same reason it was the wrong
       # question in RuntimeConversationPresence (#519): a session wedged in its
