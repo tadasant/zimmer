@@ -41,6 +41,11 @@ Capybara.disable_animation = true
 require_relative "support/detached_node_error_translation"
 DetachedNodeErrorTranslation.install!
 
+# Capybara's reset clears storage for the origin `*`, which Chrome 158 refuses, failing
+# every system test in teardown. See the support file.
+require_relative "support/chrome_wildcard_storage_clear"
+ChromeWildcardStorageClear.install!
+
 # turbo-rails' own post-`visit` readiness check waits on a cached element handle
 # for 2 seconds; this app replaces stream sources to recover them and allows 3
 # seconds before doing so. #connect_turbo_cable_stream_sources below overrides it
