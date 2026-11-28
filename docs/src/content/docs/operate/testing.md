@@ -770,6 +770,11 @@ so leaving a page ends its requests. And each test's `setup` clears the cookies 
 reset has waited for the server. `BrowserIsolationTest` holds a response open across a reset and
 checks that no cookie comes out of it.
 
+Capybara's reset clears cookies and storage with one CDP call for the origin `*`. Chrome 158 refuses
+that origin, and every system test errored in teardown with `invalid argument: * is not a valid URL`.
+`test/support/chrome_wildcard_storage_clear.rb` sends what the wildcard meant: every cookie, then
+storage for the origins the suite serves. Remove it once a Capybara release stops sending `*`.
+
 The rule: **when a row is on a board it should not be on, read the Filters panel in the screenshot
 before looking for how the row got there.**
 
