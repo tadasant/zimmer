@@ -9989,6 +9989,10 @@ bucket. Nothing re-checks that a purged session's copy
 is still in the bucket; a lifecycle rule or a manual delete would go unnoticed until a restore. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
 the oldest archived sessions, whose rows predate `archived_at`.
 
+### A restore from an unreachable store takes longer to say so
+
+Unarchiving a purged session restores its transcript inline, on the web or API request. `GcsClient` tries each call three times when the connection fails before anything was sent. Against a store whose connects time out, one call therefore takes about 3 × 10 s plus up to 2.25 s of backoff, about 32 s, where it used to take 10 s, and a restore makes several calls. A refused connection fails in milliseconds, so this only applies to a store that stops answering the TCP handshake. Restores use the same retry budget as the background jobs.
+
 ## Open questions
 
 Things the code doesn't answer, flagged here rather than guessed at:
