@@ -19,9 +19,9 @@ class TranscriptPurger
   # @raise [Ineligible] the session may not be purged, or its copy is not there
   # @raise [TranscriptStorage::Error] the store could not be read
   def purge(session_id)
-    status, purged_at, byte_size, digest = Session.where(id: session_id)
-      .pick(:status, :transcript_purged_at, :transcript_byte_size, :transcript_digest)
-    check!(session_id, status, purged_at, byte_size, digest)
+    status, purged_at, byte_size, digest, restored_at = Session.where(id: session_id)
+      .pick(:status, :transcript_purged_at, :transcript_byte_size, :transcript_digest, :transcript_restored_at)
+    check!(session_id, status, purged_at, byte_size, digest, restored_at)
 
     copy = TranscriptCopy.where(session_id: session_id, transcript_digest: digest, bucket: @client.bucket)
       .order(verified_at: :desc).first
@@ -34,7 +34,7 @@ class TranscriptPurger
 
     Session.transaction do
       locked = Session.lock.where(id: session_id)
-        .pick(:status, :transcript_purged_at, :transcript_byte_size, :transcript_digest)
+        .pick(:status, :transcript_purged_at, :transcript_byte_size, :transcript_digest, :transcript_restored_at)
       raise Ineligible, "session #{session_id} is gone" if locked.nil?
 
       check!(session_id, *locked)
@@ -54,11 +54,14 @@ class TranscriptPurger
 
   private
 
-  def check!(session_id, status, purged_at, byte_size, digest)
+  def check!(session_id, status, purged_at, byte_size, digest, restored_at)
     raise Ineligible, "session #{session_id} is not archived" unless status.to_s == "archived"
     raise Ineligible, "session #{session_id} is already purged" if purged_at
     raise Ineligible, "session #{session_id} has no transcript" unless byte_size.to_i.positive? && digest.present?
     raise Ineligible, "session #{session_id} is being unarchived" if Session.reap_protected?(session_id)
+    if restored_at && restored_at > TranscriptPurgeJob::KEEP_RESTORED.ago
+      raise Ineligible, "session #{session_id} was restored on #{restored_at.utc.to_date}"
+    end
   end
 
   # One chunk in memory at a time. A transcript that will not render keeps no text,

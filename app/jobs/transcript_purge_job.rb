@@ -11,9 +11,16 @@
 # Then, each tick:
 #   1. A restore drill, unless one succeeded within DRILL_EVERY: purge one session,
 #      restore it from its copy, and check the restored chunks hash to the row's digest.
-#      A failed drill stops the purge until a later one succeeds, and is shown on /health.
+#      A failed drill stops all purging, and is shown on /health. It is retried after
+#      DRILL_RETRY_AFTER, and a retry first restores any session an earlier failed drill
+#      left purged; if that fails too, nothing more is drilled. So a broken restore
+#      strands at most one session, and never one at a time, tick after tick.
 #   2. When the space in use is at or above START_AT of capacity, purge archived sessions,
-#      oldest archive first, until it is below STOP_AT or the slice budget is spent.
+#      oldest archive first, until it is below STOP_AT or the slice budget is spent. The
+#      55% is within a tick: the next tick starts again only at 60%.
+#
+# A session restored within KEEP_RESTORED is not purged again, so a restore from the
+# button, MCP or unarchive is not undone by the next tick.
 #
 # What it purges is decided by the copies, never by the size estimate: a session is
 # purged only when TranscriptPurger has read its copy back and found the row's digest.
@@ -28,6 +35,8 @@ class TranscriptPurgeJob < ApplicationJob
   START_AT = 0.60
   STOP_AT = 0.55
   DRILL_EVERY = 30.days
+  DRILL_RETRY_AFTER = 1.day
+  KEEP_RESTORED = 30.days
   SLICE_BUDGET = 3.minutes
   BATCH_SIZE = 20
   # Ineligible sessions in a row before a tick gives up looking.
@@ -38,8 +47,9 @@ class TranscriptPurgeJob < ApplicationJob
 
     # Archived sessions with a transcript still in Postgres and a copy of exactly that
     # transcript in +bucket+, oldest archive first.
-    def candidates(bucket:)
+    def candidates(bucket:, now: Time.current)
       Session.archived.where(transcript_purged_at: nil).where("sessions.transcript_byte_size > 0")
+        .where("sessions.transcript_restored_at IS NULL OR sessions.transcript_restored_at <= ?", now - KEEP_RESTORED)
         .where(<<~SQL.squish, bucket)
           EXISTS (
             SELECT 1 FROM transcript_copies tc
@@ -50,6 +60,17 @@ class TranscriptPurgeJob < ApplicationJob
 
     def drill_due?(now: Time.current)
       !TranscriptRestoreDrill.succeeded.where(created_at: (now - DRILL_EVERY)..).exists?
+    end
+
+    # A failed drill holds everything for DRILL_RETRY_AFTER, unless a later one passed.
+    def drill_blocked?(now: Time.current)
+      last = TranscriptRestoreDrill.order(:created_at, :id).last
+      last && !last.succeeded && last.created_at > now - DRILL_RETRY_AFTER
+    end
+
+    # Sessions an earlier failed drill purged and did not put back.
+    def stranded_drill_sessions
+      Session.where(id: TranscriptRestoreDrill.where(succeeded: false).select(:session_id)).where.not(transcript_purged_at: nil)
     end
 
     # Why the purge is not running, or nil when it may.
@@ -71,12 +92,15 @@ class TranscriptPurgeJob < ApplicationJob
     purger = TranscriptPurger.new(storage.client)
     restorer = TranscriptRestorer.new(storage.client)
     if self.class.drill_due?
-      result[:drilled] = true
-      return finish(result) unless drill(purger, restorer, storage.bucket)
-    end
+      return finish(result) if self.class.drill_blocked?
 
-    each_candidate(storage.bucket, deadline) do |session_id|
-      break unless pressure?
+      result[:drilled] = true
+      return finish(result) unless recover_stranded(restorer) && drill(purger, restorer, storage.bucket)
+    end
+    return finish(result) unless estimate_trusted?
+
+    each_candidate(storage.bucket, deadline) do |session_id, first_of_batch|
+      break if first_of_batch && !pressure?
 
       result[:bytes] += purger.purge(session_id)
       result[:purged] += 1
@@ -93,9 +117,24 @@ class TranscriptPurgeJob < ApplicationJob
 
   private
 
-  # Purge one session and put it back. The smallest candidate, so a drill is cheap.
+  # Restore what failed drills left purged. True when nothing is left stranded.
+  def recover_stranded(restorer)
+    self.class.stranded_drill_sessions.pluck(:id).all? do |session_id|
+      restorer.restore(session_id)
+      true
+    rescue TranscriptRestorer::Failed, TranscriptStorage::Error => e
+      record_drill(session_id, false, "still cannot restore: #{e.class}: #{e.message}")
+    end
+  end
+
+  # Purge one session and put it back. The smallest candidate of at least two chunks,
+  # so a drill is cheap and still crosses a chunk boundary, and never one an earlier
+  # drill failed on.
   def drill(purger, restorer, bucket)
-    session_id = with_db_retry { self.class.candidates(bucket: bucket).order(:transcript_byte_size, :id).pick(:id) }
+    failed = TranscriptRestoreDrill.where(succeeded: false).select(:session_id)
+    pool = self.class.candidates(bucket: bucket).where.not(id: failed)
+    multi = pool.where("sessions.transcript_byte_size > ?", SessionTranscriptChunk::TARGET_BYTES)
+    session_id = with_db_retry { (multi.order(:transcript_byte_size, :id).pick(:id) || pool.order(:transcript_byte_size, :id).pick(:id)) }
     return false if session_id.nil?
 
     digest = Session.where(id: session_id).pick(:transcript_digest)
@@ -109,11 +148,26 @@ class TranscriptPurgeJob < ApplicationJob
   end
 
   def record_drill(session_id, ok, detail)
-    copy_id = TranscriptCopy.where(session_id: session_id).order(verified_at: :desc).pick(:id)
+    copy_id = Session.where(id: session_id).pick(:transcript_purge_copy_id) ||
+              TranscriptCopy.where(session_id: session_id).order(verified_at: :desc).pick(:id)
     TranscriptRestoreDrill.create!(session_id: session_id, transcript_copy_id: copy_id, succeeded: ok, detail: detail.truncate(250))
     log = ok ? :warn : :error
     Rails.logger.public_send(log, "[TranscriptPurgeJob] restore drill on session #{session_id}: #{detail}")
     ok
+  end
+
+  # The space-in-use estimate counts nothing as reusable in a TOAST table whose
+  # statistics have not been set by a vacuum, so after a crash, failover or reset it
+  # would never fall, and the purge would take everything. Not purging is the answer.
+  def estimate_trusted?
+    vacuumed = ActiveRecord::Base.connection.select_value(<<~SQL.squish)
+      SELECT COALESCE(pg_stat_get_last_vacuum_time(reltoastrelid), pg_stat_get_last_autovacuum_time(reltoastrelid))
+      FROM pg_class WHERE relname = 'session_transcript_chunks' AND reltoastrelid <> 0
+    SQL
+    return true if vacuumed
+
+    Rails.logger.warn("[TranscriptPurgeJob] not purging: the transcript table has no vacuum since its statistics were reset")
+    false
   end
 
   def pressure?
@@ -136,11 +190,11 @@ class TranscriptPurgeJob < ApplicationJob
       end
       return if batch.empty?
 
-      batch.each do |archived_at, id|
+      batch.each_with_index do |(archived_at, id), index|
         return if monotonic_now >= deadline
 
         after = [ archived_at, id ]
-        yield id
+        yield id, index.zero?
       end
     end
   end

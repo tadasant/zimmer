@@ -89,6 +89,7 @@ class SessionDashboard < Administrate::BaseDashboard
     # restore reads back, is transcript_purge_copy_id.
     transcript_purged_at: Field::DateTime,
     transcript_purge_copy_id: Field::Number,
+    transcript_restored_at: Field::DateTime,
     created_at: Field::DateTime,
     updated_at: Field::DateTime
   }.freeze

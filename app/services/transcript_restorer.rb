@@ -9,6 +9,8 @@
 class TranscriptRestorer
   class Failed < StandardError; end
 
+  INSERT_SLICE = 16
+
   # @param client [TranscriptStorage::GcsClient]
   def initialize(client)
     @client = client
@@ -30,9 +32,14 @@ class TranscriptRestorer
       raise Failed, "session #{session_id} was rewritten while it was being restored" unless locked_digest == digest
 
       SessionTranscriptChunk.where(session_id: session_id).delete_all
-      rows = SessionTranscriptChunk.rows_for(session_id: session_id, content: text)
-      SessionTranscriptChunk.insert_all!(rows) if rows.any?
-      Session.where(id: session_id).update_all(transcript_purged_at: nil, transcript_purge_copy_id: nil)
+      # In slices, so no one statement carries the whole transcript.
+      SessionTranscriptChunk.rows_for(session_id: session_id, content: text).each_slice(INSERT_SLICE) do |rows|
+        SessionTranscriptChunk.insert_all!(rows)
+      end
+      # The full transcript is searchable again, and the kept text would go stale.
+      SessionConversationText.where(session_id: session_id).delete_all
+      Session.where(id: session_id)
+        .update_all(transcript_purged_at: nil, transcript_purge_copy_id: nil, transcript_restored_at: Time.current)
       :restored
     end
   end
