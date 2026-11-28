@@ -1360,6 +1360,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_180000) do
     t.integer "transcript_line_count", default: 0, null: false
     t.bigint "transcript_purge_copy_id"
     t.datetime "transcript_purged_at"
+    t.datetime "transcript_restored_at"
     t.datetime "trash_after"
     t.datetime "updated_at", null: false
     t.string "visibility", default: "visible", null: false

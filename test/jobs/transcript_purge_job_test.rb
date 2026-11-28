@@ -21,6 +21,7 @@ class TranscriptPurgeJobTest < ActiveJob::TestCase
     @previous = @env.keys.index_with { |key| ENV[key] }
     @env.each { |key, value| ENV[key] = value }
     database_share(0.70)
+    TranscriptPurgeJob.any_instance.stubs(:estimate_trusted?).returns(true)
   end
 
   teardown do
@@ -175,13 +176,103 @@ class TranscriptPurgeJobTest < ActiveJob::TestCase
     assert_not drill.succeeded
     assert_equal small.id, drill.session_id
     assert_not big.reload.transcript_purged?
+
+    # The next ticks do nothing: no second session is purged by a second drill.
+    3.times { assert_equal({ drilled: false, purged: 0, bytes: 0, skipped: 0 }, TranscriptPurgeJob.perform_now) }
+    assert_equal 1, TranscriptRestoreDrill.count
+    assert_equal [ small.id ], Session.where.not(transcript_purged_at: nil).pluck(:id)
+
+    # A day later the retry first restores what the failed drill left purged, then drills again.
+    TranscriptRestorer.any_instance.unstub(:restore)
+    travel(25.hours) { TranscriptPurgeJob.perform_now }
+    assert_not small.reload.transcript_purged?
+    assert TranscriptRestoreDrill.order(:id).last.succeeded
+  end
+
+  test "a retry whose restore still fails drills nothing new" do
+    session = copied_session(content: jsonl(2))
+    other = copied_session(content: jsonl(3))
+    TranscriptRestorer.any_instance.stubs(:restore).raises(TranscriptRestorer::Failed, "no")
+    TranscriptPurgeJob.perform_now
+    travel(25.hours) { TranscriptPurgeJob.perform_now }
+
+    assert session.reload.transcript_purged?
+    assert_not other.reload.transcript_purged?
+    assert_equal [ false, false ], TranscriptRestoreDrill.order(:id).pluck(:succeeded)
+  end
+
+  test "a drill never picks a session an earlier drill failed on" do
+    broken = copied_session(content: jsonl(1))
+    TranscriptRestoreDrill.create!(session_id: broken.id, succeeded: false, detail: "copy gone", created_at: 3.days.ago)
+    good = copied_session(content: jsonl(2))
+
+    TranscriptPurgeJob.perform_now
+
+    assert_equal good.id, TranscriptRestoreDrill.order(:id).last.session_id
+    assert TranscriptRestoreDrill.order(:id).last.succeeded
+  end
+
+  test "a restored session is not purged again for a month" do
+    passed_drill
+    session = copied_session(content: jsonl(3))
+    TranscriptPurger.new(@storage.client).purge(session.id)
+    TranscriptRestorer.new(@storage.client).restore(session.id)
+    assert_nil SessionConversationText.find_by(session_id: session.id)
+
+    assert_equal 0, TranscriptPurgeJob.perform_now[:purged]
+    assert_raises(TranscriptPurger::Ineligible) { TranscriptPurger.new(@storage.client).purge(session.id) }
+    travel(31.days) do
+      passed_drill
+      database_share(0.70, 0.50)
+      assert_equal 1, TranscriptPurgeJob.perform_now[:purged]
+    end
+  end
+
+  test "purges nothing while the size estimate cannot fall" do
+    passed_drill
+    session = copied_session(content: jsonl(3))
+    TranscriptPurgeJob.any_instance.unstub(:estimate_trusted?)
+    ActiveRecord::Base.connection.stubs(:select_value).returns(nil)
+
+    assert_equal 0, TranscriptPurgeJob.perform_now[:purged]
+    assert_not session.reload.transcript_purged?
+  ensure
+    ActiveRecord::Base.connection.unstub(:select_value)
+  end
+
+  test "a purged session says so in get_session, refuses fork and summary, and logs a failed restore" do
+    session = copied_session(content: jsonl(3))
+    TranscriptPurger.new(@storage.client).purge(session.id)
+    purged = Session.find(session.id)
+
+    slice = Mcp::TranscriptSlice.new(purged, messages: 5).render
+    assert_includes slice, "moved to object storage"
+    assert_includes slice, "restore_transcript"
+    assert_match(/object storage/, SessionStatusSummaryGenerator.unavailable_reason(session: purged, force: true).message)
+
+    @gcs.tamper = ->(_bytes) { "junk" }
+    assert_equal :failed, TranscriptRestoreJob.perform_now(session.id)
+    assert_match(/Restoring the transcript from object storage failed/, purged.logs.order(:id).last.content)
+  end
+
+  test "health warns about purged sessions with no copy in the configured bucket" do
+    session = copied_session(content: jsonl(3))
+    TranscriptPurger.new(@storage.client).purge(session.id)
+    TranscriptCopy.where(session_id: session.id).update_all(bucket: "old-bucket")
+
+    TranscriptStorage.stubs(:recorded_configuration).returns(TranscriptStorage::Recorded.new(configured: true, bucket: "zimmer-transcripts", problem: nil))
+    health = HealthMonitorService.new.transcript_storage_health
+    assert health[:purge], health[:status].message
+    assert_equal 1, health[:purge][:unrestorable]
+    assert health[:status].warning?
+    assert_match(/no copy in zimmer-transcripts/, health[:status].message)
   end
 
   test "a passing drill leaves its session restored, then purges oldest first under pressure" do
     older = copied_session(content: jsonl(20), archived_at: 90.days.ago)
     newer = copied_session(content: jsonl(20), archived_at: 30.days.ago)
     drilled = copied_session(content: jsonl(1), archived_at: 10.days.ago)
-    database_share(0.70, 0.56, 0.54)
+    database_share(0.70)
 
     result = TranscriptPurgeJob.perform_now
 
@@ -201,9 +292,19 @@ class TranscriptPurgeJobTest < ActiveJob::TestCase
     database_share(0.59)
     assert_equal 0, TranscriptPurgeJob.perform_now[:purged]
 
-    database_share(0.60, 0.57, 0.549)
-    assert_equal 2, TranscriptPurgeJob.perform_now[:purged]
-    assert_equal [ true, true, false ], sessions.map { |session| session.reload.transcript_purged? }
+    database_share(0.60)
+    assert_equal 3, TranscriptPurgeJob.perform_now[:purged]
+    assert sessions.all? { |session| session.reload.transcript_purged? }
+  end
+
+  test "stops once a batch starts under 55%" do
+    passed_drill
+    stub_const_batch = TranscriptPurgeJob::BATCH_SIZE
+    sessions = (stub_const_batch + 2).times.map { |n| copied_session(content: jsonl(1), archived_at: (90 - n).days.ago) }
+    database_share(0.61, 0.549)
+
+    assert_equal stub_const_batch, TranscriptPurgeJob.perform_now[:purged]
+    assert_equal 2, sessions.count { |session| !session.reload.transcript_purged? }
   end
 
   test "an unreachable store stops the tick and deletes nothing" do
@@ -233,7 +334,7 @@ class TranscriptPurgeJobTest < ActiveJob::TestCase
     assert service.call.success?
     assert_equal jsonl(4), chunks(session)
 
-    session.update_columns(status: Session.statuses.fetch("archived"))
+    session.update_columns(status: Session.statuses.fetch("archived"), transcript_restored_at: nil)
     session.remove_metadata!(Session::UNARCHIVE_IN_FLIGHT_KEY)
     TranscriptPurger.new(@storage.client).purge(session.id)
     @gcs.tamper = ->(_bytes) { "junk" }
@@ -258,6 +359,8 @@ class TranscriptPurgeJobTest < ActiveJob::TestCase
     session = copied_session(content: jsonl(3))
     tool = Mcp::Tools::ActionSession.new(context: Mcp::Context.new(tool_groups: "sessions"))
     error = assert_raises(Mcp::ToolError) { tool.call("action" => "restore_transcript", "session_id" => session.id) }
+    restricted = Mcp::Tools::ActionSession.new(context: Mcp::Context.new(tool_groups: "sessions", allowed_agent_roots: [ "some-other-root" ]))
+    assert_match(/already in Zimmer/, assert_raises(Mcp::ToolError) { restricted.call("action" => "restore_transcript", "session_id" => session.id) }.message)
     assert_match(/already in Zimmer/, error.message)
 
     TranscriptPurger.new(@storage.client).purge(session.id)
