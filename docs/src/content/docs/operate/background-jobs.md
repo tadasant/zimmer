@@ -391,6 +391,15 @@ A session whose chunks disagree with its own row is set aside at that digest and
 `/health`, until it is rewritten. A session that fails for a reason of its own waits a day, so it does
 not hold up the ones behind it, and is counted too. Three failures of the store in a row end a tick.
 
+A failure of the store is one that outlasted `GcsClient`'s retries. It tries each call three times,
+backing off about 0.5 s and then 1 s, when the connection failed before any of the request was sent:
+a connect that timed out, was refused or was reset. A call that is safe to repeat is also tried again
+on a 429 or a 5xx: a metadata lookup, starting an upload, and a read that has not yielded a byte yet.
+The upload's `PUT` is not tried again once its body has been sent. Net::HTTP's own retry stays off,
+because it would resend a half-read body. The attempts in between are logged at INFO, which
+production does not ship. Only the last failure is logged at ERROR, so one blip does not page, and a
+store that stays down still does. The access-token exchange is not retried.
+
 **Turning it on** needs a private bucket and a service account that may create and read objects
 (`roles/storage.objectCreator` and `roles/storage.objectViewer` on the bucket, and nothing that can
 overwrite or delete). Use one bucket per environment: names are separated by environment, but access

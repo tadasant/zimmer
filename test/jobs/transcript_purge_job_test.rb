@@ -11,6 +11,8 @@ require "support/fake_gcs"
 class TranscriptPurgeJobTest < ActiveJob::TestCase
   setup do
     @gcs = FakeGcs.start
+    # The client backs off between attempts; a test need not wait it out.
+    TranscriptStorage::GcsClient.any_instance.stubs(:pause)
     chain = SecretProviders::Chain.new([ SecretProviders::Env.new(
       TranscriptStorage::BUCKET => "zimmer-transcripts", TranscriptStorage::KEY_JSON => FakeGcs.key_json
     ) ])
