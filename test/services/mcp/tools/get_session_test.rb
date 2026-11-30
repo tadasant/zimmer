@@ -36,6 +36,14 @@ class Mcp::Tools::GetSessionTest < ActiveSupport::TestCase
     assert_includes output, "- **Newest call in the ledger:** 2026-11-21T14:23:48Z"
   end
 
+  test "says when the session last changed, which a person opening it does not move" do
+    session = sessions(:needs_input)
+    session.update_columns(last_changed_at: Time.utc(2026, 11, 20, 9, 0, 0))
+    session.touch_user_view!
+
+    assert_includes @tool.call("id" => session.id), "- **Last changed:** 2026-11-20T09:00:00Z"
+  end
+
   test "says outright when no usage is stored yet" do
     output = @tool.call("id" => sessions(:needs_input).id)
 

@@ -23,8 +23,8 @@ class BoardV2LiveTest < ApplicationSystemTestCase
     @research = BoardCategory.create!(name: "Research")
   end
 
-  def make(title, category: nil, touched: nil, status: :needs_input, **attrs)
-    attrs[:metadata] = { "last_user_activity_at" => touched.iso8601 } if touched
+  def make(title, category: nil, changed: nil, status: :needs_input, **attrs)
+    attrs[:last_changed_at] = changed if changed
     session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "x",
       title: title, status: status, genesis: GENESIS, **attrs)
     session.update_columns(board_category_id: category.id) if category
@@ -128,10 +128,12 @@ class BoardV2LiveTest < ApplicationSystemTestCase
     assert_never_navigated
   end
 
-  test "a session that starts matching arrives in its own category, in last-touched order" do
-    newest = make("Touched just now", category: @infra, touched: 1.minute.ago)
-    arrival = make("Comes to rest", category: @infra, touched: 1.hour.ago, status: :running)
-    oldest = make("Touched yesterday", category: @infra, touched: 1.day.ago)
+  test "a session that starts matching arrives in its own category, in last-changed order" do
+    # Its turn ending is a change, stamped now. One row is stamped ahead of now, so
+    # the arrival has to land between the other two rather than simply on top.
+    newest = make("Changed ahead of the clock", category: @infra, changed: 10.minutes.from_now)
+    arrival = make("Comes to rest", category: @infra, changed: 1.hour.ago, status: :running)
+    oldest = make("Changed yesterday", category: @infra, changed: 1.day.ago)
     visit_board
     assert_order @infra, newest, oldest
     capture("3-before-arriving")
@@ -166,25 +168,31 @@ class BoardV2LiveTest < ApplicationSystemTestCase
     assert_never_navigated
   end
 
-  test "a session that is touched goes to the top of its category" do
-    first = make("First", category: @infra, touched: 1.hour.ago)
-    second = make("Second", category: @infra, touched: 2.hours.ago)
+  test "a session the agent changes goes to the top of its category; one a person opens stays put" do
+    first = make("First", category: @infra, changed: 1.hour.ago)
+    second = make("Second", category: @infra, changed: 2.hours.ago)
+    marker = make("Elsewhere", category: @research, changed: 1.day.ago)
     visit_board
     assert_order @infra, first, second
 
+    # A person opening and messaging it. The view sends every board a delivery;
+    # the rename behind it is a later delivery on the same stream, so once the
+    # rename shows, the view's delivery has been applied too.
     second.touch_user_activity!
-    assert_order @infra, second, first
-
-    travel 1.minute do
-      first.reload.touch_user_view!
-    end
+    second.reload.touch_user_view!
+    marker.update!(title: "Renamed after the view")
+    assert_selector row(marker), text: "Renamed after the view", wait: 5
     assert_order @infra, first, second
+
+    # The agent writing to its transcript.
+    second.reload.update!(last_timeline_entry_at: Time.current)
+    assert_order @infra, second, first
     assert_never_navigated
   end
 
   test "filing a session from elsewhere moves its card between categories and out again" do
-    session = make("File me", touched: 1.hour.ago)
-    neighbour = make("Already in Research", category: @research, touched: 1.minute.ago)
+    session = make("File me", changed: 1.hour.ago)
+    neighbour = make("Already in Research", category: @research, changed: 1.minute.ago)
     visit_board
     assert_selector "#{list(nil)} > #{row(session)}"
 
@@ -278,21 +286,21 @@ class BoardV2LiveTest < ApplicationSystemTestCase
   end
 
   # The server draws a capped board; a shorter cap stands in for 500 cards.
-  test "an arrival on a full board pushes out the least recently touched" do
-    newest = make("Newest", touched: 1.minute.ago)
-    oldest = make("Oldest", touched: 2.hours.ago, category: @infra)
+  test "an arrival on a full board pushes out the least recently changed" do
+    newest = make("Newest", changed: 1.minute.ago)
+    oldest = make("Oldest", changed: 2.hours.ago, category: @infra)
     visit_board
     page.execute_script("document.getElementById('board_v2').dataset.boardV2LimitValue = '2'")
 
-    too_old = make("Older than everything shown", touched: 1.day.ago)
-    arrival = make("Arrives", touched: 1.hour.ago)
+    too_old = make("Older than everything shown", changed: 1.day.ago)
+    arrival = make("Arrives", changed: 1.hour.ago)
 
     assert_selector row(arrival), wait: 5
     assert_no_selector row(oldest)
     assert_no_selector row(too_old)
     assert_selector row(newest)
     assert_total 2
-    assert_selector "#board_v2_truncated", text: "most recently touched"
+    assert_selector "#board_v2_truncated", text: "most recently changed"
     assert_never_navigated
   end
 
@@ -391,8 +399,8 @@ class BoardV2LiveTest < ApplicationSystemTestCase
   end
 
   test "nothing moves while a card is in hand, and what arrived is applied on the drop" do
-    held = make("In my hand", touched: 1.minute.ago)
-    leaving = make("Leaves meanwhile", touched: 1.hour.ago)
+    held = make("In my hand", changed: 1.minute.ago)
+    leaving = make("Leaves meanwhile", changed: 1.hour.ago)
     visit_board
     driver = press_and_lift(row(held))
 
@@ -578,7 +586,7 @@ class BoardV2LiveTest < ApplicationSystemTestCase
       <div data-board-v2-target="delivery" hidden data-session-id="<%= session.id %>" data-status="<%= status %>"
            data-scheduling-class="priority" data-on-board="true" data-backlogged="false" data-carplay-fit="untagged"
            data-genesis="<%= session.genesis %>" data-agent-root="" data-board-category-id="<%= session.board_category_id %>"
-           data-last-touched="<%= session.last_user_activity_at.to_f %>" data-read-at="<%= read_at.to_f * 1000 %>">
+           data-last-changed="<%= session.last_changed_at.to_f %>" data-read-at="<%= read_at.to_f * 1000 %>">
         <% if card %><template><turbo-frame id="session_<%= session.id %>" data-session-id="<%= session.id %>"><%= card %></turbo-frame></template><% end %>
       </div>
     ERB

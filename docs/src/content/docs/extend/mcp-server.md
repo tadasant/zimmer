@@ -265,14 +265,16 @@ all; see [the REST API](/extend/rest-api/#live-conversations).
 
 `get_user_view` reads the dashboard's [Your board](/sessions/board-v2/), the human's decision
 board, in the order it is drawn: Uncategorized first, then each category on the board in the
-person's order, most recently touched first inside each. Every row has a `**Category:**` line and
+person's order, most recently changed first inside each (the agent's or Zimmer's last change; a person
+opening a session does not move it). Every row has a `**Category:**` line and
 the three facts a decision turns on that a session listing does not carry: the agent root, the
 cached status-summary blurb, and the session's most recent PR with its lifecycle state and CI
-verdict. Every row also says when a person last touched it. Rows filed in a snoozed or backlogged
+verdict. Every row also says when it last changed and when a person last touched it. Rows filed in a snoozed or backlogged
 category are off the board, so they are not listed. One line says how many there are, per category.
-`order: "last_touched"` returns the same filtered rows as the dashboard's **Sort By Last Touched**
-view instead (`Session::LAST_TOUCHED_ORDER`, the same SQL as
-`GET /api/v1/sessions?view=last_touched`), as one flat list.
+`order: "last_changed"` and `order: "last_touched"` return the same filtered rows as the dashboard's
+**Last Changed** and **Last Touched** views instead (`Session::LAST_CHANGED_ORDER` and
+`Session::LAST_TOUCHED_ORDER`, the same SQL as `GET /api/v1/sessions?view=last_changed` and
+`?view=last_touched`), as one flat list.
 
 It is a read only. Filing a row in a category is `manage_board_categories` → `assign`, which the
 tool's description points to. Ranking a session in the spot queue is `action_session` →

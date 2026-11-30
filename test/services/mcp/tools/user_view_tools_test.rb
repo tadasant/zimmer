@@ -32,19 +32,21 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
     assert_includes @read.call({}), "the board is empty"
   end
 
-  test "rows come back in the board's own order: Uncategorized, then each category, most recently touched first" do
+  test "rows come back in the board's own order: Uncategorized, then each category, most recently changed first" do
     freeze_time do
       infra = BoardCategory.create!(name: "Infra")
       research = BoardCategory.create!(name: "Research")
       parked = BoardCategory.create!(name: "Parked", visibility: SessionVisibility::SNOOZED, snoozed_until: 2.days.from_now)
 
-      touch = ->(session, ago) { session.update!(metadata: (session.metadata || {}).merge("last_user_activity_at" => ago.ago.iso8601)) }
+      touch = ->(session, ago) { session.update_columns(last_changed_at: ago.ago) }
       research_old = make_session(title: "research old", klass: SessionGenesis::PRIORITY, precedence: 100_000)
       research_old.update_columns(board_category_id: research.id)
       touch.call(research_old, 3.hours)
       research_new = make_session(title: "research new")
       research_new.update_columns(board_category_id: research.id)
       touch.call(research_new, 1.hour)
+      # A person opened the older one a minute ago. That is not a change.
+      research_old.update!(metadata: (research_old.metadata || {}).merge("last_user_activity_at" => 1.minute.ago.iso8601))
       infra_row = make_session(title: "infra row")
       infra_row.update_columns(board_category_id: infra.id)
       touch.call(infra_row, 5.hours)
@@ -55,9 +57,9 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
 
       output = @read.call({})
 
-      assert_includes output, "1. loose row (ID: #{loose.id})", "Uncategorized is drawn first, however long ago it was touched"
+      assert_includes output, "1. loose row (ID: #{loose.id})", "Uncategorized is drawn first, however long ago it changed"
       assert_includes output, "2. infra row (ID: #{infra_row.id})"
-      assert_includes output, "3. research new (ID: #{research_new.id})", "inside a category, most recently touched first"
+      assert_includes output, "3. research new (ID: #{research_new.id})", "inside a category, most recently changed first, however recently a person touched the other"
       assert_includes output, "4. research old (ID: #{research_old.id})", "precedence and class do not order the board"
       assert_includes output, "- **Category:** Uncategorized"
       assert_includes output, "- **Category:** Research"
@@ -303,6 +305,25 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
       assert_includes output, "- **Last touched:** #{1.day.ago.utc.iso8601} (1 day ago) (never touched — this is when it was created)"
       assert_includes output, "This is not the board's order",
         "a last-touched list must not be written back as the board's order"
+    end
+  end
+
+  test "order last_changed is one flat list by the last automated change, not by a person's touch" do
+    freeze_time do
+      infra = BoardCategory.create!(name: "Infra")
+      agent_replied = make_session(title: "agent replied")
+      agent_replied.update_columns(board_category_id: infra.id, last_changed_at: 10.minutes.ago)
+      person_opened = make_session(title: "person opened")
+      person_opened.update_columns(last_changed_at: 2.hours.ago)
+      person_opened.update!(metadata: { "last_user_activity_at" => 1.minute.ago.iso8601 })
+
+      output = @read.call({ "order" => "last_changed" })
+
+      assert_includes output, "Ordered by last changed, most recent first"
+      assert_includes output, "1. agent replied (ID: #{agent_replied.id})", "a category does not group a flat list"
+      assert_includes output, "2. person opened (ID: #{person_opened.id})"
+      assert_includes output, "- **Last changed:** #{10.minutes.ago.utc.iso8601} (10 minutes ago)"
+      assert_includes output, "This is not the board's order"
     end
   end
 

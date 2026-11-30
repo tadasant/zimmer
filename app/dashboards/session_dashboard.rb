@@ -80,6 +80,8 @@ class SessionDashboard < Administrate::BaseDashboard
     memory_boost_expires_at: Field::DateTime,
     last_broadcast_to_index_at: Field::DateTime,
     last_timeline_entry_at: Field::DateTime,
+    # What the Last Changed view and Your board sort on (Session#stamp_last_changed_at).
+    last_changed_at: Field::DateTime,
     # Summaries of the chunk set in `session_transcript_chunks`, which is where the
     # conversation itself lives (#110). Rendered because they are the cheap answer
     # to "how big is this session" that the transcript itself is not.

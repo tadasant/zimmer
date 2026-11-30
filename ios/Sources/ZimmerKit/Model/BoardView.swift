@@ -5,9 +5,12 @@ import Foundation
 ///
 /// - **Your board** (`Sessions::BoardV2`, `?view=board_v2`): the person's own categories.
 ///   Uncategorized first, then each category in the person's order, each most recently
-///   touched first, as Last Touched orders them. A collapsed category is its header alone; a
+///   changed first, as Last Changed orders them. A collapsed category is its header alone; a
 ///   snoozed or backlogged one is off the board with its rows and listed at the foot. The
 ///   app's default.
+/// - **Last changed** (`LAST_CHANGED_ORDER`): the last time the agent or Zimmer changed the
+///   session (new output, a turn starting or ending, a failure; never a person opening it),
+///   else when it was created, newest first.
 /// - **Last touched** (`LAST_TOUCHED_ORDER`): the last time a person acted on the session,
 ///   else when it was created, newest first.
 /// - **Created**: newest first.
@@ -16,12 +19,13 @@ import Foundation
 ///   be worked.
 public enum BoardView: String, Hashable, Sendable, CaseIterable, Identifiable {
     case boardV2 = "board_v2"
+    case lastChanged = "last_changed"
     case lastTouched = "last_touched"
     case created = "created_desc"
     case ranked
 
-    /// The view the board opens on when the person has not chosen one: Your board, Last
-    /// Touched's compact rows under the person's own categories. A choice once made is kept.
+    /// The view the board opens on when the person has not chosen one: Your board, the flat
+    /// views' compact rows under the person's own categories. A choice once made is kept.
     public static let defaultView: BoardView = .boardV2
 
     /// The view a remembered choice names. `"user"` is the board the dashboard drew before
@@ -39,6 +43,7 @@ public enum BoardView: String, Hashable, Sendable, CaseIterable, Identifiable {
     public var label: String {
         switch self {
         case .boardV2: return "Your board"
+        case .lastChanged: return "Last Changed"
         case .lastTouched: return "Last Touched"
         case .created: return "Created"
         case .ranked: return "Ranked"
@@ -63,6 +68,8 @@ public enum BoardView: String, Hashable, Sendable, CaseIterable, Identifiable {
         switch self {
         case .boardV2:
             return Self.categorized(sessions, categories: categories)
+        case .lastChanged:
+            return [BoardSection(title: nil, sessions: Self.lastChangedFirst(sessions))]
         case .lastTouched:
             return [BoardSection(title: nil, sessions: Self.lastTouchedFirst(sessions))]
         case .created:
@@ -79,15 +86,21 @@ public enum BoardView: String, Hashable, Sendable, CaseIterable, Identifiable {
         sorted(sessions, newestFirst: true) { ($0.lastTouchedAt ?? .distantPast) > ($1.lastTouchedAt ?? .distantPast) }
     }
 
+    /// Most recently changed first: the last time the agent or Zimmer changed the session, else
+    /// when it was created.
+    static func lastChangedFirst(_ sessions: [SessionSummary]) -> [SessionSummary] {
+        sorted(sessions, newestFirst: true) { ($0.lastChangedOrCreatedAt ?? .distantPast) > ($1.lastChangedOrCreatedAt ?? .distantPast) }
+    }
+
     /// Your board: Uncategorized, then every category on the board in the order given, each
-    /// most recently touched first. A row whose category is not listed (deleted since) is
+    /// most recently changed first. A row whose category is not listed (deleted since) is
     /// Uncategorized, as the server's `ON DELETE SET NULL` makes it; one in a category that is
     /// tucked away is not drawn, as the server does not list it. A collapsed category keeps
     /// its count and draws no rows.
     static func categorized(_ sessions: [SessionSummary], categories: [BoardCategory]) -> [BoardSection] {
         let known = Dictionary(categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var grouped: [Int?: [SessionSummary]] = [:]
-        for session in lastTouchedFirst(sessions) {
+        for session in lastChangedFirst(sessions) {
             let key = session.boardCategoryID.flatMap { known[$0] == nil ? nil : $0 }
             if let key, known[key]?.onBoard == false { continue }
             grouped[key, default: []].append(session)

@@ -101,7 +101,13 @@ module ApiSessionSerialization
       archived_at: session.archived_at&.iso8601,
       trash_after: session.trash_after&.iso8601,
       created_at: session.created_at.iso8601,
-      updated_at: session.updated_at.iso8601
+      updated_at: session.updated_at.iso8601,
+      # When the agent or Zimmer last changed the session — what the Last Changed
+      # view and Your board sort on (Session::LAST_CHANGED_ORDER). Unlike
+      # updated_at and metadata.last_user_activity_at, a person opening or reading
+      # the session does not move it. Never null: created_at for a row not yet
+      # backfilled.
+      last_changed_at: session.last_changed_at.iso8601
     }
 
     json[:session_notes] = session.session_notes

@@ -76,7 +76,7 @@ class BoardCategoriesControllerTest < ActionDispatch::IntegrationTest
     assert_no_match(/parked one/, response.body)
   end
 
-  test "each session is the Last Touched card, with a drag handle beside it" do
+  test "each session is the flat views' card, with a drag handle beside it" do
     infra = BoardCategory.create!(name: "Infra")
     session = make_session("carded", category: infra)
     session.update_columns(precedence: 4242)
@@ -84,7 +84,7 @@ class BoardCategoriesControllerTest < ActionDispatch::IntegrationTest
     get_board
     assert_response :success
 
-    assert_select "#board_v2_list_#{infra.id} > li#board_v2_row_#{session.id}[data-board-v2-target='row'][data-session-id='#{session.id}'][data-last-touched]" do
+    assert_select "#board_v2_list_#{infra.id} > li#board_v2_row_#{session.id}[data-board-v2-target='row'][data-session-id='#{session.id}'][data-last-changed]" do
       assert_select "[data-board-v2-target='handle']", 1
       # The card itself: the same frame and card Last Touched renders.
       assert_select "turbo-frame#session_#{session.id} [data-visibility-unit]", text: /carded/

@@ -1,8 +1,8 @@
 import XCTest
 @testable import ZimmerKit
 
-/// Your board (`?view=board_v2`): Last Touched's rows under the person's own categories, the
-/// app's default view.
+/// Your board (`?view=board_v2`): the flat views' rows under the person's own categories, most
+/// recently changed first inside each — the app's default view.
 final class BoardV2Tests: XCTestCase {
     private func client(_ handlers: [ScriptedTransport.Handler]) -> (ZimmerHTTPClient, ScriptedTransport) {
         let transport = ScriptedTransport(handlers)
@@ -25,9 +25,11 @@ final class BoardV2Tests: XCTestCase {
     private var rows: [SessionSummary] {
         [
             SessionSummary(id: 1, status: .running, createdAt: ago(10)),
-            SessionSummary(id: 2, status: .needsInput, createdAt: ago(50), lastUserActivityAt: ago(1)),
-            SessionSummary(id: 3, status: .waiting, createdAt: ago(30), boardCategoryID: 7),
-            SessionSummary(id: 4, status: .failed, createdAt: ago(40), lastUserActivityAt: ago(2), boardCategoryID: 7),
+            // Changed a minute ago; touched long before.
+            SessionSummary(id: 2, status: .needsInput, createdAt: ago(50), lastUserActivityAt: ago(45), lastChangedAt: ago(1)),
+            // Touched just now, but not changed since it was created: a touch does not move it.
+            SessionSummary(id: 3, status: .waiting, createdAt: ago(30), lastUserActivityAt: ago(0), boardCategoryID: 7),
+            SessionSummary(id: 4, status: .failed, createdAt: ago(40), boardCategoryID: 7, lastChangedAt: ago(2)),
             SessionSummary(id: 5, status: .waiting, createdAt: ago(5), boardCategoryID: 8),
             // A category deleted since: Uncategorized, as the server's ON DELETE SET NULL makes it.
             SessionSummary(id: 6, status: .waiting, createdAt: ago(60), boardCategoryID: 99),
@@ -40,8 +42,8 @@ final class BoardV2Tests: XCTestCase {
         XCTAssertEqual(BoardView.defaultView, .boardV2)
         XCTAssertEqual(BoardView.boardV2.rawValue, "board_v2", "the web UI's ?view=")
         XCTAssertEqual(BoardView.boardV2.label, "Your board")
-        XCTAssertFalse(BoardView.boardV2.isReorderable, "rows are placed by category and last touch, not dragged into an order")
-        XCTAssertEqual(BoardView.allCases.map(\.label), ["Your board", "Last Touched", "Created", "Ranked"], "one board, as the web UI has one")
+        XCTAssertFalse(BoardView.boardV2.isReorderable, "rows are placed by category and last change, not dragged into an order")
+        XCTAssertEqual(BoardView.allCases.map(\.label), ["Your board", "Last Changed", "Last Touched", "Created", "Ranked"], "one board, as the web UI has one")
     }
 
     func testARememberedUserViewLandsOnYourBoard() {
@@ -52,15 +54,16 @@ final class BoardV2Tests: XCTestCase {
         XCTAssertEqual(BoardView.remembered("board_v2"), .boardV2)
         XCTAssertEqual(BoardView.remembered("ranked"), .ranked)
         XCTAssertEqual(BoardView.remembered("last_touched"), .lastTouched)
+        XCTAssertEqual(BoardView.remembered("last_changed"), .lastChanged)
         XCTAssertEqual(BoardView.remembered(nil), BoardView.defaultView, "nothing chosen yet")
         XCTAssertEqual(BoardView.remembered("no_such_view"), BoardView.defaultView)
     }
 
-    func testUncategorizedFirstThenEachCategoryOnTheBoardNewestTouchedFirst() {
+    func testUncategorizedFirstThenEachCategoryOnTheBoardNewestChangedFirst() {
         let sections = BoardView.boardV2.sections(rows, categories: categories)
         XCTAssertEqual(sections.map(\.title), ["Uncategorized", "Research", "Infra"], "the backlogged category is not a section")
-        XCTAssertEqual(sections[0].sessions.map(\.id), [2, 1, 6], "2 touched a minute ago; then by when created")
-        XCTAssertEqual(sections[1].sessions.map(\.id), [4, 3])
+        XCTAssertEqual(sections[0].sessions.map(\.id), [2, 1, 6], "2 changed a minute ago; then by when created")
+        XCTAssertEqual(sections[1].sessions.map(\.id), [4, 3], "3 was touched just now, which does not count as a change")
         XCTAssertEqual(sections.map(\.id), ["uncategorized", "category.7", "category.8"], "keyed by category, so a name cannot collide")
     }
 

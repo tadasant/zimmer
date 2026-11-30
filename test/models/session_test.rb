@@ -760,6 +760,7 @@ class SessionTest < ActiveSupport::TestCase
     assert card, "expected the card's turbo-frame inside the template"
     assert_equal session.id.to_s, card["data-session-id"]
     assert_equal (session.last_user_activity_at.to_f * 1000).to_i.to_s, card["data-last-touched-at"]
+    assert_equal (session.last_changed_at.to_f * 1000).to_i.to_s, card["data-last-changed-at"]
     assert_equal (session.created_at.to_f * 1000).to_i.to_s, card["data-created-at"]
     assert_match(/#{Regexp.escape(session.prompt)}/, card.to_html)
     assert_match(%r{/sessions/#{session.id}/archive}, card.to_html)
@@ -792,7 +793,7 @@ class SessionTest < ActiveSupport::TestCase
       envelope = Nokogiri::HTML.fragment(card_delivery_html(session)).at_css("[data-board-v2-target='delivery']")
 
       assert_equal category.id.to_s, envelope["data-board-category-id"]
-      assert_in_delta session.reload.last_user_activity_at.to_f, envelope["data-last-touched"].to_f, 0.001
+      assert_in_delta session.reload.last_changed_at.to_f, envelope["data-last-changed"].to_f, 0.001
       assert_in_delta Time.current.to_f * 1000, envelope["data-read-at"].to_f, 1
     end
   end
@@ -4199,7 +4200,7 @@ class SessionTest < ActiveSupport::TestCase
     assert_equal [ [ :append, "sessions_index_individual", "sessions_grid_deliveries" ] ],
                  captured.map { |b| [ b.action, b.stream, b.target ] }
     envelope = Nokogiri::HTML.fragment(captured.first.html).at_css("[data-session-grid-target='delivery']")
-    assert_in_delta session.reload.last_user_activity_at.to_f, envelope["data-last-touched"].to_f, 1
+    assert_in_delta session.reload.last_changed_at.to_f, envelope["data-last-changed"].to_f, 1
     assert_nil envelope.at_css("template")
   end
 

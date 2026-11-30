@@ -6655,8 +6655,8 @@ Also:
 - **[Your board](/sessions/board-v2/)'s own category controls reload it.** Snooze, Rename, Create and
   Delete on a category reload the page you use them on; other open boards follow without a reload.
   **Uncategorized** cannot be collapsed or
-  reordered: it is always the first group. It is not paginated: it draws up to 500 Last Touched cards in one
-  page, where Last Touched itself pages at 50, so a very large board is a heavy page.
+  reordered: it is always the first group. It is not paginated: it draws up to 500 cards in one
+  page, where the flat views page at 50, so a very large board is a heavy page.
 
 - **On the [iOS app](/extend/ios-app/), [Your board](/sessions/board-v2/) manages only placement.**
   A phone moves sessions between categories, collapses and wakes them; creating, renaming,
@@ -9216,7 +9216,7 @@ The web UI has no **Merge** button. A person authorizes a merge from the [iOS ap
 nowhere else (see [Authorizing a merge](/sessions/hierarchy-and-human-messages/#authorizing-a-merge)).
 From a browser alone, you cannot sign off a merge.
 
-[Your board](/sessions/board-v2/) draws every session as a Last Touched card, so it does not show a
+[Your board](/sessions/board-v2/) draws every session as the flat views' card, so it does not show a
 session's [status summary](/sessions/status-summary/), the summary's freshness, the CarPlay-fit chip
 or the precedence. To read where a session stands you open it: the summary is in the session page's
 Status panel, and the CarPlay-fit control is in its header. `get_user_view` still returns the
@@ -9395,8 +9395,8 @@ read by `xcodebuild` on CI.
 ## The iOS app shows 500 sessions at most, and its Refresh All is the REST one
 
 The app's board views are ordered by the server, but the app reads at most 500 rows of them: the
-first five pages of Last Touched and Created, or the one page of Your board and Ranked (which the
-web board caps at 500 too). The web UI pages Last Touched and Created further; the app's list says
+first five pages of Last Changed, Last Touched and Created, or the one page of Your board and Ranked
+(which the web board caps at 500 too). The web UI pages the flat views further; the app's list says
 when it is cut. A drag in Ranked names only the rows on screen as its neighbours, so under a status
 filter "the top" means above the highest *visible* spot session, which can still sit below a
 higher-ranked one the filter hides; the web UI's Ranked view drags within the same filters. Its
@@ -9940,6 +9940,14 @@ are the card views' alone: Your board has no pages, and it re-sorts.
   change. The same goes for a snoozed category on Your board.
 - **The filters' *tucked away* count is the one the board loaded with.** Sessions snoozed or hidden
   since are not added to it until the next load.
+- **Your board re-sorts by last changed at most every 30 seconds while an agent is writing.** Every
+  transcript line stamps `last_changed_at`, but a card is re-broadcast for transcript growth at most
+  once per `BROADCAST_THROTTLE_INTERVAL` (30 seconds), so between broadcasts an open board shows the
+  order from the last one. A status change (a turn ending, say) always broadcasts, so a session that
+  comes to rest moves at once.
+- **The Last Changed grid does not re-sort a card already on it.** Like Last Touched, the flat grid
+  redraws a changed card in place and only places arrivals in sort order, so a card whose agent just
+  replied keeps its position until the next load. Your board re-sorts live.
 - **A capped board does not refill.** When a row leaves a Your board that was at its 500-card cap, the
   row below the cap arrives on the next load or its own next change. Deleting a session outright does
   not lower a snoozed or backlogged category's count until then.

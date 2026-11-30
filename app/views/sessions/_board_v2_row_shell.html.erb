@@ -15,13 +15,14 @@
     Locals:
       row_id       - the DOM id (board_v2_row_dom_id), or nil for the template
       session_id   - the session's id, or nil for the template
-      last_touched - epoch seconds the row sorts by, or nil for the template %>
+      last_changed - epoch seconds the row sorts by (Session#last_changed_at),
+                     or nil for the template %>
 <li id="<%= row_id %>"
     class="relative flex min-w-0 items-stretch sm:gap-1.5"
     data-visibility-wrapper
     data-board-v2-target="row"
     data-session-id="<%= session_id %>"
-    data-last-touched="<%= last_touched %>">
+    data-last-changed="<%= last_changed %>">
   <%# The grip. SortableJS only starts a drag from inside it, so it has to read
       as something to grab: a grey tab the card's full height, with the dots in
       the middle. On a wide screen it is a column beside the card. On a phone a
