@@ -111,6 +111,13 @@ class SessionLastChangedAtTest < ActiveSupport::TestCase
     assert_unchanged session
   end
 
+  test "restoring a trashed failed session (Undo, Restore) does not count" do
+    session = make(status: :failed)
+    session.update_columns(status: Session.statuses[:archived])
+    session.reload.update!(status: :failed)
+    assert_unchanged session
+  end
+
   test "renaming, snoozing, recategorizing or reranking does not count" do
     session = make(status: :needs_input)
     category = BoardCategory.create!(name: "Infra")

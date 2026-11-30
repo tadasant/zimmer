@@ -22,7 +22,7 @@ module Sessions
   # person opening, reading or messaging a session does not move it, so looking
   # at the board does not reshuffle it. Not `updated_at`, which every heartbeat
   # and bookkeeping write bumps, human ones included.
-
+  #
   # == The cap
   #
   # One query for every visible group together, capped at `limit` rows and

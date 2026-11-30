@@ -3165,6 +3165,9 @@ class Session < ApplicationRecord
     end
   end
 
+
+  private
+
   # The write side of #last_changed_at. It moves when the session changes without a
   # human doing it in that moment:
   #
@@ -3173,14 +3176,16 @@ class Session < ApplicationRecord
   #     a queued message returning a running turn to the queue saves it too;
   #   * a turn started or ended — any status change into or out of `running`
   #     (start, pause, an elicitation blocking or unblocking, a self-archive, a
-  #     turn handed back to the queue);
-  #   * the session failed.
+  #     turn handed back to the queue). A person stopping a running turn
+  #     (Interrupt) or trashing a running session counts too: the turn ended;
+  #   * the session failed (not restored from the trash into `failed`, which is a
+  #     person's Undo).
   #
   # It does NOT move for what a person does to a session between turns: opening or
   # viewing it, marking it or its notifications read, sending or queueing a
   # follow-up (that is `resume`, needs_input -> waiting; the turn it leads to
   # counts once a worker starts it), archiving or unarchiving it from rest,
-  # snoozing, hiding, favoriting, renaming, recategorizing or reranking it. None of
+  # snoozing, hiding, renaming, recategorizing or reranking it. None of
   # those touch status-into-or-out-of-running or last_timeline_entry_at.
   # touch_user_activity! / touch_user_view! write metadata only, and
   # reset_elapsed_time_counter writes last_timeline_entry_at with update_column,
@@ -3194,11 +3199,9 @@ class Session < ApplicationRecord
     automated =
       will_save_change_to_last_timeline_entry_at? ||
       (will_save_change_to_status? &&
-        (status_in_database == "running" || running? || failed?))
+        (status_in_database == "running" || running? || (failed? && status_in_database != "archived")))
     self[:last_changed_at] = Time.current if automated
   end
-
-  private
 
   # Write the back-reference the replaced session was missing (#801).
   #

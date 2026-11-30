@@ -760,6 +760,7 @@ class SessionTest < ActiveSupport::TestCase
     assert card, "expected the card's turbo-frame inside the template"
     assert_equal session.id.to_s, card["data-session-id"]
     assert_equal (session.last_user_activity_at.to_f * 1000).to_i.to_s, card["data-last-touched-at"]
+    assert_equal (session.last_changed_at.to_f * 1000).to_i.to_s, card["data-last-changed-at"]
     assert_equal (session.created_at.to_f * 1000).to_i.to_s, card["data-created-at"]
     assert_match(/#{Regexp.escape(session.prompt)}/, card.to_html)
     assert_match(%r{/sessions/#{session.id}/archive}, card.to_html)

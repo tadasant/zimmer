@@ -9940,11 +9940,14 @@ are the card views' alone: Your board has no pages, and it re-sorts.
   change. The same goes for a snoozed category on Your board.
 - **The filters' *tucked away* count is the one the board loaded with.** Sessions snoozed or hidden
   since are not added to it until the next load.
-- **Last changed moves live at most every 30 seconds while an agent is writing.** Every transcript
-  line stamps `last_changed_at`, but a card is re-broadcast for transcript growth at most once per
-  `BROADCAST_THROTTLE_INTERVAL` (30 seconds). Between broadcasts an open Your board, or a Last
-  Changed grid, shows the order from the last one. A status change (a turn ending, say) always
-  broadcasts, so a session that comes to rest is placed at once.
+- **Your board re-sorts by last changed at most every 30 seconds while an agent is writing.** Every
+  transcript line stamps `last_changed_at`, but a card is re-broadcast for transcript growth at most
+  once per `BROADCAST_THROTTLE_INTERVAL` (30 seconds), so between broadcasts an open board shows the
+  order from the last one. A status change (a turn ending, say) always broadcasts, so a session that
+  comes to rest moves at once.
+- **The Last Changed grid does not re-sort a card already on it.** Like Last Touched, the flat grid
+  redraws a changed card in place and only places arrivals in sort order, so a card whose agent just
+  replied keeps its position until the next load. Your board re-sorts live.
 - **A capped board does not refill.** When a row leaves a Your board that was at its 500-card cap, the
   row below the cap arrives on the next load or its own next change. Deleting a session outright does
   not lower a snoozed or backlogged category's count until then.

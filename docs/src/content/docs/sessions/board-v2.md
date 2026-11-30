@@ -74,10 +74,11 @@ it, moves nothing.
 | The agent writes to its transcript or calls an MCP tool (the transcript poller saves `last_timeline_entry_at`) | Opening or viewing the session, on the web or the app |
 | A turn starts or ends: any status change into or out of `running` (a start, a pause, an elicitation blocking or unblocking, a self-archive mid-turn, a turn handed back to the queue) | Marking it, or its notifications, read |
 | The session fails | Sending or queueing a follow-up — `resume` moves it from `needs_input` to `waiting`; the turn that follow-up leads to counts once a worker starts it |
-| The session is created | Archiving or restoring a session at rest, snoozing, hiding, backlogging, renaming, notes, filing it in a category, reranking it |
+| The session is created | Archiving or restoring a session at rest (Undo and Restore included, into `failed` too), snoozing, hiding, backlogging, renaming, notes, filing it in a category, reranking it |
 
 So a person's message does not move a card, but the agent's answer to it does, seconds later. A
-person stopping a running turn (Interrupt) does count, because the turn ended. Rows that predate the
+person stopping a running turn (Interrupt) or trashing a running session does count, because the turn
+ended. Rows that predate the
 column were filled in by the post-deploy task `BackfillSessionLastChangedAt`, from
 `last_timeline_entry_at`, else `created_at`.
 
