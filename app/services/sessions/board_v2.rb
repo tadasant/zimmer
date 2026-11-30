@@ -14,18 +14,20 @@ module Sessions
   #
   # == The order inside a group
   #
-  # Most recently touched first: Session::LAST_TOUCHED_ORDER, the same rule as
-  # the dashboard's Last Touched view and `get_user_view`'s `order: "last_touched"`.
-  # "Touched" is the last time a person opened, messaged or acted on the session
-  # (`metadata.last_user_activity_at`), falling back to when it was created. Not
-  # `updated_at`, which every heartbeat, transcript append and status write bumps:
-  # sorting by it would order the board by which agent was chattiest.
-  #
+  # Most recently changed first: Session::LAST_CHANGED_ORDER, the same rule as
+  # the dashboard's Last Changed view and `get_user_view`'s `order: "last_changed"`.
+  # "Changed" is the last time the agent or Zimmer changed the session — new
+  # transcript output or tool calls, a turn starting or ending, a failure
+  # (Session#stamp_last_changed_at) — falling back to when it was created. A
+  # person opening, reading or messaging a session does not move it, so looking
+  # at the board does not reshuffle it. Not `updated_at`, which every heartbeat
+  # and bookkeeping write bumps, human ones included.
+
   # == The cap
   #
   # One query for every visible group together, capped at `limit` rows and
-  # ordered by last touched, so when the board is truncated it is the least
-  # recently touched sessions that drop off, wherever they sit. Sessions in a
+  # ordered by last changed, so when the board is truncated it is the least
+  # recently changed sessions that drop off, wherever they sit. Sessions in a
   # snoozed or backlogged category are excluded from that query and only
   # their ids read, so a large parked category never crowds the live ones out.
   class BoardV2
@@ -66,7 +68,7 @@ module Sessions
       # this reads up to `limit` rows.
       fetched = shown_scope
         .select(Session.column_names - [ "transcript" ])
-        .reorder(Session::LAST_TOUCHED_ORDER, id: :desc)
+        .reorder(Session::LAST_CHANGED_ORDER, id: :desc)
         .limit(limit + 1)
         .to_a
       truncated = fetched.size > limit

@@ -5,7 +5,7 @@
 
     Locals:
       category - the BoardCategory, or nil for Uncategorized
-      sessions - its rows, most recently touched first %>
+      sessions - its rows, most recently changed first %>
 <% collapsed = category&.collapsed %>
 <% body_id = "board_v2_group_body_#{category&.id || "uncategorized"}" %>
 <div class="<%= category ? "" : "mb-4" %> rounded-md border border-gray-200 bg-white"

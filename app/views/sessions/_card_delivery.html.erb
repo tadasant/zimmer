@@ -21,7 +21,8 @@
     filter resolves it: the recorded key, else the catalog root matching the
     session's repository and subdirectory.
 
-    `board-category-id` and `last-touched` are where Your board puts the card.
+    `board-category-id` and `last-changed` (Session#last_changed_at, the twin of
+    Session::LAST_CHANGED_ORDER) are where Your board puts the card.
     `read-at` is when the row was read, so a delivery that arrives late cannot
     undo a newer one.
 
@@ -45,7 +46,7 @@
      data-genesis="<%= agent_session.genesis %>"
      data-agent-root="<%= agent_session.agent_root_key %>"
      data-board-category-id="<%= agent_session.board_category_id %>"
-     data-last-touched="<%= agent_session.last_user_activity_at.to_f %>"
+     data-last-changed="<%= agent_session.last_changed_at.to_f %>"
      data-read-at="<%= (local_assigns.fetch(:read_at) { Time.current }.to_f * 1000).round(3) %>"
      data-restore="<%= local_assigns.fetch(:restore, false) %>">
   <% if local_assigns.fetch(:card, true) %>

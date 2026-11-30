@@ -895,10 +895,11 @@ final class AppModel: ObservableObject {
     /// The rows in the current view's order and sections — a drag's order first, until the
     /// server's read replaces it.
     var sections: [BoardSection] {
-        // A search on Your board is drawn flat, most recently touched first: the search
-        // reaches sessions in tucked-away and collapsed categories, and grouping would hide them.
+        // A search on Your board is drawn flat, most recently changed first (the board's own
+        // order without its groups): the search reaches sessions in tucked-away and collapsed
+        // categories, and grouping would hide them.
         if view == .boardV2, !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return BoardView.lastTouched.sections(sessions)
+            return BoardView.lastChanged.sections(sessions)
         }
         return view.sections(sessions, order: localOrder, categories: boardCategories)
     }

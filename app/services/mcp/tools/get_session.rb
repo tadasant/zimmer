@@ -714,6 +714,9 @@ module Mcp
         lines << "### Timestamps"
         lines << "- **Created:** #{session.created_at.iso8601}"
         lines << "- **Updated:** #{session.updated_at.iso8601}"
+        # What the Last Changed view and Your board sort on: the agent's or Zimmer's
+        # last change, which a person opening the session does not move.
+        lines << "- **Last changed:** #{session.last_changed_at.iso8601}"
         lines << "- **Archived:** #{session.archived_at.iso8601}" if session.archived_at
 
         # Context safety: without an inline transcript, hand the caller the file so

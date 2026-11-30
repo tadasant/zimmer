@@ -229,7 +229,7 @@ narrowed variants of the full tool, with the same name and the same action bodie
 | Tool | On `live_mode` |
 | --- | --- |
 | `quick_router` | `LiveModeQuickRouter`. Takes `prompt` and nothing else: no scheduling class, context, sync wait or idempotency key. It is the only way to start work, since there is no `start_session`. |
-| `get_user_view` | `LiveModeGetUserView`. `order` defaults to `last_touched`. It takes `status`, `carplay_fit`, `order`, `page` and `per_page`. `order: "board"` reads [Your board](/sessions/board-v2/)'s order, as the full tool's default does. |
+| `get_user_view` | `LiveModeGetUserView`. `order` defaults to `last_touched`. It takes `status`, `carplay_fit`, `order`, `page` and `per_page`. `order: "board"` reads [Your board](/sessions/board-v2/)'s order, as the full tool's default does; `order: "last_changed"` reads the Last Changed view. |
 | `quick_search_sessions` | `LiveModeSearchSessions`. Searches titles and metadata only, always includes archived sessions, always `match: "all_words"`, and returns short rows. There is no `search_contents`. |
 | `get_session` | As it is. |
 | `action_session` | `LiveModeActionSession`. `follow_up` (with `force_immediate`, and no goal or sync), `archive` (never forced), `unarchive` and `set_carplay_fit`. |

@@ -1,10 +1,10 @@
-<%# Your board — the Last Touched cards, grouped into categories the operator
+<%# Your board — the flat views' session cards, grouped into categories the operator
     makes and drags sessions into by hand. (`board_v2` in the URL and the ids.)
 
     Top to bottom: Uncategorized (where every new session lands), then each
     category in the order its header was dragged to, then the snoozed and
     backlogged categories as headers only. Inside every group, most recently
-    touched first — see Sessions::BoardV2 for what "touched" means.
+    changed first — see Sessions::BoardV2 for what "changed" means.
 
     Nothing here assigns a category on its own. A session is in a category
     because a person dragged it there.
@@ -20,7 +20,7 @@
       board             - a Sessions::BoardV2::Result
       limit             - the row cap
       filter_data       - SessionsHelper#dashboard_card_filter_data for board-v2 %>
-<%# One grouped query for every card's cost badge, as Last Touched does. %>
+<%# One grouped query for every card's cost badge, as the flat views do. %>
 <% preload_session_costs(board.uncategorized + board.sections.flat_map(&:sessions)) %>
 <section class="mb-8"
          id="board_v2"
@@ -38,7 +38,8 @@
         Your sessions, in categories you make. To move a session, drag its card by
         the grey grip on its left edge. While you drag, every category shows up in a bar at the bottom
         of the screen, snoozed and backlogged ones included; drop the card on one. Inside each
-        category the session you touched most recently is on top. Drag a category's header to
+        category the session that last changed is on top — new agent output, a turn
+        starting or ending, a failure. Opening or reading a session does not move it. Drag a category's header to
         reorder categories. Snoozing a category takes it and everything in it off this board until
         then; it never changes when a session runs.
       </p>
@@ -61,7 +62,7 @@
   <div id="<%= BoardCategories::AnnounceLayoutChange::TARGET %>" hidden></div>
   <%# The wrapper a session that arrives live is put in: a row with no card. %>
   <template data-board-v2-target="rowTemplate">
-    <%= render "sessions/board_v2_row_shell", row_id: nil, session_id: nil, last_touched: nil do %><% end %>
+    <%= render "sessions/board_v2_row_shell", row_id: nil, session_id: nil, last_changed: nil do %><% end %>
   </template>
   <%# Said once, above the groups, when the filters matched nothing on the board:
       every group's own "nothing here" line is true but does not say why. One of
@@ -152,7 +153,7 @@
   </div>
 
   <p class="mt-2 text-xs text-gray-400" id="board_v2_truncated" data-live-region="replace" data-board-v2-target="truncated"
-     <%= "hidden" unless board.truncated %>>Showing the <%= limit %> most recently touched. Narrow the filters to see the rest.</p>
+     <%= "hidden" unless board.truncated %>>Showing the <%= limit %> most recently changed. Narrow the filters to see the rest.</p>
 
   <p class="mt-3 hidden text-sm text-red-600" role="alert" data-board-v2-target="error"></p>
 </section>

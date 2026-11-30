@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1330,6 +1330,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_180000) do
     t.boolean "is_autonomous", default: true, null: false
     t.string "job_id"
     t.datetime "last_broadcast_to_index_at"
+    t.datetime "last_changed_at"
     t.datetime "last_timeline_entry_at"
     t.jsonb "mcp_server_env"
     t.jsonb "mcp_server_headers"

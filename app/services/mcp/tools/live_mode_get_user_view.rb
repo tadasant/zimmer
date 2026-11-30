@@ -42,7 +42,7 @@ module Mcp
           order: {
             type: "string",
             enum: ORDERS,
-            description: '"last_touched" (default): what the person was last on, first. "board": the dashboard\'s own order.'
+            description: '"last_touched" (default): what the person was last on, first. "last_changed": what the agent or Zimmer changed most recently, first. "board": the dashboard\'s own order.'
           },
           page: { type: "number", minimum: 1, description: "Page number. Default: 1" },
           per_page: {

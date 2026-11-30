@@ -16,7 +16,7 @@ module Mcp
       ACTIONS = %w[list create rename delete reorder set_collapsed set_visibility assign].freeze
 
       description <<~DESC
-        Manage the categories on the Zimmer dashboard's **Your board** (`/?view=board_v2`) — flat groups the human makes and drags sessions into by hand. Inside each category the board shows the most recently touched session first.
+        Manage the categories on the Zimmer dashboard's **Your board** (`/?view=board_v2`) — flat groups the human makes and drags sessions into by hand. Inside each category the board shows the most recently changed session first — the one the agent or Zimmer last changed (new transcript output or tool calls, a turn starting or ending, a failure). A person opening or reading a session does not move it.
 
         **Actions** (`action`):
         - `list` — every category in board order, with its id, collapsed state, visibility and how many unarchived sessions it holds.

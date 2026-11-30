@@ -5,7 +5,9 @@
     card is inserted where the server's ORDER BY would have put it, which needs
     every card already on the page to say where it sorts. Keyed in epoch
     milliseconds so the client compares numbers. `last-touched-at` is
-    Session#last_user_activity_at, the Ruby twin of Session::LAST_TOUCHED_ORDER.
+    Session#last_user_activity_at, the Ruby twin of Session::LAST_TOUCHED_ORDER;
+    `last-changed-at` is Session#last_changed_at, the twin of
+    Session::LAST_CHANGED_ORDER.
 
     Locals:
       agent_session - the session %>
@@ -13,6 +15,7 @@
       session_grid_target: "card",
       session_id: agent_session.id,
       last_touched_at: (agent_session.last_user_activity_at.to_f * 1000).to_i,
+      last_changed_at: (agent_session.last_changed_at.to_f * 1000).to_i,
       created_at: (agent_session.created_at.to_f * 1000).to_i
     } do %>
   <%= render "sessions/session_card", agent_session: agent_session %>

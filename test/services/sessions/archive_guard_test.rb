@@ -157,7 +157,7 @@ class Sessions::ArchiveGuardTest < ActiveSupport::TestCase
 
     lock_at = sql.index { |query| query.match?(/FROM "sessions".*FOR UPDATE/m) }
     queue_at = sql.index { |query| query.match?(/SELECT "enqueued_messages"\.\* FROM "enqueued_messages"/) }
-    transition_at = sql.index { |query| query.match?(/UPDATE "sessions" SET "status"/) }
+    transition_at = sql.index { |query| query.match?(/UPDATE "sessions" SET [^\n]*"status" =/) }
     assert lock_at, "expected a FOR UPDATE on the session row, got: #{sql.inspect}"
     assert queue_at, "expected a read of the pending queue, got: #{sql.inspect}"
     assert transition_at, "expected the status transition, got: #{sql.inspect}"

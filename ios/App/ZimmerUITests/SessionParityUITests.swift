@@ -227,7 +227,7 @@ final class BoardViewUITests: XCTestCase {
         XCTAssertTrue(banner.exists, "the board's own read leaves the refusal up")
     }
 
-    /// Your board: Last Touched's rows under the person's categories, Uncategorized first; a
+    /// Your board: the flat views' rows under the person's categories, Uncategorized first; a
     /// collapsed category opens with a tap; a row moves into a category from its long press;
     /// a backlogged category waits in the tray at the foot.
     func test_your_board_groups_rows_under_categories_and_moves_one() throws {
@@ -239,7 +239,7 @@ final class BoardViewUITests: XCTestCase {
         XCTAssertTrue(ios.waitForExistence(timeout: timeout))
         XCTAssertTrue(ops.exists)
 
-        // Uncategorized first, most recently touched first: Postgres (3m) above the merge (30m).
+        // Uncategorized first, most recently changed first: Postgres (3m) above the merge (30m).
         let postgres = row(app, 1035), merge = row(app, 1038), carplay = row(app, 1042)
         XCTAssertTrue(postgres.waitForExistence(timeout: timeout))
         XCTAssertLessThan(uncategorized.frame.minY, postgres.frame.minY)
@@ -265,7 +265,7 @@ final class BoardViewUITests: XCTestCase {
             if ios.frame.minY < postgres.frame.minY && postgres.frame.minY < carplay.frame.minY { placed = true; break }
             _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the row moving")], timeout: 0.5)
         }
-        XCTAssertTrue(placed, "the row sits under iOS app, touched more recently than the CarPlay scene")
+        XCTAssertTrue(placed, "the row sits under iOS app, changed more recently than the CarPlay scene")
         XCTAssertLessThan(merge.frame.minY, ios.frame.minY, "Uncategorized keeps the merge")
 
         // Tap Ops open: its rows appear.

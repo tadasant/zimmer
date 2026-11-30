@@ -1,6 +1,6 @@
 ---
 title: Your board
-description: The dashboard's decision board — the sessions the filters match, drawn as Last Touched cards and grouped into flat categories you make and drag sessions into by hand, most recently touched first inside each.
+description: The dashboard's decision board — the sessions the filters match, drawn as the flat views' cards and grouped into flat categories you make and drag sessions into by hand, most recently changed first inside each.
 ---
 
 `/?view=board_v2` is **Your board**, the dashboard's desktop default and the
@@ -34,13 +34,14 @@ Deleting a category moves its sessions to Uncategorized. Nothing else about them
 | Collapse a category | The chevron in its header. Stored on the category, so it stays collapsed across reloads and devices. |
 | Snooze or backlog a category | The **Snooze** button in its header. See below. |
 
-Every session is drawn as the **Last Touched** card — the same partial, not a copy — with the drag
-grip beside it. So a card on the board shows what it shows on Last Touched (status, title, agent root,
+Every session is drawn as the card the flat views (**Last Changed**, **Last Touched**, **Created**)
+draw — the same partial, not a copy — with the drag grip beside it. So a card on the board shows what
+it shows there (status, title, agent root,
 genesis and class, cost, PR link) and has the same controls: Snooze and backlog in its **⋯** menu,
 Trash with Undo, and View. The board does not show a session's status summary, its CarPlay-fit
 chip, a Merge button or its precedence (see [Limitations](/limitations/#the-web-board-has-no-merge-button-and-no-status-summary)).
-Inside a category the cards wrap into the Last
-Touched grid, so a wide screen shows several side by side and a phone shows one column.
+Inside a category the cards wrap into the flat
+views' grid, so a wide screen shows several side by side and a phone shows one column.
 
 ### Why the drop bar
 
@@ -60,14 +61,31 @@ grip, hold for a moment, then drag. Anywhere else on the card scrolls the page a
 
 ## The order inside a category
 
-**Most recently touched first.** "Touched" is the last time a person opened, messaged or acted on
-the session — `metadata.last_user_activity_at` — falling back to when the session was created. It
-is the same rule as the **Last Touched** tab and `get_user_view`'s `order: "last_touched"`.
+**Most recently changed first.** "Changed" is the last time the agent or Zimmer changed the
+session — `sessions.last_changed_at` — falling back to when the session was created. It is the same
+rule as the **Last Changed** tab and `get_user_view`'s `order: "last_changed"`. A session the agent
+just replied in rises to the top of its category; looking at the board, or opening a session from
+it, moves nothing.
 
-It is deliberately not `updated_at`. Every heartbeat, transcript append and status write bumps
-`updated_at`, so sorting on it would order each category by which agent was most active, not by what
-you were last on. Dragging a session into a category does not count as touching it either: the card
-lands where its own last-touched time puts it.
+`Session#stamp_last_changed_at` writes it on every save that is one of these:
+
+| Counts as a change | Does not |
+| --- | --- |
+| The agent writes to its transcript or calls an MCP tool (the transcript poller saves `last_timeline_entry_at`) | Opening or viewing the session, on the web or the app |
+| A turn starts or ends: any status change into or out of `running` (a start, a pause, an elicitation blocking or unblocking, a self-archive mid-turn, a turn handed back to the queue) | Marking it, or its notifications, read |
+| The session fails | Sending or queueing a follow-up — `resume` moves it from `needs_input` to `waiting`; the turn that follow-up leads to counts once a worker starts it |
+| The session is created | Archiving or restoring a session at rest, snoozing, hiding, backlogging, renaming, notes, filing it in a category, reranking it |
+
+So a person's message does not move a card, but the agent's answer to it does, seconds later. A
+person stopping a running turn (Interrupt) does count, because the turn ended. Rows that predate the
+column were filled in by the post-deploy task `BackfillSessionLastChangedAt`, from
+`last_timeline_entry_at`, else `created_at`.
+
+This is deliberately neither `updated_at` nor last touched. `updated_at` moves on every heartbeat
+and bookkeeping write, human ones included. Last touched (`metadata.last_user_activity_at`) is what
+a person did, so ordering by it put the session you just looked at on top and let one whose agent
+had just finished sit where you last left it. Dragging a session into a category does not count as
+a change either: the card lands where its own last-changed time puts it.
 
 Dragging a card within its own category does nothing; it settles back into that order. Nothing on
 the board writes `precedence`: the spot queue's order is set on the
@@ -87,7 +105,7 @@ a snoozed category is hidden with it.
 
 It never writes its sessions' own visibility. Each session keeps whatever it had, so waking the
 category brings back exactly the sessions that were in it, and the views that know nothing of
-categories (Last Touched, Created, Ranked) keep showing them. That is the reason for the unit design
+categories (Last Changed, Last Touched, Created, Ranked) keep showing them. That is the reason for the unit design
 over snoozing every session in the category: a fan-out would lose each session's own snooze state on
 wake, would not cover a session dragged in later, and would hide the sessions from those views too.
 
@@ -101,17 +119,17 @@ it would have run otherwise.
 
 ## The cap
 
-The board draws at most 500 sessions across all visible categories, chosen by last touched, so on a
-very large board it is the least recently touched sessions that drop off, wherever they sit. It
+The board draws at most 500 sessions across all visible categories, chosen by last changed, so on a
+very large board it is the least recently changed sessions that drop off, wherever they sit. It
 says so when it has truncated. A session that arrives live on a full board pushes out the least
-recently touched row. Of the sessions in snoozed and backlogged categories only the ids are read, to
+recently changed row. Of the sessions in snoozed and backlogged categories only the ids are read, to
 count them, so a big parked category never crowds out the live ones.
 
 ## On the iOS app
 
 Your board is the [iOS app](/extend/ios-app/)'s **default view**: the one it opens on until you
 pick another from the view menu, which it then remembers. It draws the same groups in the same order,
-with Last Touched's compact rows, read from
+with the flat views' compact rows, read from
 `GET /api/v1/sessions?view=board_v2`, which answers the rows and the categories together.
 
 | Do | How, on the phone |
@@ -120,7 +138,7 @@ with Last Touched's compact rows, read from
 | Collapse a category | Tap its header. Stored on the category, as on the web. |
 | Wake a snoozed or backlogged category | **Wake**, in *Snoozed & backlogged categories* at the foot. |
 
-A search on the phone draws its hits flat, most recently touched first, so a hit in a collapsed or
+A search on the phone draws its hits flat, most recently changed first, so a hit in a collapsed or
 tucked-away category is never hidden. Creating, renaming, deleting, reordering, snoozing and
 backlogging categories are on the web board and MCP only.
 
@@ -137,7 +155,7 @@ See the [REST API](/extend/rest-api/).
 ## Over MCP
 
 `get_user_view` reads the board in this order by default (`order: "board"`): Uncategorized, then
-each category on the board, most recently touched first inside each, with a `**Category:**` line on
+each category on the board, most recently changed first inside each, with a `**Category:**` line on
 every row. Rows in a snoozed or backlogged category are not listed. One line names each such
 category and how many matching sessions it holds. See
 [Zimmer's MCP server](/extend/mcp-server/#the-tool-surface).
@@ -194,9 +212,9 @@ Your board keeps up with its sessions while it is open. Nothing that happens els
 | What happens | What the board does |
 | --- | --- |
 | A session stops matching the filters | Its whole row leaves, grip included |
-| A session starts matching, or is created | Its row arrives in its own category (Uncategorized when it has none), where last touched puts it |
-| A session changes and still matches | Its card is redrawn in place |
-| A session is touched, including by being opened | Its row moves to its new place in its category |
+| A session starts matching, or is created | Its row arrives in its own category (Uncategorized when it has none), where last changed puts it |
+| A session changes and still matches | Its card is redrawn, and moves to the top of its category if the change was one that counts |
+| A session is opened or messaged | Nothing moves: a touch is not a change |
 | A session is filed from another tab, a phone or MCP | Its row moves to that category, or leaves if the category is snoozed or backlogged |
 | A category is made, renamed, reordered, snoozed, woken or deleted elsewhere | The board fetches itself again and reconciles |
 
@@ -205,12 +223,12 @@ line follow.
 
 It works on the same deliveries the card views use (next section), judged by the same rules:
 `lib/card_delivery.js` holds them, and `board-v2` and `session-grid` both import it. An envelope also
-carries the session's category, its last-touched time and when its row was read. A session's card is
+carries the session's category, its last-changed time and when its row was read. A session's card is
 rendered from the database at that moment rather than from the copy the broadcasting process holds,
 because an agent job can hold one from hours earlier that does not know the session has been filed
 since. Deliveries for one session can overtake each other, so the board keeps the newest facts and the
-newest card it has seen for each, whichever order they came in. Opening a session sends an envelope with no card in it, since all that
-changed is where it sorts. The wrapper with the grip is not in the envelope: the page builds one from a
+newest card it has seen for each, whichever order they came in. Opening a session sends an envelope with no card in it, for the card views
+sorted by last touched; on this board it moves nothing. The wrapper with the grip is not in the envelope: the page builds one from a
 `<template>` of `_board_v2_row_shell`, the partial the server draws rows with.
 
 While a card or a category is in hand nothing on the board moves; what arrived is applied on the drop.
@@ -226,7 +244,7 @@ section shut on another.
 
 ## The card views follow their filters live
 
-The card views (**Sort By Last Touched** and **Created**), like Your board, update over one Turbo
+The card views (**Last Changed**, **Last Touched** and **Created**), like Your board, update over one Turbo
 Stream, `sessions_index_individual`, that every open dashboard shares. The server cannot tell which page is
 filtered to what, so a changed or new session is not sent as a `replace` of its card. It goes out
 as an envelope (`_card_delivery`, from `Session#broadcast_update_to_sessions_index` and
@@ -268,6 +286,7 @@ listed in [Limitations](/limitations/#the-card-grids-live-filtering-is-approxima
 | --- | --- |
 | `board_categories` | `name`, `position`, `collapsed`, `visibility`, `snoozed_until` |
 | `sessions.board_category_id` | The category, or `NULL` for Uncategorized. `ON DELETE SET NULL`. |
+| `sessions.last_changed_at` | When the agent or Zimmer last changed the session — the order inside a category. `NULL` only on a row the backfill has not reached, read as `created_at`. |
 
 These are separate from the `categories` table and the `sessions.category_id` and
 `sessions.sort_order` columns, which the removed auto-categorizer

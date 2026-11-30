@@ -216,7 +216,7 @@ extension ZimmerHTTPClient {
 
     public func sessions(_ filters: BoardFilters, board: BoardFilter, view: BoardView) async throws -> SessionSearchResult {
         switch view {
-        case .lastTouched, .created:
+        case .lastChanged, .lastTouched, .created:
             return try await pagedSessions(filters, board: board, extra: ["view": view.rawValue])
         case .ranked:
             var query = filters.query.merging(board.query) { a, _ in a }
@@ -227,7 +227,7 @@ extension ZimmerHTTPClient {
             let response: SessionListResponse = try await get("/api/v1/sessions", query: query)
             return SessionSearchResult(sessions: response.rows, complete: !(response.truncated ?? false))
         case .boardV2:
-            // Last Touched's rows under the person's categories: no board summaries to carry.
+            // The flat views' rows under the person's categories: no board summaries to carry.
             var query = filters.query.merging(board.query) { a, _ in a }
             query["view"] = view.rawValue
             query["per_page"] = nil
