@@ -6,7 +6,7 @@ module LiveConversations
   #
   # - `openai_realtime` — today's engine and the default. Rails mints a Realtime
   #   client secret; the client talks to OpenAI directly (RealtimeSession).
-  # - `gpt_live_claude` — OpenAI's GPT-Live (`gpt-live-1`) as the full-duplex
+  # - `gpt_live_claude` — OpenAI's GPT-Live (`gpt-live-1.1`) as the full-duplex
   #   voice front end, with every tool call and anything that needs thought
   #   delegated to Claude, which runs Zimmer's tools (ClaudeDelegate) on
   #   Zimmer's own Claude Code subscription credential (ClaudeClient). Rails

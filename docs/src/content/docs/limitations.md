@@ -5352,7 +5352,7 @@ settle these, and the call log says each one:
   start from cold or on a session still `warming`;
 - that OpenAI keeps a session in standby for 20 minutes on ICE and silence, and what its `expires_at` is
   (`warm.ready` logs it as `session_life_ms`). No longest life is published;
-- that `gpt-live-1` on this account accepts `wake_policy`. A refusal is `warm.failed` with OpenAI's reason;
+- that `gpt-live-1.1` on this account accepts `wake_policy`. A refusal is `warm.failed` with OpenAI's reason;
 - that a person's first words wake it and are heard whole. OpenAI says it wakes *while* they speak and
   that the first answer to a short utterance may take longer;
 - what it bills: the OpenAI usage page against `voice_standby` on `/live/costs`. Zimmer counts a call from standby at the

@@ -69,7 +69,7 @@ class OpenaiClient
     post_json("/realtime/client_secrets", body)
   end
 
-  # GPT-Live (`gpt-live-1`): starts a live session and exchanges the browser's
+  # GPT-Live (`gpt-live-1.1`): starts a live session and exchanges the browser's
   # WebRTC offer for OpenAI's answer in the same request. 201 with
   # `{ "session" => { "id" => … }, "transport" => { "type" => "webrtc", "sdp" => … } }`.
   def create_live_session(body)

@@ -15,10 +15,10 @@ final class GptLiveAPITests: XCTestCase {
 
     func testAGptLiveCallIsGrantedWithNoSecretThenStartedDelegatedAndReported() async throws {
         let (api, transport) = client([
-            { _ in Fixtures.json(200, ["engine": "gpt_live_claude", "model": "gpt-live-1", "telemetry": "info",
+            { _ in Fixtures.json(200, ["engine": "gpt_live_claude", "model": "gpt-live-1.1", "telemetry": "info",
                                        "voice_engine": ["engine": "gpt_live_claude", "requested": "gpt_live_claude",
                                                         "warning": "gpt_live_claude has spent $8.10 of its $10.00 daily cap."]]) },
-            { _ in Fixtures.json(200, ["session_id": "sess_1", "sdp": "v=0 answer", "model": "gpt-live-1"]) },
+            { _ in Fixtures.json(200, ["session_id": "sess_1", "sdp": "v=0 answer", "model": "gpt-live-1.1"]) },
             { _ in Fixtures.json(200, ["text": "Two sessions are running.", "chunks": ["Two sessions are running."], "end_call": false, "rounds": 1]) },
             { _ in Fixtures.json(201, ["recorded": 1, "cost_usd": 0.05]) },
         ])
@@ -26,7 +26,7 @@ final class GptLiveAPITests: XCTestCase {
         let grant = try await api.liveCallGrant(7)
         XCTAssertTrue(grant.isGptLive)
         XCTAssertNil(grant.realtime)
-        XCTAssertEqual(grant.model, "gpt-live-1")
+        XCTAssertEqual(grant.model, "gpt-live-1.1")
         XCTAssertEqual(grant.telemetry, "info")
         XCTAssertEqual(grant.choice?.note, "gpt_live_claude has spent $8.10 of its $10.00 daily cap.", "a warning is shown, as on the dock")
         XCTAssertNil(grant.choice?.spokenFallback, "nothing fell back: nothing to say")
@@ -35,7 +35,7 @@ final class GptLiveAPITests: XCTestCase {
         XCTAssertEqual(mint["listening_modes"] as? String, "1")
 
         let answer = try await api.startGptLiveSession(7, sdp: "v=0 offer")
-        XCTAssertEqual(answer, GptLiveAnswer(sessionID: "sess_1", sdp: "v=0 answer", model: "gpt-live-1"))
+        XCTAssertEqual(answer, GptLiveAnswer(sessionID: "sess_1", sdp: "v=0 answer", model: "gpt-live-1.1"))
         XCTAssertEqual(transport.sent[1].url.path, "/api/v1/live_conversations/7/gpt_live_session")
         XCTAssertEqual(try body(transport.sent[1])["sdp"] as? String, "v=0 offer")
 

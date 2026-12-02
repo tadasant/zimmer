@@ -2,7 +2,7 @@ import { csrfHeaders } from "lib/csrf"
 import { LiveUsageReporter } from "lib/live_usage_reporter"
 
 // A Live voice call on the `gpt_live_claude` engine: OpenAI's GPT-Live
-// (`gpt-live-1`) as the full-duplex voice, with Claude doing the work.
+// (`gpt-live-1.1`) as the full-duplex voice, with Claude doing the work.
 //
 // GPT-Live has no tools. When the person asks for something that needs Zimmer
 // (or real thought), it emits `session.delegation.created`; this posts the

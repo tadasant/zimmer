@@ -20,7 +20,7 @@
 #                       the denominator for cost per minute on every engine
 #
 # `mode` is the engine with the models it ran on — `gpt-realtime-2.1 · effort
-# high`, `gpt-live-1 + claude-sonnet-5-5` — so a mode is compared with another
+# high`, `gpt-live-1.1 + claude-sonnet-5-5` — so a mode is compared with another
 # like for like, not just engine with engine (VoiceEngine.mode_for).
 #
 # `cost_usd` is always the list price. `billing_basis` says whether that money

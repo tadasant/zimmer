@@ -170,7 +170,7 @@ class LiveConversations::ClaudeDelegateTest < ActiveSupport::TestCase
 
   test "an engine at its spend cap does not call Claude: it says so and ends the call" do
     LiveSetting.editable.update!(voice_engine_conversation_cap_usd: 0.1)
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                            seconds: 600, live_conversation: @conversation)
     claude = LiveConversationHelpers::FakeClaude.new
 

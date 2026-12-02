@@ -477,12 +477,12 @@ final class LiveWarmAPITests: XCTestCase {
     func testNewIsKeptReadyHeldInStandbyAndTaken() async throws {
         @Sendable func conversation(_ status: String) -> [String: Any] { [
             "id": 30, "mode": "voice", "voice": true, "label": "Live Mode", "mode_label": "Spoken", "status": status, "title": "Live Mode",
-            "agent_root": "live-mode", "model": "gpt-live-1", "mcp_servers": ["zimmer"], "responding": false, "last_activity_at": "2026-11-24T15:00:00Z",
+            "agent_root": "live-mode", "model": "gpt-live-1.1", "mcp_servers": ["zimmer"], "responding": false, "last_activity_at": "2026-11-24T15:00:00Z",
         ] }
         let (api, transport) = client([
             { _ in Fixtures.json(200, conversation("standby")) },
-            { _ in Fixtures.json(200, ["engine": "gpt_live_claude", "model": "gpt-live-1"]) },
-            { _ in Fixtures.json(200, ["session_id": "live_1", "sdp": "v=0 answer", "model": "gpt-live-1"]) },
+            { _ in Fixtures.json(200, ["engine": "gpt_live_claude", "model": "gpt-live-1.1"]) },
+            { _ in Fixtures.json(200, ["session_id": "live_1", "sdp": "v=0 answer", "model": "gpt-live-1.1"]) },
             { _ in Fixtures.json(201, conversation("active")) },
         ])
         func body(_ index: Int) throws -> [String: Any] {
