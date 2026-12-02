@@ -8,30 +8,33 @@ import ZimmerKit
 @main
 struct ZimmerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    /// A main-actor class, so a Sendable reference that `window()` can read without the main actor.
+    private let workspaces = Workspaces.shared
 
     init() {
         Theme.applyBarAppearance()
     }
 
     var body: some Scene {
-        let workspaces = Workspaces.shared
-        // `@Sendable`, so the closure is not main-actor isolated and Swift 6 emits no executor
-        // check at its entry. On iOS 27 SwiftUI's AsyncRenderer thread sometimes calls a
-        // WindowGroup's content closure, as it did mid-switch while the switcher sheet animated
-        // away, and the check trapped the app (EXC_BREAKPOINT in `closure #1 in
-        // ZimmerApp.body.getter`). The closure only builds a view from a Sendable reference; every
-        // read of `Workspaces` happens in `WorkspaceWindow.body`, which SwiftUI calls on the main
-        // actor.
-        WindowGroup { @Sendable in
-            WorkspaceWindow(workspaces: workspaces)
-        }
+        // A nonisolated function, not a closure literal. SwiftUI's AsyncRenderer thread can call a
+        // WindowGroup's content off the main thread, and a closure written here is main-actor
+        // isolated, so Swift 6 puts an executor check at its entry that traps (EXC_BREAKPOINT)
+        // when it runs there. `window()` has no isolation and so no check, whatever isolation the
+        // SDK gives the parameter; it only builds a view from a Sendable reference.
+        WindowGroup(content: window)
+    }
+
+    private nonisolated func window() -> WorkspaceWindow {
+        WorkspaceWindow(workspaces: workspaces)
     }
 }
 
 /// The window's content: the active deployment's screens, and the switcher over them.
+///
+/// Two views, because the outer one is built by the nonisolated `ZimmerApp.window()`: its init is
+/// nonisolated too, so it can only hold a plain reference. `@ObservedObject` is main-actor
+/// isolated, so the observing happens in `ObservedWorkspaceWindow`, built from this body.
 private struct WorkspaceWindow: View {
-    /// A main-actor class, so a Sendable reference the WindowGroup closure can hand over without
-    /// touching it. It is observed one level down, in a view this body builds on the main actor.
     let workspaces: Workspaces
 
     nonisolated init(workspaces: Workspaces) {
