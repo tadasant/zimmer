@@ -24,8 +24,15 @@ class LiveUsageEventTest < ActiveSupport::TestCase
     standby = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1", seconds: 60)
 
     assert session.priced
+    assert standby.priced
     assert_in_delta 0.05, session.cost_usd.to_f, 0.000001
     assert_in_delta 0.02, standby.cost_usd.to_f, 0.000001
+  end
+
+  test "the model GPT-Live calls run on is in the price table, active and standby" do
+    %w[openai_live openai_live_standby].each do |vendor|
+      assert LiveVoicePricing.price(vendor: vendor, model: LiveConversations::GptLiveSession::MODEL, seconds: 60).priced, vendor
+    end
   end
 
   test "a Realtime response prices text, audio and cached tokens at their own rates" do
