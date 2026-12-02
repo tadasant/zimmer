@@ -8,34 +8,64 @@ import ZimmerKit
 @main
 struct ZimmerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var workspaces = Workspaces.shared
 
     init() {
         Theme.applyBarAppearance()
     }
 
     var body: some Scene {
-        WindowGroup {
-            // Keyed on the active deployment's model: a switch is a new tree, so no screen's state
-            // — a scroll position, a sheet, a half-typed search — survives into the other one.
-            RootView()
-                .environmentObject(workspaces.model)
-                .environmentObject(workspaces)
-                .id(ObjectIdentifier(workspaces.model))
-                // Outside the keyed tree, so a switch or a removal that rebuilds it does not take
-                // the switcher down and have to raise it again mid-dismissal.
-                .sheet(isPresented: $workspaces.showingSwitcher) {
-                    DeploymentSwitcher()
-                        .environmentObject(workspaces.model)
-                        .environmentObject(workspaces)
-                }
-                .tint(Theme.accent)
-                .task(id: ObjectIdentifier(workspaces.model)) {
-                    let model = workspaces.model
-                    PushCoordinator.shared.model = model
-                    await model.start()
-                }
+        let workspaces = Workspaces.shared
+        // `@Sendable`, so the closure is not main-actor isolated and Swift 6 emits no executor
+        // check at its entry. On iOS 27 SwiftUI's AsyncRenderer thread sometimes calls a
+        // WindowGroup's content closure, as it did mid-switch while the switcher sheet animated
+        // away, and the check trapped the app (EXC_BREAKPOINT in `closure #1 in
+        // ZimmerApp.body.getter`). The closure only builds a view from a Sendable reference; every
+        // read of `Workspaces` happens in `WorkspaceWindow.body`, which SwiftUI calls on the main
+        // actor.
+        WindowGroup { @Sendable in
+            WorkspaceWindow(workspaces: workspaces)
         }
+    }
+}
+
+/// The window's content: the active deployment's screens, and the switcher over them.
+private struct WorkspaceWindow: View {
+    /// A main-actor class, so a Sendable reference the WindowGroup closure can hand over without
+    /// touching it. It is observed one level down, in a view this body builds on the main actor.
+    let workspaces: Workspaces
+
+    nonisolated init(workspaces: Workspaces) {
+        self.workspaces = workspaces
+    }
+
+    var body: some View {
+        ObservedWorkspaceWindow(workspaces: workspaces)
+    }
+}
+
+private struct ObservedWorkspaceWindow: View {
+    @ObservedObject var workspaces: Workspaces
+
+    var body: some View {
+        // Keyed on the active deployment's model: a switch is a new tree, so no screen's state
+        // — a scroll position, a sheet, a half-typed search — survives into the other one.
+        RootView()
+            .environmentObject(workspaces.model)
+            .environmentObject(workspaces)
+            .id(ObjectIdentifier(workspaces.model))
+            // Outside the keyed tree, so a switch or a removal that rebuilds it does not take
+            // the switcher down and have to raise it again mid-dismissal.
+            .sheet(isPresented: $workspaces.showingSwitcher) {
+                DeploymentSwitcher()
+                    .environmentObject(workspaces.model)
+                    .environmentObject(workspaces)
+            }
+            .tint(Theme.accent)
+            .task(id: ObjectIdentifier(workspaces.model)) {
+                let model = workspaces.model
+                PushCoordinator.shared.model = model
+                await model.start()
+            }
     }
 }
 
