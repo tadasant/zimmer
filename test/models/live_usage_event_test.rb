@@ -14,9 +14,18 @@ class LiveUsageEventTest < ActiveSupport::TestCase
   end
 
   test "GPT-Live is billed by the second" do
-    event = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 90)
+    event = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 90)
 
     assert_in_delta 0.075, event.cost_usd.to_f, 0.000001
+  end
+
+  test "gpt-live-1, which calls ran on before gpt-live-1.1, still prices at its own rate" do
+    session = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 60)
+    standby = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1", seconds: 60)
+
+    assert session.priced
+    assert_in_delta 0.05, session.cost_usd.to_f, 0.000001
+    assert_in_delta 0.02, standby.cost_usd.to_f, 0.000001
   end
 
   test "a Realtime response prices text, audio and cached tokens at their own rates" do
@@ -36,15 +45,15 @@ class LiveUsageEventTest < ActiveSupport::TestCase
   end
 
   test "a cost the writer supplies is ignored: the table prices every row" do
-    event = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    event = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                                    seconds: 60, cost_usd: 999)
 
     assert_in_delta 0.05, event.cost_usd.to_f, 0.000001
   end
 
   test "a repeated idempotency key counts once" do
-    first = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 60, idempotency_key: "k1")
-    again = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 60, idempotency_key: "k1")
+    first = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 60, idempotency_key: "k1")
+    again = LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 60, idempotency_key: "k1")
 
     assert_equal first, again
     assert_equal 1, LiveUsageEvent.count

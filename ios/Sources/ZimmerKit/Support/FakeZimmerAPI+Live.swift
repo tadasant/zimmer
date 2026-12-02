@@ -233,7 +233,7 @@ extension FakeZimmerAPI {
         }
         let requested = liveState.settingOverrides["voice_engine"]?.string ?? LiveVoiceEngine.realtime
         if requested == LiveVoiceEngine.gptLive, engines.contains(requested) {
-            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: requested, requested: requested), model: "gpt-live-1")
+            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: requested, requested: requested), model: "gpt-live-1.1")
         }
         let secret = LiveClientSecret(clientSecret: "ek_fixture", model: "gpt-realtime-2.1-mini",
                                       websocketURL: URL(string: "wss://realtime.invalid/v1/realtime?model=gpt-realtime-2.1-mini")!)
@@ -249,7 +249,7 @@ extension FakeZimmerAPI {
         guard liveState.settingOverrides["voice_engine"]?.string == LiveVoiceEngine.gptLive else {
             throw ZimmerError.http(status: 409, message: "This call is not running on gpt_live_claude. Start the call again.")
         }
-        return GptLiveAnswer(sessionID: "sess_fixture", sdp: "v=0\r\n", model: "gpt-live-1")
+        return GptLiveAnswer(sessionID: "sess_fixture", sdp: "v=0\r\n", model: "gpt-live-1.1")
     }
 
     public func answerLiveDelegation(_ id: Int, delegationID: String, pendingUserText: String) async throws -> LiveDelegation {
@@ -278,7 +278,7 @@ extension FakeZimmerAPI {
                 throw ZimmerError.http(status: 409, message: "Paid standby is off (its daily cap is 0).")
             }
             liveState.prewarmMints += 1
-            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: LiveVoiceEngine.gptLive, requested: LiveVoiceEngine.gptLive), model: "gpt-live-1")
+            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: LiveVoiceEngine.gptLive, requested: LiveVoiceEngine.gptLive), model: "gpt-live-1.1")
         }
         liveState.prewarmMints += 1
         let secret = LiveClientSecret(clientSecret: "ek_fixture_warm", model: "gpt-realtime-2.1-mini",

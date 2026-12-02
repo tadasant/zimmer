@@ -854,7 +854,7 @@ until somebody picks one.
 | Engine | What runs the call | Where |
 | --- | --- | --- |
 | `openai_realtime` | OpenAI Realtime, as described under [Voice](#voice): one model is the voice and the reasoning, at the voice model and reasoning effort the settings name. The default, and a full mode in its own right, measured the same way as the other two | web, phone, car |
-| `gpt_live_claude` | OpenAI's GPT-Live (`gpt-live-1`) as the full-duplex voice, with Claude doing the work | web, phone, car |
+| `gpt_live_claude` | OpenAI's GPT-Live (`gpt-live-1.1`) as the full-duplex voice, with Claude doing the work | web, phone, car |
 | `livekit_claude` | A LiveKit Agents cascade: speech-to-text, then Claude, then text-to-speech | not built; always falls back |
 
 **`gpt_live_claude`.** GPT-Live has no tools of its own. Its instructions are the root's AGENTS.md,
@@ -993,7 +993,7 @@ Every billable or measured step of a voice call is a row in the voice-engine led
 | `call` | any | the dock, when a call ends (and its minutes so far when the tab closes): its length, which cost per minute is reckoned against. Filed only under the engine the call ran on (no cost) |
 
 Every row also carries its **mode**: the engine with the models it ran on, such as
-`gpt-realtime-2.1 · effort high`, `gpt-realtime-2.1-mini`, or `gpt-live-1 + claude-sonnet-5-5`. So
+`gpt-realtime-2.1 · effort high`, `gpt-realtime-2.1-mini`, or `gpt-live-1.1 + claude-sonnet-5-5`. So
 two Realtime models, or the same model at two efforts, are compared as separate modes rather than
 averaged into one engine. A call's mode is settled when it starts, from what the call was actually
 started with, which is not the settings when OpenAI refused them, and the call's usage is filed

@@ -21,7 +21,7 @@ module LiveConversations
   # ends, like any other call. It is built as the call it may become — spoken, from
   # the client asking — and nothing about it is written to the conversation.
   class GptLiveSession
-    MODEL = "gpt-live-1"
+    MODEL = "gpt-live-1.1"
     SDP_MAX_BYTES = 64.kilobytes
 
     class Invalid < StandardError; end

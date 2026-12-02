@@ -4,7 +4,7 @@ require "test_helper"
 
 class LiveConversations::SpendGuardTest < ActiveSupport::TestCase
   def spend(engine, seconds, conversation: nil, at: Time.current)
-    LiveUsageEvent.record!(engine: engine, operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: engine, operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                            seconds: seconds, live_conversation: conversation, occurred_at: at)
   end
 
@@ -53,7 +53,7 @@ class LiveConversations::SpendGuardTest < ActiveSupport::TestCase
   test "standby has its own daily cap, counts toward the engine's, and not toward a conversation's" do
     conversation = create_live_conversation
     standby = ->(minutes, at = Time.current) do
-      LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1",
+      LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1.1",
                              seconds: 60 * minutes, live_conversation: conversation, occurred_at: at)
     end
     LiveSetting.editable.update!(voice_standby_daily_cap_usd: 3.0)
