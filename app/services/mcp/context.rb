@@ -104,8 +104,20 @@ module Mcp
       end
     end
 
+    # The tools this connection sees. A grant whose client is a quick-router-only
+    # app (OauthServer::QuickRouterApps) sees `quick_router` and nothing else,
+    # whatever `?tool_groups=` asks for: the groups can still narrow it to none,
+    # never widen it.
     def tools
-      @tools ||= Registry.tools_for(@tool_groups)
+      @tools ||= begin
+        tools = Registry.tools_for(@tool_groups)
+        quick_router_only? ? tools.select { |tool| tool <= Tools::QuickRouter } : tools
+      end
+    end
+
+    # Whether this connection's grant reaches `quick_router` and nothing else.
+    def quick_router_only?
+      oauth? && oauth_grant&.client&.quick_router_only? == true
     end
 
     # Agent roots this connection may spawn sessions for, nil when unrestricted.

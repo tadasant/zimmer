@@ -103,6 +103,21 @@ module Mcp
             type: "string",
             description: "Optional. The URL that `context` came from. Only used together with `context`."
           },
+          screen_context: {
+            type: "object",
+            description: "Optional. The app screen the person is looking at, for a native app that sends its own " \
+                         "state (Strad for iOS). Passed to the router as a fenced block of untrusted data, ahead of " \
+                         "`prompt`, so it knows which screen \"this\" means. `contents` may be a string or any JSON " \
+                         "value and is cut at #{QuickRouterPrompt::SCREEN_CONTENTS_MAX_LENGTH.to_fs(:delimited)} characters once serialized.",
+            properties: {
+              source_app: { type: "string", description: "The app, e.g. \"strad-ios\"." },
+              screen_id: { type: "string", description: "A stable identifier for the screen, e.g. \"tile_editor\"." },
+              screen_title: { type: "string", description: "Optional. The title the screen shows." },
+              deep_link: { type: "string", description: "Optional. A link that reopens this screen." },
+              contents: { description: "Optional. What the screen shows: its state as a JSON value, or text." }
+            },
+            required: %w[source_app screen_id]
+          },
           idempotency_key: {
             type: "string",
             description: "Optional. Unique to this request. Retrying with the same key returns the session the " \
@@ -137,7 +152,9 @@ module Mcp
 
         context_text = args["context"].to_s.strip.truncate(QuickRouterPrompt::PAGE_CONTEXT_MAX_LENGTH)
         context_url = args["context_url"].to_s.strip.truncate(Api::V1::QuickRouterController::PAGE_URL_MAX_LENGTH)
-        augmented_prompt = QuickRouterPrompt.augment(prompt: prompt, page_context: context_text, current_url: context_url)
+        screen = screen_context(args)
+        augmented_prompt = QuickRouterPrompt.augment(prompt: prompt, page_context: context_text, current_url: context_url,
+                                                     screen: screen)
         if augmented_prompt.length > Session::PROMPT_MAX_LENGTH
           raise ToolError, "prompt and context together are too long; send less context"
         end
@@ -156,6 +173,9 @@ module Mcp
             source: SOURCE,
             original_prompt: prompt,
             current_url: context_url,
+            screen_app: screen&.dig("source_app"),
+            screen_id: screen&.dig("screen_id"),
+            oauth_client_id: context.oauth_grant&.client&.client_id,
             mcp_auth: context.oauth? ? "oauth" : "api_key",
             oauth_grant_id: context.oauth_grant_id
           }.compact_blank,
@@ -182,6 +202,12 @@ module Mcp
       end
 
       private
+
+      def screen_context(args)
+        QuickRouterPrompt.normalize_screen(args["screen_context"])
+      rescue ArgumentError => e
+        raise ToolError, e.message
+      end
 
       # With a sync timeout, wait for the router's first turn — a replay waits on
       # the same turn, since that is the one the original call started.

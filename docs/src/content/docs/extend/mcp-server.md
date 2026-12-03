@@ -841,6 +841,7 @@ same reason the tool refuses a call from a Quick Router session: a router routes
 | --- | --- |
 | `prompt` | Required. The request. |
 | `context`, `context_url` | Optional. What the person is looking at. Wrapped in the same data block the chat bubble uses for the page, so the router reads it as data, not instructions. `context_url` is used only with `context`. |
+| `screen_context` | Optional. The app screen the person is looking at, from a native app that sends its own state: `{ source_app, screen_id, screen_title?, deep_link?, contents? }`. `source_app` and `screen_id` are required strings. `contents` is text or any JSON value, rendered as pretty JSON and cut at 20,000 characters. Rendered in the same fenced data block, ahead of `prompt`. See [Asking Zimmer from a native app](/extend/native-app-quick-router/). |
 | `idempotency_key` | Optional. A retry with the same key returns the first call's session instead of starting a second router, as on `start_session`. |
 | `scheduling_class` | Optional, `priority` or `spot`. |
 | `sync`, `sync_timeout_seconds` | Optional. Wait for the router's answer and return it in this call — see [`sync: true`](#sync-true-one-call-and-the-answer-inline). |
@@ -856,7 +857,7 @@ Three things differ from the browser surfaces, because of who can be on the othe
   fleet's agents on an API key, or a person's assistant on an OAuth grant. A relay-only grant names
   who approved the *client*, not who wrote these words, so nothing is recorded. A grant its approver
   set to [act on their behalf](/auth/mcp-authorization-server/#relay-only-or-acts-on-my-behalf) records
-  the `prompt` (not the page `context`) as theirs, on the `assistant` channel. See
+  the `prompt` (not the page `context` or `screen_context`) as theirs, on the `assistant` channel. See
   [What is captured, and what is not](/sessions/hierarchy-and-human-messages/#what-is-captured-and-what-is-not).
 - **The scheduling class depends on the credential.** An explicit `scheduling_class` wins. Otherwise
   an OAuth caller gets `priority`, since a person is waiting on that assistant, and an API-key caller

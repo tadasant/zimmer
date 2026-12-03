@@ -38,9 +38,17 @@
                   <span class="inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700"
                         title="Messages it sends are recorded as the assistant's">Relay only</span>
                 <% end %>
-                <span class="inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600"
-                      title="<%= client.cimd? ? "Described by the metadata document at its client_id URL" : "Registered itself at /oauth/register" %>">
-                  <%= client.cimd? ? "Published by #{client.publisher_host}" : "Self-registered" %>
+                <% origin_label, origin_title = if client.quick_router_only?
+                     [ "Built in · Quick Router only", "Built in to Zimmer; it can call quick_router and nothing else" ]
+                   elsif client.first_party?
+                     [ "Built in", "Zimmer's own app, built in to Zimmer" ]
+                   elsif client.cimd?
+                     [ "Published by #{client.publisher_host}", "Described by the metadata document at its client_id URL" ]
+                   else
+                     [ "Self-registered", "Registered itself at /oauth/register" ]
+                   end %>
+                <span class="inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600" title="<%= origin_title %>">
+                  <%= origin_label %>
                 </span>
               </div>
               <dl class="mt-1 text-xs text-gray-500 space-y-0.5">

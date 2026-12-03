@@ -62,9 +62,11 @@ and has both.
 **Exactly what an `api` key opens on `/mcp`, and nothing outside it.** Every tool group is
 reachable, and `?tool_groups=` and `allowed_agent_roots=` on the URL narrow the connection the same
 way they do for a key. A token does not open the REST API (`/api/v1/*`) or a Zimmer plugin's
-`/mcp/external_app`. Both refuse it the way they refuse any unknown key. The one exception is a
-token issued to [Zimmer's own iOS app](#the-built-in-ios-app-client), which also opens the REST
-endpoints that app drives.
+`/mcp/external_app`. Both refuse it the way they refuse any unknown key. Two exceptions, both
+decided by the client rather than the request: a token issued to
+[Zimmer's own iOS app](#the-built-in-ios-app-client) also opens the REST endpoints that app drives,
+and a token issued to a [quick-router-only app](#built-in-quick-router-only-apps) opens much less,
+`quick_router` and no other tool.
 
 The reasoning: the person who approves a connection is someone the deployment already trusts with
 the whole web UI. Zimmer is [one circle of trust](/intro/philosophy/), and inside it an `api` key
@@ -138,7 +140,8 @@ A real authorization request is a few hundred.
 no client secrets. `token_endpoint_auth_method` must be absent or `none`.
 
 **Redirect URIs** must be `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`)
-for a program on your own computer. Custom schemes, fragments and userinfo are refused. The
+for a program on your own computer. Custom schemes, fragments and userinfo are refused. A native app
+that needs a private-use scheme is [built in](#built-in-quick-router-only-apps) instead. The
 `redirect_uri` on an authorization request must exactly match one the client registered (or that its
 document lists).
 
@@ -165,6 +168,33 @@ which the pruner below never deletes.
   `accepts_native_app_tokens` ([the table](/extend/rest-api/#the-ios-apps-bearer-token)). A token
   from any other client is still refused there. Like every token this server issues, it opens all of `/mcp` too, and the consent screen
   says so. See [the REST API](/extend/rest-api/#the-ios-apps-bearer-token).
+
+### Built-in quick-router-only apps
+
+Some native apps need to start a Quick Router session from a phone and nothing else. They are built in
+the way Zimmer's own app is (`OauthServer::QuickRouterApps`): a fixed `client_id`, a row created on
+first use with `registration_type` `quick_router_app` (never pruned), and one fixed private-use
+redirect URI. Today there is one:
+
+| `client_id` | Name | Redirect URI |
+| --- | --- | --- |
+| `strad-ios` | Strad for iOS | `com.tadasant.strad:/zimmer/oauth/callback` |
+
+What its grant reaches is fixed by the client, not by the person or the request:
+
+- **On `/mcp` it sees `quick_router` and no other tool.** `tools/list` returns that one tool whatever
+  `?tool_groups=` asks for (a group that leaves it out leaves nothing), and calling any other tool is
+  refused. No MCP Events either, since those ride `get_session`.
+- **The REST API refuses it**, `POST /api/v1/quick_router` included: only the first-party app's
+  tokens open the REST API.
+- **The token response says so.** Its `scope` ends with `zimmer:quick-router-only`, after the level the
+  person picked (`mcp`, or `mcp zimmer:act-as-human`). That scope is reported, never requested or stored,
+  so it is not in `scopes_supported`.
+- **The consent screen says so**, and Settings → API keys labels the connection *Built in · Quick
+  Router only*. The person still picks relay only or acts on my behalf, and revokes it there like any other.
+
+Adding an app is a code change: one entry in `QuickRouterApps::APPS`. How such an app calls the tool is
+on [Asking Zimmer from a native app](/extend/native-app-quick-router/).
 
 ### Dynamic Client Registration
 

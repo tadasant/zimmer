@@ -1694,7 +1694,15 @@ ends on "Sign in to Zimmer first".
 reach the same tools; the second scope changes what a message means, not what it can do. A Claude.ai
 connector you approve can do anything an `api` key can do on `/mcp`, including archiving sessions
 and halting queues through the `health` group. Narrowing it is up to the URL you paste
-(`?tool_groups=`), and the client can change that URL.
+(`?tool_groups=`), and the client can change that URL. The exception is a
+[built-in quick-router-only app](/auth/mcp-authorization-server/#built-in-quick-router-only-apps), which
+sees `quick_router` alone. There is no way to give a *registered* client that narrowing: it is a
+property of a built-in client, set in code.
+
+**A native app's screen contents leave the phone as the app captured them.** `screen_context` is
+fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen
+showed is stored in the session's prompt and seen by the router. Keeping a sensitive screen's contents
+out is the app's job.
 
 **Whatever steers an elevated assistant can speak as you.** On a connection that acts on your behalf,
 every `follow_up`, queued message, `start_session` or `quick_router` prompt its client sends is
