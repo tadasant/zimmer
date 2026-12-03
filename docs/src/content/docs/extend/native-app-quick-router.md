@@ -24,9 +24,30 @@ the token can ask for anything, and the router decides.
 
 ## Reaching Zimmer
 
-The app talks to the Zimmer origin, the same URL the web UI is on. That is also the OAuth issuer. On a
-deployment reachable only over a tailnet, the phone must be on the tailnet (Tailscale). Zimmer does
-nothing extra for that.
+The app talks to the Zimmer origin, the same URL the web UI is on. That is also the OAuth issuer, and
+the `resource` every token is bound to, so the app must reach every endpoint at that one origin.
+
+**Behind the [Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Cloudflare Access answers
+the app before Zimmer does.** The sign-in sheet is a browser, so it can run Access's own login. Every
+other request the app makes is a plain HTTP call with no Access credential: discovery, `/oauth/token`,
+`/oauth/revoke` and `/mcp`. Access refuses each one with a `401` page carrying `cf-access-aud`. The
+first of them is discovery, so the app reports a 401 reading
+`/.well-known/oauth-protected-resource/mcp`. Zimmer never sees the request.
+
+Being on the tailnet does not help unless the name resolves to the tailnet address. Public DNS sends the
+custom domain to Cloudflare whether or not Tailscale is on.
+
+There are two ways through, and both are deployment settings, not app or Zimmer code:
+
+- **An Access bypass for the machine paths** on the web origin: `/.well-known/oauth-protected-resource*`,
+  `/.well-known/oauth-authorization-server*`, `/oauth/token`, `/oauth/revoke` and `/mcp`. Each is
+  already guarded by Zimmer itself: the metadata is public by design, the token endpoint needs a
+  PKCE-bound code or a refresh token, and `/mcp` needs a token or an API key. `/oauth/authorize` stays
+  behind Access and web sign-in. This is the same opening any remote MCP client, such as a Claude.ai
+  connector, needs.
+- **Resolving the custom domain to the box's tailnet address on the phone**, for example with Tailscale
+  split DNS pointing at a nameserver that answers with that address. Caddy serves the same certificate on
+  the tailnet, so nothing else changes.
 
 ## Signing in
 

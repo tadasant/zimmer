@@ -1701,6 +1701,13 @@ property of a built-in client, set in code. And it narrows the client, not the r
 quick-router-only token cannot read a session, but the router it starts can, and with `sync: true` it
 can be asked to report what it read.
 
+**A native app cannot get past Cloudflare Access on its own.** Behind the
+[Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Access refuses a quick-router-only
+app's discovery, token and `/mcp` calls with a `401` before Zimmer sees them. Only Zimmer's own iOS app
+has an edge sign-in. The deployment has to open those paths in Access, or resolve the domain to the
+tailnet on the phone. See
+[Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+
 **A native app's screen contents leave the phone as the app captured them.** `screen_context` is
 fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen
 showed is stored in the session's prompt and seen by the router. Keeping a sensitive screen's contents
