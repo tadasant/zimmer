@@ -33,7 +33,8 @@ module Mcp
         "failed" => "❌"
       }.freeze
 
-      # The three unbounded blocks in this dump, and what each is cut to unless
+      # The four unbounded blocks in this dump — the goal, the prompt, the
+      # metadata's long strings and the human-message record — and what each is cut to unless
       # the caller asks for `verbose: true`.
       #
       # None of them is session state. The prompt is the router's brief, the
@@ -606,7 +607,7 @@ module Mcp
       # @param slice [TranscriptSlice, nil] the transcript the caller asked for,
       #   rendered right after the queue — see the comment there — and in place
       #   of the file-path hint
-      # @param verbose [Boolean] render the prompt, the metadata JSON and every
+      # @param verbose [Boolean] render the goal, the prompt, the metadata JSON and every
       #   human message in full rather than to their default budgets
       def format_session_details(session, slice:, verbose:)
         lines = [
@@ -800,7 +801,7 @@ module Mcp
         goal = session.goal.to_s
         return goal if verbose || !TextBudget.over?(goal, MAX_PROMPT_CHARS)
 
-        "#{TextBudget.hard_truncate(goal, MAX_PROMPT_CHARS)}\n" +
+        "#{TextBudget.hard_truncate(goal, MAX_PROMPT_CHARS)} " +
           TextBudget.truncation_note(shown: MAX_PROMPT_CHARS, total: goal.length,
             restore: "Pass `verbose: true` for the whole goal.")
       end

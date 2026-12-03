@@ -83,6 +83,38 @@ class LiveConversations::ToolBridgeTest < ActiveSupport::TestCase
     assert_equal "short", small.model_output
   end
 
+  test "a get_session read of a session's last messages shows the model the newest one, however long they run" do
+    events = [
+      { "type" => "user", "message" => { "role" => "user", "content" => "first question" } },
+      { "type" => "assistant", "message" => { "role" => "assistant", "content" => [ { "type" => "text", "text" => "OLDER-REPLY #{'a' * 7_000}" } ] } },
+      { "type" => "user", "message" => { "role" => "user", "content" => "second question" } },
+      { "type" => "assistant", "message" => { "role" => "assistant", "content" => [ { "type" => "text", "text" => "NEWEST-REPLY #{'b' * 4_000}" } ] } }
+    ]
+    session = sessions(:archived)
+    session.update!(transcript: events.map { |event| JSON.generate(event) }.join("\n") + "\n", goal: "Ship the fix. " * 400)
+    arguments = { tool: "get_session", arguments: { id: session.id, transcript_last_messages: 2 } }
+
+    result = @bridge.execute("zimmer", arguments.to_json, call_id: "call_read")
+
+    assert_not result.error, result.output
+    assert_includes result.output, "NEWEST-REPLY #{'b' * 4_000}"
+    assert_includes result.output, "- **Character cap:** 6,000"
+    refute_includes result.output, "…[truncated"
+  end
+
+  test "a get_session read never raises the cap above what the model can be shown" do
+    session = sessions(:archived)
+    session.update!(transcript: JSON.generate({ "type" => "user", "message" => { "role" => "user", "content" => "hello" } }) + "\n")
+    asked_high = { tool: "get_session", arguments: { id: session.id, transcript_tail: 5, transcript_max_chars: 40_000 } }
+    asked_low = { tool: "get_session", arguments: { id: session.id, transcript_tail: 5, transcript_max_chars: 2_000 } }
+
+    high = @bridge.execute("zimmer", asked_high.to_json, call_id: "call_high")
+    low = @bridge.execute("zimmer", asked_low.to_json, call_id: "call_low")
+
+    assert_includes high.output, "- **Character cap:** 6,000"
+    assert_includes low.output, "- **Character cap:** 2,000"
+  end
+
   test "delegating through the gateway starts a real background session" do
     AgentSessionJob.stubs(:enqueue_new_session).returns(stub(job_id: "job-1", provider_job_id: "job-1"))
     arguments = { tool: "start_session", arguments: { agent_root: "zimmer", prompt: "Look into the flaky poller test", title: "Flaky poller" } }

@@ -311,9 +311,11 @@ send a follow-up instead, and whether the last one was already answered.
 The model sees at most the first 12,000 characters of any tool result
 (`LiveConversationTurn::MODEL_OUTPUT_LIMIT`); the full output stays on the turn for you. A cut
 result ends with a note giving the shown and total sizes and telling the model to ask for less rather
-than repeat the call. `get_session` puts a requested transcript slice near the top, so the session's
-latest message falls inside that first 12,000 even when the session's goal, hierarchy and message
-record are large.
+than repeat the call. `get_session` puts a requested transcript slice near the top, and on this path
+Zimmer caps the slice at 6,000 characters (`ToolBridge::LIVE_TRANSCRIPT_MAX_CHARS`, the smaller of
+that and any `transcript_max_chars` the model passed). A capped read keeps the newest messages, so the
+session's latest message falls inside the first 12,000 even when its goal, hierarchy and message
+record are large, or its last messages are long.
 
 ### Finding an earlier session
 

@@ -38,7 +38,7 @@ class LiveConversationTurn < ApplicationRecord
 
     note = "\n…[truncated: you are shown the first #{delimited(MODEL_OUTPUT_LIMIT)} of #{delimited(output.length)} " \
            "characters of this result, and the rest is cut. Do not repeat the same call: ask for less, or for the " \
-           "part you need first.]"
+           "part you need first (for get_session, a smaller transcript_max_chars or transcript_last_messages).]"
     output.first(MODEL_OUTPUT_LIMIT) + note
   end
 

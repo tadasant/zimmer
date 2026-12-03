@@ -321,7 +321,7 @@ class Mcp::Tools::GetSessionTest < ActiveSupport::TestCase
 
     assert_includes output, "- **Goal:** #{goal.first(Mcp::Tools::GetSession::MAX_PROMPT_CHARS)}..."
     refute_includes output, "TAIL"
-    assert_includes output, "_Truncated: 1,000 of 2,104 characters shown. Pass `verbose: true` for the whole goal._"
+    assert_includes output, "... _Truncated: 1,000 of 2,104 characters shown. Pass `verbose: true` for the whole goal._"
     assert_includes @tool.call("id" => session.id, "verbose" => true), "- **Goal:** #{goal}\n"
   end
 
