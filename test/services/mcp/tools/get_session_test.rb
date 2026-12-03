@@ -290,8 +290,39 @@ class Mcp::Tools::GetSessionTest < ActiveSupport::TestCase
     sessions(:archived).tap { |session| session.update!(transcript: content) }
   end
 
+  # The slice sits between the queue and the Git Configuration section.
   def transcript_section(output)
-    output[output.index("### Transcript\n")..]
+    output[output.index("### Transcript\n")...output.index("\n### Git Configuration")].chomp
+  end
+
+  test "renders a requested slice ahead of the bulky sections, so a result cut to a fixed length keeps it" do
+    session = session_with_transcript(slice_transcript(3))
+    session.update!(goal: "Ship the fix. " * 400, prompt: "p" * 6_000)
+
+    output = @tool.call("id" => session.id, "transcript_last_messages" => 1)
+
+    transcript_at = output.index("### Transcript\n")
+    assert transcript_at < output.index("### Git Configuration")
+    assert transcript_at < output.index("### Execution")
+    assert transcript_at < output.index("### Session Hierarchy")
+    assert transcript_at < output.index("### Human Messages")
+    assert transcript_at > output.index("### Queued Messages")
+    # Live Mode shows its model the head of a result; the answer must be in it.
+    head = output.first(LiveConversationTurn::MODEL_OUTPUT_LIMIT)
+    assert_includes head, transcript_section(output).strip
+  end
+
+  test "cuts a long goal to the prompt budget and says how to get the rest" do
+    session = sessions(:needs_input)
+    goal = "#{'Ship the fix. ' * 150}TAIL" # 2,104 characters
+    session.update!(goal: goal)
+
+    output = @tool.call("id" => session.id)
+
+    assert_includes output, "- **Goal:** #{goal.first(Mcp::Tools::GetSession::MAX_PROMPT_CHARS)}..."
+    refute_includes output, "TAIL"
+    assert_includes output, "_Truncated: 1,000 of 2,104 characters shown. Pass `verbose: true` for the whole goal._"
+    assert_includes @tool.call("id" => session.id, "verbose" => true), "- **Goal:** #{goal}\n"
   end
 
   test "include_transcript alone returns the newest events under the default cap, and says how to page" do

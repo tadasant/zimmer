@@ -380,6 +380,14 @@ check panel and the REST `goal_check` field, and nothing acts on it. A free-text
 section, because an empty one would read as "checked". See
 [How a goal is checked](/sessions/goals/#how-a-goal-is-checked).
 
+When a caller asks `get_session` for a transcript slice (any `transcript_*` parameter), the
+`### Transcript` section comes right after `### Basic Information` and `### Queued Messages`, ahead
+of the goal, the metadata, the hierarchy and the message record. Those run to tens of thousands of
+characters on a busy session, and a caller whose tool results are cut to a fixed length keeps only
+the head: Live Mode shows its model the first 12,000 characters of a result. With the slice last, a
+Live Mode call that asked a session for its latest message got everything except that message. The
+goal is cut to 1,000 characters like the prompt, with a note, unless the caller passes `verbose: true`.
+
 `get_session` also always includes a `### Queued Messages` section: how many messages are `pending`
 for that session, and a one-line, hard-truncated preview of the first few by position. It is there
 because `get_session` is the dump a caller reads *before* it decides what to do with a session, and

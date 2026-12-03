@@ -308,6 +308,13 @@ follow_up_resleep` means the session has answered. It does not reach for `start_
 `force_start` to deliver anything. Those refuse a sleeping session, and their refusals say to
 send a follow-up instead, and whether the last one was already answered.
 
+The model sees at most the first 12,000 characters of any tool result
+(`LiveConversationTurn::MODEL_OUTPUT_LIMIT`); the full output stays on the turn for you. A cut
+result ends with a note giving the shown and total sizes and telling the model to ask for less rather
+than repeat the call. `get_session` puts a requested transcript slice near the top, so the session's
+latest message falls inside that first 12,000 even when the session's goal, hierarchy and message
+record are large.
+
 ### Finding an earlier session
 
 People ask for a session the way they remember it: "the one where we diagnosed the live mode

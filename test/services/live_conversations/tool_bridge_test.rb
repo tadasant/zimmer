@@ -69,6 +69,20 @@ class LiveConversations::ToolBridgeTest < ActiveSupport::TestCase
     assert_equal result.output, turn.model_output
   end
 
+  test "a result over the model's limit is cut with a note naming how much was cut and what to do instead" do
+    limit = LiveConversationTurn::MODEL_OUTPUT_LIMIT
+    turn = @conversation.turns.create!(role: "tool", tool_name: "zimmer", call_id: "call_big", tool_output: "a" * (limit + 500))
+
+    shown = turn.model_output
+
+    assert shown.start_with?("a" * limit)
+    refute shown.start_with?("a" * (limit + 1))
+    assert_includes shown, "you are shown the first 12,000 of 12,500 characters of this result"
+    assert_includes shown, "Do not repeat the same call"
+    small = @conversation.turns.create!(role: "tool", tool_name: "zimmer", call_id: "call_small", tool_output: "short")
+    assert_equal "short", small.model_output
+  end
+
   test "delegating through the gateway starts a real background session" do
     AgentSessionJob.stubs(:enqueue_new_session).returns(stub(job_id: "job-1", provider_job_id: "job-1"))
     arguments = { tool: "start_session", arguments: { agent_root: "zimmer", prompt: "Look into the flaky poller test", title: "Flaky poller" } }
