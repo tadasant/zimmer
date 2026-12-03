@@ -398,6 +398,14 @@ call **delivered** the message rather than queuing it (an idle session, or `forc
 line says what is still pending *behind* it instead; a message's position in the queue is not the
 depth, since a retired `undelivered` row holds a position too.
 
+When a caller asks `get_session` for a transcript slice (any `transcript_*` parameter), the
+`### Transcript` section comes right after `### Basic Information` and `### Queued Messages`, ahead
+of the goal, the metadata, the hierarchy and the message record. Those run to tens of thousands of
+characters on a busy session, and a caller whose tool results are cut to a fixed length keeps only
+the head: Live Mode shows its model the first 12,000 characters of a result. With the slice last, a
+Live Mode call that asked a session for its latest message got everything except that message. The
+goal is cut to 1,000 characters like the prompt, with a note, unless the caller passes `verbose: true`.
+
 `gate_decisions` is a group of its own rather than three more tools in `sessions`, and it is opt-in
 rather than base. Folded into `sessions`, every session carrying `zimmer-sessions` would be handed
 the ability to write gate ratings; left in the base set, so would every session holding the full
@@ -1143,10 +1151,11 @@ skills budget forty `get_session` reads a run to tell an outage-parked session f
 at that size a run could afford two.
 
 Both tools render less by default and take `verbose: true` to render everything. `get_session`'s
-default cuts exactly three things — nothing else in the dump moves:
+default cuts exactly four things:
 
 | Block | Default | Whole thing |
 | --- | --- | --- |
+| `Goal` (in `Execution`) | first 1,000 characters | `verbose: true` |
 | `Current Prompt` | first 1,000 characters | `verbose: true` |
 | Long string values in `System Metadata` / `Custom Metadata` | first 300 characters per value; keys and nesting untouched | `verbose: true` |
 | `Human Messages` | newest 5 `here` **and** newest 5 `elsewhere` entries, content cut to 300 characters | `get_session_provenance`, or `verbose: true` — both list the newest 25 in full |

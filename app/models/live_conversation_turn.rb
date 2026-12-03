@@ -28,8 +28,18 @@ class LiveConversationTurn < ApplicationRecord
   def assistant? = role == "assistant"
   def tool? = role == "tool"
 
+  # A cut result says how much was cut and what to do about it. A bare
+  # "[truncated]" left the model on live conversation 47 repeating the same
+  # oversized read, and telling the person it "couldn't see" an answer the
+  # tool had returned past the cut.
   def model_output
-    tool_output.to_s.truncate(MODEL_OUTPUT_LIMIT, omission: "\n…[truncated]")
+    output = tool_output.to_s
+    return output if output.length <= MODEL_OUTPUT_LIMIT
+
+    note = "\n…[truncated: you are shown the first #{delimited(MODEL_OUTPUT_LIMIT)} of #{delimited(output.length)} " \
+           "characters of this result, and the rest is cut. Do not repeat the same call: ask for less, or for the " \
+           "part you need first (for get_session, a smaller transcript_max_chars or transcript_last_messages).]"
+    output.first(MODEL_OUTPUT_LIMIT) + note
   end
 
   def as_api_json
@@ -48,6 +58,10 @@ class LiveConversationTurn < ApplicationRecord
   end
 
   private
+
+  def delimited(number)
+    ActiveSupport::NumberHelper.number_to_delimited(number)
+  end
 
   def broadcast_append
     broadcaster.broadcast_partial(
