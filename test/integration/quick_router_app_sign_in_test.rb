@@ -135,6 +135,53 @@ class QuickRouterAppSignInTest < ActionDispatch::IntegrationTest
     assert_equal "make this list sort by date", HumanMessage.order(:id).last.content
   end
 
+  test "no MCP Events, no live_mode variant, and a revoked grant is refused on /mcp" do
+    token = sign_in["access_token"]
+
+    assert mcp(token, "events/list")["error"], "events/list must not be offered"
+    assert_equal [], mcp(token, "tools/list", query: "?tool_groups=live_mode").dig("result", "tools")
+
+    OauthServer::Client.find_by!(client_id: CLIENT_ID).grants.each { |g| g.revoke!("test") }
+    mcp(token, "tools/list")
+    assert_response :unauthorized
+  end
+
+  test "an idempotency_key replays only a session this grant started" do
+    token = sign_in["access_token"]
+    other = Session.create_from_agent_root!(agent_root_name: AgentRootsConfig.router_root_name, prompt: "someone else's",
+                                            idempotency_key: "taken-key", skip_enqueue: true)
+
+    body = mcp(token, "tools/call", { name: "quick_router", arguments: { prompt: "hi", idempotency_key: "taken-key" } })
+    assert body.dig("result", "isError"), body.to_s
+    assert_not_includes body.dig("result", "content", 0, "text"), "##{other.id}"
+
+    first = mcp(token, "tools/call", { name: "quick_router", arguments: { prompt: "hi", idempotency_key: "mine" } })
+    again = mcp(token, "tools/call", { name: "quick_router", arguments: { prompt: "hi", idempotency_key: "mine" } })
+    assert_not again.dig("result", "isError"), again.to_s
+    id = first.dig("result", "content", 0, "text")[/\*\*ID:\*\* (\d+)/, 1]
+    assert_includes again.dig("result", "content", 0, "text"), "**ID:** #{id}"
+    assert_includes again.dig("result", "content", 0, "text"), "this connection can only start new requests"
+  end
+
+  test "an 11th session inside a minute is refused" do
+    token = sign_in["access_token"]
+    Rails.cache.stubs(:increment).returns(11)
+
+    assert_no_difference "Session.count" do
+      body = mcp(token, "tools/call", { name: "quick_router", arguments: { prompt: "hi" } })
+      assert_includes body.dig("result", "content", 0, "text"), "At most 10"
+    end
+  end
+
+  test "Zimmer's iOS app lists the connection as built in and quick-router-only" do
+    sign_in
+    grant = OauthServer::Client.find_by!(client_id: CLIENT_ID).grants.last
+    json = Api::V1::OauthGrantsController.new.send(:grant_json, grant)
+
+    assert_equal "built_in_quick_router_only", json[:registration]
+    assert json[:quick_router_only]
+  end
+
   test "the REST API refuses its token, the Quick Router endpoint included" do
     token = sign_in["access_token"]
 

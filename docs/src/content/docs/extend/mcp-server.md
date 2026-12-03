@@ -841,7 +841,7 @@ same reason the tool refuses a call from a Quick Router session: a router routes
 | --- | --- |
 | `prompt` | Required. The request. |
 | `context`, `context_url` | Optional. What the person is looking at. Wrapped in the same data block the chat bubble uses for the page, so the router reads it as data, not instructions. `context_url` is used only with `context`. |
-| `screen_context` | Optional. The app screen the person is looking at, from a native app that sends its own state: `{ source_app, screen_id, screen_title?, deep_link?, contents? }`. `source_app` and `screen_id` are required strings. `contents` is text or any JSON value, rendered as pretty JSON and cut at 20,000 characters. Rendered in the same fenced data block, ahead of `prompt`. See [Asking Zimmer from a native app](/extend/native-app-quick-router/). |
+| `screen_context` | Optional. The app screen the person is looking at, from a native app that sends its own state: `{ source_app, screen_id, screen_title?, deep_link?, contents? }`. `source_app` and `screen_id` are required strings. `contents` is text, kept as is, or any other JSON value, rendered as pretty JSON; either is cut at 20,000 characters. Rendered in the same fenced data block, ahead of `prompt`. See [Asking Zimmer from a native app](/extend/native-app-quick-router/). |
 | `idempotency_key` | Optional. A retry with the same key returns the first call's session instead of starting a second router, as on `start_session`. |
 | `scheduling_class` | Optional, `priority` or `spot`. |
 | `sync`, `sync_timeout_seconds` | Optional. Wait for the router's answer and return it in this call — see [`sync: true`](#sync-true-one-call-and-the-answer-inline). |

@@ -2,9 +2,9 @@
 
 module OauthServer
   # Native apps built in as clients that may do exactly one thing on `/mcp`:
-  # call `quick_router`. Today that is one app, Strad for iOS, whose "ask
-  # Zimmer about this screen" button sends the person's words and what the
-  # screen showed (see Mcp::Tools::QuickRouter's `screen` argument).
+  # call `quick_router`, such as Strad for iOS, whose "ask Zimmer about this
+  # screen" button sends the person's words and what the screen showed (see
+  # Mcp::Tools::QuickRouter's `screen_context` argument).
   #
   # Each is built in the way OauthServer::NativeApp is, for the same reasons: a
   # fixed `client_id` found or created on first use, never registered and never
@@ -15,10 +15,11 @@ module OauthServer
   #
   # What differs from Zimmer's own app is reach. A grant to one of these clients
   # sees `quick_router` and no other tool on `/mcp` (Mcp::Context#tools), and is
-  # refused by the REST API, which takes only the first-party app's tokens. So a
-  # token lifted off the phone can start router sessions and read nothing back
-  # beyond the reply its own call returns — the browser extension's
-  # `quick_router` key, as an OAuth grant.
+  # refused by the REST API, which takes only the first-party app's tokens. A
+  # token lifted off the phone can read nothing directly, only the replies to
+  # the router sessions it starts, at most ten a minute. The router itself still
+  # has its full reach, so what such a token can get done is whatever the router
+  # agrees to do for the words it sends.
   #
   # The person still picks relay-only or acts-on-my-behalf at consent, and the
   # connection is listed and revoked on Settings → API keys like any other.

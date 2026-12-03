@@ -142,7 +142,10 @@ module Mcp
 
         idempotency_key = args["idempotency_key"].to_s.strip.presence
         replayed = Sessions::IdempotentCreate.existing(idempotency_key)
+        refuse_foreign_replay!(replayed)
         return respond(replayed, wait_for, reused: true) if replayed
+
+        enforce_quick_router_only_rate_limit!
 
         prompt = require_arg(args, "prompt").to_s.strip
         raise ToolError, "Missing required parameter: prompt" if prompt.empty?
@@ -153,8 +156,8 @@ module Mcp
         context_text = args["context"].to_s.strip.truncate(QuickRouterPrompt::PAGE_CONTEXT_MAX_LENGTH)
         context_url = args["context_url"].to_s.strip.truncate(Api::V1::QuickRouterController::PAGE_URL_MAX_LENGTH)
         screen = screen_context(args)
-        augmented_prompt = QuickRouterPrompt.augment(prompt: prompt, page_context: context_text, current_url: context_url,
-                                                     screen: screen)
+        augmented_prompt = QuickRouterPrompt.augment(prompt: prompt, page_context: context_text,
+                                                     current_url: (context_url if context_text.present?), screen: screen)
         if augmented_prompt.length > Session::PROMPT_MAX_LENGTH
           raise ToolError, "prompt and context together are too long; send less context"
         end
@@ -202,6 +205,36 @@ module Mcp
       end
 
       private
+
+      # Sessions a quick-router-only grant may start per minute. A person asks a
+      # handful of times an hour; this is the ceiling on what a token lifted off
+      # the phone can spend, as the REST endpoint's per-address limit is for the
+      # browser extension's key.
+      QUICK_ROUTER_ONLY_RATE_LIMIT = 10
+      QUICK_ROUTER_ONLY_RATE_WINDOW = 1.minute
+
+      # A quick-router-only grant reads back nothing but the sessions it started,
+      # so an idempotency_key names a session to replay only when this grant
+      # started it. Any other key it presents is refused rather than replayed.
+      def refuse_foreign_replay!(replayed)
+        return unless replayed && context.quick_router_only?
+        return if replayed.metadata&.dig("oauth_grant_id").to_s == context.oauth_grant_id.to_s
+
+        raise ToolError, "idempotency_key is already in use; send a new one"
+      end
+
+      # A store that cannot count (the null store, a Redis that is down) answers
+      # nil and the call goes through: the grant is the boundary, this the brake.
+      def enforce_quick_router_only_rate_limit!
+        return unless context.quick_router_only?
+
+        count = Rails.cache.increment("quick_router:grant_rate:#{context.oauth_grant_id}", 1,
+                                      expires_in: QUICK_ROUTER_ONLY_RATE_WINDOW)
+        return if count.nil? || count <= QUICK_ROUTER_ONLY_RATE_LIMIT
+
+        raise ToolError, "At most #{QUICK_ROUTER_ONLY_RATE_LIMIT} Quick Router sessions a minute on this connection; " \
+                         "try again in a minute"
+      end
 
       def screen_context(args)
         QuickRouterPrompt.normalize_screen(args["screen_context"])
@@ -266,13 +299,25 @@ module Mcp
           "The router is working on it in the background. It usually takes a minute or more before it has " \
           "an answer, and longer when the request turns into real work.",
           "",
+          *follow_up_lines(session)
+        ].join("\n")
+      end
+
+      # A quick-router-only connection has no get_session or action_session, so
+      # it is pointed at the session page instead.
+      def follow_up_lines(session)
+        if context.quick_router_only?
+          return [ "Open the URL to follow the router and answer it; this connection can only start new requests." ]
+        end
+
+        [
           "To follow up:",
           "- Call `get_session` with id `#{session.id}`. When the status is `needs_input` or `archived`, the " \
           "router has replied; its **Status summary** is the short answer. For the router's own words, pass " \
           "`transcript_last_messages: 10`.",
           "- Use `action_session` with `follow_up` to answer the router or add instructions.",
           "- Share the URL with the person you are helping; they can watch the session there."
-        ].join("\n")
+        ]
       end
     end
   end

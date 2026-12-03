@@ -4,7 +4,8 @@
     <p class="mt-1 text-sm text-gray-500">
       Clients that connected to <code class="bg-gray-100 px-1 rounded">/mcp</code> over OAuth instead of with a key — a
       Claude.ai custom connector, say. Each was approved by the person named on it, and opens what a Full API key opens on
-      <code class="bg-gray-100 px-1 rounded">/mcp</code> and nothing else. Revoking one refuses its access token on the next
+      <code class="bg-gray-100 px-1 rounded">/mcp</code> and nothing else, except one marked <em>Quick Router only</em>,
+      which can call <code class="bg-gray-100 px-1 rounded">quick_router</code> and no other tool. Revoking one refuses its access token on the next
       request and ends its refresh token, so the client has to be approved again.
     </p>
     <p class="mt-2 text-sm text-gray-500">

@@ -18,7 +18,9 @@ This page is the contract such an app builds against. Strad for iOS is the first
 A [built-in quick-router-only](/auth/mcp-authorization-server/#built-in-quick-router-only-apps) OAuth
 grant. With it the app can call `quick_router` on `/mcp` and nothing else. It cannot list, read,
 message or archive sessions, and it cannot use the REST API. If someone copied the token off the phone,
-all it would let them do is start router sessions.
+they could start router sessions, at most 10 a minute, and read the router's replies. That is less
+than it sounds like and more than nothing: the router can do anything a router can, so whoever holds
+the token can ask for anything, and the router decides.
 
 ## Reaching Zimmer
 
@@ -102,11 +104,11 @@ needs no `initialize` first, and the answer is one JSON body.
 | `screen_context.screen_title` | Optional. What the screen's title bar says, up to 300 characters |
 | `screen_context.deep_link` | Optional. A link that reopens this screen, up to 2,048 characters |
 | `screen_context.contents` | Optional. What the screen shows: a string, or any JSON value. Serialized as pretty JSON and cut at 20,000 characters, with a note saying how much was cut |
-| `idempotency_key` | Optional, recommended. A retry after a timeout returns the first call's session instead of starting a second router |
+| `idempotency_key` | Optional, recommended. A retry after a timeout returns the first call's session instead of starting a second router. A key some other caller already used is refused |
 | `sync`, `sync_timeout_seconds` | Optional. With `sync: true` the call waits, up to 90 seconds (default 55), for the router's first reply and returns it. Without it the call returns at once |
 
 A `screen_context` that is not an object, or that names no app or screen, is refused as a tool error
-(`result.isError: true`) and no session starts.
+(`result.isError: true`) and no session starts. So is an 11th call inside a minute on one connection.
 
 The result is MCP text content: the session's id and URL, and with `sync` the router's reply. The app
 cannot follow the session afterwards, because `get_session` is not open to it. To keep the

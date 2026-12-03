@@ -1697,7 +1697,9 @@ and halting queues through the `health` group. Narrowing it is up to the URL you
 (`?tool_groups=`), and the client can change that URL. The exception is a
 [built-in quick-router-only app](/auth/mcp-authorization-server/#built-in-quick-router-only-apps), which
 sees `quick_router` alone. There is no way to give a *registered* client that narrowing: it is a
-property of a built-in client, set in code.
+property of a built-in client, set in code. And it narrows the client, not the router: a
+quick-router-only token cannot read a session, but the router it starts can, and with `sync: true` it
+can be asked to report what it read.
 
 **A native app's screen contents leave the phone as the app captured them.** `screen_context` is
 fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen

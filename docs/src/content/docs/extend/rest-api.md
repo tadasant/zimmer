@@ -1436,7 +1436,7 @@ commit_date}, environment: {rails_env, ruby_version, rails_version}}`, read once
 
 `GET /oauth_grants` → `{oauth_grants: [...]}`, the page's **MCP connections**: active first, most
 recently used first, at most 50. Each row is `{id, client_name, client_label, client_id,
-first_party, registration (published|self_registered), publisher_host, user_email, privilege,
+first_party, registration (published|self_registered|built_in|built_in_quick_router_only), quick_router_only, publisher_host, user_email, privilege,
 acts_as_you, status (active|revoked), current, created_at, last_used_at, scope_changed_at,
 scope_change_reason, revoked_at, revocation_reason}`. `current` is true on the caller's own
 connection, so the app can say "this phone". The list, and every write in this section, is the

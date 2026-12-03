@@ -174,7 +174,7 @@ which the pruner below never deletes.
 Some native apps need to start a Quick Router session from a phone and nothing else. They are built in
 the way Zimmer's own app is (`OauthServer::QuickRouterApps`): a fixed `client_id`, a row created on
 first use with `registration_type` `quick_router_app` (never pruned), and one fixed private-use
-redirect URI. Today there is one:
+redirect URI:
 
 | `client_id` | Name | Redirect URI |
 | --- | --- | --- |
@@ -183,8 +183,14 @@ redirect URI. Today there is one:
 What its grant reaches is fixed by the client, not by the person or the request:
 
 - **On `/mcp` it sees `quick_router` and no other tool.** `tools/list` returns that one tool whatever
-  `?tool_groups=` asks for (a group that leaves it out leaves nothing), and calling any other tool is
-  refused. No MCP Events either, since those ride `get_session`.
+  `?tool_groups=` asks for (a group that leaves it out leaves nothing, and `live_mode`'s prompt-only
+  variant is not kept), and calling any other tool is refused. No MCP Events either, since those ride
+  `get_session`.
+- **It starts at most 10 router sessions a minute**, and an `idempotency_key` replays only a session
+  this grant started.
+- **The router keeps its full reach.** The grant cannot read a session itself, but the router it starts
+  can do anything a router can, and with `sync: true` its reply comes back in the call. What the grant
+  narrows is the client's direct reach, not what can be asked for.
 - **The REST API refuses it**, `POST /api/v1/quick_router` included: only the first-party app's
   tokens open the REST API.
 - **The token response says so.** Its `scope` ends with `zimmer:quick-router-only`, after the level the

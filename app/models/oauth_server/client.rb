@@ -94,9 +94,6 @@ module OauthServer
     # Whether this client's grants see `quick_router` and no other tool.
     def quick_router_only? = registration_type == QUICK_ROUTER_APP
 
-    # Built into Zimmer's code rather than registered or published by anyone.
-    def built_in? = first_party? || quick_router_only?
-
     def metadata_stale?(now = Time.current)
       metadata_expires_at.nil? || metadata_expires_at <= now
     end
