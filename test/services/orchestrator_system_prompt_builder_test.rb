@@ -266,6 +266,27 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
     assert_includes machine_wait, "A child others are waiting on reports to its parent with `message_parent` when it finishes"
   end
 
+  # Four sessions parked under reason 3 after answering a question, but each answer
+  # sent the human to reply in a different session — three of them to the same one.
+  # He answered there, and the four sat in the action queue holding nothing. Reason 3
+  # holds only while the human's next action is in this session; answers that all
+  # point at one session count as one ask.
+  test "reason 3 holds only while the human's next action is in this session" do
+    prompt = OrchestratorSystemPromptBuilder.build(session: @session)
+    reason_three = prompt[/^3\. \*\*A human invoked this session.*?$/]
+    one_session = prompt[/^\*\*Exactly one session per human-initiated goal stays unarchived\.\*\*.*?$/]
+
+    assert reason_three.present?, "could not isolate reason 3 from the lifecycle section"
+    assert one_session.present?, "could not isolate the one-session-per-goal rule"
+    assert_includes reason_three, "This reason holds only while the human's next action happens in this session"
+    assert_includes reason_three, "If your answer sends them to reply, approve or decide in another session, that session already holds the ask"
+    assert_includes reason_three, "report to your parent if you have one, and archive"
+    assert_includes reason_three, "An answer a Live Mode assistant has already read back to the person on the call has been delivered"
+    # The narrowing must not remove the core case.
+    assert_includes reason_three, "A session whose own written answer is the deliverable, with nothing else holding the ask, still rests here"
+    assert_includes one_session, "Several sessions whose answers all send the human to the same session count as one ask, and only that session stays"
+  end
+
   # Reason 1 used to offer two exits — do it yourself, or report to a parent — and
   # presented missing scope as terminal. A session that could have spawned the root
   # owning the fix parked instead, four times, while an alert kept firing (#859).
