@@ -55,7 +55,8 @@ module Mcp
     # @param oauth_grant_id [Integer, nil] the OauthServer::Grant this request authenticated with, nil
     #   for an API key. A grant is what a remote MCP client such as a Claude.ai connector holds after a
     #   human approved it, so it says the caller is that human's assistant rather than one of the
-    #   fleet's agents. It grants nothing and scopes nothing. On its own it names who approved the
+    #   fleet's agents. It grants nothing, and scopes nothing except on a quick-router-only client's
+    #   grant, which #tools narrows to `quick_router`. On its own it names who approved the
     #   CLIENT, not who wrote a given argument; only a grant that also holds
     #   OauthServer::ACT_AS_HUMAN_SCOPE — the approver's explicit choice — makes the words its client
     #   delivers into a session a HumanMessage (see #capture_assistant_message).
@@ -104,8 +105,20 @@ module Mcp
       end
     end
 
+    # The tools this connection sees. A grant whose client is a quick-router-only
+    # app (OauthServer::QuickRouterApps) sees the full `quick_router` and nothing
+    # else, whatever `?tool_groups=` asks for: the groups can narrow it to none
+    # (`live_mode` swaps in its prompt-only variant, which is not kept), never widen it.
     def tools
-      @tools ||= Registry.tools_for(@tool_groups)
+      @tools ||= begin
+        tools = Registry.tools_for(@tool_groups)
+        quick_router_only? ? tools.select { |tool| tool == Tools::QuickRouter } : tools
+      end
+    end
+
+    # Whether this connection's grant reaches `quick_router` and nothing else.
+    def quick_router_only?
+      oauth? && oauth_grant&.client&.quick_router_only? == true
     end
 
     # Agent roots this connection may spawn sessions for, nil when unrestricted.

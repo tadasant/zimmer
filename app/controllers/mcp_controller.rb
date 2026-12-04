@@ -29,7 +29,9 @@ require "mcp"
 # server (OauthServer): what a remote MCP client such as a Claude.ai custom
 # connector holds after a human approved it at /oauth/authorize. It opens exactly
 # what an `api` key opens here — every tool group, `?tool_groups=` honoured the
-# same way — and nothing outside /mcp. An unauthenticated request is answered 401
+# same way — and nothing outside /mcp. The exception is a grant to a
+# quick-router-only app (OauthServer::QuickRouterApps), which sees `quick_router`
+# and no other tool (Mcp::Context#tools). An unauthenticated request is answered 401
 # with a `WWW-Authenticate` header naming the protected-resource metadata
 # (RFC 9728), which is how such a client discovers where to get a token.
 #
@@ -163,6 +165,9 @@ class McpController < Api::BaseController
       "notifications, triggers, system health, the agent gates' decision ledger, the work backlog, " \
       "and the Settings page's global defaults. " \
       "Enabled tool groups: #{mcp_context.tool_groups.join(', ')}."
+    if mcp_context.quick_router_only?
+      return "#{Mcp::Tools::QuickRouter::SERVER_INSTRUCTIONS} This connection can call `quick_router` and nothing else."
+    end
     return text unless quick_router_nudge?
 
     "#{Mcp::Tools::QuickRouter::SERVER_INSTRUCTIONS} #{text}"
@@ -202,7 +207,8 @@ class McpController < Api::BaseController
         # approved (Claude.ai), an API key is the fleet's. quick_router reads it to
         # pick a default scheduling class, and the tools that deliver words into a
         # session read its scope to decide whether those words are the human's
-        # (Mcp::Context#capture_assistant_message). Nothing reads it as a scope on reach.
+        # (Mcp::Context#capture_assistant_message). The one read of it as a scope on reach
+        # is a quick-router-only client's grant, which Mcp::Context#tools narrows.
         oauth_grant: @oauth_grant,
         request_started_at: @request_started_at
       )

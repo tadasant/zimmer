@@ -164,7 +164,8 @@ public struct OAuthGrant: Codable, Hashable, Sendable, Identifiable {
     public var clientLabel: String
     public var clientID: String
     public var firstParty: Bool
-    /// `published` (described by a metadata document at its client_id URL) or `self_registered`.
+    /// `published` (described by a metadata document at its client_id URL), `self_registered`,
+    /// `built_in` (Zimmer's own app) or `built_in_quick_router_only`.
     public var registration: String
     public var publisherHost: String?
     public var userEmail: String
@@ -228,9 +229,12 @@ public struct OAuthGrant: Codable, Hashable, Sendable, Identifiable {
     public static func privilegeLabel(actsAsYou: Bool) -> String { actsAsYou ? "Acts on your behalf" : "Relay only" }
     public var privilegeLabel: String { Self.privilegeLabel(actsAsYou: actsAsYou) }
 
-    /// The page's registration badge: "Published by <host>" or "Self-registered".
+    /// The page's registration badge: "Published by <host>", "Built in", "Built in · Quick Router only"
+    /// or "Self-registered".
     public var registrationLabel: String {
         if registration == "published", let publisherHost { return "Published by \(publisherHost)" }
+        if registration == "built_in" { return "Built in" }
+        if registration == "built_in_quick_router_only" { return "Built in · Quick Router only" }
         return "Self-registered"
     }
 

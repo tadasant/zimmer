@@ -136,6 +136,7 @@ export default defineConfig({
             { label: "Transcript hooks", slug: "extend/transcript-hooks" },
             { label: "The browser extension", slug: "extend/browser-extension" },
             { label: "The iOS app", slug: "extend/ios-app" },
+            { label: "Asking Zimmer from a native app", slug: "extend/native-app-quick-router" },
             { label: "Zimmer plugins", slug: "extend/zimmer-plugins" },
           ],
         },
