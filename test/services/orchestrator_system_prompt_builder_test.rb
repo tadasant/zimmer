@@ -279,12 +279,12 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
     assert reason_three.present?, "could not isolate reason 3 from the lifecycle section"
     assert one_session.present?, "could not isolate the one-session-per-goal rule"
     assert_includes reason_three, "This reason holds only while the human's next action happens in this session"
-    assert_includes reason_three, "If your answer sends them to reply, approve or decide in another session, that session already holds the ask"
+    assert_includes reason_three, "If your answer sends them to reply, approve or decide in another session that is still waiting on them, that session already holds the ask"
     assert_includes reason_three, "report to your parent if you have one, and archive"
-    assert_includes reason_three, "An answer a Live Mode assistant has already read back to the person on the call has been delivered"
+    assert_includes reason_three, "An answer a Live Mode assistant has already read back to the person on the call, and that asks nothing more of them here, has been delivered"
     # The narrowing must not remove the core case.
     assert_includes reason_three, "A session whose own written answer is the deliverable, with nothing else holding the ask, still rests here"
-    assert_includes one_session, "Several sessions whose answers all send the human to the same session count as one ask, and only that session stays"
+    assert_includes one_session, "When several sessions' answers all send the human to the same session, they are one goal: that session is the one that stays, and the others archive"
   end
 
   # Reason 1 used to offer two exits — do it yourself, or report to a parent — and
