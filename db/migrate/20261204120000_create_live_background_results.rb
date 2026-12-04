@@ -6,7 +6,6 @@ class CreateLiveBackgroundResults < ActiveRecord::Migration[8.1]
   def change
     create_table :live_background_results do |t|
       t.references :live_conversation, null: false, foreign_key: { on_delete: :cascade }
-      t.bigint :root_session_id, null: false
       t.references :session, null: false, foreign_key: { on_delete: :cascade }
       t.string :event_id, null: false
       t.string :kind, null: false
@@ -14,7 +13,6 @@ class CreateLiveBackgroundResults < ActiveRecord::Migration[8.1]
       t.datetime :occurred_at, null: false
       t.datetime :offered_at
       t.string :offered_claim
-      t.bigint :offered_conversation_id
       t.bigint :offered_turn_id
       t.datetime :delivered_at
       t.bigint :delivered_after_turn_id

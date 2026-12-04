@@ -77,6 +77,12 @@ module LiveConversations
                               .find_each { |subscription| receive_for(subscription, event) }
     end
 
+    # The conversation is over: drop what it had not said, and stop listening.
+    def sever(conversation)
+      LiveBackgroundResult.unsaid.where(live_conversation_id: conversation.id).find_each { |row| row.drop!("the conversation ended") }
+      SessionEventSubscription.where(subscriber_type: "LiveConversation", subscriber_id: conversation.id).delete_all
+    end
+
     # What is waiting for this conversation's next turn: its own, nobody else's.
     def waiting(conversation)
       LiveBackgroundResult.unsaid.where(live_conversation_id: conversation.id)
@@ -122,7 +128,7 @@ module LiveConversations
 
     # A call's model has these now.
     def deliver(conversation, call:, ids:)
-      LiveBackgroundResult.unsaid.where(id: ids, offered_conversation_id: conversation.id, delivered_at: nil)
+      LiveBackgroundResult.unsaid.where(id: ids, live_conversation_id: conversation.id, delivered_at: nil)
                           .where("split_part(offered_claim, ':', 1) = ?", call)
                           .update_all(delivered_at: Time.current, delivered_after_turn_id: conversation.turns.maximum(:id).to_i, updated_at: Time.current)
     end
@@ -133,14 +139,14 @@ module LiveConversations
 
     # A typed answer was given in full.
     def note_typed_answer(conversation)
-      answered(LiveBackgroundResult.unsaid.where(offered_conversation_id: conversation.id, offered_claim: REPLY_CLAIM).to_a)
+      answered(LiveBackgroundResult.unsaid.where(live_conversation_id: conversation.id, offered_claim: REPLY_CLAIM).to_a)
     end
 
     # The assistant said something on a call. A result its model was handed is
     # said once the person has spoken since.
     def note_spoken_line(conversation)
       last_user = conversation.turns.where(role: "user").maximum(:id).to_i
-      answered(LiveBackgroundResult.unsaid.where(offered_conversation_id: conversation.id).where.not(delivered_at: nil)
+      answered(LiveBackgroundResult.unsaid.where(live_conversation_id: conversation.id).where.not(delivered_at: nil)
                                    .where(delivered_after_turn_id: ...last_user).to_a)
     end
 
@@ -164,7 +170,7 @@ module LiveConversations
         kind = kind_of(event, subscription)
         return unless kind
 
-        queue(conversation, subscription.session_id, event, kind)
+        queue(conversation, event, kind)
         subscription.delivered!(event) if subscription.last_event_id != event.event_id
       end
 
@@ -180,7 +186,7 @@ module LiveConversations
         end
       end
 
-      def queue(conversation, root_id, event, kind)
+      def queue(conversation, event, kind)
         LiveBackgroundResult.transaction do
           # The newest state of one session is the one worth hearing.
           if kind != "message"
@@ -190,7 +196,7 @@ module LiveConversations
             states.where(offered_at: nil).find_each { |row| row.drop!("superseded") }
           end
           LiveBackgroundResult.create!(
-            live_conversation: conversation, root_session_id: root_id, session: event.session, event_id: event.event_id,
+            live_conversation: conversation, session: event.session, event_id: event.event_id,
             occurred_at: event.occurred_at, kind: kind,
             message: (event.data["message"].to_s.truncate(LiveBackgroundResult::MESSAGE_LIMIT) if kind == "message")
           )
@@ -259,12 +265,11 @@ module LiveConversations
       end
 
       def put_on_thread(row, conversation, claim)
-        turn_id = row.offered_turn_id if row.offered_conversation_id == conversation.id
-        turn_id ||= conversation.turns.create!(
+        turn_id = row.offered_turn_id || conversation.turns.create!(
           role: "tool", tool_name: TOOL_NAME, call_id: "background_#{row.id}", tool_error: false,
           tool_arguments: { "session_id" => row.session_id, "kind" => row.kind }, tool_output: text_for(row)
         ).id
-        row.update!(offered_at: Time.current, offered_claim: claim, offered_conversation_id: conversation.id, offered_turn_id: turn_id,
+        row.update!(offered_at: Time.current, offered_claim: claim, offered_turn_id: turn_id,
                     delivered_at: nil, delivered_after_turn_id: nil)
       end
 

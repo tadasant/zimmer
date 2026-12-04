@@ -818,8 +818,8 @@ archive retires it to `undelivered` and pages. It cannot be accepted and then si
 An **archived** parent is refused rather than delivered to, since nothing delivers a message to a
 session in the trash — the error names `unarchive_parent: true`, which restores that session and then
 delivers. That is opt-in on purpose: it interrupts a session that considered its work finished. A
-**failed** parent, a session with **no parent** at all (unless a Live conversation started it: that
-conversation is told, see [Work coming back by itself](/sessions/live/#work-coming-back-by-itself)), and a session recorded as **its own** parent
+**failed** parent, a session with **no parent** at all (unless an open Live conversation started or messaged it:
+that conversation is told, see [Work coming back by itself](/sessions/live/#work-coming-back-by-itself)), and a session recorded as **its own** parent
 (`parent_session_id` is client-supplied, and the model checks existence rather than identity) are
 refused outright, and each error says what to do instead. One more error is a retry rather than a
 refusal: a queue **position conflict**, which means another writer of the parent's queue won a race

@@ -141,8 +141,22 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
     assert_empty Results.waiting(current)
 
     stop(@router, "archived")
-    assert_equal [ "needs_input" ], Results.waiting(@conversation).map(&:kind), "nothing new queued for the ended one"
+    assert_empty Results.waiting(@conversation), "what it had not said is dropped, and nothing new is queued"
+    assert_equal "the conversation ended", LiveBackgroundResult.sole.drop_reason
     assert_empty Results.waiting(current)
+
+    # Going back to it does not start listening again: only a new start or message does.
+    current.end!
+    @conversation.reopen!(mode: "text")
+    stop(@router, "failed")
+    assert_empty Results.waiting(@conversation.reload)
+  end
+
+  test "a session whose Live conversation has ended reports to nobody, and is told so" do
+    @conversation.end!
+    result = Sessions::MessageParent.call(child: @router, message: "Done.", reason: "done", source: "test")
+    assert_not result.success?
+    assert_match(/no parent session/, result.error)
   end
 
   test "a result nobody came back for within a day is not brought up" do

@@ -1920,7 +1920,7 @@ class Api::V1::SessionsController < Api::BaseController
   def message_parent_receipt(result)
     base = case result.delivery
     when :live_conversation
-      "Queued for the Live conversation that started this session; its assistant brings it up on the person's next turn"
+      "Queued for the Live conversation that started or messaged this session; its assistant brings it up on the person's next turn"
     when :queued
       "Report queued for parent session ##{result.parent.id}. It will be read when that session's current turn ends."
     when :interrupted

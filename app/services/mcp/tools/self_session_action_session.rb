@@ -248,7 +248,7 @@ module Mcp
 
       def live_conversation_result(child)
         [
-          "## Report Sent to the Live Conversation That Started You",
+          "## Report Sent to the Live Conversation That Started or Messaged You",
           "",
           "- **Delivery:** queued — the Live Mode assistant brings it up on the person's next turn in that conversation",
           "- **Reported by:** session ##{child.id}",

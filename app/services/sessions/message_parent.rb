@@ -48,7 +48,8 @@ module Sessions
   #
   # * **No parent.** A root session was started by a human or a trigger. Nothing
   #   is upstream of it, and the child should say so to its human instead. The
-  #   exception is one a Live conversation started: that conversation is told.
+  #   exception is one an open Live conversation started or messaged: that
+  #   conversation is told.
   # * **The parent is archived.** Its work is over, and delivering into the trash
   #   is exactly the silent loss this exists to end. Refused by default and
   #   `unarchive_parent` is the deliberate override, which restores the parent
@@ -265,17 +266,19 @@ module Sessions
 
     # --- A session a Live conversation started --------------------------------
 
-    # It has no parent session, and the conversation that started it is who is
+    # It has no parent session, and the open Live conversation that started or
+    # messaged it is who is
     # waiting. The event is the whole delivery: the conversation brings it up on
     # the person's next turn (LiveConversations::BackgroundResults).
     def live_listener?
       SessionEventSubscription.where(session: child, subscriber_type: "LiveConversation")
-                              .where(updated_at: LiveConversations::BackgroundResults::LISTEN_FOR.ago..).exists?
+                              .where(updated_at: LiveConversations::BackgroundResults::LISTEN_FOR.ago..)
+                              .where(subscriber_id: LiveConversation.unfinished.select(:id)).exists?
     end
 
     def report_to_live_conversation
       SessionEvents::Publish.message(child, reason: reason, message: message)
-      child.logs.create!(content: "Session ##{child.id} reported to the Live conversation that started it (reason: #{reason}) [#{source}]", level: "info")
+      child.logs.create!(content: "Session ##{child.id} reported to the Live conversation that started or messaged it (reason: #{reason}) [#{source}]", level: "info")
       Result.new(success?: true, parent: nil, delivery: :live_conversation, unarchived: false)
     end
 

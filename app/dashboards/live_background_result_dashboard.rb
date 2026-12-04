@@ -8,7 +8,6 @@ class LiveBackgroundResultDashboard < Administrate::BaseDashboard
   ATTRIBUTE_TYPES = {
     id: Field::Number,
     live_conversation: Field::BelongsTo,
-    root_session_id: Field::Number,
     session_id: Field::Number,
     event_id: Field::String,
     kind: Field::String,
@@ -16,7 +15,6 @@ class LiveBackgroundResultDashboard < Administrate::BaseDashboard
     occurred_at: Field::DateTime,
     offered_at: Field::DateTime,
     offered_claim: Field::String,
-    offered_conversation_id: Field::Number,
     offered_turn_id: Field::Number,
     delivered_at: Field::DateTime,
     delivered_after_turn_id: Field::Number,
@@ -32,7 +30,6 @@ class LiveBackgroundResultDashboard < Administrate::BaseDashboard
   SHOW_PAGE_ATTRIBUTES = %i[
     id
     live_conversation
-    root_session_id
     session_id
     event_id
     kind
@@ -40,7 +37,6 @@ class LiveBackgroundResultDashboard < Administrate::BaseDashboard
     occurred_at
     offered_at
     offered_claim
-    offered_conversation_id
     offered_turn_id
     delivered_at
     delivered_after_turn_id

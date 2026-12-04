@@ -61,6 +61,9 @@ class LiveConversation < ApplicationRecord
       .order(Arel.sql("ended_at DESC NULLS LAST"), id: :desc)
   }
 
+  # A conversation that is over hears nothing more, and owes nothing it had not
+  # said: a new conversation severs the ties (LiveConversations::BackgroundResults).
+  after_update_commit :sever_background_results, if: -> { saved_change_to_status? && (ended? || failed?) }
   after_update_commit :broadcast_header, if: -> { saved_change_to_status? || saved_change_to_mode? || saved_change_to_responding_since? || saved_change_to_mcp_servers? || saved_change_to_title? }
 
   # The TurnSource surfaces a client driving a conversation can be.
@@ -308,6 +311,12 @@ class LiveConversation < ApplicationRecord
   end
 
   private
+
+  def sever_background_results
+    LiveConversations::BackgroundResults.sever(self)
+  rescue StandardError => e
+    ErrorReporter.report_exception(e, context: { source: "LiveConversation#sever_background_results", live_conversation_id: id })
+  end
 
   def mcp_servers_is_a_list_of_names
     return if mcp_servers.is_a?(Array) && mcp_servers.all? { |name| name.is_a?(String) && name.present? }

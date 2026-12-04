@@ -538,10 +538,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
     t.datetime "occurred_at", null: false
     t.datetime "offered_at"
     t.string "offered_claim"
-    t.bigint "offered_conversation_id"
     t.bigint "offered_turn_id"
     t.datetime "raised_at"
-    t.bigint "root_session_id", null: false
     t.bigint "session_id", null: false
     t.datetime "updated_at", null: false
     t.index ["created_at"], name: "index_live_background_results_waiting", where: "((raised_at IS NULL) AND (dropped_at IS NULL))"
