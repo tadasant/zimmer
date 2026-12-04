@@ -52,7 +52,7 @@ class Mcp::Tools::StatusSummaryParityTest < ActiveSupport::TestCase
 
   # Freshness counts this session's own transcript, so a blurb asking about a
   # session that has since been archived still reads "current".
-  test "get_session says when a session the summary names has been archived since" do
+  test "get_session says when a session the summary names is archived" do
     orphan = Session.create!(prompt: "p", status: :archived, archived_at: 1.minute.ago,
                              git_root: "https://github.com/test/repo.git")
     SessionStatusSummary.create!(
@@ -63,7 +63,7 @@ class Mcp::Tools::StatusSummaryParityTest < ActiveSupport::TestCase
     output = Mcp::Tools::GetSession.new(context: @context).call("id" => @session.id)
 
     assert_includes output, "**Freshness:** current"
-    assert_includes output, "- **Since written:** Session ##{orphan.id}, named in this summary, has been archived"
+    assert_includes output, "- **Named sessions archived:** Session ##{orphan.id}, named in this summary, is archived now."
   end
 
   # #988: "current — no transcript events since it was written" was rendered

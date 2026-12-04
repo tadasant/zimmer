@@ -150,7 +150,7 @@ module Mcp
         summary_chars = summary_chars(args)
         overrides = AppSetting.current.genesis_class_overrides || {}
         categories = BoardCategory.where(id: window.filter_map(&:board_category_id).uniq).index_by(&:id)
-        archived_mentions = summary_chars.positive? ? SessionStatusSummary.archived_since_written(window.map(&:status_summary)) : {}
+        archived_mentions = summary_chars.positive? ? SessionStatusSummary.archived_mentions(window.map(&:status_summary)) : {}
 
         lines = [
           "## Your board (the dashboard's decision board)",
@@ -387,8 +387,8 @@ module Mcp
             lines << "- **Generated status** (#{freshness}): #{truncate(summary.summary, summary_chars)}"
             # Freshness counts only this session's own transcript; a session the
             # blurb asks about can end without this one moving at all.
-            if (ended = SessionStatusSummary.archived_since_line(archived_mentions[summary.id]))
-              lines << "- **Since written:** #{ended}"
+            if (ended = SessionStatusSummary.archived_mentions_line(archived_mentions[summary.id]))
+              lines << "- **Named sessions archived:** #{ended}"
             end
           else
             lines << "- **Generated status:** none yet"

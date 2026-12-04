@@ -244,12 +244,13 @@ class Mcp::Tools::LiveModeToolsTest < ActiveSupport::TestCase
       )
       orphan.update!(status: :archived, archived_at: 1.hour.ago)
 
-      board = Mcp::Tools::LiveModeGetUserView.new(context: context).call({ "carplay_fit" => "not_laptop_only" })
+      board = Mcp::Tools::LiveModeGetUserView.new(context: context)
+                                             .call({ "order" => "last_touched", "carplay_fit" => "not_laptop_only" })
 
       assert_not_includes board, "(ID: #{orphan.id})", "the archived session is never a row"
       assert_includes board, "(ID: #{asker.id})"
-      assert_includes board, "- **Since written:** Session ##{orphan.id}, named in this summary, has been archived " \
-                             "since it was written, so anything it asks about it is already done."
+      assert_includes board, "- **Named sessions archived:** Session ##{orphan.id}, named in this summary, is archived " \
+                             "now. If the summary asks to archive or trash it, that is already done"
 
       result = Mcp::Tools::LiveModeActionSession.new(context: context).call("action" => "archive", "session_id" => orphan.id)
 

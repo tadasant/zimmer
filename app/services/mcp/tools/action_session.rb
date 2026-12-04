@@ -776,8 +776,8 @@ module Mcp
         end
         unless archived
           # A concurrent archive won the lock: the session is archived, which is
-          # what the caller asked for.
-          return already_archived(session.reload) if session.reload.archived?
+          # what the caller asked for. The lock reloaded it.
+          return already_archived(session) if session.archived?
 
           raise ToolError, "Session cannot be trashed from current status: #{session.status}"
         end
