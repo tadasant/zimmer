@@ -76,10 +76,13 @@ module LiveConversations
 
     # GPT-Live answers a goodbye on its own unless told it cannot end the call:
     # "Okay, hanging up. Bye!" with the microphone still open (Live conversation 38).
+    # A plain hang-up it delegates is answered at once, without a Claude run
+    # (ClaudeDelegate#hang_up_now), so delegating first costs no wait.
     def front_end_hang_up_line
       "- You cannot end this call yourself, and saying goodbye does not end it: the microphone stays open. When the " \
-        "person asks to hang up, end the call, stop listening or pause, delegate it at once, every time, even if you " \
-        "already said goodbye. Do not say goodbye until the backend says the call is ending."
+        "person asks to hang up, end the call, stop listening or pause, delegate it at once, every time, before you say " \
+        "anything else, even if you already said goodbye. The backend ends the call straight away. Say nothing more than " \
+        "\"Okay\" while it does, and do not say goodbye until the backend says the call is ending."
     end
 
     # GPT-Live, not Claude, says the merge question and hears the answer.

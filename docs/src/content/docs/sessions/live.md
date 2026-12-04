@@ -532,9 +532,18 @@ loses nothing, and calling again is one tap.
   an event did not come. A move to another conversation is not followed while a hang-up is pending,
   and a `switch_live_conversation` in the same reply is answered but not acted on: the hang-up wins. A client that does not say `hangs_up`, an iOS build from before it for instance, gets
   `hang_up` refused, and the model tells the person to tap End.
-- **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating:
-  Claude calls `hang_up`, the delegation answers `end_call`, and the client ends the call once the
-  goodbye after it has been said. GPT-Live is told that a goodbye of its own ends nothing and that a
+- **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating.
+  OpenAI's GPT-Live session takes no function tools: a tool runs only on a backend model, so a
+  `hang_up` of GPT-Live's own is not possible. A delegated line that is only a request to hang up
+  ("hang up", "Zimmer, hang up", "okay, end the call, thanks", "that's all, bye", but not "pause";
+  `LiveConversations::HangUpRequest`) does not start Claude. Zimmer runs the same `hang_up` Claude
+  would have called, with the same tool turn and `tool_call` row under the delegation's id, and the
+  delegation answers "Okay, hanging up." with `end_call` straight away, ahead of the spend cap and of
+  other delegations still running. Any other line goes to Claude, which calls `hang_up` when the
+  line asks for it, and the delegation answers `end_call` once the run is over. That is the slow
+  path, about twenty seconds. Either way the client ends the call once the goodbye after it has been
+  said. The line checked is the one the client sent with the delegation, or, when it sent none, the
+  person's last line if it was recorded in the last 15 seconds. GPT-Live is told that a goodbye of its own ends nothing and that a
   hang-up is always delegated, but it can still answer one itself ("Okay, hanging up. Bye!"). So
   both clients (`GptLiveCall` on the web, `GptLiveConductor` on the phone and in the car) also end
   the call when the person's line asked to hang up ("hang up", "end the call", "stop listening",
@@ -916,7 +925,8 @@ once the conversation has ended or left `gpt_live_claude`. The CLI reaches it at
 (`AppUrl`), the way agent sessions reach `/mcp`. The token, the request and the instructions go to the
 CLI in mode-0600 files and on stdin, never on its command line. Each tool call is recorded as a tool
 turn and a `tool_call` row under the delegation's id, which is also how Zimmer learns that Claude hung
-up.
+up. A plain "hang up" never gets this far: it is answered without a run
+([Hanging up by voice](#hanging-up-by-voice)).
 
 A failure is loud. It is logged at WARN as `[live.claude] delegation failed kind=… exit=… model=…
 message=…`, and it goes on the ledger with its kind and whatever the run spent. The voice says what
