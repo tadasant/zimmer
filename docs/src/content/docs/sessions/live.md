@@ -274,22 +274,26 @@ what it reports back short enough for the live model to say aloud.
 
 What a conversation starts comes back to it without being asked after. Starting a session
 (`quick_router`) or messaging one (`follow_up`) subscribes the conversation to that session's [MCP
-events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events), and everything started under it,
-for three days from the last time it was started or messaged there
-(`LiveConversations::BackgroundResults`). Live Mode starts a router and the answer is usually a session
-below it, so the whole tree counts:
+events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events), for three days from the last time it
+was started or messaged there (`LiveConversations::BackgroundResults`). Only that session's: Live Mode
+deals with one boundary, the way a parent session does. What the sessions under it do is theirs to report
+up, and Live Mode hears it when the session it started reports.
 
-| What happens | Brought up |
+| What the session Live Mode started or messaged does | Brought up |
 | --- | --- |
-| The session the conversation started reports with `message_parent` | Yes, in its own words |
-| A session under it reports to its own parent | No, that report is the parent's |
-| A session fails | Yes, unless a session above it in the tree is still `waiting` or `running`, and so will hear of it |
-| A session rests in `needs_input` | The same, or if it is still resting there 3 minutes later |
-| A session is archived | Yes, once nothing in the tree is still going and nothing in it is waiting on you |
+| Reports with `message_parent` | Yes, in its own words |
+| Fails | Yes |
+| Rests in `needs_input` | Yes, if it is still there when the conversation is next answered |
+| Is archived | Yes |
 
-So a router that starts a worker and archives itself is not an answer; the worker finishing is. A
-session that reported `done` or `question` does not come back a second time for stopping, until somebody
-messages it again; it does for failing. A session's newer state replaces its older one not yet said.
+A router usually archives once it has started a worker, so "finished" from a router can mean "routed".
+Its report is the answer. A session that reported `done` or `question` does not come back a second time
+for stopping, until somebody messages it again; it does for failing. A session's newer state replaces its
+older one not yet said.
+
+**A new conversation severs the ties.** Results come back only to the conversation that started or
+messaged the session, and only while it is open. Nothing carries over to the next conversation, and an
+ended one hears nothing more.
 
 **It is said on your next turn, never in the middle of a silence.** A typed reply and a GPT-Live
 delegation put what is waiting on the thread before the model is asked. During a call the client learns
@@ -304,7 +308,7 @@ typed or delegated result counts as said when that answer is given, and one that
 call, the client reports that its model has the result, and it counts as said when the assistant answers you
 after you have spoken since; a call that dropped before then leaves it for the next one. Claude is told which
 results the call's voice already has. Only a line a signed-in person wrote uses a result up. A result is dropped if its session has moved on, or you asked about that session here, before
-it was offered, and if a day passes. If the conversation has ended, it goes to the one you are in now.
+it was offered, and if a day passes.
 
 What the model is given is a headline and at most 700 characters: the session's own report, its current
 status summary, or its last message. It is on the thread as a `background_results` tool turn, which the

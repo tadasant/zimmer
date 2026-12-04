@@ -5,21 +5,19 @@ module LiveConversations
   #
   # The conversation is subscribed to the session it starts (`quick_router`) or
   # messages (`follow_up`), the way a parent session is subscribed to its child
-  # (SessionEventSubscription). Live Mode starts a router, and the answer is
-  # usually a session below it, so its subscription covers everything started
-  # under that session too.
+  # (SessionEventSubscription). Only to that session: what the sessions under it
+  # do is theirs to report up, and Live Mode hears it when that session does. One
+  # boundary, as Tadas decided on 2026-12-04.
   #
   # == What comes back (#receive)
   #
-  # - A report the subscribed session addresses to whoever started it
-  #   (`message_parent`). A report one session makes to another under it is
-  #   theirs, and is not brought up.
-  # - A session at rest in needs_input, or failed, with nobody above it still
-  #   going to deal with it. When somebody is, a needs_input is brought up if it
-  #   is still there after SETTLE_FOR.
-  # - The work ending: a session archived, with nothing in the tree left going
-  #   and nothing in it waiting on the person. So a router that starts a worker
-  #   and archives itself is not an answer, and the worker finishing is.
+  # - A report the subscribed session makes with `message_parent`.
+  # - The subscribed session failing, coming to rest in needs_input, or being
+  #   archived — the last not when it has already reported here and nobody has
+  #   spoken to it since.
+  #
+  # Only to the conversation that started or messaged it, and only while that
+  # conversation is open: starting a new one severs the ties.
   #
   # == How it is said (#offer)
   #
@@ -42,14 +40,11 @@ module LiveConversations
   # answer that failed, leave the result to be offered again.
   module BackgroundResults
     TOOL_NAME = "background_results"
-    SETTLE_FOR = 3.minutes
     # How long after it was started, or last messaged from here, a session's
     # events still come back to the conversation.
     LISTEN_FOR = 3.days
     # A session that has just reported does not also come back for stopping.
     REPORTED_WITHIN = 30.minutes
-    TREE_LIMIT = 200
-    DEPTH_LIMIT = 10
     SUMMARY_CHARS = 700
     MAX_OFFERED = 5
     REPLY_CLAIM = "reply"
@@ -74,29 +69,18 @@ module LiveConversations
       ).touch
     end
 
-    # Queue what +event+ means for every conversation listening, if it means
-    # anything.
-    #
-    # @param settled [Boolean] SETTLE_FOR has passed since it happened
-    def receive(event, settled: false)
-      listening = SessionEventSubscription.where(subscriber_type: "LiveConversation", updated_at: LISTEN_FOR.ago..)
-      return unless listening.exists?
-
-      lineage = lineage_of(event.session)
-      listening.where(session_id: lineage).group_by(&:subscriber_id).each_value do |held|
-        # The nearest subscribed session: one started under another is told of once.
-        nearest = held.min_by { |subscription| lineage.index(subscription.session_id) }
-        receive_for(nearest, event, settled: settled)
-      end
+    # Queue what +event+ means for the open conversations listening to its
+    # session, if it means anything.
+    def receive(event)
+      SessionEventSubscription.where(subscriber_type: "LiveConversation", session_id: event.session_id, updated_at: LISTEN_FOR.ago..)
+                              .where(subscriber_id: LiveConversation.unfinished.select(:id))
+                              .find_each { |subscription| receive_for(subscription, event) }
     end
 
-    # What is waiting for this conversation's next turn. The one being held right
-    # now takes over whatever an ended one was still waiting for: the person has
-    # moved on, and the work is still theirs.
+    # What is waiting for this conversation's next turn: its own, nobody else's.
     def waiting(conversation)
-      theirs = LiveBackgroundResult.where(live_conversation_id: conversation.id)
-      left = LiveBackgroundResult.where(live_conversation_id: LiveConversation.where(status: LiveConversation::ENDED).select(:id))
-      LiveBackgroundResult.unsaid.merge(theirs.or(left)).where(created_at: LiveBackgroundResult::EXPIRES_AFTER.ago..).order(:id)
+      LiveBackgroundResult.unsaid.where(live_conversation_id: conversation.id)
+                          .where(created_at: LiveBackgroundResult::EXPIRES_AFTER.ago..).order(:id)
     end
 
     # How many a call could be handed, for the poll that decides whether to ask.
@@ -173,11 +157,11 @@ module LiveConversations
     class << self
       private
 
-      def receive_for(subscription, event, settled:)
+      def receive_for(subscription, event)
         conversation = subscription.subscriber
         return if conversation.nil?
 
-        kind = kind_of(event, subscription, settled: settled)
+        kind = kind_of(event, subscription)
         return unless kind
 
         queue(conversation, subscription.session_id, event, kind)
@@ -185,38 +169,15 @@ module LiveConversations
       end
 
       # What this event is worth to the conversation: a kind, or nil.
-      def kind_of(event, subscription, settled:)
-        session = event.session
-        root_id = subscription.session_id
-        state = event.data["state"]
-        if event.name == SessionEvents::MESSAGE
-          return session.id == root_id ? "message" : nil
-        end
+      def kind_of(event, subscription)
+        return "message" if event.name == SessionEvents::MESSAGE
+
+        case event.data["state"]
         # Failing is news even just after a report.
-        return "failed" if state == "failed" && !attended?(session, root_id)
-        return nil if state == "failed" || reported_since?(session, subscription)
-
-        case state
-        when "needs_input"
-          return nil unless session.reload.needs_input?
-          return "needs_input" if settled || !attended?(session, root_id)
-
-          LiveBackgroundResultJob.set(wait: SETTLE_FOR).perform_later(event.id, settled: true)
-          nil
-        when "archived"
-          tree = statuses_under(root_id)
-          "finished" if tree.none? { |status| Session::TURN_STATUSES.include?(status) || status == "needs_input" }
+        when "failed" then "failed"
+        when "needs_input" then "needs_input" if event.session.reload.needs_input? && !reported_since?(event.session, subscription)
+        when "archived" then "finished" unless reported_since?(event.session, subscription)
         end
-      end
-
-      # Somebody between the session and the subscribed one is still going, and
-      # so will hear of it and can deal with it.
-      def attended?(session, root_id)
-        return false if session.id == root_id
-
-        above = lineage_of(session).drop(1)
-        above = above.take(above.index(root_id).to_i + 1)
-        Session.where(id: above, status: Session::TURN_STATUSES).exists?
       end
 
       def queue(conversation, root_id, event, kind)
@@ -248,34 +209,13 @@ module LiveConversations
                     .where("EXISTS (SELECT 1 FROM live_background_results r WHERE r.event_id = session_events.event_id)").exists?
       end
 
-      # The session's id and those above it, nearest first.
-      def lineage_of(session)
-        ids = [ session.id ]
-        parent = session.parent_session_id
-        while parent && ids.size < DEPTH_LIMIT && ids.exclude?(parent)
-          ids << parent
-          parent = Session.where(id: parent).pick(:parent_session_id)
-        end
-        ids
-      end
-
-      def statuses_under(root_id)
-        seen = {}
-        frontier = [ root_id ]
-        while frontier.any? && seen.size < TREE_LIMIT
-          seen.merge!(Session.where(id: frontier).pluck(:id, :status).to_h)
-          frontier = Session.where(parent_session_id: frontier).limit(TREE_LIMIT).pluck(:id) - seen.keys
-        end
-        seen.values
-      end
-
-      # What this claim may take: nothing it, or an answer here, already has.
+      # What this claim may take: nothing it, or another answer, already has.
       # - a call takes what no other claim in it has taken;
       # - a typed answer also takes back what a call here was never heard to say;
       # - a delegation leaves what its own call has, or its model would say it too.
       def available(conversation, claim:, call:)
         scope = waiting(conversation)
-        elsewhere = scope.where(offered_at: nil).or(scope.where.not(offered_conversation_id: conversation.id))
+        elsewhere = scope.where(offered_at: nil)
         case claim
         when REPLY_CLAIM then elsewhere.or(scope.where.not(offered_claim: REPLY_CLAIM))
         when DELEGATION_CLAIM then elsewhere

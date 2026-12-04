@@ -762,7 +762,8 @@ delivery and the published event commit together, so a report the parent could n
 published. `force_immediate` is the exception: the interrupt comes first and the event is written after it. A parent's subscription covers `session.message` only. To
 be woken when a session stops, arm `wake_me_up_when_session_changes_state` as before.
 
-A Live conversation is subscribed the same way, to both events of the sessions it starts and messages; see
+A Live conversation is subscribed the same way, to both events of the sessions it starts and messages
+(those sessions only, not the ones under them); see
 [Work coming back by itself](/sessions/live/#work-coming-back-by-itself).
 
 Both tables are listed read-only at `/supervisor/session_events` and

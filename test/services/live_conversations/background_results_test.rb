@@ -22,10 +22,10 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
     session.reload
   end
 
-  def stop(session, state, settled: false)
+  def stop(session, state)
     session.update_column(:status, Session.statuses[state])
     event = SessionEvents::Publish.state_changed(session.reload, state: state, key: SecureRandom.hex(4))
-    Results.receive(event, settled: settled)
+    Results.receive(event)
   end
 
   def report(session, text, reason: "done")
@@ -40,62 +40,34 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
 
   # --- What comes back -------------------------------------------------------
 
-  test "a router that started a worker and archived itself is not an answer; the worker finishing is" do
+  # One boundary (Tadas, 2026-12-04): the session Live Mode started or messaged, never those under it.
+  test "only the session itself comes back: finishing, failing and needing the person; nothing under it" do
     worker = create_session(parent_session_id: @router.id, title: "Do the work")
-    stop(@router, "archived")
-    assert_empty waiting
-
-    stop(worker, "archived")
-    assert_equal [ "finished" ], waiting
-    assert_equal worker, Results.waiting(@conversation).sole.session
-  end
-
-  test "a great-grandchild needing the person comes back, once nothing else is going" do
-    worker = create_session(parent_session_id: @router.id)
     helper = create_session(parent_session_id: worker.id, title: "Ask which colour")
-    stop(@router, "archived")
-    stop(worker, "archived")
     stop(helper, "needs_input")
-    assert_equal [ "needs_input" ], waiting
-  end
-
-  test "a worker at rest under a router that is still going is left to it, then brought up if it is still there" do
-    worker = create_session(parent_session_id: @router.id)
-    worker.update_column(:status, Session.statuses["needs_input"])
-    event = SessionEvents::Publish.state_changed(worker, state: "needs_input", key: "a")
-
-    assert_enqueued_with(job: LiveBackgroundResultJob, args: [ event.id, { settled: true } ]) { Results.receive(event) }
+    stop(worker, "failed")
+    stop(worker, "archived")
+    report(worker, "router, I am done")
     assert_empty waiting
 
-    Results.receive(event, settled: true)
+    stop(@router, "needs_input")
     assert_equal [ "needs_input" ], waiting
+    stop(@router, "failed")
+    assert_equal [ "failed" ], waiting, "the newer state replaces the older one not yet said"
   end
 
-  test "a worker that moved on inside that window is not brought up" do
-    worker = create_session(parent_session_id: @router.id, status: "needs_input")
-    event = SessionEvents::Publish.state_changed(worker, state: "needs_input", key: "a")
-    worker.update_column(:status, Session.statuses["running"])
-    Results.receive(event, settled: true)
+  test "a router that archived after starting a worker has finished, as far as Live Mode is concerned" do
+    create_session(parent_session_id: @router.id)
+    stop(@router, "archived")
+    assert_equal [ "finished" ], waiting
+  end
+
+  test "a session that has moved on since it stopped is not brought up for it" do
+    @router.update_column(:status, Session.statuses["needs_input"])
+    event = SessionEvents::Publish.state_changed(@router, state: "needs_input", key: "a")
+    @router.update_column(:status, Session.statuses["running"])
+    Results.receive(event)
     assert_empty waiting
-  end
-
-  test "two workers that each need the person are both brought up, siblings still going or not" do
-    first = create_session(parent_session_id: @router.id, title: "First")
-    second = create_session(parent_session_id: @router.id, title: "Second")
-    create_session(parent_session_id: @router.id, title: "Still going")
-    stop(@router, "archived")
-    stop(first, "needs_input")
-    stop(second, "needs_input")
-    assert_equal %w[needs_input needs_input], waiting
-  end
-
-  test "a worker that failed while its sibling finished is brought up as well" do
-    failing = create_session(parent_session_id: @router.id, title: "Failing")
-    sibling = create_session(parent_session_id: @router.id, title: "Sibling")
-    stop(@router, "archived")
-    stop(failing, "failed")
-    stop(sibling, "archived")
-    assert_equal %w[failed finished], waiting
   end
 
   test "a late or repeated job for an older state changes nothing" do
@@ -104,7 +76,7 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
     travel 1.minute
     stop(@router, "archived")
     assert_equal [ "finished" ], waiting
-    Results.receive(older, settled: true)
+    Results.receive(older)
     assert_equal [ "finished" ], waiting
   end
 
@@ -121,26 +93,6 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
     travel 1.minute
     stop(other, "archived")
     assert_includes waiting, "finished"
-  end
-
-  test "a failed worker the router is dealing with is not brought up; one nobody is dealing with is" do
-    worker = create_session(parent_session_id: @router.id)
-    stop(worker, "failed")
-    assert_empty waiting
-
-    @router.update_column(:status, Session.statuses["archived"])
-    other = create_session(parent_session_id: @router.id)
-    stop(other, "failed")
-    assert_equal [ "failed" ], waiting
-  end
-
-  test "the router's own report comes back; a worker's report to the router does not" do
-    worker = create_session(parent_session_id: @router.id)
-    report(worker, "router, I am done")
-    assert_empty waiting
-
-    report(@router, "The answer is 42.")
-    assert_equal [ "message" ], waiting
   end
 
   test "a session that reported does not also come back for stopping" do
@@ -181,11 +133,16 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
 
   # --- Where it goes ---------------------------------------------------------
 
-  test "a result follows the person to the conversation they are in now, and not to one that is still open" do
-    stop(@router, "archived")
+  # Tadas, 2026-12-04: a new conversation severs all ties.
+  test "a result stays with its own conversation, and a conversation that has ended hears nothing more" do
+    stop(@router, "needs_input")
     @conversation.end!
     current = create_live_conversation(mode: "text")
-    assert_equal [ "finished" ], Results.waiting(current).map(&:kind)
+    assert_empty Results.waiting(current)
+
+    stop(@router, "archived")
+    assert_equal [ "needs_input" ], Results.waiting(@conversation).map(&:kind), "nothing new queued for the ended one"
+    assert_empty Results.waiting(current)
   end
 
   test "a result nobody came back for within a day is not brought up" do
@@ -331,7 +288,7 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
     assert_no_match(/bring this up in one sentence/, seen)
   end
 
-  test "a result offered on a call nobody finished follows the person into typing there, and into another conversation" do
+  test "a result offered on a call nobody finished follows the person into typing there, and not into another conversation" do
     @conversation.switch_mode!("voice")
     report(@router, "The answer is 42.")
     claim(1)
@@ -339,8 +296,7 @@ class LiveConversations::BackgroundResultsTest < ActiveSupport::TestCase
 
     @conversation.end!
     current = create_live_conversation(mode: "text")
-    assert_equal 1, Results.offer(current, claim: Results::REPLY_CLAIM).size
-    assert_equal 1, current.turns.where(tool_name: Results::TOOL_NAME).count
+    assert_empty Results.offer(current, claim: Results::REPLY_CLAIM)
   end
 
   test "turning voice off with a result claimed starts no reply of its own" do

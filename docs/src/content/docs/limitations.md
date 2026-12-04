@@ -6029,10 +6029,9 @@ mentions it: on a call the voice model was told to and may not. The result stays
 session on the board either way. GPT-Live's own handling of silent context is not something CI can run, so
 the tests stop at what the client sends it.
 
-A result waits while any session in the tree is `waiting`, which includes one asleep on a pull request the
-merge gate has not rated: "the PR is open" is not brought up until it is merged, held or finished with.
-Lineage is the spawn edge only, so work a router hands to an existing session by `follow_up` does not come
-back through it.
+Live Mode hears only the session it started or messaged. A router that starts a worker and archives
+comes back as "finished" without the worker's answer, unless the router reported it with `message_parent`;
+the worker's own result reaches the router, not Live Mode.
 
 ### Zimmer's own MCP events are poll only, and wait for the oldest open write
 

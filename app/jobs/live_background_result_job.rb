@@ -6,8 +6,8 @@
 class LiveBackgroundResultJob < ApplicationJob
   queue_as :triggers
 
-  def perform(session_event_id, settled: false)
+  def perform(session_event_id)
     event = SessionEvent.find_by(id: session_event_id)
-    LiveConversations::BackgroundResults.receive(event, settled: settled) if event
+    LiveConversations::BackgroundResults.receive(event) if event
   end
 end
