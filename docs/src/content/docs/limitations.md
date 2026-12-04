@@ -538,6 +538,16 @@ and a line that both asks and hedges in words the check does not know ("hang up 
 end the call a turn early. So can a line GPT-Live answers itself that says "bye" to someone else
 ("tell Sam bye", answered "bye to Sam"). Calling again carries on in the same conversation.
 
+### GPT-Live's quick hang-up matches whole lines in English
+
+On `gpt_live_claude`, a delegated line ends the call without a Claude run only when the whole line is
+a request to hang up, in English, give or take a few fillers ("okay", "thanks", "Zimmer", "that's
+all"). Anything else waits for Claude, about twenty seconds, before the call closes: "we're done
+here", "hang up after this one", "can you end the call?". The match is deliberately narrow, because a
+false match ends a call nobody wanted ended. "Pause" and "bye" on their own count, so a delegated
+"bye" said to someone else in the car ends the call. GPT-Live has to delegate the line first, and
+OpenAI offers no way for it to end the call itself.
+
 ### The LiveKit voice engine is a setting with nothing behind it
 
 `livekit_claude` can be chosen, and always falls back to Realtime with "not built yet". It needs a

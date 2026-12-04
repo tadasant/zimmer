@@ -718,12 +718,18 @@ class Api::V1::LiveConversationsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "Two sessions are running." ], response.parsed_body["chunks"]
     assert_equal false, response.parsed_body["end_call"]
 
+    # "Hang up" ends the call in this one request, with no Claude run behind it.
+    post "#{base}/delegations", params: { delegation_id: "item_d2", pending_user_text: "Zimmer, hang up." }, headers: car, as: :json
+    assert_response :success
+    assert_equal [ [ "Okay, hanging up." ], true, true ], response.parsed_body.values_at("chunks", "end_call", "hung_up")
+    assert_equal 1, claude.requests.size
+
     post "#{base}/usage", params: { events: [ { engine: "gpt_live_claude", operation: "voice_session", key: "ios1.1", seconds: 60 },
                                               { engine: "gpt_live_claude", operation: "turn_latency", key: "ios1.2", first_audio_ms: 900 } ] },
                           headers: car, as: :json
     assert_response :created
     assert_equal 2, response.parsed_body["recorded"]
-    assert_equal %w[delegation voice_session turn_latency], LiveUsageEvent.order(:id).pluck(:operation)
+    assert_equal %w[delegation tool_call voice_session turn_latency], LiveUsageEvent.order(:id).pluck(:operation)
   end
 
   test "an app that does not say it runs GPT-Live falls back to Realtime, saying why" do

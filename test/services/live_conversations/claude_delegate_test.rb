@@ -133,6 +133,67 @@ class LiveConversations::ClaudeDelegateTest < ActiveSupport::TestCase
     assert_not LiveConversations::ClaudeDelegate.call(@conversation, delegation_id: "d2", client: other).end_call
   end
 
+  test "a plain hang-up is answered at once without Claude, through the same hang_up the tools would run" do
+    claude = LiveConversationHelpers::FakeClaude.new
+
+    result = LiveConversations::ClaudeDelegate.call(@conversation, delegation_id: "item_bye", pending_user_text: "Zimmer, hang up.",
+                                                    client: claude)
+
+    assert result.end_call
+    assert result.hung_up
+    assert_equal [ "Okay, hanging up." ], result.chunks
+    assert_equal 0, result.rounds
+    assert_empty claude.requests
+    turn = @conversation.turns.where(role: "tool").sole
+    assert_equal [ "hang_up", false ], [ turn.tool_name, turn.tool_error ]
+    row = LiveUsageEvent.sole
+    assert_equal [ "tool_call", "zimmer", "hang_up", nil ], row.values_at(:operation, :vendor, :model, :error)
+    assert_equal "item_bye", row.details["delegation_id"]
+    assert_equal turn.call_id, row.details["call_id"]
+  end
+
+  test "a hang-up already written as a turn is answered the same way, but not one from a while ago" do
+    @conversation.turns.create!(role: "user", source: "spoken", content: "Okay, end the call.")
+    claude = LiveConversationHelpers::FakeClaude.new
+
+    assert LiveConversations::ClaudeDelegate.call(@conversation, delegation_id: "d1", client: claude).end_call
+    assert_empty claude.requests
+
+    travel 1.minute do
+      later = LiveConversationHelpers::FakeClaude.new(responses: [ LiveConversationHelpers::FakeClaude.text("What would you like?") ])
+      result = LiveConversations::ClaudeDelegate.call(@conversation, delegation_id: "d2", client: later)
+      assert_not result.end_call
+      assert_equal 1, later.requests.size
+    end
+  end
+
+  test "a hang-up is not held behind the spend cap or a full set of running delegations" do
+    LiveSetting.editable.update!(voice_engine_conversation_cap_usd: 0.1)
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
+                           seconds: 600, live_conversation: @conversation)
+    running = LiveConversations::ClaudeDelegate::RUNNING
+    running[:count] = LiveConversations::ClaudeDelegate::MAX_CONCURRENT
+
+    result = LiveConversations::ClaudeDelegate.call(@conversation, delegation_id: "d", pending_user_text: "Bye.",
+                                                    client: LiveConversationHelpers::FakeClaude.new)
+
+    assert result.hung_up
+    assert_equal "Okay, hanging up.", result.text
+  ensure
+    running[:count] = 0 if running
+  end
+
+  test "a line that only mentions hanging up still goes to Claude" do
+    claude = LiveConversationHelpers::FakeClaude.new(responses: [ LiveConversationHelpers::FakeClaude.text("Say hang up and I will.") ])
+
+    result = LiveConversations::ClaudeDelegate.call(@conversation, delegation_id: "d", pending_user_text: "How do I make you stop listening?",
+                                                    client: claude)
+
+    assert_not result.end_call
+    assert_equal 1, claude.requests.size
+    assert_empty @conversation.turns.where(role: "tool")
+  end
+
   test "a failed run's spend is on the ledger, and running out of steps is said as that" do
     error = LiveConversations::ClaudeClient::Error.new("Claude Code: error_max_turns", kind: :max_turns, status: 0,
                                                          usage: { "input_tokens" => 1_000_000, "output_tokens" => 0 })
