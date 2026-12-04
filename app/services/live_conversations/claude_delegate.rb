@@ -36,7 +36,7 @@ module LiveConversations
   #
   # A plain request to hang up (HangUpRequest) never reaches Claude: GPT-Live
   # has no tools, so it delegates "hang up" like anything else, and a Claude
-  # run for it took about 20 seconds before the call closed. Such a line runs
+  # run for it takes about 20 seconds before the call closes. Such a line runs
   # the same `hang_up` the MCP endpoint would have run for Claude — the same
   # ToolBridge call, tool turn and `tool_call` ledger row — and answers at once
   # with `end_call`. It is checked before the spend cap and the concurrency

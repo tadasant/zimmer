@@ -10,10 +10,12 @@ module LiveConversations
   # Claude run for it. Strict on purpose: the line has to be the request and
   # only the request. Anything else ("pause session 12", "what happens if I say
   # hang up", "don't hang up yet") goes to Claude as before, which can still call
-  # `hang_up`. A miss costs the old wait; a false match ends a call nobody wanted
-  # ended.
+  # `hang_up`. A miss costs the wait for Claude; a false match ends a call nobody
+  # wanted ended. "Pause" is left to Claude for that reason: "yes, pause" may be
+  # the answer to "shall I pause the deploy session?". Digits are kept, so
+  # "bye 2" is not read as "bye".
   module HangUpRequest
-    COMMAND = /hang (?:it )?up|end (?:the |this )?call|stop listening|pause|good ?bye|bye(?: bye)?/
+    COMMAND = /hang (?:it )?up|end (?:the |this )?call|stop listening|good ?bye|bye(?: bye)?/
     # Only the whole line, as one or more commands in a row.
     COMMANDS_ONLY = /\A(?:(?:#{COMMAND.source})\s*)+\z/
     # Said around the request without changing it. Longest first, so "thank you"
@@ -36,7 +38,7 @@ module LiveConversations
     end
 
     def normalize(text)
-      text.to_s.downcase.tr("‘’", "''").gsub(/[^a-z' ]+/, " ").squish
+      text.to_s.downcase.tr("‘’", "''").gsub(/[^a-z0-9' ]+/, " ").squish
     end
   end
 end

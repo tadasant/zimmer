@@ -535,7 +535,7 @@ loses nothing, and calling again is one tap.
 - **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating.
   OpenAI's GPT-Live session takes no function tools: a tool runs only on a backend model, so a
   `hang_up` of GPT-Live's own is not possible. A delegated line that is only a request to hang up
-  ("hang up", "Zimmer, hang up", "okay, end the call, thanks", "that's all, bye";
+  ("hang up", "Zimmer, hang up", "okay, end the call, thanks", "that's all, bye", but not "pause";
   `LiveConversations::HangUpRequest`) does not start Claude. Zimmer runs the same `hang_up` Claude
   would have called, with the same tool turn and `tool_call` row under the delegation's id, and the
   delegation answers "Okay, hanging up." with `end_call` straight away, ahead of the spend cap and of

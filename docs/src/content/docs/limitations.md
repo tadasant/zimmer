@@ -543,8 +543,9 @@ end the call a turn early. So can a line GPT-Live answers itself that says "bye"
 On `gpt_live_claude`, a delegated line ends the call without a Claude run only when the whole line is
 a request to hang up, in English, give or take a few fillers ("okay", "thanks", "Zimmer", "that's
 all"). Anything else waits for Claude, about twenty seconds, before the call closes: "we're done
-here", "hang up after this one", "can you end the call?". The match is deliberately narrow, because a
-false match ends a call nobody wanted ended. "Pause" and "bye" on their own count, so a delegated
+here", "hang up after this one", "end the call when you're done", and "pause", which can be the
+answer to "shall I pause that session?". The match is deliberately narrow, because a
+false match ends a call nobody wanted ended. "Bye" on its own counts, so a delegated
 "bye" said to someone else in the car ends the call. GPT-Live has to delegate the line first, and
 OpenAI offers no way for it to end the call itself.
 
