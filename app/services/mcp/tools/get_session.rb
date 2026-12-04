@@ -537,6 +537,9 @@ module Mcp
         lines << "```"
         lines << "- **Generated:** #{record.generated_at&.iso8601}"
         lines << freshness_line(session, record, behind)
+        if (ended = SessionStatusSummary.archived_mentions_line(SessionStatusSummary.archived_mentions([ record ])[record.id]))
+          lines << "- **Named sessions archived:** #{ended}"
+        end
         # Why the blurb above is the one still showing. A failed generation leaves
         # the last real summary in place rather than blanking the panel, so
         # without this a caller sees stale text and no reason for it — which the

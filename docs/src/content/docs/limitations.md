@@ -9240,6 +9240,15 @@ Status panel, and the CarPlay-fit control is in its header. `get_user_view` stil
 summary, the CarPlay fit and the PR's mergeability on every row, so an agent reading the board sees
 more than the board shows.
 
+## The Status panel does not say a session its summary names is archived
+
+`get_user_view` and `get_session` add a **Named sessions archived** line when a status summary names
+a session that is archived, so a summary still saying "trash session #25061" after 25061 was archived
+is not read as pending work (see [Status summary](/sessions/status-summary/)). The session page's
+Status panel and the REST API do not: a person reading the panel sees the blurb as written. And
+`POST /api/v1/sessions/:id/trash` on an archived session still answers 422, where `action_session`
+`archive` now answers **Session Already Archived**.
+
 ## Turning CarPlay-ok off does not stick
 
 The car icon on the session page clears the mark when

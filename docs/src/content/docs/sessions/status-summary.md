@@ -582,6 +582,21 @@ the line says so and renders the timestamp as *silent since*. It stops short of 
 session is dead: a legitimately slow turn — one long tool call, a compaction, a subagent — looks
 identical from here, and reporting it as broken would be the mirror-image bug.
 
+### A session the blurb names can end without this one moving
+
+Freshness counts this session's own transcript, so it cannot see another session change. A blurb
+that asks the person to act on *another* session keeps asking after that session is archived, and
+still reads "current". That is how Live Mode kept offering to archive session 25061, an empty
+session that never started: session 31522's blurb said "optionally trash the orphan session
+#25061", 25061 was archived about 25 minutes later, and 31522 sat in `needs_input` with nothing new in
+its transcript, so its blurb never changed.
+
+So `get_user_view` and `get_session` both check the sessions a blurb names, by a `/sessions/<id>` link or by "session #<id>". When one of them is archived, the row gets a **Named sessions archived** line: if the blurb asks to archive or trash that session, it is already done, so do not raise it or try again; anything else the blurb asks still stands. That last clause matters because a parent's "child #X finished, merge its PR" is still true after #X archives itself. The check is every archived session named, not only those archived after the blurb was written, because the fork that writes a blurb knows only its own session's conversation and can repeat the same stale advice in a later blurb. `SessionStatusSummary.archived_mentions` does the lookup in one query for a whole board page. The blurb itself is left alone: rewriting it would cost a fork turn for every session that names one that ended. The web Status panel does not show the line; see [Limitations](/limitations/).
+
+`action_session` with `archive` on a session that is already archived answers **Session Already
+Archived** rather than an error. As an error ("cannot be trashed from current status: archived") it
+read to Live Mode as a failed archive.
+
 ## The one automatic trigger
 
 Zimmer generates a summary automatically when a session **comes to rest**: the `pause` transition into

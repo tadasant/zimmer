@@ -226,6 +226,40 @@ class Mcp::Tools::LiveModeToolsTest < ActiveSupport::TestCase
     assert_includes output, "That is every matching row."
   end
 
+  # Session 25061: created empty on Oct 16, never started, archived on Dec 3.
+  # Another session's status, written before that archive, still said
+  # "optionally trash the orphan session #25061", and nothing about that row
+  # moved, so it read as current. The voice assistant kept offering to archive
+  # 25061, and the archive answered with an error that read as a failure.
+  test "an archived never-started session is not offered as pending work, and archiving it again is a success" do
+    freeze_time do
+      orphan = Session.create!(prompt: "p", status: :waiting, git_root: "https://github.com/test/repo.git",
+                               created_at: 7.weeks.ago, updated_at: 7.weeks.ago)
+      asker = Session.create!(title: "Review earlier sessions", prompt: "p", status: :needs_input,
+                              git_root: "https://github.com/test/repo.git")
+      SessionStatusSummary.create!(
+        session: asker, state: "ready", generated_at: 2.hours.ago, transcript_line_count: asker.transcript_line_count,
+        summary: "Optionally trash the orphan [session ##{orphan.id}](https://zimmer.example.com/sessions/#{orphan.id}), " \
+                 "which was created empty and never started; otherwise nothing is needed from you."
+      )
+      orphan.update!(status: :archived, archived_at: 1.hour.ago)
+
+      board = Mcp::Tools::LiveModeGetUserView.new(context: context)
+                                             .call({ "order" => "last_touched", "carplay_fit" => "not_laptop_only" })
+
+      assert_not_includes board, "(ID: #{orphan.id})", "the archived session is never a row"
+      assert_includes board, "(ID: #{asker.id})"
+      assert_includes board, "- **Named sessions archived:** Session ##{orphan.id}, named in this summary, is archived " \
+                             "now. If the summary asks to archive or trash it, that is already done"
+
+      result = Mcp::Tools::LiveModeActionSession.new(context: context).call("action" => "archive", "session_id" => orphan.id)
+
+      assert_match(/Session Already Archived/, result)
+      assert_no_match(/cannot be trashed/, result)
+      assert_equal 1.hour.ago, orphan.reload.archived_at
+    end
+  end
+
   # ---- What the voice model reads --------------------------------------------------
 
   # The gateway summarises each tool to its first sentence, cut at 160
