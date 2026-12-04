@@ -368,4 +368,111 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
       assert_includes board, "That is the whole board."
     end
   end
+
+  # ---- Finished hand-backs (live conversation 48) ------------------------------
+
+  def summarize(session, text, at:)
+    SessionStatusSummary.create!(session: session, state: "ready", summary: text,
+                                 generated_at: at, transcript_line_count: session.transcript_line_count)
+  end
+
+  def human_said(session, at:)
+    HumanMessage.create!(session: session, author: "tadasant", channel: HumanMessage::LIVE_MODE,
+                         content: "Yes", occurred_at: at)
+  end
+
+  test "a row whose status sends the person to a session they have answered since says so" do
+    freeze_time do
+      worker = make_session(status: :waiting, title: "worker")
+      router = make_session(title: "router")
+      summarize(router, "Read the plan, then reply in [session ##{worker.id}](https://zimmer.example.com/sessions/#{worker.id}) " \
+                        "to approve the next step.", at: 10.hours.ago)
+      human_said(worker, at: 10.minutes.ago)
+
+      output = @read.call({})
+
+      assert_includes output, "- **Answered elsewhere since this status was written:** it sends the person to " \
+                              "##{worker.id} (at #{10.minutes.ago.utc.iso8601}), and they have spoken there since."
+      assert_includes output, "Not every row here is a request: 1 of the rows on this page is a finished hand-back (" \
+                              "1 sends the person to a session they have spoken in since the status was written"
+      assert_includes output, "- **Generated status** (current)", "the row's own summary is still current; that is the trap"
+    end
+  end
+
+  test "a named session nobody has spoken in since, or one answered before the summary, is not reported" do
+    freeze_time do
+      quiet = make_session(status: :waiting, title: "quiet")
+      answered_before = make_session(status: :waiting, title: "answered before")
+      human_said(answered_before, at: 11.hours.ago)
+      router = make_session(title: "router")
+      summarize(router, "See [#2](https://z.example/sessions/#{quiet.id}) and session ##{answered_before.id}.",
+                at: 10.hours.ago)
+
+      output = @read.call({})
+
+      assert_not_includes output, "Answered elsewhere since", "no named session has news since the summary"
+      assert_not_includes output, "Not every row here is a request"
+    end
+  end
+
+  test "a row linking only itself, or with no summary, carries no answered-elsewhere line" do
+    plain = make_session(title: "plain")
+    selfish = make_session(title: "self")
+    summarize(selfish, "See [this](https://z.example/sessions/#{selfish.id}).", at: 1.hour.ago)
+    human_said(selfish, at: 1.minute.ago)
+
+    output = @read.call({})
+
+    assert_includes output, "(ID: #{plain.id})"
+    assert_not_includes output, "Answered elsewhere since"
+    assert_not_includes output, "Not every row here is a request"
+  end
+
+  test "a row whose own current read is nothing_needed is marked a hand-back, and a stale one is not" do
+    done = make_session(title: "answered router")
+    done.update!(carplay_fit: "carplay_ok", carplay_fit_reason: "nothing_needed", carplay_fit_source: "auto", carplay_fit_line_count: 0)
+    moved = make_session(title: "moved since")
+    moved.update!(carplay_fit: "carplay_ok", carplay_fit_reason: "nothing_needed", carplay_fit_source: "auto", carplay_fit_line_count: 0)
+    # The session wrote past its mark, so the mark is about an earlier state.
+    moved.update!(transcript: Array.new(5) { |i| { "type" => "user", "message" => { "content" => "line #{i}" } } })
+    asking = make_session(title: "asks a decision")
+    asking.update!(carplay_fit: "carplay_ok", carplay_fit_reason: "decision", carplay_fit_source: "auto", carplay_fit_line_count: 0)
+
+    output = @read.call({ "order" => "last_touched" })
+    rows = output.split(/^### /).drop(1).index_by { |row| row[/\(ID: (\d+)\)/, 1].to_i }
+
+    assert_includes rows[done.id], "- **Needs from the person:** nothing"
+    assert_not_includes rows[moved.id], "Needs from the person", "a stale mark is about an earlier state"
+    assert_not_includes rows[asking.id], "Needs from the person"
+    assert_includes output, "Not every row here is a request: 1 of the rows on this page is a finished hand-back (1 says nothing is needed from the person;"
+  end
+
+  test "Live Mode's get_user_view carries the same hand-back lines" do
+    freeze_time do
+      worker = make_session(status: :waiting, title: "events worker")
+      router = make_session(title: "events router")
+      router.update!(carplay_fit: "carplay_ok", carplay_fit_reason: "nothing_needed", carplay_fit_source: "auto", carplay_fit_line_count: 0)
+      summarize(router, "Answer the five questions in [session](https://z.example/sessions/#{worker.id}).", at: 8.hours.ago)
+      human_said(worker, at: 20.minutes.ago)
+
+      live = Mcp::Tools::LiveModeGetUserView.new(context: Mcp::Context.new(tool_groups: "live_mode"))
+      output = live.call({ "carplay_fit" => "not_laptop_only" })
+
+      assert_includes output, "1 of the rows on this page is a finished hand-back (1 says nothing is needed from the person; " \
+                              "1 sends the person to a session they have spoken in since", "a row with both marks counts once"
+      assert_includes output, "- **Needs from the person:** nothing"
+      assert_includes output, "it sends the person to ##{worker.id} (at "
+    end
+  end
+
+  test "a CarPlay mark carrying nothing_needed stops counting once the session writes past it" do
+    followed_up = make_session(title: "followed up from the car")
+    followed_up.update!(carplay_fit: "carplay_ok", carplay_fit_reason: "nothing_needed", carplay_fit_source: "carplay", carplay_fit_line_count: 0)
+    followed_up.update!(transcript: Array.new(3) { |i| { "type" => "user", "message" => { "content" => "new ask #{i}" } } })
+
+    output = @read.call({})
+
+    assert_includes output, "CarPlay-ok", "the CarPlay mark itself still holds"
+    assert_not_includes output, "Needs from the person", "but nothing_needed was about the state before the new ask"
+  end
 end
