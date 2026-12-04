@@ -349,27 +349,30 @@ module Mcp
       # a person asked a question comes to rest in `needs_input` holding its
       # answer, and the board's default (`needs_input`) is described as "waiting
       # on a human"; without this line a reader presents every such row as
-      # something the person has to do. In live conversation 48 four of seven
-      # rows were hand-backs: two whose own status said nothing was needed, and
-      # all four sending the person to sessions they had already answered that
-      # evening. Counted over the rows on this page. Nil when none.
+      # something the person has to do. Counts distinct rows on this page, then
+      # what marked them. Nil when none.
       def hand_back_line(window, answered_since)
-        nothing = window.count { |session| nothing_needed?(session) }
-        pointing = answered_since.size
-        return nil if nothing.zero? && pointing.zero?
+        nothing = window.select { |session| nothing_needed?(session) }.map(&:id)
+        answered = answered_since.keys
+        total = (nothing | answered).size
+        return nil if total.zero?
 
-        parts = []
-        parts << "#{nothing} say nothing is needed from the person" if nothing.positive?
-        parts << "#{pointing} send the person to a session they have spoken in since the status was written" if pointing.positive?
-        "Not every row here is a request: of the rows on this page, #{parts.join(', and ')} (each is marked on its row). " \
-          "Present those as finished hand-backs kept for the person to read, not as waiting on them; whether to archive one is the person's call."
+        why = []
+        why << "#{nothing.size} #{nothing.size == 1 ? 'says' : 'say'} nothing is needed from the person" if nothing.any?
+        why << "#{answered.size} #{answered.size == 1 ? 'sends' : 'send'} the person to a session they have spoken in since the status was written" if answered.any?
+        "Not every row here is a request: #{total} of the rows on this page #{total == 1 ? 'is a finished hand-back' : 'are finished hand-backs'} " \
+          "(#{why.join('; ')}; each is marked on its row). Present those as finished and kept for the person to read, " \
+          "not as waiting on them; whether to archive one is the person's call."
       end
 
-      # The session's own current judgement, written by the status-summary fork
-      # at rest (or by the session, an assistant or the person): nothing is
-      # needed from a human. A stale mark is about an earlier state and does not count.
+      # The session's own judgement that nothing is needed from a human, written
+      # against its latest transcript line. Counted by line even for a CarPlay
+      # mark, which otherwise never goes stale and copies the reason it replaced:
+      # a finished router followed up from the car is working on a new ask.
       def nothing_needed?(session)
-        session.carplay_fit_reason == SessionCarplayFit::REASON_NOTHING_NEEDED && session.carplay_fit_current?
+        session.carplay_fit_reason == SessionCarplayFit::REASON_NOTHING_NEEDED &&
+          !session.carplay_fit_line_count.nil? &&
+          session.carplay_fit_line_count >= session.transcript_line_count.to_i
       end
 
       # "#31506 (at 2026-12-04T01:48:01Z)"

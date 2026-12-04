@@ -281,9 +281,10 @@ there holding its answer, and its status often sends the person somewhere else (
 session #31506"). Two row lines mark these finished hand-backs, and a line under the header counts
 them on the page:
 
-- **`Needs from the person: nothing`** appears when the session's current
-  [CarPlay fit](/sessions/carplay-fit/) reason is `nothing_needed`, which is usually the
-  status-summary fork's own read when the session came to rest.
+- **`Needs from the person: nothing`** appears when the session's
+  [CarPlay fit](/sessions/carplay-fit/) reason is `nothing_needed` and was written against its
+  latest transcript line. That is usually the status-summary fork's own read when the session came
+  to rest. A CarPlay mark counts by line here too, because it otherwise never goes stale.
 - **`Answered elsewhere since this status was written`** appears when the status names another
   session (`SessionStatusSummary#mentioned_session_ids`) where a named human has spoken
   ([`HumanMessage`](/sessions/hierarchy-and-human-messages/)) since the status was generated

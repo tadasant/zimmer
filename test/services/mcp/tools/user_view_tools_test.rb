@@ -393,8 +393,8 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
 
       assert_includes output, "- **Answered elsewhere since this status was written:** it sends the person to " \
                               "##{worker.id} (at #{10.minutes.ago.utc.iso8601}), and they have spoken there since."
-      assert_includes output, "Not every row here is a request: of the rows on this page, " \
-                              "1 send the person to a session they have spoken in since the status was written"
+      assert_includes output, "Not every row here is a request: 1 of the rows on this page is a finished hand-back (" \
+                              "1 sends the person to a session they have spoken in since the status was written"
       assert_includes output, "- **Generated status** (current)", "the row's own summary is still current; that is the trap"
     end
   end
@@ -444,7 +444,7 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
     assert_includes rows[done.id], "- **Needs from the person:** nothing"
     assert_not_includes rows[moved.id], "Needs from the person", "a stale mark is about an earlier state"
     assert_not_includes rows[asking.id], "Needs from the person"
-    assert_includes output, "Not every row here is a request: of the rows on this page, 1 say nothing is needed from the person"
+    assert_includes output, "Not every row here is a request: 1 of the rows on this page is a finished hand-back (1 says nothing is needed from the person;"
   end
 
   test "Live Mode's get_user_view carries the same hand-back lines" do
@@ -458,9 +458,21 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
       live = Mcp::Tools::LiveModeGetUserView.new(context: Mcp::Context.new(tool_groups: "live_mode"))
       output = live.call({ "carplay_fit" => "not_laptop_only" })
 
-      assert_includes output, "1 say nothing is needed from the person, and 1 send the person to a session they have spoken in since"
+      assert_includes output, "1 of the rows on this page is a finished hand-back (1 says nothing is needed from the person; " \
+                              "1 sends the person to a session they have spoken in since", "a row with both marks counts once"
       assert_includes output, "- **Needs from the person:** nothing"
       assert_includes output, "it sends the person to ##{worker.id} (at "
     end
+  end
+
+  test "a CarPlay mark carrying nothing_needed stops counting once the session writes past it" do
+    followed_up = make_session(title: "followed up from the car")
+    followed_up.update!(carplay_fit: "carplay_ok", carplay_fit_reason: "nothing_needed", carplay_fit_source: "carplay", carplay_fit_line_count: 0)
+    followed_up.update!(transcript: Array.new(3) { |i| { "type" => "user", "message" => { "content" => "new ask #{i}" } } })
+
+    output = @read.call({})
+
+    assert_includes output, "CarPlay-ok", "the CarPlay mark itself still holds"
+    assert_not_includes output, "Needs from the person", "but nothing_needed was about the state before the new ask"
   end
 end
