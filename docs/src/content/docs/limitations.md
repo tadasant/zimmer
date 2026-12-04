@@ -487,6 +487,15 @@ anyway.
 
 The cues are tested as samples: level, pitch, attack, brightness and length (`LiveDiagnosticsTests`). What a driver hears also passes through the voice-processing engine, the CarPlay route and the car's own processing, and none of that runs in CI. Whether each cue carries over road noise without sounding harsh is checked by ear on a drive, with the checklist in `ios/LIVE_CUES.md`.
 
+### A finished hand-back stays in `needs_input` until the person archives it
+
+A router that a person asked a question comes to rest in `needs_input` holding its answer, and
+nothing in Zimmer archives it once that answer has been read or acted on. `get_user_view` marks
+these rows (`Needs from the person: nothing`, `Answered elsewhere since this status was written`),
+but they stay on the board and in the dashboard's Needs input filter. The web board doesn't show
+either mark. Its rows still read as waiting on the person. The "answered elsewhere" check only sees
+a person speaking in a session the status names, not a PR merging or a child finishing.
+
 ### Live Mode's narrow surface waits on a catalog change
 
 The `live_mode` tool group and its `zimmer-live` entry ship with Zimmer, but the `live-mode` root

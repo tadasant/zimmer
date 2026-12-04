@@ -65,6 +65,8 @@ module Mcp
 
         **Filters default to the board's own defaults**: status `needs_input`, on-board only. That is the population the view exists for — sessions parked waiting on a human. Widen deliberately.
 
+        **Not every `needs_input` row is a request.** A session a person asked a question comes to rest there holding its answer. Two lines mark those, and a line under the header counts them: **Needs from the person: nothing** (the session's own current status says so), and **Answered elsewhere since this status was written** (its status sends the person to another session, and they have spoken there since — so what it asks may already be done). Present those rows as finished hand-backs kept to read, not as things waiting on the person, and leave archiving them to the person.
+
         **Triaging for a driver:** pass `carplay_fit: "not_laptop_only"` to drop the rows that need a screen or a keyboard; the result says how many it dropped, so say that number rather than reading them out. A row that comes back `untagged` is one nobody has judged — read its summary and mark it with `action_session` → `set_carplay_fit`. A session the driver started, followed up or acted on from CarPlay is marked `carplay_ok` with source `carplay` automatically and stays in this view, without going stale, until a later judgement clearly finds a laptop-only step.
 
         **To file a row in a category**, use `manage_board_categories` → `assign`. Nothing about the board changes when or whether a session runs.
@@ -151,6 +153,7 @@ module Mcp
         overrides = AppSetting.current.genesis_class_overrides || {}
         categories = BoardCategory.where(id: window.filter_map(&:board_category_id).uniq).index_by(&:id)
         archived_mentions = summary_chars.positive? ? SessionStatusSummary.archived_mentions(window.map(&:status_summary)) : {}
+        answered_since = summary_chars.positive? ? Sessions::SummaryPointers.for(window) : {}
 
         lines = [
           "## Your board (the dashboard's decision board)",
@@ -159,13 +162,14 @@ module Mcp
           order_line(order),
           tucked_line(tucked),
           carplay_hidden_line(args),
+          hand_back_line(window, answered_since),
           ""
         ].compact
 
         window.each_with_index do |session, index|
           lines << format_row(session, position: (page - 1) * per_page + index + 1,
                                        summary_chars: summary_chars, overrides: overrides, categories: categories,
-                                       archived_mentions: archived_mentions)
+                                       archived_mentions: archived_mentions, answered_since: answered_since[session.id])
           lines << ""
         end
 
@@ -341,7 +345,42 @@ module Mcp
         args["summary_chars"].to_i.clamp(0, MAX_SUMMARY_CHARS)
       end
 
-      def format_row(session, position:, summary_chars:, overrides:, categories:, archived_mentions: {})
+      # So a row that is a finished hand-back cannot pass for a request. A router
+      # a person asked a question comes to rest in `needs_input` holding its
+      # answer, and the board's default (`needs_input`) is described as "waiting
+      # on a human"; without this line a reader presents every such row as
+      # something the person has to do. In live conversation 48 four of seven
+      # rows were hand-backs: two whose own status said nothing was needed, and
+      # all four sending the person to sessions they had already answered that
+      # evening. Counted over the rows on this page. Nil when none.
+      def hand_back_line(window, answered_since)
+        nothing = window.count { |session| nothing_needed?(session) }
+        pointing = answered_since.size
+        return nil if nothing.zero? && pointing.zero?
+
+        parts = []
+        parts << "#{nothing} say nothing is needed from the person" if nothing.positive?
+        parts << "#{pointing} send the person to a session they have spoken in since the status was written" if pointing.positive?
+        "Not every row here is a request: of the rows on this page, #{parts.join(', and ')} (each is marked on its row). " \
+          "Present those as finished hand-backs kept for the person to read, not as waiting on them; whether to archive one is the person's call."
+      end
+
+      # The session's own current judgement, written by the status-summary fork
+      # at rest (or by the session, an assistant or the person): nothing is
+      # needed from a human. A stale mark is about an earlier state and does not count.
+      def nothing_needed?(session)
+        session.carplay_fit_reason == SessionCarplayFit::REASON_NOTHING_NEEDED && session.carplay_fit_current?
+      end
+
+      # "#31506 (at 2026-12-04T01:48:01Z)"
+      def answered_since_line(targets)
+        facts = targets.map { |target| "##{target.session_id} (at #{target.replied_at.utc.iso8601})" }
+        "- **Answered elsewhere since this status was written:** it sends the person to #{facts.join(', ')}, " \
+          "and they have spoken there since. What it asks of them may already be done: read that session " \
+          "before presenting this row as waiting on them."
+      end
+
+      def format_row(session, position:, summary_chars:, overrides:, categories:, archived_mentions: {}, answered_since: nil)
         pr = Sessions::PrSummary.for(session)
 
         lines = [
@@ -360,6 +399,10 @@ module Mcp
         end
 
         lines << "- **CarPlay fit:** #{session.carplay_fit_summary || 'untagged'}"
+        if nothing_needed?(session)
+          lines << "- **Needs from the person:** nothing — Zimmer's own current read of this session. " \
+                   "It is a finished hand-back kept for them to read, not a request."
+        end
 
         if pr.any?
           detail = [ "state #{pr.status || 'unknown'}" ]
@@ -394,6 +437,7 @@ module Mcp
             lines << "- **Generated status:** none yet"
           end
         end
+        lines << answered_since_line(answered_since) if answered_since.present?
 
         lines.join("\n")
       end

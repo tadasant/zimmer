@@ -276,6 +276,25 @@ category are off the board, so they are not listed. One line says how many there
 `Session::LAST_TOUCHED_ORDER`, the same SQL as `GET /api/v1/sessions?view=last_changed` and
 `?view=last_touched`), as one flat list.
 
+Not every `needs_input` row is a request. A router that a person asked a question comes to rest
+there holding its answer, and its status often sends the person somewhere else ("say yes in
+session #31506"). Two row lines mark these finished hand-backs, and a line under the header counts
+them on the page:
+
+- **`Needs from the person: nothing`** appears when the session's current
+  [CarPlay fit](/sessions/carplay-fit/) reason is `nothing_needed`, which is usually the
+  status-summary fork's own read when the session came to rest.
+- **`Answered elsewhere since this status was written`** appears when the status names another
+  session (`SessionStatusSummary#mentioned_session_ids`) where a named human has spoken
+  ([`HumanMessage`](/sessions/hierarchy-and-human-messages/)) since the status was generated
+  (`Sessions::SummaryPointers`). The row's own summary still reads as current, because freshness
+  counts only that session's transcript. The line is there so a reader doesn't present an ask the
+  person has already answered somewhere else. A named session that's archived gets the separate
+  **Named sessions archived** line instead (see [status summary](/sessions/status-summary/)).
+
+Neither line changes the row's status or archives anything. The description tells the reader to
+present these rows as finished and to leave archiving to the person.
+
 It is a read only. Filing a row in a category is `manage_board_categories` → `assign`, which the
 tool's description points to. Ranking a session in the spot queue is `action_session` →
 `change_precedence`. Assembling the board out of `quick_search_sessions` and `get_session` instead
