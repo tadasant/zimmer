@@ -150,6 +150,7 @@ module Mcp
         summary_chars = summary_chars(args)
         overrides = AppSetting.current.genesis_class_overrides || {}
         categories = BoardCategory.where(id: window.filter_map(&:board_category_id).uniq).index_by(&:id)
+        archived_mentions = summary_chars.positive? ? SessionStatusSummary.archived_since_written(window.map(&:status_summary)) : {}
 
         lines = [
           "## Your board (the dashboard's decision board)",
@@ -163,7 +164,8 @@ module Mcp
 
         window.each_with_index do |session, index|
           lines << format_row(session, position: (page - 1) * per_page + index + 1,
-                                       summary_chars: summary_chars, overrides: overrides, categories: categories)
+                                       summary_chars: summary_chars, overrides: overrides, categories: categories,
+                                       archived_mentions: archived_mentions)
           lines << ""
         end
 
@@ -339,7 +341,7 @@ module Mcp
         args["summary_chars"].to_i.clamp(0, MAX_SUMMARY_CHARS)
       end
 
-      def format_row(session, position:, summary_chars:, overrides:, categories:)
+      def format_row(session, position:, summary_chars:, overrides:, categories:, archived_mentions: {})
         pr = Sessions::PrSummary.for(session)
 
         lines = [
@@ -383,6 +385,11 @@ module Mcp
             behind = summary.messages_since(session.transcript_line_count)
             freshness = behind.zero? ? "current" : "#{behind} message(s) since it was written"
             lines << "- **Generated status** (#{freshness}): #{truncate(summary.summary, summary_chars)}"
+            # Freshness counts only this session's own transcript; a session the
+            # blurb asks about can end without this one moving at all.
+            if (ended = SessionStatusSummary.archived_since_line(archived_mentions[summary.id]))
+              lines << "- **Since written:** #{ended}"
+            end
           else
             lines << "- **Generated status:** none yet"
           end

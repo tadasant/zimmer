@@ -97,4 +97,48 @@ class SessionStatusSummaryTest < ActiveSupport::TestCase
     assert_not record.valid?
     assert_includes record.errors[:state], "is not included in the list"
   end
+
+  # ---- Sessions a summary names that have ended since -------------------------
+
+  def other_session(**attrs)
+    Session.create!({ prompt: "p", agent_runtime: "claude_code", git_root: "https://github.com/test/repo.git" }.merge(attrs))
+  end
+
+  test "mentioned_session_ids reads links and session numbers, and leaves out the summary's own session" do
+    record = summary(summary: "Trash [session #12](https://z.example/sessions/12), see Session 34 and " \
+                              "[this](https://z.example/sessions/#{@session.id}#message-3).")
+
+    assert_equal [ 12, 34 ], record.mentioned_session_ids
+  end
+
+  test "archived_since_written names only sessions archived after the summary was written" do
+    freeze_time do
+      archived_after = other_session(status: :archived, archived_at: 1.hour.ago)
+      archived_before = other_session(status: :archived, archived_at: 3.hours.ago)
+      still_open = other_session(status: :needs_input)
+      record = summary(generated_at: 2.hours.ago,
+                       summary: "Trash session ##{archived_after.id}. Session ##{archived_before.id} finished. " \
+                                "Answer session ##{still_open.id}.")
+
+      result = SessionStatusSummary.archived_since_written([ record, nil ])
+
+      assert_equal [ archived_after.id ], result.fetch(record.id).map(&:id)
+    end
+  end
+
+  test "archived_since_written is empty when nothing named has been archived" do
+    record = summary(summary: "Nothing needed.", generated_at: 1.hour.ago)
+
+    assert_equal({}, SessionStatusSummary.archived_since_written([ record ]))
+  end
+
+  test "archived_since_line says the session is done and not to archive or trash it again" do
+    one = SessionStatusSummary.archived_since_line([ Session.new(id: 25_061) ])
+    two = SessionStatusSummary.archived_since_line([ Session.new(id: 1), Session.new(id: 2) ])
+
+    assert_equal "Session #25061, named in this summary, has been archived since it was written, so anything it asks " \
+                 "about it is already done. Do not raise it as pending, and do not archive or trash it again.", one
+    assert_match(/\ASessions #1 and #2, named in this summary, have been archived/, two)
+    assert_nil SessionStatusSummary.archived_since_line([])
+  end
 end

@@ -762,6 +762,8 @@ module Mcp
       end
 
       def archive(session, args)
+        return already_archived(session) if session.archived?
+
         unless session.may_archive?
           raise ToolError, "Session cannot be trashed from current status: #{session.status}"
         end
@@ -772,8 +774,13 @@ module Mcp
         archived = guarded_archive(session, args, actor: actor) do
           destroyed_turn = refuse_archive_over_live_turn(session, args, in_flight: in_flight)
         end
-        # A concurrent archive won the lock.
-        raise ToolError, "Session cannot be trashed from current status: #{session.status}" unless archived
+        unless archived
+          # A concurrent archive won the lock: the session is archived, which is
+          # what the caller asked for.
+          return already_archived(session.reload) if session.reload.archived?
+
+          raise ToolError, "Session cannot be trashed from current status: #{session.status}"
+        end
 
         # After the transition, not before: a line claiming a turn was destroyed
         # must not outlive an archive that then raised and left the session
@@ -798,6 +805,24 @@ module Mcp
           ]
         end
         lines.join("\n")
+      end
+
+      # Archiving an archived session is a success, not an error. As an error
+      # ("cannot be trashed from current status: archived") it read to the Live
+      # Mode assistant as a failed archive, so it kept offering to archive — or
+      # trash — a session that was long done.
+      def already_archived(session)
+        [
+          "## Session Already Archived",
+          "",
+          "- **Session ID:** #{session.id}",
+          "- **Title:** #{session.title}",
+          "- **Status:** #{session.status}",
+          "- **Archived At:** #{session.archived_at&.iso8601}",
+          "",
+          "Nothing to do: this session is already archived, which is done. Do not try to archive or trash it again, " \
+          "and do not bring it up as pending work."
+        ].join("\n")
       end
 
       # Refuse to archive a session that has an agent turn in flight, unless the
