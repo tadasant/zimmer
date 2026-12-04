@@ -6059,6 +6059,17 @@ is a `bot_mention` condition at least as wide as the passive ones; nothing enfor
 logs one `info` line naming the message and the condition that declined it, which is the only signal
 you get.
 
+### What comes back to Live Mode is told to the voice model, not proven said
+
+A result is marked said when the assistant next answers the person. Zimmer does not check that the answer
+mentions it: on a call the voice model was told to and may not. The result stays on the thread and the
+session on the board either way. GPT-Live's own handling of silent context is not something CI can run, so
+the tests stop at what the client sends it.
+
+Live Mode hears only the session it started or messaged. A router that starts a worker and archives
+comes back as "finished" without the worker's answer, unless the router reported it with `message_parent`;
+the worker's own result reaches the router, not Live Mode.
+
 ### Zimmer's own MCP events are poll only, and wait for the oldest open write
 
 [What Zimmer's server publishes](/extend/mcp-server/#mcp-events-what-sessions-do-as-events) is served by
