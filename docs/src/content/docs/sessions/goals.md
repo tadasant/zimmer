@@ -393,12 +393,19 @@ exactly four sanctioned reasons to send it:
    are still producing it, the session is waiting on a machine. When a human can answer a question
    now *and* a related session still has to finish, it rests here with `rest_in_needs_input` and
    keeps its wake on that session armed, because the finish can change the question or make it moot.
+   Reason 3 holds only while the human's next action happens in this session. An answer that sends
+   them to reply, approve or decide in another session still waiting on them has handed the ask to
+   that session, and an answer a Live Mode assistant has already read back on the call, asking
+   nothing more of them here, has been delivered; either way the session reports to its parent, if
+   it has one, and archives. A session whose own written answer is
+   the deliverable, with nothing else holding the ask, still rests here.
 4. Rare: an ambiguity both too dangerous and too irreversible to guess at.
 
 On top of those, one rule bounds the whole queue: **exactly one session per human-initiated goal
 stays unarchived.** Usually that is the router, while it is still orchestrating the sessions below
 it; if the router archived itself and handed the work to a child, it is that child. One request
-should leave one session in the queue, not a trail.
+should leave one session in the queue, not a trail. When several sessions' answers all send the
+human to the same session, they are one goal: that session stays, and the others archive.
 
 Reaching `needs_input` on purpose takes one call when the session has armed a wake of its own. A
 turn that arms a wake ends asleep in `waiting`, and while a `wake_me_up_later` backstop is armed so
