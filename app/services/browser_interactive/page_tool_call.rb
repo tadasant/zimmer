@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 module BrowserInteractive
-  # Run one of the page's WebMCP tools for a session, and hold the caller until
-  # the browser answers — the body of the `call_page_tool` MCP tool.
+  # Do one thing in a session's browser tab — run a WebMCP tool, read the page,
+  # act on it — and hold the caller until the browser answers. The body of the
+  # `call_page_tool`, `read_page` and `act_on_page` MCP tools.
   #
   # The call is a BrowserToolCall row. This inserts it and waits for the
   # extension's side panel to claim it, run it in the tab, and post the result
@@ -43,11 +44,14 @@ module BrowserInteractive
     end
 
     # @param link [BrowserLink]
-    # @param name [String] the page tool's name
+    # @param name [String] the page tool's name; for an `act`, the action
     # @param arguments [Hash]
+    # @param kind [String] one of BrowserToolCall::KINDS
     # @param timeout [Numeric] seconds the session will wait
-    def initialize(link:, name:, arguments:, timeout: DEFAULT_TIMEOUT_SECONDS, clock: Process, sleeper: Kernel)
+    def initialize(link:, name:, arguments:, kind: BrowserToolCall::WEBMCP, timeout: DEFAULT_TIMEOUT_SECONDS,
+                   clock: Process, sleeper: Kernel)
       @link = link
+      @kind = kind
       @name = name.to_s
       @arguments = arguments
       @timeout = timeout
@@ -63,7 +67,7 @@ module BrowserInteractive
 
       begin
         tool_call = @link.tool_calls.create!(
-          call_id: SecureRandom.uuid, tool_name: @name, arguments: @arguments,
+          call_id: SecureRandom.uuid, kind: @kind, tool_name: @name, arguments: @arguments,
           page_origin: @link.page_origin, expires_at: Time.current + @timeout.seconds
         )
         describe(wait_for(tool_call))
@@ -80,18 +84,28 @@ module BrowserInteractive
                "browser is offline. Nothing can run in the page until the user reopens the panel. Say so rather than retrying."
       end
       if @link.page_block_reason == "origin_not_approved"
-        return "The tab has moved to #{@link.page_origin || 'another site'}, which the user has not approved for this " \
-               "conversation, so its tools are withheld. They can approve it in the side panel."
+        return "The tab is on #{@link.page_origin || 'another site'}, which the user has not approved for this " \
+               "conversation, so the page is withheld: nothing on it can be read, called or acted on. They can " \
+               "approve the site in the side panel; tell them so."
       end
       if @link.page_block_reason == "no_page_access"
         return "The extension can no longer reach the page in this tab (it moved to another site, or to a page " \
                "extensions cannot run on). The user has to press the Zimmer icon on that tab to attach it again."
       end
+      # Only a WebMCP call names something the page has to be offering.
+      return nil unless @kind == BrowserToolCall::WEBMCP
       return nil if @link.tool(@name)
 
+      # The names are the page's words, so they go inside the fence like
+      # everything else it supplied.
       names = @link.tool_names
-      listing = names.any? ? "The page offers: #{names.join(', ')}." : "The page offers no WebMCP tools right now."
-      "No tool named #{@name.inspect} on the page in the user's tab. #{listing} Call list_page_tools for their schemas."
+      listing = if names.any?
+        "The page offers these, by its own naming:\n\n#{Fence.wrap(names.join("\n"), origin: @link.page_origin)}\n\n" \
+          "Call list_page_tools for their schemas."
+      else
+        "The page offers no WebMCP tools right now."
+      end
+      "No tool named #{@name.inspect} on the page in the user's tab. #{listing}"
     end
 
     # Poll the row until it finishes or the budget runs out. A pending call is
@@ -122,17 +136,20 @@ module BrowserInteractive
       when BrowserToolCall::COMPLETED
         Outcome.new(ok: true, text: Fence.wrap(tool_call.result.presence || "(the tool returned nothing)", origin: origin))
       when BrowserToolCall::FAILED
-        failure("The page's tool #{@name.inspect} failed.\n\n#{Fence.wrap(tool_call.error.presence || '(no error message)', origin: origin)}")
+        subject = @kind == BrowserToolCall::WEBMCP ? "The page's tool #{@name.inspect}" : "#{@name.inspect} on the page"
+        failure("#{subject} failed.\n\n#{Fence.wrap(tool_call.error.presence || '(no error message)', origin: origin)}")
       when BrowserToolCall::DENIED
         failure("The user declined this call to #{@name.inspect} in the browser. It did not run. Do not retry it without asking them.")
       when BrowserToolCall::CANCELLED
-        failure("The call to #{@name.inspect} was cancelled before it ran: #{tool_call.error.presence || 'the browser withdrew it'}")
+        # The reason is the extension's, and can quote the page (a tool's name).
+        failure("The call to #{@name.inspect} was cancelled in the browser before it ran. The browser's reason:\n\n" \
+                "#{Fence.wrap(tool_call.error.presence || 'the browser withdrew it', origin: origin)}")
       when BrowserToolCall::TIMED_OUT
         failure("Nothing in the browser picked up the call to #{@name.inspect} within #{@timeout.round}s — the user may not " \
                 "have approved it in time, or the panel is closed. It was cancelled and did not run.")
       else
         failure("The call to #{@name.inspect} started in the page and no result came back within #{@timeout.round}s. " \
-                "It may have taken effect. Check the page (list_page_tools, or ask the user) before calling it again.")
+                "It may have taken effect. Check the page (read_page, or ask the user) before calling it again.")
       end
     end
 

@@ -1,8 +1,15 @@
 # frozen_string_literal: true
 
-# One page-tool call a session asked for, on its way through the browser.
+# One thing a session asked the browser to do in its tab, on its way through.
 #
-# The session's `call_page_tool` inserts it `pending` and waits. The extension's
+# Three kinds. `webmcp` runs a tool the page itself offers
+# (document.modelContext), named by `tool_name`. `read` returns the page as
+# text with numbered references to what can be clicked or typed into. `act` does
+# one thing to the page through the DOM — `tool_name` is the action (`click`,
+# `type`, …). The page's own tool is the preferred way to do anything it covers;
+# the other two are what make a page with no WebMCP usable at all.
+#
+# The session's MCP tool inserts it `pending` and waits. The extension's
 # side panel sees it on its next sync, **claims** it, runs the tool in the page,
 # and posts the result. The claim is the point of the design: it is a conditional
 # UPDATE that only a `pending` row passes, so a call the session has already been
@@ -17,6 +24,15 @@ class BrowserToolCall < ApplicationRecord
   DENIED = "denied"
   TIMED_OUT = "timed_out"
   CANCELLED = "cancelled"
+  WEBMCP = "webmcp"
+  READ = "read"
+  ACT = "act"
+  KINDS = [ WEBMCP, READ, ACT ].freeze
+
+  # What `act` can do. The extension implements each; a name not listed here
+  # never reaches it.
+  ACTIONS = %w[click type select_option press_key scroll navigate go_back wait].freeze
+
   STATUSES = [ PENDING, RUNNING, COMPLETED, FAILED, DENIED, TIMED_OUT, CANCELLED ].freeze
   FINISHED = [ COMPLETED, FAILED, DENIED, TIMED_OUT, CANCELLED ].freeze
 
@@ -24,7 +40,7 @@ class BrowserToolCall < ApplicationRecord
   # to a call that never ran, so they are accepted from `pending` as well.
   REPORTABLE = [ COMPLETED, FAILED, DENIED, CANCELLED ].freeze
 
-  RESULT_MAX = 20_000
+  RESULT_MAX = 30_000
   ERROR_MAX = 2_000
 
   belongs_to :browser_link
@@ -32,6 +48,7 @@ class BrowserToolCall < ApplicationRecord
   validates :call_id, presence: true, uniqueness: true
   validates :tool_name, presence: true
   validates :status, inclusion: { in: STATUSES }
+  validates :kind, inclusion: { in: KINDS }
 
   scope :pending, -> { where(status: PENDING) }
 

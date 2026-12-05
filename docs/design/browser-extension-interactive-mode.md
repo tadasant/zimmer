@@ -14,6 +14,16 @@ The extension gets a second mode beside the Quick Router:
   page supports WebMCP, hands the page's tools to that session. A tool the session calls runs in the
   page as a browser-native WebMCP call, so the page changes while you watch.
 
+A follow-up, after the first version was up for review, widened it:
+
+- It should feel like Claude's own browser sidebar, enough to replace it.
+- It should not only be able to use WebMCP: it should try WebMCP first.
+- It should also read the page and click from the HTML, for a page with no tool for the job.
+- The extras of that sidebar, such as starting a new chat, are not needed.
+
+So the session has two ways into a page. The page's own tools come first. Reading the DOM and
+acting on it is what makes every other page usable.
+
 ## WebMCP as it stands (researched 2026-12-05)
 
 Read from the spec source (`webmachinelearning/webmcp`, `index.bs` at `main`), Chrome's docs, and
@@ -63,10 +73,10 @@ sequenceDiagram
         P->>Z: POST …/sync { page, tools, after }
         Z-->>P: { session, new messages, pending tool calls }
     end
-    S->>Z: tools/call call_page_tool (held open)
+    S->>Z: tools/call call_page_tool, read_page or act_on_page (held open)
     Z-->>P: pending call, on the next sync
     P->>Z: POST …/tool_calls/:id/claim
-    P->>T: document.modelContext.executeTool(tool, input)
+    P->>T: executeTool(tool, input), or read the DOM, or click / type in it
     T-->>P: result
     P->>Z: POST …/tool_calls/:id/result
     Z-->>S: the result, fenced as untrusted
@@ -101,16 +111,21 @@ embedded third party's tools acting under the top page's name is a wider door th
 Limits: 64 tools, 128-character names, 1,000-character descriptions, 8,000-character schemas.
 
 **A page with no WebMCP.** The session is told so (`webmcp_available: false`), and the panel says
-"This page offers no WebMCP tools". The conversation works the same without them: the first
-message still carries the page, as the Quick Router's does.
+"No WebMCP tools on this page. The session can read and act on it." The first message still carries
+the page, as the Quick Router's does, and the session works through the DOM (below).
 
 ## 2. Exposure to the session
 
-Two fixed tools in a new opt-in tool group, `browser_page`, served by Zimmer's own `/mcp`:
+Four fixed tools in an opt-in tool group, `browser_page`, served by Zimmer's own `/mcp`:
 
 - `list_page_tools`: whether the browser is connected, the page's URL and origin, and each tool's
   name, description, input schema and hints.
 - `call_page_tool(name, arguments, timeout_seconds)`: runs one in the tab and returns its result.
+- `read_page(mode, max_chars)`: the page as text, with a numbered reference on everything that can
+  be clicked or typed into.
+- `act_on_page(action, …)`: one action through the DOM, by reference.
+
+`browser_page_readonly` is the two that change nothing: `list_page_tools` and `read_page`.
 
 A session that has a browser link gets a `zimmer-browser-page` server written into its runtime
 config, next to `zimmer-self-session` and by the same code
@@ -132,12 +147,78 @@ order of weight:
 The generic pair costs the model one extra call to learn what is there. That is the cheap side of
 the trade.
 
+**WebMCP first.** The session's opening prompt (`BrowserInteractive::Prompt`) tells it to list the
+page's tools before acting and to call one whenever it covers what was asked. A page's own tool is
+the interface its author meant an agent to use. It takes typed arguments and returns a result, so
+it is faster than clicking through a form and does not break when the markup changes. The `read_page`
+and `act_on_page` descriptions repeat the preference, and the panel's tool line says the session
+"uses them first". This is a preference written into a prompt, not something enforced: nothing
+stops a session from clicking a button a tool would have covered.
+
 **Which session.** The tools act on the link of the session named by the connection's
 `session_id`. That is a scoping boundary and not an authorization one, as everywhere on `/mcp`:
 the fleet shares one API key, so any agent session that composed
 `?tool_groups=browser_page&session_id=N` itself could call a tool in the tab linked to session N.
 What bounds that is on the human's side of the relay, where an agent cannot reach: the tab is
 driven only while its panel is open, and the per-call confirmation below.
+
+## 2b. Reading and acting through the DOM
+
+**Reading.** `read_page` runs one function in the tab's isolated world (`pageRead` in
+`sidepanel.js`). It walks the DOM in document order and returns the URL, the title, how far the
+page is scrolled, and the page as text: headings as `#` lines, list items as `-` lines, and every
+element that can be acted on as a line like `[12] button "Add to cart"` or
+`[13] textbox "Coupon code" (empty)`. What counts as actionable: links, buttons, form fields,
+dropdowns (with their options), `contenteditable` regions, ARIA roles such as `tab` and `menuitem`,
+anything with an `onclick`, and the outermost element showing a pointer cursor. `mode:
+"interactive"` returns only those lines.
+
+Rules for what is returned:
+
+- Only what is rendered. Scripts, styles, SVG, iframes, anything `hidden`, `aria-hidden`,
+  `display:none`, `visibility:hidden` or `opacity:0` are skipped.
+- What is typed in a field is never returned. A field says `(filled)` or `(empty)`; a checkbox says
+  whether it is checked; a dropdown names the chosen option. A password field is listed as one.
+- At most `max_chars` (20,000 by default), and 30,000 characters at the outside
+  (`BrowserToolCall::RESULT_MAX`).
+- Open shadow roots are walked. Frames are not.
+
+**References.** The numbers are kept in the isolated world: a `WeakMap` from element to number and a
+`Map` from number to `WeakRef`, on `window.__zimmerRefs`. An element keeps its number for as long as
+the document lives, so a second read does not renumber the page. The page's own scripts run in
+another world and can neither see the numbers nor forge one. A navigation or a redraw that replaces
+the element ends the reference, and the next action on it is refused with "read the page again".
+
+**Acting.** `act_on_page` takes one of eight actions (`BrowserToolCall::ACTIONS`). The MCP tool
+drops any argument the action does not read before the call leaves Zimmer.
+
+| Action | What the panel does |
+| --- | --- |
+| `click` | Scrolls the element into view, dispatches pointer and mouse events at its centre, calls `click()` |
+| `type` | Focuses the field and replaces its contents through the native value setter, with `input` and `change`; `submit: true` presses Enter and submits the form |
+| `select_option` | Chooses an option by value or visible label |
+| `press_key` | `keydown` / `keyup` on the element, or on whatever has focus |
+| `scroll` | A direction, or an element into view |
+| `navigate` | `chrome.tabs.update` to an http(s) URL, then waits for the load |
+| `go_back` | `chrome.tabs.goBack` |
+| `wait` | Up to ten seconds |
+
+The answer says what was done and where the tab is afterwards, and says so when the page changed
+or landed on a site that is not approved.
+
+A password field is refused in the page function itself: the session is told to ask the human to
+type it. Before anything runs, the panel calls the same function with `describeOnly`, which
+resolves the reference and returns what it points at without touching it. That is the text the
+confirmation shows.
+
+**Synthetic events, and why not `chrome.debugger`.** The events are dispatched from script, so
+`isTrusted` is false on them. Most pages do not check; one that does will ignore them. Chrome's
+debugger API can send trusted input, and was turned down: attaching it puts Chrome's "is debugging
+this browser" bar across every tab for as long as it is attached, and the `debugger` permission is
+far broader than anything else this extension holds.
+
+**Text only.** There are no screenshots and no vision. A page that is a canvas, or whose meaning is
+in its layout, reads poorly.
 
 ## 3. The relay
 
@@ -161,9 +242,10 @@ its tools when they changed, stamps `last_seen_at`, and returns the session's st
 conversation since the caller's cursor, and the tool calls waiting. Zimmer re-reads the transcript
 only when its line count moved.
 
-**The session's side is one held call.** `call_page_tool` inserts a `browser_tool_calls` row and
-waits for it to finish: a 150 ms poll that holds no database connection between reads, at most two
-waits per process, 50 seconds by default and 90 at most (Cloudflare cuts a request at 100). Worst
+**The session's side is one held call.** `call_page_tool`, `read_page` and `act_on_page` each insert
+a `browser_tool_calls` row, with a `kind` of `webmcp`, `read` or `act`, and wait for it to finish: a 150 ms poll that holds no database connection between reads, at most two
+waits per process, 50 seconds by default and 90 at most (Cloudflare cuts a request at 100); a read
+waits 30. Worst
 case from the session's call to the page changing is one sync tick, about a second.
 
 **Correlation and exactly-once.** A call has a UUID. Its states:
@@ -191,11 +273,13 @@ would otherwise happen whenever a human took a minute over a confirmation.
 | The session has no link | Not attached to a browser tab |
 | The panel is closed, the tab is gone, the browser is offline (no sync for 20 s) | The browser is not connected; the human has to reopen the panel |
 | The page navigated and the tool is gone | No such tool on the page now, with the names that are there |
-| The tab moved to a site the human has not approved | The tools are withheld until the human approves that site |
+| The tab moved to a site the human has not approved | The page is withheld: nothing can be read, called or acted on until the human approves that site |
+| A reference the page no longer has | No such element; read the page again |
+| Typing into a password field | Refused; ask the user to type it |
 | The human declined | Declined; do not retry without asking |
 | Nobody claimed it in time | Timed out and cancelled; it did not run |
 | It ran and no result came back | It started and may have taken effect |
-| The tool threw | The page's error, fenced |
+| The tool threw, or the action could not be done | The page's error, fenced |
 
 **One session, one tab.** `browser_links.session_id` is unique: one link per session, created with
 the session and never repointed. The panel is opened for one tab (`sidepanel.html?tabId=…`) and
@@ -216,12 +300,14 @@ choice is remembered. In Quick Router mode the composer and everything behind it
 - It is what people know from Claude's own browser extension.
 
 The panel is enabled per tab, so it exists only on tabs that have a conversation. It shows the
-conversation as it happens; each page-tool call as a card (name, arguments, state, result); a
-header line for the link (`3 tools · shop.example`, or why there are none); and a composer for
-follow-ups. If Chrome has no side panel API, the same page opens in a popup window.
+conversation as it happens; each page-tool call and each action as a card (name, what it is aimed
+at, arguments, state, result); each read as one line; a header line for the link (the page's tools,
+or that there are none and the session reads and acts instead, or why the page is withheld); and a
+composer for follow-ups. What that sidebar has and this does not: a new-chat button, history, and
+a model picker. They were left out on request. If Chrome has no side panel API, the same page opens in a popup window.
 
 **In the page** there is one thing: a small chip, in a shadow root, saying a Zimmer session can use
-this page's tools. It flashes when a call runs and removes itself within a few seconds of the
+this page. It flashes when a call runs and removes itself within a few seconds of the
 panel closing.
 
 ## 5. Auth and security
@@ -232,7 +318,7 @@ A new grant, `browser_interactive`, beside `api` and `quick_router`. A key with 
 
 - `POST /api/v1/quick_router`, so one key serves both modes, and
 - `/api/v1/browser_sessions/*`, **for sessions that key itself started there and no others**:
-  start one, read its conversation, send it a follow-up, publish the page's tools, answer its tool
+  start one, read its conversation, send it a follow-up, publish the page's tools, answer its
   calls, disconnect.
 
 It opens nothing else: not `/api/v1/sessions`, not `/mcp`. A session started through the Quick
@@ -253,10 +339,18 @@ a message saying which kind of key to mint.
    needs that browser's signed-in cookie; ten new sessions a minute per address; every session it
    starts is marked `browser_extension_interactive`; revoking it takes effect on the next request.
 2. **A page can now talk to a session, repeatedly.** Tool names, descriptions and results are
-   written by the page. The Quick Router already carries page text into a prompt once. Interactive
-   mode carries it in on every list and every call, into a session that can act.
-3. **A session can now act in the browser as you.** A page's tools run with the page's own
-   cookies. A tool called `delete_repository` on a site you are signed in to does what it says.
+   written by the page, and so is every word `read_page` returns. The Quick Router already carries
+   page text into a prompt once. Interactive mode carries it in on every list, call and read, into
+   a session that can act.
+3. **A session can now read whatever the tab shows.** On any site you approved for the
+   conversation, `read_page` returns what is rendered, and in a signed-in view that is your inbox,
+   your repository, your account page. It goes into the session's transcript and Zimmer's database.
+   Field contents are left out; everything else on screen is in.
+4. **A session can now act in the browser as you, on anything.** A page's tools run with the
+   page's own cookies, and a tool called `delete_repository` on a site you are signed in to does
+   what it says. `act_on_page` goes further than tools a page chose to offer: it can click any
+   button and fill any form on an approved site. A page's author never agreed to that, and a
+   session that was misled by something it read can do real things with it.
 
 ### Guardrails
 
@@ -265,11 +359,24 @@ a message saying which kind of key to mint.
   the site, and then nothing can be listed or called until you press the Zimmer icon on that tab
   again.
 - **Per-site.** The panel keeps the set of origins you approved, starting with the one you began
-  on. A tab on any other origin has its tools withheld, whatever permissions the extension holds.
-- **Confirmation.** A call to a tool that is not `readOnlyHint`, or that is `consequentialHint`,
-  waits for you in the panel: *Allow once*, *Always allow this tool here*, or *Deny*. "Always" is
-  for that tool, on that origin, for that conversation. The options page can widen this to every
-  call or turn it off. The hints are the page's own claim, so a hostile page can mislabel a tool
+  on. A tab on any other origin is withheld whole — not listed, not read, not acted on — whatever
+  permissions the extension holds. Approving one from the panel also asks Chrome for access to that
+  one site, so the conversation can follow the tab back there after `activeTab` has lapsed.
+- **Confirmation for a page's tools.** A call to a tool that is not `readOnlyHint`, or that is
+  `consequentialHint`, waits for you in the panel: *Allow once*, *Always allow this tool here*, or
+  *Deny*. "Always" is for that tool, on that origin, for that conversation. The options page can
+  widen this to every call or turn it off.
+- **Confirmation for actions.** The first click, keystroke or navigation on a site waits for you:
+  *Allow once*, *Allow actions on ⟨host⟩*, or *Deny*. The second answer covers every later action on
+  that site for the rest of the conversation. A question per click would make the thing unusable,
+  so the unit of consent is the site. Scrolling and waiting never ask, and neither does reading: you
+  approved the site, and they change nothing. The card names what is about to be clicked or typed.
+- **Leaving for a new site is always asked.** `navigate` to an origin that is not approved waits
+  for *Go, and allow ⟨host⟩* or *Deny*, whatever the options page says, including "Never". A URL can
+  carry what the session has read to somewhere else, and that is the one action whose harm does not
+  need the page's cooperation. The same click asks Chrome for access to that site.
+- **No passwords.** Typing into a password field is refused.
+- **Field contents stay in the browser.** A read never returns them. The hints are the page's own claim, so a hostile page can mislabel a tool
   as read-only. That page can already run any script it likes on its own origin without a tool.
   The confirmation protects honest sites from a misled session, which is the case that matters.
 - **A visible indicator** in the page while the link is live, and every call shown in the panel.
@@ -278,7 +385,8 @@ a message saying which kind of key to mint.
   and with any spelling of that tag inside the page's text defanged so the block ends only where
   Zimmer ends it. This is framing, not a sandbox; the limitation is recorded in
   `limitations.md`.
-- **Caps** on tool count, description, schema and result size, so a page cannot flood a context.
+- **Caps** on tool count, description, schema and result size (30,000 characters), so a page cannot
+  flood a context.
 - **Nothing runs late.** The claim step above.
 
 ### Not done
@@ -286,6 +394,15 @@ a message saying which kind of key to mint.
 - No allowlist or denylist of sites. As with the Quick Router, the control is your gesture.
 - No validation of a result against the tool's `outputSchema`.
 - The session's side of the link is scoped, not authorized (see "Which session").
+- WebMCP-first is a prompt preference, not enforced.
+- No screenshots or vision: the session reads text.
+- No trusted input events (see "Synthetic events").
+- Nothing inside a frame: no cross-origin iframe tools, and the DOM walk stops at an iframe.
+- No file uploads and no drag.
+- One tab per conversation. A link that opens a new tab leaves the conversation behind.
+- No new chat, history or model picker in the panel.
+- A click on a link can take the tab to another site without a question; the question is on
+  `navigate`. The new site is withheld until approved, so nothing more can be read or done there.
 
 ## What was built where
 
@@ -293,11 +410,12 @@ a message saying which kind of key to mint.
 | --- | --- |
 | Grant, tables, link and call models | `ApiKey`, `BrowserLink`, `BrowserToolCall` |
 | REST surface for the panel | `Api::V1::BrowserSessionsController` |
-| The session's tools | `Mcp::Tools::ListPageTools`, `Mcp::Tools::CallPageTool`, group `browser_page` |
+| The session's tools | `Mcp::Tools::ListPageTools`, `CallPageTool`, `ReadPage`, `ActOnPage`, group `browser_page` |
 | Injection into the session's config | `RuntimeConfigPostProcessor#inject_browser_page_server!` |
 | Prompt, fencing, feed, the held wait | `BrowserInteractive::*` |
 | Toggle | `browser-extension/content.js` |
 | Panel, relay, page calls, confirmation | `browser-extension/sidepanel.*` |
+| Reading and acting in the page | `pageRead`, `pageAct`, `handleRead`, `handleAct` in `sidepanel.js` |
 
 Nothing here belongs in another repository. Strad proxies third-party MCP servers; this is Zimmer
 serving its own tools about its own sessions, as `zimmer-self-session` does.

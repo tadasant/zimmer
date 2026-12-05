@@ -70,6 +70,8 @@ class Api::V1::BrowserSessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Add the blue one to my cart.", session.metadata["original_prompt"]
     assert session.prompt.start_with?(BrowserInteractive::Prompt::OPEN_TAG)
     assert_includes session.prompt, "call_page_tool"
+    assert_includes session.prompt, "Try these first"
+    assert_includes session.prompt, "act_on_page"
     assert_includes session.prompt, QuickRouterPrompt::OPEN_TAG
     assert session.prompt.end_with?("Add the blue one to my cart.")
     assert_equal %w[session_id session_url], json.keys.sort
@@ -194,6 +196,7 @@ class Api::V1::BrowserSessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "mcp__zimmer-browser-page__call_page_tool" ], json["messages"][1]["tools"]
     assert_equal [ call.call_id ], json["tool_calls"].map { |c| c["call_id"] }, "an expired call is not offered"
     assert_equal({ "sku" => "42" }, json["tool_calls"].first["arguments"])
+    assert_equal "webmcp", json["tool_calls"].first["kind"]
 
     post sync_api_v1_browser_session_path(link.session_id), params: { after: 1 }, headers: @headers, as: :json
     assert_equal [ "Added." ], json["messages"].map { |m| m["text"] }
@@ -329,6 +332,6 @@ class Api::V1::BrowserSessionsControllerTest < ActionDispatch::IntegrationTest
     post finish_tool_call_api_v1_browser_session_path(link.session_id, call.call_id),
       params: { status: "completed", result: "y" * (BrowserToolCall::RESULT_MAX + 500) }, headers: @headers, as: :json
     assert_response :success
-    assert_includes call.reload.result, "[cut at 20,000 of 20,500 characters]"
+    assert_includes call.reload.result, "[cut at 30,000 of 30,500 characters]"
   end
 end

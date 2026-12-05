@@ -201,6 +201,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.text "error"
     t.datetime "expires_at", null: false
     t.datetime "finished_at"
+    t.string "kind", default: "webmcp", null: false
     t.string "page_origin"
     t.text "result"
     t.string "status", default: "pending", null: false

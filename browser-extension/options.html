@@ -48,13 +48,13 @@
         <strong>Browser interactive</strong> to use interactive mode as well: that key also reads and answers the conversations it started. A full-API key is refused here.
       </p>
 
-      <label for="confirm">Ask before a session runs a page tool</label>
+      <label for="confirm">Ask before a session changes something on a page</label>
       <select id="confirm">
-        <option value="writes">When the tool can change something (default)</option>
-        <option value="always">Every time</option>
-        <option value="never">Never</option>
+        <option value="writes">Once per site for actions, and for each page tool that can change something (default)</option>
+        <option value="always">The same, and for every page tool, read-only ones included</option>
+        <option value="never">Never (going to a new site is still asked)</option>
       </select>
-      <p class="help">Interactive mode only. A page marks its own WebMCP tools as read-only or not; the question appears in the side panel, where the page cannot reach it.</p>
+      <p class="help">Interactive mode only. An action is a click, a keystroke or a navigation; you can allow them for a site for the rest of a conversation. A page marks its own WebMCP tools as read-only or not. The question appears in the side panel, where the page cannot reach it. Reading the page and scrolling never ask.</p>
 
       <div class="row">
         <button type="submit" class="primary">Save</button>
@@ -70,7 +70,7 @@
         <li>To point at one thing, press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> instead (or <strong>Drop a pin</strong> in the composer) and click it. <kbd>Enter</kbd> skips the pin; <kbd>Esc</kbd> cancels.</li>
         <li>Type, then <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd>. The composer clears at once and a card stands for the message while it is sent, so you can start the next one. The card then links to the session Zimmer started, or, if the send failed, keeps your text with <strong>Retry</strong> and <strong>Copy</strong>.</li>
       </ol>
-      <p><strong>Interactive mode.</strong> Switch the composer to <strong>Interactive</strong> and send: the conversation opens in Chrome's side panel and stays there. If the page offers WebMCP tools, the session can call them, and you watch the page change. It can use the tab only while the panel is open.</p>
+      <p><strong>Interactive mode.</strong> Switch the composer to <strong>Interactive</strong> and send: the conversation opens in Chrome's side panel and stays there. The session can use the page, and you watch it change: it calls the page's WebMCP tools where there are any, and otherwise reads the page and clicks and types in it. It never reads what is typed in a field and never types a password. It can use the tab only while the panel is open.</p>
       <p>What is sent: your message, the page URL and title, the visible page reduced to markdown (capped at 20,000 characters; form contents are never sent), and — for the pin — the element under it, a selector for it, its text, and the content around it. All of it lands in the session's prompt, so mind what page you are on.</p>
     </div>
   </main>

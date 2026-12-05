@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Zimmer Quick Router",
   "version": "0.5.0",
-  "description": "Tell a Zimmer agent session about any page, or talk to one in the side panel, where it can use the page's WebMCP tools.",
+  "description": "Tell a Zimmer agent session about any page, or talk to one in the side panel, where it can read the page and act on it.",
   "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "background.js" },

@@ -114,7 +114,15 @@ class BrowserInteractive::PageToolCallTest < ActiveSupport::TestCase
       outcome = run_call(name: "delete_account")
       refute outcome.ok?
       assert_includes outcome.text, "add_to_cart"
+      assert_operator outcome.text.index("<untrusted-page-content"), :<, outcome.text.index("add_to_cart"), "the page's tool names are inside the fence"
     end
+  end
+
+  test "a cancellation's reason is fenced, since the browser can be quoting the page" do
+    outcome = run_call { |tick| the_call.finish!(status: "cancelled", error: "The page no longer offers a tool named add_to_cart.") if tick == 1 }
+    refute outcome.ok?
+    assert_includes outcome.text, "before it ran"
+    assert_operator outcome.text.index("<untrusted-page-content"), :<, outcome.text.index("no longer offers")
   end
 
   test "nothing is sent while the page's tools are withheld" do

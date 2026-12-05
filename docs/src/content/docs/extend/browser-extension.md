@@ -1,6 +1,6 @@
 ---
 title: The browser extension
-description: The Quick Router bubble from any page on the web, and an interactive mode that holds the conversation in Chrome's side panel and lets the session call the page's WebMCP tools. What it sends, what its keys can do, and how to install it.
+description: The Quick Router bubble from any page on the web, and an interactive mode that holds the conversation in Chrome's side panel and lets the session use the page — its WebMCP tools first, then reading and clicking through the DOM. What it sends, what its keys can do, and how to install it.
 sidebar:
   order: 6
 ---
@@ -16,8 +16,9 @@ your words, the page's URL and content, and the spot you pinned, if you pinned o
 the page and never look for the session.
 
 It has a second mode, [interactive](#interactive-mode). The conversation with the session opens in
-Chrome's side panel and stays there, and if the page offers WebMCP tools, the session can call
-them: you ask for two blue widgets in your cart, and the cart on the page fills while you watch.
+Chrome's side panel and stays there, and the session can use the page: you ask for two blue widgets
+in your cart, and the cart on the page fills while you watch. If the page offers WebMCP tools the
+session calls those first. Otherwise it reads the page and clicks and types in it.
 
 It lives in [`browser-extension/`](https://github.com/tadasant/zimmer/tree/main/browser-extension)
 in the repo — Chrome, Manifest V3, no build step — and is loaded unpacked. ([#175](https://github.com/tadasant/zimmer/issues/175))
@@ -125,8 +126,10 @@ showing, <kbd>Esc</kbd> goes to the page.
 ## Interactive mode
 
 The Quick Router is fire-and-forget: you send, and the session is somewhere in Zimmer. Interactive
-mode keeps the conversation beside the page, and gives the session hands on that page through
-[WebMCP](https://webmachinelearning.github.io/webmcp/). The reasoning behind each choice below,
+mode keeps the conversation beside the page and gives the session hands on that page, two ways.
+Where the page offers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools, the session
+calls them. Where it does not, or no tool covers the job, the session reads the page as text and
+clicks, types and navigates through the DOM. The reasoning behind each choice below,
 and the options turned down, are in the
 [design doc](https://github.com/tadasant/zimmer/blob/main/docs/design/browser-extension-interactive-mode.md).
 
@@ -138,10 +141,11 @@ and the options turned down, are in the
   written, and a field for follow-ups (<kbd>Enter</kbd> sends, <kbd>Shift</kbd>+<kbd>Enter</kbd> is a
   new line). A follow-up sent while the session is working is queued behind its turn.
 - A line under the header says what the session can reach: `2 WebMCP tools on shop.example`, each
-  marked read-only or not; or that the page offers none. The conversation works without tools: the
-  first message carries the page, as the Quick Router's does.
-- Each page tool the session calls is a card in the conversation, with its arguments, its state, and
-  its result.
+  marked read-only or not; or that the page offers none and the session reads and acts on it
+  instead; or why the page is withheld.
+- Each page tool the session calls, and each action it takes on the page, is a card in the
+  conversation: what it is aimed at, its arguments, its state, and its result. Each read of the page
+  is one line.
 - **End** disconnects the tab. The session keeps running in Zimmer, and the panel's **Open ↗** link
   goes to it.
 
@@ -158,6 +162,58 @@ your sign-in on that site.
 It is not on by default in any Chrome channel. Stable Chrome (158) needs
 `chrome://flags/#enable-webmcp-testing` turned on, or a site enrolled in the origin trial. On a page
 without it, the panel says the page offers no WebMCP tools and the session is told the same.
+
+### What the session can do on a page
+
+Four tools, on a `zimmer-browser-page` MCP server Zimmer writes into the runtime config of a session
+that has a browser link and of no other
+([the `browser_page` group](/extend/mcp-server/#scoped-variants-tool_groups)):
+
+| Tool | What it does |
+| --- | --- |
+| `list_page_tools` | Whether the browser is connected, the page's URL, and each WebMCP tool's name, description, input schema, and hints |
+| `call_page_tool` | Runs one of them in the tab. Takes `name`, `arguments`, and `timeout_seconds` (5 to 90, default 50) |
+| `read_page` | The page as text, with a numbered reference on everything that can be clicked or typed into |
+| `act_on_page` | One action through the DOM, by reference |
+
+**WebMCP first.** The session's opening prompt tells it to list the page's tools before acting and
+to call one whenever it covers what you asked. A page's own tool is what its author meant an agent
+to use, and it does not break when the markup changes. That is a preference written into the
+prompt; [nothing enforces it](/limitations/#an-interactive-session-prefers-webmcp-tools-by-prompt-only).
+
+**Reading.** `read_page` returns the URL, the title, how far the page is scrolled, and the page in
+document order: headings, paragraphs, list items, and a line for each thing that can be acted on,
+such as `[12] button "Add to cart"` or `[13] textbox "Coupon code" (empty)`. `mode: "interactive"`
+returns only those lines. It returns at most 30,000 characters, 20,000 unless asked for more.
+
+What a read leaves out: anything not rendered (scripts, styles, `hidden`, `aria-hidden`,
+`display:none`, `visibility:hidden`, `opacity:0`), anything inside a frame, and **whatever is typed
+in a field**. A field says `(filled)` or `(empty)`, a checkbox whether it is checked, a dropdown its
+options and the one chosen.
+
+The numbers are kept in the extension's isolated world, so the page's scripts can neither see nor
+forge them. An element keeps its number for as long as the document lives. After a navigation or a
+redraw the session has to read again, and an action on a number the page no longer has is refused.
+
+**Acting.** `act_on_page` takes one action:
+
+| Action | Arguments | What happens |
+| --- | --- | --- |
+| `click` | `ref` | The element is scrolled into view and clicked |
+| `type` | `ref`, `text`, `submit` | The field's contents are replaced; `submit: true` then presses Enter |
+| `select_option` | `ref`, `value` | An option is chosen, by value or visible label |
+| `press_key` | `key`, `ref` | A key such as `Enter` or `Escape`, on the element or on whatever has focus |
+| `scroll` | `direction` or `ref` | `up`, `down`, `top`, `bottom`, or an element into view |
+| `navigate` | `url` | The tab goes to an http(s) URL |
+| `go_back` | | The browser's Back |
+| `wait` | `seconds` | Up to ten seconds, for a page to settle |
+
+The answer says what was done and where the tab is afterwards.
+
+**Typing into a password field is refused.** The session is told to ask you to type it.
+
+These are scripted events, so a page that checks whether input came from a person
+[ignores them](/limitations/#interactive-mode-acts-with-scripted-events-and-reads-text-only).
 
 ### How the page's tools are found
 
@@ -189,10 +245,10 @@ sequenceDiagram
         P->>Z: POST …/sync { page, tools, after }
         Z-->>P: { session, new messages, pending tool calls }
     end
-    S->>Z: tools/call call_page_tool (held open)
+    S->>Z: tools/call call_page_tool, read_page or act_on_page (held open)
     Z-->>P: pending call, on the next sync
     P->>Z: POST …/tool_calls/:id/claim
-    P->>T: document.modelContext.executeTool(tool, input)
+    P->>T: executeTool(tool, input), or read the DOM, or click / type in it
     T-->>P: result
     P->>Z: POST …/tool_calls/:id/result
     Z-->>S: the result, fenced as untrusted
@@ -207,17 +263,9 @@ The panel polls. A stream would hold one of the web process's three Puma threads
 panel stayed open. It syncs once a second while the session is working and every 2.5 seconds while
 it is idle, so a call reaches the page within about a second of the session making it.
 
-The session's side is two tools on a `zimmer-browser-page` MCP server, which Zimmer writes into the
-runtime config of a session that has a browser link and of no other
-([the `browser_page` group](/extend/mcp-server/#scoped-variants-tool_groups)):
-
-- `list_page_tools` answers whether the browser is connected, the page's URL, and each tool's name,
-  description, input schema, and hints.
-- `call_page_tool` takes `name`, `arguments`, and `timeout_seconds` (5 to 90, default 50), and holds
-  until the page answers.
-
-They are two fixed tools, and the page's tools are not registered as MCP tools of their own. A
-tool's name and description are read by a model as part of its instructions; as the result of
+The session's side is [the four tools above](#what-the-session-can-do-on-a-page). Each holds until
+the page answers. They are fixed, and the page's tools are not registered as MCP tools of their own.
+A tool's name and description are read by a model as part of its instructions; as the result of
 `list_page_tools` the page's text arrives as data.
 
 The panel must **claim** a call before it touches the page, and only a call Zimmer still holds as
@@ -231,34 +279,53 @@ What the session is told when a call does not go through:
 | The session has no browser link | Not attached to a browser tab |
 | The panel is closed, the tab is gone, or the browser is offline (no sync for 20 seconds) | The browser is not connected; you have to reopen the panel |
 | The page does not offer that tool | No such tool on the page, with the names that are there |
-| The tab is on a site you have not approved | The tools are withheld until you approve the site |
+| The tab is on a site you have not approved | The page is withheld — not listed, read, or acted on — until you approve the site |
+| A reference the page no longer has | No such element; read the page again |
+| Typing into a password field | Refused; ask the user to type it |
 | The extension can no longer reach the page | You have to press the Zimmer icon on the tab |
 | You declined | Declined; do not retry without asking |
 | Nobody claimed it in time | Timed out and cancelled; it did not run |
 | It ran and no result came back | It started and may have taken effect |
-| The tool threw | The page's error, fenced |
+| The tool threw, or the action could not be done | The page's error, fenced |
 
 ### What stands between a page and your accounts
 
-A page's tools run as you. Three things are on your side of the relay, where neither the page nor
-the session can reach.
+A page's tools run as you, and so does every click. On a site you approved, the session can read
+whatever is rendered and act on anything there:
+[the limitation](/limitations/#an-interactive-session-reads-and-acts-on-a-page-as-you) says what
+that amounts to. These are on your side of the relay, where neither the page nor the session can
+reach.
 
-**Confirmation.** A call to a tool the page has not marked `readOnlyHint`, or has marked
-`consequentialHint`, waits in the panel for **Allow once**, **Always allow this tool here**, or
-**Deny**. "Always" covers that tool, on that site, for that conversation. The options page has the
-setting: when the tool can change something (the default), every time, or never. The time you take
-counts against the call's timeout. The hints are the page's own claim; see
+**Confirmation for a page's tools.** A call to a tool the page has not marked `readOnlyHint`, or has
+marked `consequentialHint`, waits in the panel for **Allow once**, **Always allow this tool here**,
+or **Deny**. "Always" covers that tool, on that site, for that conversation. The hints are the
+page's own claim; see
 [the limitation](/limitations/#a-webmcp-tools-read-only-hint-is-the-pages-own-claim).
 
+**Confirmation for actions.** The first click, keystroke or navigation on a site waits for **Allow
+once**, **Allow actions on ⟨host⟩**, or **Deny**, and the card names what is about to be clicked or
+typed. The second answer covers every later action on that site for the rest of the conversation.
+Scrolling and waiting never ask, and neither does reading.
+
+**Leaving for a new site is always asked.** `navigate` to a site that is not part of the
+conversation waits for **Go, and allow ⟨host⟩** or **Deny**, whatever the options page says. A URL
+can carry what the session has read to somewhere else.
+
+The options page has the setting for the first two: the default above, every page tool every time,
+or never. The time you take counts against the call's timeout.
+
 **One site at a time.** The conversation starts with the site you began on approved. On any other
-origin the tab's tools are withheld. In a normal install `activeTab` lapses when the tab leaves the
-site, so the extension cannot reach the page at all until you press the Zimmer icon on that tab,
-and that press approves the site the tab is on. Where the extension does have access, the panel
-shows an **Allow** button for the site instead.
+origin the page is withheld: its tools are not listed, it cannot be read, and nothing on it can be
+clicked. In a normal install `activeTab` lapses when the tab leaves the site, so the extension
+cannot reach the page at all until you press the Zimmer icon on that tab, and that press approves
+the site the tab is on. Where the extension does have access, the panel shows an **Allow ⟨host⟩**
+button instead. That button, and **Go, and allow ⟨host⟩**, also ask Chrome for access to that one
+site, so the conversation can follow the tab back there later. Declining Chrome's question leaves
+the site approved for as long as `activeTab` lasts.
 
 **An indicator.** While a conversation is attached, the page carries a small chip in its bottom-left
-corner naming the session. It flashes when a call runs and removes itself within six seconds of the
-panel going away.
+corner: "Zimmer session #N can use this page". It flashes when a call or an action runs and removes
+itself within six seconds of the panel going away.
 
 Everything the page supplied reaches the session inside an `<untrusted-page-content>` block that
 says it is data and never an instruction, with any spelling of that tag in the page's text defanged.
@@ -269,8 +336,8 @@ That is framing, not a sandbox: see
 
 A router session on the router root, as the Quick Router does, with `web_ui` genesis and
 `metadata.source` `browser_extension_interactive`. Its prompt is the Quick Router's prompt for the
-same page and pin, behind a block telling the session it is talking to you in the side panel and
-holds the page tools. Your first message and every follow-up are recorded as
+same page and pin, behind a block telling the session it is talking to you in the side panel, holds
+the page tools, and should try the page's WebMCP tools before the DOM. Your first message and every follow-up are recorded as
 [human messages](/sessions/hierarchy-and-human-messages/#what-is-captured-and-what-is-not) with
 entry point `browser_extension.interactive`.
 
@@ -282,7 +349,8 @@ The router session holds the page tools itself. A session it delegates to
 One `POST` to [`/api/v1/quick_router`](/extend/rest-api/#the-quick-router-ingest) per message. In
 interactive mode the same fields go to
 [`/api/v1/browser_sessions`](/extend/rest-api/#the-browser-extensions-interactive-sessions) once,
-and after that each sync carries the tab's URL and title and the page's WebMCP tools:
+and after that each sync carries the tab's URL and title and the page's WebMCP tools. What a
+session's `read_page` returns goes to Zimmer as that call's result:
 
 | Field | What it carries |
 | --- | --- |
@@ -327,7 +395,8 @@ back. Revoke the key on **Settings → API keys** and it is refused from the nex
 **A `browser_interactive` key is more than write-only.** It opens the Quick Router ingest, so one
 key serves both modes, and [`/api/v1/browser_sessions`](/extend/rest-api/#the-browser-extensions-interactive-sessions)
 for the sessions it started there and no others: it reads their conversation, sends them follow-ups,
-reports the page's tools, and answers their tool calls. A session started through the Quick Router
+reports the page's tools, and answers their calls, which includes sending back what a read of the
+page returned. A session started through the Quick Router
 ingest, by this key or any other, is not readable with it, and every other endpoint refuses it. What
 someone who lifts this key gets is a session they can instruct and read the answers of, and that
 session is a router, which can start sessions on any root. See
@@ -393,10 +462,18 @@ browser's and not the fleet's.
 - **Resolve the URL to a session.** A `github.com/…/pull/N` URL could be matched to the session that
   opened the PR and the message delivered as a follow-up there instead of as a new session. Nothing
   does that yet; the URL is in the prompt and the metadata for whatever picks it up.
-- **Tools in cross-origin frames.** Interactive mode lists the top frame's own WebMCP tools. An
-  embedded third party's tools are not asked for.
+- **Anything inside a frame.** Interactive mode lists the top frame's own WebMCP tools and reads the
+  top frame's DOM. An embedded third party's tools are not asked for, and an iframe's content is not
+  read or clicked.
+- **See the page.** There are no screenshots. The session reads text, so a canvas, a chart, or a
+  layout that carries the meaning reads poorly.
+- **Trusted input, file uploads, drag.** Clicks and keystrokes are scripted events. Nothing picks a
+  file or drags.
+- **Follow a new tab.** A conversation has one tab. A link that opens another leaves it behind.
+- **New chat, history, a model picker.** One conversation per tab; starting again from the composer
+  replaces it.
 - **Check a tool's result against its `outputSchema`.** The result goes to the session as the page
-  returned it, fenced and cut at 20,000 characters.
+  returned it, fenced and cut at 30,000 characters.
 - **A site allowlist or denylist.** As with the Quick Router, the control is your gesture on the tab.
 - **Push.** The panel polls Zimmer. ActionCable would remove the poll and needs an authenticated
   channel on the API host first.

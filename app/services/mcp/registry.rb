@@ -23,8 +23,9 @@ module Mcp
   #                    the Costs page. OPT-IN
   #   merge_attestations → receive signed human merge approvals from another
   #                    Zimmer (MergeAttestations). OPT-IN
-  #   browser_page   → the WebMCP tools of the page in the calling session's
-  #                    browser tab (BrowserInteractive). OPT-IN: what the
+  #   browser_page   → the page in the calling session's browser tab
+  #                    (BrowserInteractive): its WebMCP tools, reading it,
+  #                    acting on it. OPT-IN: what the
   #                    injected `zimmer-browser-page` server names
   #   self_session   → the curated set auto-injected into every session, so a
   #                    session can manage itself (notes/title/heartbeat/archive),
@@ -396,7 +397,8 @@ module Mcp
 
       # The page in the calling session's browser tab, through the browser
       # extension's interactive mode (BrowserInteractive): the WebMCP tools the
-      # page offers, and running one of them in the tab.
+      # page offers and running one of them, reading the page, and acting on it
+      # through the DOM.
       #
       # OPT-IN because only a session started from the extension has a tab. That
       # session gets a `zimmer-browser-page` server naming this group written
@@ -410,7 +412,9 @@ module Mcp
       # driven only while its side panel is open, and a call to a tool that is
       # not read-only waits for the human there.
       Definition.new(klass: "Mcp::Tools::ListPageTools", group: "browser_page", write: false),
-      Definition.new(klass: "Mcp::Tools::CallPageTool", group: "browser_page", write: true)
+      Definition.new(klass: "Mcp::Tools::CallPageTool", group: "browser_page", write: true),
+      Definition.new(klass: "Mcp::Tools::ReadPage", group: "browser_page", write: false),
+      Definition.new(klass: "Mcp::Tools::ActOnPage", group: "browser_page", write: true)
     ].freeze
 
     module_function

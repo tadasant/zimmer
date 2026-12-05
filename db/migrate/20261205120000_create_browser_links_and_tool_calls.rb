@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 # The browser extension's interactive mode: which session is attached to a
-# browser tab (BrowserLink), and the page-tool calls relayed to it
-# (BrowserToolCall). See docs/design/browser-extension-interactive-mode.md.
+# browser tab (BrowserLink), and the calls relayed to it — a WebMCP tool, a
+# read of the page, an action on it (BrowserToolCall). See docs/design/browser-extension-interactive-mode.md.
 class CreateBrowserLinksAndToolCalls < ActiveRecord::Migration[8.1]
   def change
     create_table :browser_links do |t|
@@ -23,6 +23,7 @@ class CreateBrowserLinksAndToolCalls < ActiveRecord::Migration[8.1]
     create_table :browser_tool_calls do |t|
       t.references :browser_link, null: false, foreign_key: { on_delete: :cascade }
       t.string :call_id, null: false
+      t.string :kind, null: false, default: "webmcp"
       t.string :tool_name, null: false
       t.jsonb :arguments, null: false, default: {}
       t.string :status, null: false, default: "pending"

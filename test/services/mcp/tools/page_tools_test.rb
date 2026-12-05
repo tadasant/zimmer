@@ -22,11 +22,12 @@ class Mcp::Tools::PageToolsTest < ActiveSupport::TestCase
     Mcp::Context.new(tool_groups: "browser_page", session_id: session_id)
   end
 
-  test "the group holds the two tools, is opt-in, and its readonly variant cannot call" do
-    assert_equal %w[list_page_tools call_page_tool], Mcp::Registry.tools_for([ "browser_page" ]).map(&:tool_name)
-    assert_equal %w[list_page_tools], Mcp::Registry.tools_for([ "browser_page_readonly" ]).map(&:tool_name)
+  test "the group holds the four tools, is opt-in, and its readonly variant cannot call" do
+    all = %w[list_page_tools call_page_tool read_page act_on_page]
+    assert_equal all, Mcp::Registry.tools_for([ "browser_page" ]).map(&:tool_name)
+    assert_equal %w[list_page_tools read_page], Mcp::Registry.tools_for([ "browser_page_readonly" ]).map(&:tool_name)
     everywhere_else = Mcp::Registry.tools_for(Mcp::Registry.parse_groups(nil)) + Mcp::Registry.tools_for([ "self_session" ])
-    assert_empty everywhere_else.map(&:tool_name) & %w[list_page_tools call_page_tool]
+    assert_empty everywhere_else.map(&:tool_name) & all
   end
 
   test "list_page_tools reports the page and fences what the page wrote" do
@@ -72,6 +73,66 @@ class Mcp::Tools::PageToolsTest < ActiveSupport::TestCase
     response = Mcp::Tools::CallPageTool.call(server_context: context, name: "add_to_cart")
     assert response.error?
     assert_includes response.content.first[:text], "not connected"
+  end
+
+  # --- Reading and acting through the DOM ---
+
+  def expect_relay(**expected)
+    relay = mock
+    relay.expects(:call).returns(BrowserInteractive::PageToolCall::Outcome.new(ok: true, text: "FENCED"))
+    BrowserInteractive::PageToolCall.expects(:new).with(has_entries(link: @link, **expected)).returns(relay)
+  end
+
+  test "read_page relays a read, with its mode and a clamped size" do
+    expect_relay(kind: "read", name: "read_page", arguments: { "mode" => "interactive", "max_chars" => BrowserToolCall::RESULT_MAX })
+    assert_equal "FENCED", Mcp::Tools::ReadPage.new(context: context).call("mode" => "interactive", "max_chars" => 9_000_000)
+  end
+
+  test "read_page refuses a mode it does not have" do
+    BrowserInteractive::PageToolCall.expects(:new).never
+    assert_raises(Mcp::ToolError) { Mcp::Tools::ReadPage.new(context: context).call("mode" => "everything") }
+  end
+
+  test "act_on_page relays the action with only the arguments that action reads" do
+    expect_relay(kind: "act", name: "type", arguments: { "ref" => 13, "text" => "blue widget", "submit" => true })
+    result = Mcp::Tools::ActOnPage.new(context: context).call(
+      "action" => "type", "ref" => 13, "text" => "blue widget", "submit" => true, "url" => "https://elsewhere.example", "key" => "Enter"
+    )
+    assert_equal "FENCED", result
+  end
+
+  test "act_on_page refuses an unknown action, a missing argument, and a URL that is not http" do
+    BrowserInteractive::PageToolCall.expects(:new).never
+    tool = Mcp::Tools::ActOnPage.new(context: context)
+    {
+      { "action" => "drag" } => "action must be one of",
+      { "action" => "click" } => "click needs \"ref\"",
+      { "action" => "type", "ref" => 3 } => "type needs \"text\"",
+      { "action" => "scroll" } => "scroll needs",
+      { "action" => "navigate", "url" => "javascript:alert(1)" } => "http(s) URL",
+      { "action" => "navigate", "url" => "file:///etc/passwd" } => "http(s) URL",
+      { "action" => "type", "ref" => 3, "text" => "x" * 10_001 } => "too long"
+    }.each do |args, message|
+      error = assert_raises(Mcp::ToolError, args.inspect) { tool.call(args) }
+      assert_includes error.message, message
+    end
+  end
+
+  test "reading and acting need no WebMCP on the page, and are still refused when the page is withheld" do
+    @link.update_columns(webmcp_available: false, tools: [])
+    Kernel.stubs(:sleep)
+    BrowserToolCall.any_instance.stubs(:finished?).returns(true)
+    BrowserToolCall.any_instance.stubs(:status).returns(BrowserToolCall::COMPLETED)
+    BrowserToolCall.any_instance.stubs(:result).returns("page text")
+    assert_difference("BrowserToolCall.where(kind: 'act', tool_name: 'click').count", 1) do
+      assert_includes Mcp::Tools::ActOnPage.new(context: context).call("action" => "click", "ref" => 4), "page text"
+    end
+
+    @link.update_columns(page_block_reason: "origin_not_approved", page_origin: "https://evil.example")
+    assert_no_difference("BrowserToolCall.count") do
+      error = assert_raises(Mcp::ToolError) { Mcp::Tools::ReadPage.new(context: context).call({}) }
+      assert_includes error.message, "not approved"
+    end
   end
 
   test "arguments must be an object" do

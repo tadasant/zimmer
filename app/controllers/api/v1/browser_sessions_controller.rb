@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 # The browser extension's interactive mode: a conversation with a session, held
-# in the browser's side panel, in which the session can call the WebMCP tools
-# the page in that tab offers. This is the extension's whole surface for it.
+# in the browser's side panel, in which the session can use the page in that
+# tab: call the WebMCP tools it offers, read it, and act on it. This is the
+# extension's whole surface for it.
 #
 #   POST   /api/v1/browser_sessions                              start a conversation
 #   POST   /api/v1/browser_sessions/:id/sync                     report the page, read what is new
@@ -208,7 +209,7 @@ class Api::V1::BrowserSessionsController < Api::BaseController
   end
 
   def tool_call_json(call)
-    { call_id: call.call_id, name: call.tool_name, arguments: call.arguments, status: call.status,
+    { call_id: call.call_id, kind: call.kind, name: call.tool_name, arguments: call.arguments, status: call.status,
       expires_at: call.expires_at.iso8601(3) }
   end
 

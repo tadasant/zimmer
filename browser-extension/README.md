@@ -54,19 +54,34 @@ where both shortcuts can also be changed.
   remembered. Type, then **Start conversation**.
 - Chrome's side panel opens for that tab with the conversation: your message, the session's replies
   as it writes them, and a field for follow-ups (`Enter` sends, `Shift+Enter` is a new line).
+- The session can use the page two ways. If the page offers WebMCP tools it calls those first.
+  Otherwise, or when no tool covers the job, it reads the page as text and clicks, types, chooses
+  options, presses keys, scrolls and navigates through the DOM.
 - The line under the header says what the session can reach: `2 WebMCP tools on shop.example`, with
-  each tool marked read-only or not, or that the page offers none. The conversation works without
-  them.
-- Each tool the session calls is a card: its name, its arguments, and the result. A call to a tool
-  the page has not marked read-only waits for you first: **Allow once**, **Always allow this tool
-  here**, or **Deny**. The options page can change that to every call or to none.
-- While the conversation is attached, the page shows a small chip in its bottom-left corner. It
-  flashes when a call runs.
+  each tool marked read-only or not, or that the page offers none and the session reads and acts on
+  it instead.
+- Each tool the session calls, and each action it takes, is a card: its name, what it is aimed at,
+  its arguments, and the result. A read of the page is one line.
+- A call to a page tool the page has not marked read-only waits for you first: **Allow once**,
+  **Always allow this tool here**, or **Deny**.
+- The first click, keystroke or navigation on a site waits too: **Allow once**, **Allow actions on
+  ⟨host⟩** (for the rest of the conversation), or **Deny**. Scrolling, waiting and reading never ask.
+  Going to a site that is not part of the conversation is always asked, whatever the options say.
+- A read never returns what is typed in a field, only whether it is filled, and leaves out anything
+  hidden. Typing into a password field is refused: the session asks you to.
+- While the conversation is attached, the page shows a small chip in its bottom-left corner,
+  "Zimmer session #N can use this page". It flashes when a call or an action runs.
 - The session can use the tab only while the panel is open. Closing the panel disconnects it at
   once; reopening it (the Zimmer icon on that tab) picks the conversation up. **End** disconnects
   for good and leaves the session running in Zimmer.
-- When the tab moves to another site, its tools are withheld. Press the Zimmer icon on the tab to
-  attach the conversation to the site it is on.
+- When the tab moves to another site, the page is withheld: not listed, read, or acted on. Press the
+  Zimmer icon on the tab to attach the conversation to the site it is on. Where the panel shows an
+  **Allow ⟨host⟩** button, it also asks Chrome for access to that one site, so the conversation can
+  follow the tab back there.
+
+Not there: screenshots (the session reads text), anything inside a frame, file uploads, drag, a
+second tab, and new chat or history. Clicks and keystrokes are scripted events, which a few pages
+ignore.
 
 WebMCP is not on by default in any Chrome channel. Turn on `chrome://flags/#enable-webmcp-testing`,
 or use a site enrolled in the origin trial. The page-side API is `document.modelContext`.
@@ -87,14 +102,16 @@ sessions and read nothing back. Revoke it on the same settings page.
 
 A key with the `browser_interactive` grant opens that endpoint too, and `/api/v1/browser_sessions`
 for the conversations it started and no others: it reads their conversation, sends them follow-ups,
-reports the page's tools, and answers their tool calls. Every other endpoint refuses it. **It reads
+reports the page's tools, and answers their calls, including what a read of the page returned. Every other endpoint refuses it. **It reads
 what its sessions answer**, so a key lifted from this browser can start a session, tell it what to
 do, and see the reply. Treat it as more than write-only, and mint it only for a browser you use
 interactive mode in.
 
 Interactive mode sends the same first message to `POST /api/v1/browser_sessions`, then one
 `POST /api/v1/browser_sessions/:id/sync` every 1 to 2.5 seconds while the panel is open, carrying
-the page's URL, title, and WebMCP tools (name, description, input schema, hints).
+the page's URL, title, and WebMCP tools (name, description, input schema, hints). When the session
+reads the page, the text goes back as that call's result: at most 30,000 characters of what is
+rendered, never a field's contents.
 
 ## Files
 

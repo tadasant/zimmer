@@ -4138,15 +4138,64 @@ session it starts carries `metadata.source` `browser_extension_interactive`, and
 **Settings → API keys** takes effect on the next request. Mint one only for a browser you use
 interactive mode in, and keep the Quick Router key everywhere else.
 
+### An interactive session reads and acts on a page as you
+
+In [interactive mode](/extend/browser-extension/#interactive-mode) the session is not limited to
+tools a page chose to offer. On any site you approved for the conversation, `read_page` returns what
+is rendered in the tab, and in a signed-in view that is your inbox, your private repository, your
+account page. It lands in the session's transcript and Zimmer's database. `act_on_page` clicks any
+button, fills any form, and can take the tab to another URL, with your sign-in on that site. The
+page's author agreed to none of it, and a session misled by something it read can do real things:
+send, buy, delete.
+
+What stands in front of that, all in the side panel where neither the page nor the session can
+reach:
+
+- A site is part of a conversation only once you approve it. The one you started on is approved by
+  starting; any other is withheld whole until you allow it.
+- The first click, keystroke or navigation on a site waits for you. **Allow actions on ⟨host⟩**
+  then covers every later action there for the rest of the conversation, so after that answer
+  nothing asks again on that site. **Allow once** keeps the question per action.
+- `navigate` to a site that is not part of the conversation is always asked, even with the
+  extension's option on **Never**: a URL can carry what the session read to somewhere else. A click
+  on a link is not checked that way. It can take the tab to another site, which is then withheld.
+- What is typed in a field is never read, and a password field is never typed into.
+- The session can use the tab only while the panel is open, and every read and action is shown in
+  it.
+
+Reading never asks. If a page should not be in a transcript, do not hold a conversation on it.
+
+### An interactive session prefers WebMCP tools by prompt only
+
+The session's opening prompt tells it to list a page's WebMCP tools before acting and to call one
+whenever it covers the job, and the `read_page` and `act_on_page` descriptions say the same. Nothing
+enforces it. A session can click through a form a tool would have filled, and on a page whose tool
+asks for confirmation and whose site already has actions allowed, the DOM route skips the question
+the tool would have raised.
+
+### Interactive mode acts with scripted events and reads text only
+
+`act_on_page` dispatches its clicks and keystrokes from script, so `isTrusted` is false on them. A
+page that checks ignores them, and the session is told the action ran. Chrome's debugger API can
+send trusted input and is not used: it shows a "debugging this browser" bar on every tab and needs
+a far broader permission.
+
+There are no screenshots. `read_page` returns text, so a canvas, a chart, or a layout that carries
+the meaning reads poorly, and an element found only by a pointer cursor is named by whatever text
+it holds. Only the top frame is read and acted on; an iframe's content is invisible. Nothing picks
+a file to upload or drags. A conversation has one tab, so a link that opens a new one leaves the
+conversation behind.
+
 ### WebMCP tool text from a page reaches the session on every list and call
 
 In [interactive mode](/extend/browser-extension/#interactive-mode) a page's WebMCP tools arrive with
-names, descriptions, schemas, and results the page wrote. The Quick Router carries page text into a
-prompt once. Interactive mode carries it in every time the session lists the tools or calls one,
-and that session is a router that can act. Zimmer puts all of it inside an
+names, descriptions, schemas, and results the page wrote, and `read_page` returns the page's own
+text. The Quick Router carries page text into a prompt once. Interactive mode carries it in every
+time the session lists the tools, calls one, or reads the page, and that session is a router that
+can act. Zimmer puts all of it inside an
 `<untrusted-page-content>` block that says it is data and never an instruction, defangs that tag
 wherever the page spelled it, and caps the sizes (64 tools, 1,000-character descriptions,
-8,000-character schemas, 20,000-character results). The tools are two fixed MCP tools, so a page's
+8,000-character schemas, 30,000-character results). The tools are four fixed MCP tools, so a page's
 text is never a tool name or description the model is given as its own. That is framing. A model
 can still be talked round by what is inside the block, and nothing sandboxes the session if it is.
 A result is not checked against the tool's `outputSchema`.
@@ -4157,18 +4206,19 @@ Interactive mode asks you before running a page tool unless the page marked it `
 did not mark it `consequentialHint`. Both hints come from the page. A hostile page can mark a
 destructive tool read-only and it will run without a question. That page could already run any
 script on its own origin with your sign-in there, so the hint buys it nothing it did not have. What
-the confirmation protects is an honest site from a session that was misled elsewhere. Set the
-extension's option to **Every time** if you want the question regardless of the hint.
+the confirmation protects is an honest site from a session that was misled elsewhere. The
+extension's option has a setting that asks for every page tool, read-only ones included.
 
 ### A browser link is scoped to its session, not authorized for it
 
-`list_page_tools` and `call_page_tool` act on the browser link of the session named by the
-connection's `session_id`. Like every scope on `/mcp`, that is a default the URL carries and not a
+`list_page_tools`, `call_page_tool`, `read_page` and `act_on_page` act on the browser link of the
+session named by the connection's `session_id`. Like every scope on `/mcp`, that is a default the URL carries and not a
 credential: the fleet shares one API key, so any agent session that composed
-`/mcp?tool_groups=browser_page&session_id=N` itself could call a tool in the tab linked to session
-N. Two things bound it, both on your side of the relay: the tab can be driven only while its side
-panel is open, and a call to a tool that is not read-only waits for your click there. A read-only
-tool on a linked tab can be called by any session in the fleet without a question.
+`/mcp?tool_groups=browser_page&session_id=N` itself could use the tab linked to session N. Two
+things bound it, both on your side of the relay: the tab can be driven only while its side panel is
+open, and a tool that is not read-only, or an action on a site where you have not allowed actions,
+waits for your click there. A read-only tool, and a read of the page, can be asked for by any
+session in the fleet without a question.
 
 ### Only the interactive session itself holds the page tools
 
@@ -4184,11 +4234,11 @@ whole conversation.
 The side panel polls `POST /api/v1/browser_sessions/:id/sync` once a second while the session is
 working and every 2.5 seconds while it is idle, for as long as the panel is open. Nothing is
 pushed, so a call reaches the page up to a second after the session makes it, and a reply shows up
-to 2.5 seconds after it lands in the transcript. `call_page_tool` holds a Puma thread while it
-waits for the page, and production's web process has three. At most two such waits run per process
+to 2.5 seconds after it lands in the transcript. `call_page_tool`, `read_page` and `act_on_page` each
+hold a Puma thread while they wait for the page, and production's web process has three. At most two such waits run per process
 (`BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS`); a third call is refused at once and the session can
-retry. Each wait is 50 seconds by default and 90 at most, and the time you take over a confirmation
-counts.
+retry. Each wait is 50 seconds by default and 90 at most (30 for a read), and the time you take
+over a confirmation counts.
 
 ### WebMCP is behind a flag in Chrome, and the interactive end-to-end test is not in CI
 
@@ -4199,7 +4249,9 @@ JSON string before Chrome 155). The extension handles both argument forms, and o
 has been run: `test/e2e/browser_extension_interactive_test.js` passes against Chromium 159 with
 `--enable-features=WebMCP,WebMCPTesting`. That test is [not run in CI](/operate/testing/#what-ci-does-not-run),
 so a Chrome release that changes the API again is found by a person, not by a red build. The
-polyfill path (the page's own world) and cross-origin frames are not covered by it.
+polyfill path (the page's own world) and cross-origin frames are not covered by it. Its DOM steps
+run against one fixture page, so how `read_page` and `act_on_page` fare on a large single-page app
+is unmeasured.
 
 ### The browser extension's session link uses Zimmer's base URL, which the browser may not reach
 

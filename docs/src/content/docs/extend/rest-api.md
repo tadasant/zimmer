@@ -1041,8 +1041,8 @@ URL is still the `zimmer.example.com` placeholder.
 
 `/api/v1/browser_sessions` is the surface behind the
 [browser extension's interactive mode](/extend/browser-extension/#interactive-mode): a conversation
-held in Chrome's side panel, in which the session can call the WebMCP tools the page offers. The
-extension's side panel is its only intended caller.
+held in Chrome's side panel, in which the session can use the page: call the WebMCP tools it offers,
+read it, and act on it through the DOM. The extension's side panel is its only intended caller.
 
 **It takes its own key.** The `X-API-Key` header must hold a key minted on `/settings/api_keys` with
 **Browser interactive** chosen — an `ApiKey` whose `grant` is `browser_interactive`. A Quick Router
@@ -1088,7 +1088,8 @@ address.
 ### Sync
 
 `POST /api/v1/browser_sessions/:id/sync` is the panel's one request per tick. It stamps the link as
-seen, which is what "the browser is connected" means to `call_page_tool`: a link not synced for 20
+seen, which is what "the browser is connected" means to the session's
+[page tools](/extend/browser-extension/#what-the-session-can-do-on-a-page): a link not synced for 20
 seconds is disconnected. Every field is optional:
 
 | Field | What it is |
@@ -1114,7 +1115,7 @@ when sent as `true`; duplicate names keep the first.
     { "index": 3, "role": "assistant", "text": "Adding them.", "tools": ["mcp__zimmer-browser-page__call_page_tool"], "timestamp": "2026-12-05T18:02:19Z" }
   ],
   "tool_calls": [
-    { "call_id": "0b0c…", "name": "add_to_cart", "arguments": { "item": "Blue widget", "quantity": 2 }, "status": "pending", "expires_at": "2026-12-05T18:03:09.120Z" }
+    { "call_id": "0b0c…", "kind": "webmcp", "name": "add_to_cart", "arguments": { "item": "Blue widget", "quantity": 2 }, "status": "pending", "expires_at": "2026-12-05T18:03:09.120Z" }
   ]
 }
 ```
@@ -1125,6 +1126,14 @@ message is the words as typed without the page block, tool results are left out,
 reduced to its name in `tools`, and `text` is cut at 12,000 characters. `tool_calls` holds the calls
 that are `pending` and not past `expires_at`. A call is listed on every sync until it is claimed or
 answered, so the caller deduplicates on `call_id`.
+
+A call's `kind` says what the session asked for:
+
+| `kind` | `name` | `arguments` |
+| --- | --- | --- |
+| `webmcp` | The page tool's name | The tool's input |
+| `read` | `read_page` | `mode` (`all` or `interactive`) and `max_chars` |
+| `act` | The action: `click`, `type`, `select_option`, `press_key`, `scroll`, `navigate`, `go_back` or `wait` | Only what that action reads: `ref`, `text`, `submit`, `value`, `key`, `direction`, `url`, `seconds` |
 
 ### Send a follow-up
 
@@ -1139,7 +1148,7 @@ archived session, say). **409** on a queue-position conflict; retry.
 
 `POST /api/v1/browser_sessions/:id/tool_calls/:call_id/claim` takes a `pending` call before the
 panel touches the page. It accepts `page_origin`, recorded on the call. **200** with
-`{ "tool_call": { call_id, name, arguments, status: "running", expires_at } }`. **409** when the
+`{ "tool_call": { call_id, kind, name, arguments, status: "running", expires_at } }`. **409** when the
 call is not pending or is past `expires_at`, with `tool_call_status` naming what it is: the session
 stopped waiting, or the call was already taken, and it must not run.
 
@@ -1148,7 +1157,7 @@ of:
 
 | `status` | With | Accepted from |
 | --- | --- | --- |
-| `completed` | `result`, the tool's output as a string, cut at 20,000 characters | `running` |
+| `completed` | `result`, as a string, cut at 30,000 characters: the tool's output, the page as text, or what the action did | `running` |
 | `failed` | `error`, cut at 2,000 | `running` |
 | `denied` | — | `pending` or `running` |
 | `cancelled` | `error`, the reason | `pending` or `running` |

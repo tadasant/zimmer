@@ -1,6 +1,6 @@
 // Interactive mode: the conversation with a Zimmer session, in Chrome's side
-// panel, for one tab — and the relay that lets that session call the WebMCP
-// tools the tab's page offers.
+// panel, for one tab — and the relay that lets that session use the tab's page:
+// call the WebMCP tools it offers, read it, and click and type in it.
 //
 // This page is the whole of interactive mode after the composer's Send. It is
 // an extension page, so it can do both halves of the relay itself:
@@ -10,7 +10,9 @@
 //   and brings back the conversation and any tool calls waiting;
 // - to the page, with chrome.scripting.executeScript on the one tab it was
 //   opened for: list the page's tools (document.modelContext.getTools) and run
-//   one (executeTool), which is what makes the page change as the session works.
+//   one (executeTool); and, for a page with no tool for the job, read the DOM
+//   into text with numbered references and click or type by reference. Either
+//   way the page changes in front of the human as the session works.
 //
 // It is the relay rather than the service worker because Chrome stops an idle
 // worker after thirty seconds and this page lives exactly as long as it is
@@ -18,9 +20,10 @@
 // the tab while this panel is open, and not otherwise.
 //
 // Nothing the page says is trusted here either. A tool's name, description and
-// result are the page's words: they are shown as text, never as markup, and a
-// call to a tool that is not read-only waits for a click in this panel — which
-// the page cannot reach, because the panel is not in the page.
+// result, and the page's own text, are the page's words: they are shown as
+// text, never as markup. A call to a tool that is not read-only, and an action
+// on the page, wait for a click in this panel — which the page cannot reach,
+// because the panel is not in the page.
 const Settings = globalThis.ZimmerSettings;
 const Api = globalThis.ZimmerApi;
 
@@ -41,7 +44,7 @@ const DEFAULT_CONFIRM = "writes";
 const SYNC_ACTIVE_MS = 1000;
 const SYNC_IDLE_MS = 2500;
 const SYNC_BACKOFF_MAX_MS = 15000;
-const SELF_TOOL = /call_page_tool|list_page_tools/;
+const SELF_TOOL = /zimmer-browser-page|^(call_page_tool|list_page_tools|read_page|act_on_page)$/;
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -76,8 +79,8 @@ const state = {
 
 // ---- In the page ----
 //
-// The two functions below are injected into the tab, so each is
-// self-contained: nothing outside its own body exists where it runs.
+// The functions below are injected into the tab, so each is self-contained:
+// nothing outside its own body exists where it runs.
 
 // List the page's WebMCP tools, and (in the isolated world only) keep the
 // indicator chip alive. Resolves to `{ url, title, origin, available, tools }`.
@@ -185,11 +188,283 @@ async function pageCall(name, input) {
   }
 }
 
+// The page as text, for a session that has to work through the DOM: headings,
+// paragraphs and list items in document order, and a numbered reference on
+// everything that can be clicked or typed into — `[12] button "Add to cart"`.
+// The numbers live in this (isolated) world, one per element for as long as
+// the document does, so `pageAct` can find the element again and the page's
+// own scripts cannot see or forge them.
+//
+// Only what is rendered counts, as in the Quick Router's capture: nothing
+// hidden, no scripts or styles. What is typed in a field is never returned,
+// only whether it is filled.
+function pageRead(mode, maxChars) {
+  const store = window.__zimmerRefs || (window.__zimmerRefs = { next: 1, byElement: new WeakMap(), byRef: new Map() });
+  const refFor = (element) => {
+    let ref = store.byElement.get(element);
+    if (!ref) {
+      ref = store.next++;
+      store.byElement.set(element, ref);
+      store.byRef.set(ref, new WeakRef(element));
+    }
+    return ref;
+  };
+  const clean = (text, limit) => {
+    const flat = String(text || "").replace(/\s+/g, " ").trim();
+    return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
+  };
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "IFRAME", "OBJECT", "EMBED", "HEAD", "LINK", "META"]);
+  const BLOCK = new Set(["P", "DIV", "SECTION", "ARTICLE", "MAIN", "HEADER", "FOOTER", "NAV", "ASIDE", "UL", "OL", "LI", "TABLE", "TR", "FORM", "FIELDSET", "BLOCKQUOTE", "PRE", "DL", "DT", "DD", "H1", "H2", "H3", "H4", "H5", "H6", "HR", "BR", "DETAILS", "LABEL"]);
+  const ROLES = new Set(["button", "link", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "checkbox", "radio", "switch", "option", "combobox", "textbox", "searchbox", "slider", "treeitem"]);
+
+  const hidden = (element) => {
+    if (element.hidden || element.getAttribute("aria-hidden") === "true") return true;
+    const style = getComputedStyle(element);
+    return style.display === "none" || style.visibility === "hidden" || style.opacity === "0";
+  };
+  const drawn = (element) => {
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  };
+  // What kind of thing this is to act on, or null.
+  const roleOf = (element) => {
+    const tag = element.tagName;
+    const role = (element.getAttribute("role") || "").toLowerCase();
+    if (tag === "A" && element.hasAttribute("href")) return "link";
+    if (tag === "BUTTON" || tag === "SUMMARY") return "button";
+    if (tag === "SELECT") return "dropdown";
+    if (tag === "TEXTAREA") return "textbox";
+    if (tag === "INPUT") {
+      const type = (element.getAttribute("type") || "text").toLowerCase();
+      if (type === "hidden") return null;
+      if (["button", "submit", "reset", "image"].includes(type)) return "button";
+      if (type === "checkbox" || type === "radio") return type;
+      if (type === "password") return "password field";
+      if (type === "file") return "file picker";
+      return type === "text" ? "textbox" : `${type} field`;
+    }
+    if (element.isContentEditable && !element.parentElement?.isContentEditable) return "textbox";
+    if (ROLES.has(role)) return role;
+    if (element.hasAttribute("onclick")) return "clickable";
+    // A div made clickable by script: the outermost element showing a pointer.
+    if (getComputedStyle(element).cursor === "pointer" && element.parentElement && getComputedStyle(element.parentElement).cursor !== "pointer"
+        && !element.querySelector("a[href], button, input, select, textarea")) return "clickable";
+    return null;
+  };
+  const nameOf = (element) => {
+    const labelled = element.getAttribute("aria-labelledby");
+    const byId = labelled ? labelled.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ") : "";
+    const label = element.labels && element.labels[0] ? element.labels[0].innerText : "";
+    const tag = element.tagName;
+    const own = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT"
+      ? (tag === "INPUT" && ["button", "submit", "reset"].includes(element.type) ? element.value : "")
+      : element.innerText;
+    return clean(element.getAttribute("aria-label") || byId || label || own || element.getAttribute("placeholder")
+      || element.getAttribute("title") || element.querySelector("img[alt]")?.getAttribute("alt") || element.getAttribute("name") || "", 100);
+  };
+  const describe = (element, role) => {
+    let line = `[${refFor(element)}] ${role} "${nameOf(element)}"`;
+    const tag = element.tagName;
+    if (role === "link") {
+      const href = element.getAttribute("href") || "";
+      if (href && !href.startsWith("javascript:")) line += ` → ${clean(href, 120)}`;
+    } else if (role === "checkbox" || role === "radio" || role === "switch") {
+      const checked = tag === "INPUT" ? element.checked : element.getAttribute("aria-checked") === "true";
+      line += checked ? " (checked)" : " (not checked)";
+    } else if (tag === "SELECT") {
+      const options = Array.from(element.options).slice(0, 25).map((option) => `"${clean(option.label || option.text, 40)}"`);
+      const chosen = element.selectedOptions[0];
+      line += ` (chosen: "${chosen ? clean(chosen.label || chosen.text, 40) : ""}"; options: ${options.join(", ")}${element.options.length > 25 ? ", …" : ""})`;
+    } else if (tag === "INPUT" || tag === "TEXTAREA") {
+      line += element.value ? " (filled)" : " (empty)";
+    } else if (element.isContentEditable) {
+      line += element.innerText.trim() ? " (filled)" : " (empty)";
+    }
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") line += " (disabled)";
+    return line;
+  };
+
+  const lines = [];
+  let buffer = "";
+  const flush = (prefix = "") => {
+    const text = buffer.replace(/\s+/g, " ").trim();
+    buffer = "";
+    if (text && mode !== "interactive") lines.push(prefix + text);
+  };
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      buffer += node.nodeValue;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = node.tagName.toUpperCase();
+    if (SKIP.has(tag) || node.id === "zimmer-interactive-indicator" || node.id === "zimmer-quick-router-host") return;
+    if (hidden(node)) return;
+
+    const role = roleOf(node);
+    if (role && (drawn(node) || tag === "OPTION")) {
+      flush();
+      lines.push(describe(node, role));
+      return;
+    }
+    const heading = tag.match(/^H([1-6])$/);
+    const block = BLOCK.has(tag);
+    if (block) flush();
+    if (tag === "IMG") {
+      const alt = node.getAttribute("alt");
+      if (alt) buffer += ` [image: ${alt}] `;
+      return;
+    }
+    for (const child of node.childNodes) walk(child);
+    if (node.shadowRoot) for (const child of node.shadowRoot.childNodes) walk(child);
+    if (heading) {
+      flush(`${"#".repeat(Number(heading[1]))} `);
+    } else if (tag === "LI") {
+      flush("- ");
+    } else if (block) {
+      flush();
+    }
+  };
+  walk(document.body || document.documentElement);
+  flush();
+
+  const total = document.documentElement.scrollHeight - window.innerHeight;
+  const position = total <= 0 ? "the whole page fits on screen" : `scrolled ${Math.round((window.scrollY / total) * 100)}% down`;
+  const header = `URL: ${location.href}\nTitle: ${document.title}\nView: ${position}\n\n`;
+  let body = lines.join("\n");
+  if (!body) body = mode === "interactive" ? "(nothing on this page can be clicked or typed into)" : "(the page shows no text)";
+  const room = Math.max(500, maxChars - header.length);
+  if (body.length > room) {
+    body = `${body.slice(0, room)}\n[cut at ${room} of ${body.length} characters — ask for mode "interactive" for a shorter page]`;
+  }
+  return { ok: true, result: header + body, origin: location.origin };
+}
+
+// One action on an element `pageRead` numbered. `describeOnly` answers what the
+// element is without touching it, for the question the panel asks first.
+// Resolves to `{ ok: true, description, result }` or `{ ok: false, error }`.
+//
+// These are synthetic events: scripted, so `isTrusted` is false on them. Most
+// pages do not care; one that checks will ignore them.
+async function pageAct(action, input, describeOnly) {
+  const store = window.__zimmerRefs;
+  const clean = (text) => String(text || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  let element = null;
+  if (input.ref !== undefined && input.ref !== null) {
+    element = store?.byRef.get(Number(input.ref))?.deref() || null;
+    if (!element || !element.isConnected) {
+      return { ok: false, error: `No element with reference ${input.ref} on this page now. References do not survive a navigation or a redraw: read the page again.` };
+    }
+  }
+  const label = (target) => {
+    if (!target) return "the page";
+    const name = clean(target.getAttribute("aria-label") || (target.labels && target.labels[0] ? target.labels[0].innerText : "")
+      || (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ? "" : target.innerText)
+      || target.getAttribute("placeholder") || target.getAttribute("title") || target.getAttribute("name") || "");
+    const kind = target.tagName === "A" ? "link" : target.tagName === "INPUT" ? `${target.type || "text"} field` : target.tagName.toLowerCase();
+    return `${kind} "${name}"`;
+  };
+  const description = label(element);
+  const fire = (target, type, init = {}) => target.dispatchEvent(new (init.key !== undefined ? KeyboardEvent : Event)(type, { bubbles: true, cancelable: true, composed: true, ...init }));
+  const setValue = (target, value) => {
+    const proto = target.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : target.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(target, value);
+    target.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true }));
+    fire(target, "change");
+  };
+  const pressEnter = (target) => {
+    const proceed = fire(target, "keydown", { key: "Enter", code: "Enter" });
+    fire(target, "keypress", { key: "Enter", code: "Enter" });
+    fire(target, "keyup", { key: "Enter", code: "Enter" });
+    // After this function has answered: a submit can replace the document.
+    if (proceed && target.form) setTimeout(() => target.form.requestSubmit(), 0);
+  };
+
+  switch (action) {
+    case "click": {
+      if (describeOnly) return { ok: true, description };
+      if (element.disabled) return { ok: false, error: `${description} is disabled.` };
+      element.scrollIntoView({ block: "center", inline: "nearest" });
+      const box = element.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, button: 0 };
+      // The click itself goes after the answer: it can navigate, and a document
+      // that is gone cannot answer.
+      setTimeout(() => {
+        element.dispatchEvent(new PointerEvent("pointerdown", at));
+        element.dispatchEvent(new MouseEvent("mousedown", at));
+        if (typeof element.focus === "function") element.focus({ preventScroll: true });
+        element.dispatchEvent(new PointerEvent("pointerup", at));
+        element.dispatchEvent(new MouseEvent("mouseup", at));
+        element.click();
+      }, 0);
+      return { ok: true, description, result: `Clicked ${description}.` };
+    }
+    case "type": {
+      const tag = element.tagName;
+      if (tag === "INPUT" && element.type === "password") {
+        return { ok: false, error: "That is a password field. Zimmer does not type passwords: ask the user to type it." };
+      }
+      const editable = element.isContentEditable;
+      if (!editable && tag !== "TEXTAREA" && !(tag === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "image", "hidden"].includes(element.type))) {
+        return { ok: false, error: `${description} is not something text can be typed into.` };
+      }
+      if (describeOnly) return { ok: true, description };
+      if (element.disabled || element.readOnly) return { ok: false, error: `${description} cannot be edited.` };
+      element.scrollIntoView({ block: "center", inline: "nearest" });
+      element.focus();
+      if (editable) {
+        document.getSelection().selectAllChildren(element);
+        document.execCommand("insertText", false, String(input.text));
+      } else {
+        setValue(element, String(input.text));
+      }
+      if (input.submit) pressEnter(element);
+      return { ok: true, description, result: `Typed into ${description}${input.submit ? " and pressed Enter" : ""}.` };
+    }
+    case "select_option": {
+      if (element.tagName !== "SELECT") return { ok: false, error: `${description} is not a dropdown.` };
+      const wanted = String(input.value).trim().toLowerCase();
+      const option = Array.from(element.options).find((candidate) => candidate.value.toLowerCase() === wanted || (candidate.label || candidate.text).trim().toLowerCase() === wanted);
+      if (!option) return { ok: false, error: `${description} has no option "${input.value}".` };
+      if (describeOnly) return { ok: true, description };
+      setValue(element, option.value);
+      return { ok: true, description, result: `Chose "${clean(option.label || option.text)}" in ${description}.` };
+    }
+    case "press_key": {
+      const target = element || document.activeElement || document.body;
+      if (describeOnly) return { ok: true, description: label(element || (document.activeElement !== document.body ? document.activeElement : null)) };
+      const key = String(input.key);
+      if (key === "Enter") {
+        pressEnter(target);
+      } else {
+        fire(target, "keydown", { key, code: key });
+        fire(target, "keyup", { key, code: key });
+      }
+      return { ok: true, description, result: `Pressed ${key} on ${label(element || (target !== document.body ? target : null))}.` };
+    }
+    case "scroll": {
+      if (describeOnly) return { ok: true, description };
+      if (element) {
+        element.scrollIntoView({ block: "center", inline: "nearest" });
+      } else if (input.direction === "top") {
+        window.scrollTo({ top: 0 });
+      } else if (input.direction === "bottom") {
+        window.scrollTo({ top: document.documentElement.scrollHeight });
+      } else {
+        window.scrollBy({ top: (input.direction === "up" ? -0.8 : 0.8) * window.innerHeight });
+      }
+      return { ok: true, description, result: element ? `Scrolled ${description} into view.` : `Scrolled ${input.direction}.` };
+    }
+    default:
+      return { ok: false, error: `Unknown action ${action}.` };
+  }
+}
+
 // ---- Reaching the page ----
 
 function chipFor(extra = {}) {
   if (!state.sessionId || state.ended) return { remove: true };
-  return { text: `Zimmer session #${state.sessionId} can use this page's tools`, ...extra };
+  return { text: `Zimmer session #${state.sessionId} can use this page`, ...extra };
 }
 
 async function inject(world, func, args) {
@@ -412,6 +687,9 @@ async function report(call, status, extra = {}) {
 // Zimmer or was refused by it; nothing is left for the session to time out on
 // except a human who has not answered.
 async function handleCall(call) {
+  if (call.kind === "read") return handleRead(call);
+  if (call.kind === "act") return handleAct(call);
+
   const card = addCallCard(call);
   state.calls.set(call.call_id, card);
 
@@ -428,7 +706,11 @@ async function handleCall(call) {
   card.setOrigin(page.origin);
 
   if (needsConfirmation(tool, page.origin)) {
-    const answer = await card.ask(tool, new Date(call.expires_at).getTime());
+    const kind = tool.annotations.readOnlyHint ? "reads from" : "may change things on";
+    const answer = await card.ask({
+      question: `The session wants to run this tool, which ${kind} this page as you. ${tool.description ? `The page describes it as: “${tool.description}”` : ""}`,
+      choices: [["once", "Allow once", "allow"], ["always", "Always allow this tool here", ""], ["deny", "Deny", "deny"]]
+    }, new Date(call.expires_at).getTime());
     if (answer === "expired") return card.finish("bad", "Expired", "Zimmer stopped waiting before this was approved. It did not run.");
     if (answer === "deny") {
       card.finish("bad", "Declined", "You declined this call. It did not run.");
@@ -470,20 +752,229 @@ async function handleCall(call) {
   syncNow();
 }
 
+// The page, read for the session. No question is asked: the human approved the
+// site, and reading changes nothing. It is still claimed, like every call.
+async function handleRead(call) {
+  const line = el("div", "used", "reading the page…");
+  append(line);
+  const card = { settled: false, finish() { card.settled = true; } };
+  state.calls.set(call.call_id, card);
+  const fail = async (status, reason) => {
+    card.settled = true;
+    line.textContent = `could not read the page: ${reason}`;
+    await report(call, status, { error: reason });
+  };
+
+  const page = await probe();
+  if (!page.access) return fail("cancelled", "the extension cannot reach the page in this tab any more.");
+  if (!state.approved.has(page.origin)) return fail("cancelled", `the tab is on ${page.origin}, which has not been approved for this conversation.`);
+
+  const claim = await Api.request("POST", path(`/tool_calls/${encodeURIComponent(call.call_id)}/claim`), { page_origin: page.origin });
+  if (!claim.ok) {
+    card.settled = true;
+    line.textContent = "did not read the page: Zimmer had stopped waiting.";
+    return;
+  }
+  let outcome;
+  try {
+    outcome = await inject("ISOLATED", pageRead, [call.arguments?.mode || "all", Number(call.arguments?.max_chars) || 20000]);
+  } catch (error) {
+    outcome = { ok: false, error: `the page went away (${error?.message || error}).` };
+  }
+  card.settled = true;
+  if (outcome?.ok) {
+    line.textContent = `read the page (${outcome.result.length.toLocaleString()} characters)`;
+    await report(call, "completed", { result: outcome.result });
+  } else {
+    line.textContent = `could not read the page: ${outcome?.error || "no answer"}`;
+    await report(call, "failed", { error: outcome?.error || "The page did not answer." });
+  }
+  syncNow();
+}
+
+const QUIET_ACTIONS = new Set(["scroll", "wait"]);
+const SETTLE_MS = 600;
+const NAVIGATION_WAIT_MS = 10000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForLoad() {
+  const deadline = Date.now() + NAVIGATION_WAIT_MS;
+  await sleep(300);
+  while (Date.now() < deadline) {
+    const tab = await chrome.tabs.get(TAB_ID).catch(() => null);
+    if (!tab || tab.status === "complete") return;
+    await sleep(200);
+  }
+}
+
+// Whether an action waits for the human. Scrolling and waiting change nothing.
+// Everything else is asked once per site, with "allow on this site" for the
+// rest of the conversation — a question per click would be no assistant at all.
+function actionNeedsConfirmation(action, origin) {
+  if (QUIET_ACTIONS.has(action) || state.policy === "never") return false;
+  return !state.allowed.has(`${origin}\n*`);
+}
+
+// One action on the page through the DOM: click, type, choose, press, scroll,
+// or leave for another URL.
+async function handleAct(call) {
+  const input = call.arguments || {};
+  const action = call.name;
+  const card = addCallCard({ ...call, arguments: input });
+  state.calls.set(call.call_id, card);
+  const refuse = async (reason) => {
+    card.finish("bad", "Not run", reason);
+    await report(call, "cancelled", { error: reason });
+  };
+  const expiresAt = new Date(call.expires_at).getTime();
+
+  const page = await probe();
+  if (!page.access) return refuse("The extension cannot reach the page in this tab any more.");
+  if (!state.approved.has(page.origin)) return refuse(`The tab is on ${page.origin}, which has not been approved for this conversation.`);
+  card.setOrigin(page.origin);
+
+  const inPage = !["navigate", "go_back", "wait"].includes(action);
+  let description = "";
+  if (inPage) {
+    // What it is aimed at, before anything is touched — and whether it can be done at all.
+    let aim;
+    try {
+      aim = await inject("ISOLATED", pageAct, [action, input, true]);
+    } catch (error) {
+      aim = { ok: false, error: `The page went away (${error?.message || error}).` };
+    }
+    if (!aim?.ok) {
+      card.finish("bad", "Failed", aim?.error || "The page did not answer.");
+      await report(call, "cancelled", { error: aim?.error || "The page did not answer." });
+      return;
+    }
+    description = aim.description;
+    card.setTarget(description);
+  }
+
+  // Leaving for a site the human has not approved is always asked: a URL can
+  // carry what the session has read to somewhere else.
+  const destination = action === "navigate" ? originOf(input.url) : null;
+  if (action === "navigate" && !destination) return refuse("That is not an http(s) URL.");
+  const leaving = destination && !state.approved.has(destination);
+
+  if (leaving || actionNeedsConfirmation(action, page.origin)) {
+    const host = new URL(page.origin).host;
+    const answer = await card.ask({
+      question: leaving
+        ? `The session wants to take this tab to ${destination}, a site that is not part of this conversation yet.`
+        : `The session wants to ${describeAction(action, input, description)} on this page, as you.`,
+      choices: leaving
+        // Access to that one site is asked of Chrome in the same click: the
+        // tab is about to leave the site `activeTab` covers.
+        ? [["always", `Go, and allow ${new URL(destination).host}`, "allow", () => chrome.permissions.request({ origins: [`${destination}/*`] }).catch(() => false)], ["deny", "Deny", "deny"]]
+        : [["once", "Allow once", "allow"], ["always", `Allow actions on ${host}`, ""], ["deny", "Deny", "deny"]]
+    }, expiresAt);
+    if (answer === "expired") return card.finish("bad", "Expired", "Zimmer stopped waiting before this was approved. It did not run.");
+    if (answer === "deny") {
+      card.finish("bad", "Declined", "You declined this. It did not run.");
+      await report(call, "denied");
+      return;
+    }
+    if (answer === "always") {
+      if (leaving) {
+        state.approved.add(destination);
+      } else {
+        state.allowed.add(`${page.origin}\n*`);
+      }
+      saveBinding();
+    }
+  }
+
+  const claim = await Api.request("POST", path(`/tool_calls/${encodeURIComponent(call.call_id)}/claim`), { page_origin: page.origin });
+  if (!claim.ok) {
+    return card.finish("bad", "Not run", claim.status === 409
+      ? "Zimmer had already stopped waiting for this. It did not run."
+      : `Zimmer could not be told this was starting (${claim.error}). It did not run.`);
+  }
+
+  card.running();
+  let outcome;
+  try {
+    if (action === "navigate") {
+      await chrome.tabs.update(TAB_ID, { url: input.url });
+      await waitForLoad();
+      outcome = { ok: true, result: `Went to ${input.url}.` };
+    } else if (action === "go_back") {
+      await chrome.tabs.goBack(TAB_ID);
+      await waitForLoad();
+      outcome = { ok: true, result: "Went back." };
+    } else if (action === "wait") {
+      const seconds = Math.min(10, Math.max(0, Number(input.seconds) || 1));
+      await sleep(seconds * 1000);
+      outcome = { ok: true, result: `Waited ${seconds} seconds.` };
+    } else {
+      await inject("ISOLATED", pageTools, [chipFor({ flash: true })]).catch(() => {});
+      outcome = await inject("ISOLATED", pageAct, [action, input, false]);
+      // A click or a submit may be starting a navigation.
+      await sleep(SETTLE_MS);
+      const tab = await chrome.tabs.get(TAB_ID).catch(() => null);
+      if (tab?.status === "loading") await waitForLoad();
+    }
+  } catch (error) {
+    outcome = { ok: false, error: `It could not be done (${error?.message || error}).` };
+  }
+
+  if (!outcome?.ok) {
+    const error = outcome?.error || "The action failed.";
+    card.finish("bad", "Failed", error);
+    await report(call, "failed", { error });
+    return syncNow();
+  }
+
+  // Where the tab is afterwards, which is the session's cue to read again.
+  const after = await probe();
+  let where = "";
+  if (!after.access) {
+    where = "\nThe extension can no longer reach the page in this tab.";
+  } else {
+    where = `\nThe tab is on ${after.url} — "${after.title}".`;
+    if (!state.approved.has(after.origin)) where += ` ${after.origin} is not approved for this conversation, so the page is withheld until the user approves it in the panel.`;
+    else if (after.url !== page.url) where += " The page changed: read it again before acting.";
+  }
+  card.finish("done", "Done", outcome.result);
+  await report(call, "completed", { result: outcome.result + where });
+  syncNow();
+}
+
+function describeAction(action, input, description) {
+  switch (action) {
+    case "click": return `click the ${description}`;
+    case "type": return `type “${String(input.text).slice(0, 200)}” into the ${description}${input.submit ? " and press Enter" : ""}`;
+    case "select_option": return `choose “${input.value}” in the ${description}`;
+    case "press_key": return `press ${input.key} on ${description}`;
+    case "navigate": return `go to ${input.url}`;
+    case "go_back": return "go back";
+    default: return action;
+  }
+}
+
 function addCallCard(call) {
   const node = el("div", "call");
   const head = el("div", "head");
   const stateNode = el("span", "state", "Checking the page…");
-  head.append(el("span", null, "⚙"), el("span", "name", call.name), stateNode);
+  head.append(el("span", null, call.kind === "act" ? "➜" : "⚙"), el("span", "name", call.name), stateNode);
   const where = el("div", "where");
+  const target = el("div", "where");
   const args = el("pre", null, JSON.stringify(call.arguments || {}, null, 2));
-  node.append(head, where, args);
+  node.append(head, where, target, args);
   append(node);
 
   const card = {
     settled: false,
     setOrigin(origin) {
       where.textContent = `on ${origin}`;
+    },
+    setTarget(description) {
+      target.textContent = description;
     },
     running() {
       node.className = "call";
@@ -500,29 +991,28 @@ function addCallCard(call) {
       if (detail) node.append(el("pre", "result", detail));
       scrollDown();
     },
-    // Resolves to "once", "always", "deny" or "expired".
-    ask(tool, expiresAt) {
+    // Resolves to one of the choices' answers, or "expired".
+    ask({ question: text, choices }, expiresAt) {
       node.className = "call ask";
       stateNode.textContent = "Needs your OK";
-      const kind = tool.annotations.readOnlyHint ? "reads from" : "may change things on";
-      const question = el("div", "question", `The session wants to run this tool, which ${kind} this page as you. ${tool.description ? `The page describes it as: “${tool.description}”` : ""}`);
+      const question = el("div", "question", text);
       const buttons = el("div", "buttons");
       node.append(question, buttons);
-      scrollDown();
       return new Promise((resolve) => {
         const timer = setTimeout(() => resolve("expired"), Math.max(0, expiresAt - Date.now()));
-        for (const [answer, label, className] of [
-          ["once", "Allow once", "allow"],
-          ["always", "Always allow this tool here", ""],
-          ["deny", "Deny", "deny"]
-        ]) {
+        // `inClick` runs inside the click itself, for what Chrome allows only
+        // during a user gesture.
+        for (const [answer, label, className, inClick] of choices) {
           const button = el("button", className, label);
           button.addEventListener("click", () => {
             clearTimeout(timer);
+            if (inClick) inClick();
             resolve(answer);
           });
           buttons.append(button);
         }
+        // With the buttons in: the question is no use scrolled out of sight.
+        node.scrollIntoView({ block: "end" });
       });
     }
   };
@@ -585,7 +1075,9 @@ function addMessage(message) {
   }
   // Page-tool calls have their own cards; the rest are named in a line.
   const others = (message.tools || []).filter((name) => !SELF_TOOL.test(name));
-  if (others.length) append(el("div", "used", `used ${[...new Set(others)].join(", ")}`));
+  // `mcp__server__tool` reads as `tool`.
+  const names = [...new Set(others.map((name) => name.replace(/^mcp__.+?__/, "")))];
+  if (names.length) append(el("div", "used", `used ${names.join(", ")}`));
 }
 
 function addNote(text, { error = false, signInUrl = null } = {}) {
@@ -736,24 +1228,24 @@ function renderPageLine(page, blocked) {
   }
   if (blocked === "origin_not_approved") {
     ui.page.className = "page blocked";
-    ui.page.append(el("span", "text", `This tab is now on ${page.origin}. Its tools are withheld from the conversation.`));
+    ui.page.append(el("span", "text", `This tab is now on ${page.origin}. The page is withheld from the conversation.`));
     const allow = el("button", null, `Allow ${new URL(page.origin).host}`);
-    allow.addEventListener("click", () => approve(page.origin));
+    allow.addEventListener("click", () => approve(page.origin, { askChrome: true }));
     ui.page.append(allow);
     return;
   }
   if (!page.available || !page.tools.length) {
     ui.page.className = "page none";
     ui.page.append(el("span", "text", page.available
-      ? "This page supports WebMCP and has registered no tools."
-      : "This page offers no WebMCP tools. The conversation works without them."));
+      ? "This page supports WebMCP and has registered no tools. The session can read and act on it."
+      : "No WebMCP tools on this page. The session can read and act on it."));
     return;
   }
 
   ui.page.className = "page";
   const details = el("details");
   const host = new URL(page.origin).host;
-  details.append(el("summary", null, `${page.tools.length} WebMCP ${page.tools.length === 1 ? "tool" : "tools"} on ${host} — the session can call ${page.tools.length === 1 ? "it" : "them"}`));
+  details.append(el("summary", null, `${page.tools.length} WebMCP ${page.tools.length === 1 ? "tool" : "tools"} on ${host} — the session uses ${page.tools.length === 1 ? "it" : "them"} first`));
   const list = el("ul");
   for (const tool of page.tools) {
     const item = el("li");
@@ -766,7 +1258,13 @@ function renderPageLine(page, blocked) {
   ui.page.append(details);
 }
 
-async function approve(origin) {
+// Approve a site for this conversation. Called from a click where it can be,
+// and then Chrome is also asked for access to that one site: `activeTab` lapses
+// whenever the tab leaves a site, and without access of its own the extension
+// could not follow the conversation back to it. Declining that leaves the site
+// approved for as long as `activeTab` lasts.
+async function approve(origin, { askChrome = false } = {}) {
+  if (askChrome) await chrome.permissions.request({ origins: [`${origin}/*`] }).catch(() => false);
   state.approved.add(origin);
   await saveBinding();
   syncNow();
