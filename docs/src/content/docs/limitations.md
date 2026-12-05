@@ -4121,12 +4121,24 @@ session that decides to act on it. Pin pages you would be comfortable having an 
 
 ### The browser extension's session link uses Zimmer's base URL, which the browser may not reach
 
-The [browser extension](/extend/browser-extension/)'s toast links to the session on the URL Zimmer
+The [browser extension](/extend/browser-extension/)'s sent card links to the session on the URL Zimmer
 reports, built on `ZIMMER_PROD_BASE_URL`, because the URL the extension sends to can serve the API
 only (on Tadas's deployment it is `zimmer-app.tadasant.com`). On a deployment whose base URL is a
 name this browser cannot resolve, such as a tailnet address set for a different machine, the message
 is still sent and the session still runs, but the link does not open. Open the session from Zimmer
 itself, or set the base URL to the address people actually use.
+
+### A browser extension send that outlives its page keeps only failures, and only in memory
+
+The [browser extension](/extend/browser-extension/)'s send is optimistic, and the request belongs to
+the service worker, so leaving the page does not cancel it. What leaves with the page is the card.
+A send that then succeeds shows nothing anywhere: the session exists, but its link is gone, so find
+it in Zimmer. A send that then fails is kept for the next page on the same site the extension opens
+on, with a count on the toolbar icon, but only in `chrome.storage.session`. If you never open the
+extension on that site again, the count stays and the message is never shown. Quitting the browser before opening the
+extension again drops it, and so does Chrome stopping an idle service worker before the answer
+arrives. Twenty such failures at most are kept; older ones go first. Once a failed card is on a
+page, it lives only there: leaving the page without Copy or Retry drops it.
 
 ### An unpacked browser extension does not update itself
 

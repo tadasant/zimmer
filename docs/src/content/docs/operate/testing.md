@@ -120,6 +120,13 @@ edge refuses requests that carry no sign-in cookie with Access's own HTML 401 (o
 login page). The test proves three things. A signed-in browser gets through. A signed-out one is told
 to sign in rather than that its key is wrong. Zimmer's own JSON 401 still points at the key.
 
+`browser_extension_optimistic_send_test.js` covers the optimistic send, also with no server or key:
+`node test/e2e/browser_extension_optimistic_send_test.js`. A stand-in Zimmer holds each answer until
+the test releases it, which is how it checks that a second composer opens and takes typing while
+the first message is in flight, that several sends each get their own card, that a refused send
+keeps its text with Retry and Copy, and that a send which fails after its page navigated away comes
+back on the next page of the same site the extension opens on, and never on another site.
+
 ## The migrations are replayed, in their own job
 
 `test-unit` and `test-system` build the database with `bin/rails db:test:prepare`, which *loads*

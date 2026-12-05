@@ -43,14 +43,14 @@ admits the laptop's service token only, so a browser is refused there however it
 The extension sends the browser's own cookies, so it passes Access when this browser is signed in at
 that URL. Sign in once by opening `https://zimmer-app.tadasant.com/api/v1/health` in a tab: Access
 runs the Google login and the tab lands on a short JSON answer. The extension cannot run that login
-itself. The composer says who refused a message, and it blames the key only when Zimmer
-itself refused it:
+itself. A failed message's card says who refused it, and blames the key only when Zimmer
+did:
 
 - **A redirect** is Access sending the request to its login page, because this browser never signed
   in there or its sign-in has expired (Access sign-ins last a set time, so this comes back
   periodically). The error carries a **Sign in** link to `<URL>/api/v1/health`: Access runs the
   login and the tab ends on Zimmer's short "Invalid or missing API key" reply, which means the
-  browser is through. Then send again; the composer keeps the text.
+  browser is through. Then press **Retry** on the failed message's card; the card keeps the text.
 - **An Access 401** comes from an Access app that admits service tokens only, and signing in will not
   get past it. Change the URL in the options to one whose Access app admits a browser sign-in.
 - **An Access 403** means the browser is signed in with an account the policy does not admit. Sign in
@@ -64,7 +64,7 @@ by design: on Tadas's deployment that includes `https://zimmer-app.tadasant.com/
 goes there once one message has been sent, because the extension remembers the web UI origin from
 the session URL Zimmer reports. Before the first send, the link uses the send URL.
 
-The toast links to the session on the web UI URL Zimmer reports (`ZIMMER_PROD_BASE_URL`), not on
+A sent message's card links to the session on the web UI URL Zimmer reports (`ZIMMER_PROD_BASE_URL`), not on
 the URL the extension sends to, because that can be a host that serves the API only. When Zimmer
 reports none, which happens while that base URL is unset, the link uses the URL the extension sends to.
 
@@ -80,19 +80,41 @@ the endpoint ships with the deploy, and there is no environment variable to set.
   the feedback applies: a pin drops and the composer opens showing what it landed on
   (`<p> Closes #98.`) — **Move pin** re-arms. <kbd>Enter</kbd> instead of a click skips the pin;
   <kbd>Esc</kbd> cancels at any step and keeps what you typed for the next time you open it.
-- Type, then <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> or **Send to Zimmer**. A toast says it
-  was sent and links to the session in Zimmer's web UI; it goes away on its own.
+- Type, then <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> or **Send to Zimmer**. The composer and
+  the pin clear at once and a small card with a spinner takes their place in the corner while the
+  message is sent. You do not wait for it: open the composer again and write the next one. Several
+  can be in flight, each with its own card. When Zimmer answers, the card links to the new session
+  in Zimmer's web UI and goes away on its own.
 
 Both shortcuts can be changed on `chrome://extensions/shortcuts`. Chrome applies an extension's
 suggested shortcuts when it is installed, so a copy loaded before <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>
 existed may not pick it up on reload; bind it there. Chrome shortcuts are one key plus modifiers — there
 are no chords, which is why pinning is a second shortcut and not <kbd>Z</kbd> then <kbd>X</kbd>.
 
-If Zimmer refuses the message or cannot be reached, the composer stays open with the reason and your
-text intact. A refusal names who refused it. Zimmer's own 401 is about the key: it is the wrong
+If Zimmer refuses the message or cannot be reached, its card turns red and stays until you dismiss
+it. It shows the reason, your text in full, a **Copy** button, and a **Retry** button that resends
+the message as it was captured: the same page content and the same pin, even if the page has
+changed since. A refusal names who refused it. Zimmer's own 401 is about the key: it is the wrong
 kind, revoked, or not a key Zimmer knows. Zimmer answers all three the same way on purpose. A
-refusal from the access proxy in front of Zimmer is about this browser's sign-in there. Silently losing feedback would be worse than a second's toast, so nothing here is
-fire-and-forget.
+refusal from the access proxy in front of Zimmer is about this browser's sign-in there, and when
+signing in is the fix the card has a **Sign in** link.
+
+The send is optimistic, but a failure is never silent. The request belongs to the extension's
+service worker, not the page, so navigating away or closing the tab does not cancel it. If it fails
+after the page has gone, the worker keeps the message and its error, the toolbar icon shows a red
+count, and the next time you open the extension on a page of the same site the failed card is
+there, marked with the page it came from. Only the same site: a card is drawn into the page, where
+that page's scripts can read it, so what you typed on one site is never shown on another. Those are
+kept in the browser's memory only (`chrome.storage.session`), at most twenty, and quitting the
+browser drops them. A send that succeeds after its page has gone needs nothing kept: the session
+exists, and you find it in Zimmer. A request Zimmer has not answered in 60 seconds is given up on
+and its card says so; Zimmer may have started the session anyway, so check before you retry.
+
+A failed card lives in its page. Leave the page with one showing and it is gone, the way a failed
+message's text always went with the page. Copy or retry it first.
+
+<kbd>Esc</kbd> closes the crosshair or the composer and leaves the cards alone. With only cards
+showing, <kbd>Esc</kbd> goes to the page.
 
 ## What is sent
 
@@ -150,8 +172,19 @@ flowchart LR
     P["Any page<br/>(content script, shadow DOM)"] -- "pin + text + page" --> W["Extension service worker"]
     W -- "POST /api/v1/quick_router<br/>X-API-Key: quick_router grant" --> Z["Zimmer"]
     Z --> S["Router session<br/>genesis web_ui · source browser_extension"]
-    Z -- "{ session_id, session_url }" --> W --> P
+    Z -- "{ session_id, session_url }" --> W
+    W -- "port: the answer, to the message's card" --> P
+    W -. "page gone and the send failed:<br/>kept in storage.session, badge count" .-> P2["Next page the extension opens on"]
 ```
+
+Send does not wait for that round trip. The content script captures the payload, clears the
+composer, and opens a port to the worker for that one message. The worker sends the request and
+answers on the port. If the port has closed, because the page navigated or the tab was closed, a
+failure is kept for the next page on the same site and a success is dropped. A page the
+back/forward cache restores has lost its port the same way, and its card says you left before
+Zimmer answered, with no Retry, since the worker may still have that message. If the port closes before an answer
+because the extension itself stopped (reloaded or updated mid-send), the card says the message may
+or may not have arrived and offers Retry, so check Zimmer before you press it.
 
 The fetch lives in the service worker, not the content script, because of where each runs. A content
 script requests as the page it was injected into, so `github.com` calling a Zimmer host is a
