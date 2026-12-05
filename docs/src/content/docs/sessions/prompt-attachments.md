@@ -91,14 +91,16 @@ the media rule above. The badge, the size and count checks and the submit are th
 - **A drop adds to what is attached.** A re-pick through a button still replaces that button's own
   selection, as a native file input does.
 - **A drop that crosses a count limit is refused as a whole**, and what was attached before it
-  stays. An oversize file is dropped by name, as with a pick.
+  stays. An oversize file is left out and named in the alert, as with a pick.
 - **A folder is refused** with a message: this box has no folder picker, and a folder in a drop is
   an empty placeholder file.
-- **The box is the drop target, not the page.** The board can have a session drawer open, and its
-  follow-up composer claims file drops document-wide; the box stops the drag events at its own
-  edge so a file dropped on it attaches once, here. A file dropped elsewhere on the board with no
-  drawer open is refused — claimed so the browser does not open it and lose the typed prompt, and
-  attached to nothing.
+- **The box is the drop target, not the page.** A file dropped elsewhere on the board is refused —
+  claimed so the browser does not open it and lose the typed prompt, and attached to nothing. With
+  a session drawer open, its backdrop covers the board and every file drop goes to the drawer's
+  follow-up composer instead.
+- **A drop goes to the form on screen.** At phone width that is the full-screen editor once it is
+  open; with it closed there is no visible form, so the drop is refused rather than filling inputs
+  nobody can see.
 
 ## From the REST API and the iOS app
 

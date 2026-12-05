@@ -85,6 +85,25 @@ class QuickPromptDragDropTest < ApplicationSystemTestCase
     assert_selector OVERLAY, visible: :hidden
   end
 
+  test "at phone width a drop goes to the open editor, and is refused with it closed" do
+    page.driver.browser.manage.window.resize_to(375, 812)
+
+    # Closed: only the pill is on screen, so there is no form to take the drop.
+    drop_files_on(BOX, [ text_file("unseen.txt") ])
+    assert_equal [], input_names("desktopFileInput")
+    assert_equal [], input_names("mobileFileInput")
+
+    click_button "What do you want to do?"
+    assert_selector "[data-quick-prompt-target='mobileTextarea']", visible: true
+    drop_files_on("[data-quick-prompt-target='mobileTextarea']", [ text_file("phone.txt") ])
+
+    assert_selector "[data-quick-prompt-target='mobileBadge']", text: "1 file attached"
+    assert_equal [ "phone.txt" ], input_names("mobileFileInput")
+    assert_equal [], input_names("desktopFileInput")
+  ensure
+    page.driver.browser.manage.window.resize_to(1400, 900)
+  end
+
   test "a file dropped off the box is claimed and attaches nothing" do
     prevented = drop_files_on("body", [ text_file("stray.txt") ])
 
