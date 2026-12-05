@@ -6291,6 +6291,22 @@ There is no reconciliation pass to catch it.
 `github_label` conditions are immune to this: they compare against current state, not a cursor, so a
 late-indexed item simply fires on whichever tick it first appears.
 
+### On `poll`, a label taken off and put back within the removal grace fires once
+
+A `github_label` condition re-fires when its label is removed and added again, but only if Zimmer
+saw the removal. With the webhook on, GitHub's `unlabeled` delivery reports it at once, however short
+the gap. On `poll` the poller is the only witness, and it sees a removal only as an absence: three
+misses at the one-minute default, and two sweeps (15 to 30 minutes) at a fifteen-minute
+[poll interval](/sessions/triggers/#the-poll-interval). A label put back before that reads as never
+having left, so the re-add fires nothing. The poller does not read issue timelines to catch it: that
+is an API call per labelled item per tick, to recover a case the webhook already covers.
+
+Two narrower gaps remain with the webhook on. An `unlabeled` delivery GitHub never sends, or one
+Zimmer cannot accept, falls back to the grace above. And for 30 minutes after a removal the poller
+leaves that item and label to the webhook (`TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD`), so a
+re-add whose `labeled` delivery is lost fires up to 30 minutes late instead of on the next sweep.
+See [Removing a label](/sessions/triggers/#removing-a-label-re-arms-it).
+
 ### A `github_issue` exclusion label only works if it is on the issue at creation
 
 `exclude_labels` keeps an issue from firing a `github_issue` condition, and it is evaluated by the

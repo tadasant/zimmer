@@ -120,8 +120,14 @@ class TriggerCondition < ApplicationRecord
   # them — see #preserve_github_poll_state for why they are merged back in.
   GITHUB_POLL_STATE_KEYS = %w[
     seen_items seen_missing_counts baseline_scope last_issue_at seen_issue_keys
-    issue_repo_baselines
+    issue_repo_baselines label_removals
   ].freeze
+
+  # How long after a webhook reports a watched label REMOVED the poller keeps its hands off that
+  # (item, label) key: it neither fires it nor holds it in the seen-set. See
+  # #record_github_label_removal! for why the hold exists; it is the same INDEX_LAG_GRACE the
+  # orphaned-claim sweep trusts GitHub's search index to have caught up within.
+  GITHUB_LABEL_REMOVAL_HOLD = 30.minutes
 
   # The same problem on the Slack side, and worse: these keys are every cursor the
   # Slack poller owns, so a plain "save" in the UI — which submits only the rendered
@@ -670,6 +676,75 @@ class TriggerCondition < ApplicationRecord
   def github_seen_missing_counts
     raw = configuration["seen_missing_counts"]
     raw.is_a?(Hash) ? raw : {}
+  end
+
+  # Companion to seen_items, written by GithubEventJob from an `unlabeled` delivery:
+  # "owner/repo#number:label" => when the webhook reported that label removed (ISO 8601).
+  # See #record_github_label_removal!.
+  def github_label_removals
+    raw = configuration["label_removals"]
+    raw.is_a?(Hash) ? raw : {}
+  end
+
+  # The seen keys a webhook reported removed within GITHUB_LABEL_REMOVAL_HOLD of +now+, DOWNCASED
+  # (compare with `key.downcase`). For these the poller fires nothing and holds nothing: its search
+  # may still be the pre-removal index.
+  def github_label_keys_on_removal_hold(now = Time.current)
+    github_label_removals_on_hold(now).keys.map(&:downcase).to_set
+  end
+
+  # The removals still inside the hold, for a write that should carry them forward and let the
+  # expired ones go.
+  def github_label_removals_on_hold(now = Time.current)
+    cutoff = now - GITHUB_LABEL_REMOVAL_HOLD
+    github_label_removals.select do |_, at|
+      removed_at = begin
+        Time.iso8601(at.to_s)
+      rescue ArgumentError
+        nil
+      end
+      removed_at && removed_at >= cutoff
+    end
+  end
+
+  # A webhook reported +seen_key+'s label removed. Re-arm it, now, rather than when the poller's
+  # removal grace runs out.
+  #
+  # The poller can only observe a removal as an absence from its search, and only accepts one after
+  # GithubTriggerPollCadence#removal_grace_misses consecutive misses — 3 minutes at the one-minute
+  # default, 15 to 30 at a fifteen-minute interval. A label taken off and put back inside that
+  # window was invisible: the key stayed seen, the claim stayed live, and the re-add fired nothing
+  # from either path (#1692 — the merge gate's own "take it off, rebase, put it back" recovery).
+  # The `unlabeled` delivery IS the removal, so it does three things in one locked write:
+  #
+  # - drops the key from the seen-set and its miss count, so a re-add is a new key;
+  # - releases the key's claim, so the re-add's fire can claim it;
+  # - records the removal, which the poller reads for GITHUB_LABEL_REMOVAL_HOLD. Without it, two
+  #   races would undo the first two: a tick whose search predates the removal writes the key
+  #   straight back into the seen-set (swallowing the re-add again), and a tick whose search is
+  #   still the stale, pre-removal index sees a labelled item that is no longer seen and fires a
+  #   duplicate session for the event the webhook already handled (#704). During the hold the
+  #   webhook owns the key; after it, the poller's search is trusted again.
+  #
+  # Keys are matched case-insensitively, because the webhook reads the repository's casing from a
+  # different field than the poller's search does.
+  def record_github_label_removal!(seen_key, at: Time.current)
+    transaction do
+      lock!
+      matches = ->(key) { key.to_s.casecmp?(seen_key) }
+      seen = github_seen_items
+      held = seen.find(&matches) || seen_key
+      update_columns(configuration: configuration.merge(
+        "seen_items" => seen.reject(&matches),
+        "seen_missing_counts" => github_seen_missing_counts.reject { |key, _| matches.call(key) },
+        "label_removals" => github_label_removals_on_hold(at).reject { |key, _| matches.call(key) }
+          .merge(held => at.utc.iso8601(6))
+      ))
+      TriggerEventClaim.where(
+        trigger_condition_id: id,
+        event_key: TriggerEventClaim.github_label_event_key_from_seen_key(seen_key)
+      ).delete_all
+    end
   end
 
   # What the seen-set is a baseline OF: the repos, target and labels that were being

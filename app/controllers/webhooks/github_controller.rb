@@ -24,14 +24,17 @@ module Webhooks
     # "<event>.<action>" => the payload key carrying the item. These are the deliveries that can
     # put an item into a search GithubTriggerPollerJob runs: a new issue for a `github_issue`
     # condition's cursor, and for a `github_label` condition's seen-set a label added to an open
-    # item or an item becoming open while carrying one.
+    # item or an item becoming open while carrying one. The two `unlabeled` deliveries fire nothing:
+    # they re-arm a `github_label` key the moment its label comes off, so the next add fires.
     FIRING_EVENTS = {
       "issues.opened" => "issue",
       "issues.reopened" => "issue",
       "issues.labeled" => "issue",
       "pull_request.opened" => "pull_request",
       "pull_request.reopened" => "pull_request",
-      "pull_request.labeled" => "pull_request"
+      "pull_request.labeled" => "pull_request",
+      "issues.unlabeled" => "issue",
+      "pull_request.unlabeled" => "pull_request"
     }.freeze
 
     def create
@@ -73,9 +76,10 @@ module Webhooks
       object = item_key && payload[item_key]
       label = payload["label"].is_a?(Hash) ? payload["label"]["name"].to_s.presence : nil
 
-      # A `labeled` delivery whose `label` is missing names nothing that could have been added, so
-      # there is no event in it to match a condition's labels against.
-      fires = object.is_a?(Hash) && (!event_type.end_with?(".labeled") || label.present?)
+      # A `labeled` or `unlabeled` delivery whose `label` is missing names nothing that could have
+      # been added or removed, so there is no event in it to match a condition's labels against.
+      names_label = event_type.end_with?(".labeled", ".unlabeled")
+      fires = object.is_a?(Hash) && (!names_label || label.present?)
 
       first = ActiveRecord::Base.transaction do
         recorded = WebhookDelivery.record_first!(
