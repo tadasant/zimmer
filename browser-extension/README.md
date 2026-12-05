@@ -25,7 +25,7 @@ is on the tailnet. Behind Cloudflare Access, the URL has to be a host whose Acce
 signed-in browser reach `/api`, and this browser has to be signed in there. The extension sends the
 browser's cookies. On Tadas's deployment that host is `https://zimmer-app.tadasant.com`: on
 `zimmer.tadasant.com`, `/api` admits a service token only. When Access refuses a message, the
-composer says why instead of blaming the key. When the sign-in has expired, its error carries a
+message's card says why instead of blaming the key. When the sign-in has expired, its error carries a
 **Sign in** link to `<URL>/api/v1/health`, a path Zimmer answers; the API-only host 404s on `/`.
 
 ## Use
@@ -33,7 +33,11 @@ composer says why instead of blaming the key. When the sign-in has expired, its 
 - Click the icon, or press `Alt+Shift+Z`: the composer opens, with the whole page as the context.
 - Or press `Alt+Shift+X` (or **Drop a pin** in the composer) and click where the feedback applies.
   `Enter` skips the pin; `Esc` cancels.
-- Type, then `⌘/Ctrl+Enter`. A toast links to the session Zimmer started.
+- Type, then `⌘/Ctrl+Enter`. The composer clears at once and a card with a spinner stands for the
+  message while it is sent, so you can start the next one straight away. When Zimmer answers, the
+  card links to the session it started. If the send fails, the card stays with the reason, your text,
+  **Copy** and **Retry**. A send that fails after you left the page comes back on the next page you
+  open the extension on, and the toolbar icon counts it until then.
 
 Chrome applies an extension's suggested shortcuts when it is installed. A copy loaded before
 `Alt+Shift+X` existed may not have it after a reload — bind it on `chrome://extensions/shortcuts`,
@@ -55,6 +59,6 @@ sessions and read nothing back. Revoke it on the same settings page.
 | File | What it is |
 | --- | --- |
 | `manifest.json` | MV3. `activeTab` + `scripting` for the current tab on click; `storage` for the two settings; host permission for the Zimmer origin only, requested at save time. |
-| `background.js` | The service worker. The only part that talks to Zimmer — an extension's own fetch to a host it has permission for is exempt from CORS, so Zimmer needs none. |
-| `content.js` | The pin overlay and the composer, in a shadow root. Injected on the icon or a shortcut, once per page. |
+| `background.js` | The service worker. The only part that talks to Zimmer — an extension's own fetch to a host it has permission for is exempt from CORS, so Zimmer needs none. Owns each request, so a send survives the page navigating away, and keeps a failure whose page has gone for the next page. |
+| `content.js` | The pin overlay, the composer, and one card per message sent, in a shadow root. Injected on the icon or a shortcut, once per page. |
 | `options.html`, `options.js`, `settings.js` | The options page and the settings shape it shares with the worker. |

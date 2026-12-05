@@ -12,8 +12,15 @@ importScripts("settings.js");
 const Settings = globalThis.ZimmerSettings;
 
 const START_MESSAGE = "zimmer-quick-router:start";
-const SUBMIT_MESSAGE = "zimmer-quick-router:submit";
+const SUBMIT_PORT = "zimmer-quick-router:submit";
 const DROP_PIN_COMMAND = "drop-pin";
+
+// Failed sends whose page went away before the answer came, kept until the
+// extension next opens on a page. In `storage.session`: memory only, cleared
+// when the browser quits, and out of content scripts' reach — the payload is a
+// page's content, which has no business on disk.
+const UNDELIVERED_KEY = "undelivered";
+const UNDELIVERED_MAX = 20;
 
 // Two ways to start on the current tab. The toolbar icon, and Alt+Shift+Z bound
 // to it, open the composer at once with the whole page as the context; the
@@ -37,7 +44,12 @@ async function arm(tab, { pin }) {
 
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-    await chrome.tabs.sendMessage(tab.id, { type: START_MESSAGE, pin });
+    // Removed only once a page has them: a tab that refused the start leaves
+    // them here for the next.
+    await updateUndelivered(async (undelivered) => {
+      await chrome.tabs.sendMessage(tab.id, { type: START_MESSAGE, pin, undelivered });
+      return [];
+    });
   } catch (error) {
     // chrome:// pages, the Web Store, and PDF viewers refuse injection. There
     // is no page to draw on, so there is nothing to tell the user in-page.
@@ -45,19 +57,57 @@ async function arm(tab, { pin }) {
   }
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== SUBMIT_MESSAGE) return false;
-
-  submit(message.payload)
-    .then(sendResponse)
-    .catch((error) => sendResponse({ ok: false, error: error?.message || String(error) }));
-  return true; // keep the channel open for the async response
+// One port per message, opened by the content script the moment Send is
+// pressed. The composer does not wait on it — the page shows a card for the
+// message and the human carries on — so the port is how the answer finds that
+// card. The request is the worker's, not the page's: navigating away or closing
+// the tab closes the port, not the request. If it then fails, nobody is left to
+// tell, so the failure is kept for the next page the extension opens on, and
+// the toolbar badge counts them in the meantime. A success after the page has
+// gone needs nothing kept: the session exists.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== SUBMIT_PORT) return;
+  let open = true;
+  port.onDisconnect.addListener(() => { open = false; });
+  port.onMessage.addListener(async (message) => {
+    const payload = message?.payload;
+    const result = await submit(payload).catch((error) => ({ ok: false, error: error?.message || String(error) }));
+    if (open) {
+      try {
+        port.postMessage(result);
+        return;
+      } catch {
+        // Closed between the check and the post.
+      }
+    }
+    if (!result.ok && payload?.prompt) await keepUndelivered(payload, result);
+  });
 });
+
+// Read, change, write — one at a time, so two sends failing together both
+// keep their message. `change` returns the new list; if it throws, the stored
+// list is left as it was.
+let undeliveredQueue = Promise.resolve();
+function updateUndelivered(change) {
+  const run = undeliveredQueue.then(async () => {
+    const stored = await chrome.storage.session.get(UNDELIVERED_KEY);
+    const list = await change(stored[UNDELIVERED_KEY] || []);
+    await chrome.storage.session.set({ [UNDELIVERED_KEY]: list });
+    await chrome.action.setBadgeText({ text: list.length ? String(list.length) : "" });
+    if (list.length) await chrome.action.setBadgeBackgroundColor({ color: "#b91c1c" });
+  });
+  undeliveredQueue = run.catch(() => {});
+  return run;
+}
+
+function keepUndelivered(payload, { error, signInUrl }) {
+  return updateUndelivered((list) => [...list, { payload, error, signInUrl }].slice(-UNDELIVERED_MAX));
+}
 
 // POST the payload to Zimmer and report back in one of three shapes the
 // content script renders: sent, refused (with Zimmer's own message), or
-// unreachable. Nothing is retried here — the composer keeps the text, and the
-// human decides.
+// unreachable. Nothing is retried here — the page's card keeps the text and
+// offers the retry, and the human decides.
 async function submit(payload) {
   const { baseUrl, apiKey } = await Settings.loadSettings();
   if (!baseUrl || !apiKey) {
