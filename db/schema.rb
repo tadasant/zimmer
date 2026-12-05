@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -172,6 +172,43 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
     t.datetime "updated_at", null: false
     t.string "visibility", default: "visible", null: false
     t.index ["position"], name: "index_board_categories_on_position"
+  end
+
+  create_table "browser_links", force: :cascade do |t|
+    t.bigint "api_key_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "disconnected_at"
+    t.datetime "last_seen_at"
+    t.string "page_block_reason"
+    t.string "page_origin"
+    t.string "page_title"
+    t.string "page_url"
+    t.bigint "session_id", null: false
+    t.jsonb "tools", default: [], null: false
+    t.datetime "tools_updated_at"
+    t.datetime "updated_at", null: false
+    t.boolean "webmcp_available", default: false, null: false
+    t.index ["api_key_id"], name: "index_browser_links_on_api_key_id"
+    t.index ["session_id"], name: "index_browser_links_on_session_id", unique: true
+  end
+
+  create_table "browser_tool_calls", force: :cascade do |t|
+    t.jsonb "arguments", default: {}, null: false
+    t.bigint "browser_link_id", null: false
+    t.string "call_id", null: false
+    t.datetime "claimed_at"
+    t.datetime "created_at", null: false
+    t.text "error"
+    t.datetime "expires_at", null: false
+    t.datetime "finished_at"
+    t.string "page_origin"
+    t.text "result"
+    t.string "status", default: "pending", null: false
+    t.string "tool_name", null: false
+    t.datetime "updated_at", null: false
+    t.index ["browser_link_id", "status"], name: "index_browser_tool_calls_on_browser_link_id_and_status"
+    t.index ["browser_link_id"], name: "index_browser_tool_calls_on_browser_link_id"
+    t.index ["call_id"], name: "index_browser_tool_calls_on_call_id", unique: true
   end
 
   create_table "catalog_pins", force: :cascade do |t|
@@ -1765,6 +1802,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
   add_foreign_key "agent_root_records", "sessions", column: "writing_session_id", on_delete: :nullify
   add_foreign_key "api_keys", "external_apps", on_delete: :cascade
   add_foreign_key "apns_devices", "oauth_server_grants", on_delete: :cascade
+  add_foreign_key "browser_links", "api_keys", on_delete: :cascade
+  add_foreign_key "browser_links", "sessions", on_delete: :cascade
+  add_foreign_key "browser_tool_calls", "browser_links", on_delete: :cascade
   add_foreign_key "category_feedback_events", "categories", column: "auto_category_id", on_delete: :nullify
   add_foreign_key "category_feedback_events", "categories", column: "corrected_category_id", on_delete: :nullify
   add_foreign_key "category_feedback_events", "categories", column: "replay_category_id", on_delete: :nullify

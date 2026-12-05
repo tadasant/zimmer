@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 59 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 61 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -98,12 +98,13 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=live_conversations` | [Live Mode](/sessions/live/): read conversations, start one, go back to one, type into it, turn voice on or off, end it; read and change the Live settings and guidance |
 | `/mcp?tool_groups=operating_costs` | [Operating costs](/operate/operating-costs/): what running the deployment costs in real money, by functionality, vendor and root, and the one write that records bills, subscriptions and credits |
 | `/mcp?tool_groups=merge_attestations` | [Merge approvals across deployments](/auth/merge-attestations/): which session here holds a PR, and the one write that accepts another Zimmer's signed human approval for it |
+| `/mcp?tool_groups=browser_page` | The page in the calling session's browser tab, through the [browser extension's interactive mode](/extend/browser-extension/#interactive-mode): `list_page_tools` (the WebMCP tools the page offers) and `call_page_tool` (run one in the tab). Zimmer writes it into a session's runtime config as `zimmer-browser-page`, and only for a session that has a browser link |
 | `/mcp?tool_groups=live_mode` | [The Live Mode assistant's surface](/sessions/live/#the-live_mode-surface): `quick_router` (prompt only), `get_user_view`, `quick_search_sessions` (no transcript scan), `get_session`, a four-action `action_session` and `send_push_notification` |
 | `/mcp?tool_groups=triggers_readonly,health_readonly` | Any combination; `_readonly` drops the write tools |
 | `/mcp?tool_groups=self_session&session_id=42` | Names the calling session, so self-management tools can default to it |
 
 The base groups are `sessions`, `notifications`, `triggers` and `health`; `gate_decisions`,
-`work_backlog`, `outcome_analyses`, `settings`, `external_apps`, `root_data`, `live_conversations`, `operating_costs` and `merge_attestations` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
+`work_backlog`, `outcome_analyses`, `settings`, `external_apps`, `root_data`, `live_conversations`, `operating_costs`, `merge_attestations` and `browser_page` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
 `_readonly` variant. Omitting `tool_groups` enables the four base groups and nothing else — an
 opt-in group is valid and addressable but never handed out by default, so `/mcp` on its own does
 not carry `record_gate_decision`. An unknown group is dropped with a warning rather than failing
@@ -207,6 +208,7 @@ pointed at the instance that is running the session:
 | --- | --- | --- |
 | `zimmer-self-session` | Every session, unless something already covers the surface | `<instance>/mcp?tool_groups=self_session` |
 | `zimmer` | Roots that declare `default_subagent_roots` | `<instance>/mcp?allowed_agent_roots=<those roots>` |
+| `zimmer-browser-page` | A session that has a browser link, which is one the [browser extension's interactive mode](/extend/browser-extension/#interactive-mode) started | `<instance>/mcp?tool_groups=browser_page` |
 
 The `zimmer` entry is full-surface, which is why it *does* cover the self-session surface — a parent
 root gets one server, not two. A catalog entry you select yourself (`zimmer`, `zimmer-sessions`,
@@ -225,7 +227,7 @@ production.
 
 ## The tool surface
 
-59 tools, thirteen domains — 31 of them on the unscoped surface.
+61 tools, fourteen domains — 31 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
@@ -241,6 +243,7 @@ production.
 | `root_data` (opt-in) | `list_root_collections`, `search_root_records`, `get_root_record`, `put_root_record`, `append_root_record`, `delete_root_record` — the calling root's [persistent data](/sessions/root-data/) |
 | `live_conversations` (opt-in) | `get_live_conversations`, `action_live_conversation`, `get_live_settings`, `action_live_settings`, `get_live_costs` — [Live Mode](/sessions/live/) |
 | `operating_costs` (opt-in) | `get_operating_costs`, `search_operating_cost_records`, `action_operating_costs` — the [Costs](/operate/operating-costs/) page's figures and writes |
+| `browser_page` (opt-in) | `list_page_tools`, `call_page_tool` — the WebMCP tools of the page in the calling session's browser tab, through the [browser extension's interactive mode](/extend/browser-extension/#the-relay). Neither takes a session or a tab: the link is resolved from the connection's `session_id`, which scopes and does not authorize. `call_page_tool` holds the request until the page answers, 50 seconds by default and 90 at most, with two waits per process. `browser_page_readonly` lists and cannot call |
 | `merge_attestations` (opt-in) | `get_merge_attestation_target`, `submit_merge_attestation` — the receiving side of [merge approvals across deployments](/auth/merge-attestations/). The write's authority is the token's signature, not the caller; nothing here mints one |
 
 `get_live_conversations` and `action_live_conversation` read and drive [Live Mode](/sessions/live/)

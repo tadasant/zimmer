@@ -23,6 +23,9 @@ module Mcp
   #                    the Costs page. OPT-IN
   #   merge_attestations → receive signed human merge approvals from another
   #                    Zimmer (MergeAttestations). OPT-IN
+  #   browser_page   → the WebMCP tools of the page in the calling session's
+  #                    browser tab (BrowserInteractive). OPT-IN: what the
+  #                    injected `zimmer-browser-page` server names
   #   self_session   → the curated set auto-injected into every session, so a
   #                    session can manage itself (notes/title/heartbeat/archive),
   #                    notify its user, and schedule its own wake-ups
@@ -48,7 +51,7 @@ module Mcp
     # included — but deliberately outside the default-everything set, the way
     # COMPOSITE_GROUPS is. A group lands here when the cost of every unscoped
     # connection carrying its write tools outweighs the convenience.
-    OPT_IN_GROUPS = %w[gate_decisions work_backlog outcome_analyses settings external_apps root_data live_conversations operating_costs merge_attestations].freeze
+    OPT_IN_GROUPS = %w[gate_decisions work_backlog outcome_analyses settings external_apps root_data live_conversations operating_costs merge_attestations browser_page].freeze
 
     # A composite group is a curated cut across domain groups, never part of
     # "no groups". `live_mode` is the one a Live conversation's own `zimmer-live`
@@ -389,7 +392,25 @@ module Mcp
       # every session is offered for no reason is noise. Nothing here mints:
       # issuing is LiveConversations::AuthorizeMerge's, in process.
       Definition.new(klass: "Mcp::Tools::GetMergeAttestationTarget", group: "merge_attestations", write: false),
-      Definition.new(klass: "Mcp::Tools::SubmitMergeAttestation", group: "merge_attestations", write: true)
+      Definition.new(klass: "Mcp::Tools::SubmitMergeAttestation", group: "merge_attestations", write: true),
+
+      # The page in the calling session's browser tab, through the browser
+      # extension's interactive mode (BrowserInteractive): the WebMCP tools the
+      # page offers, and running one of them in the tab.
+      #
+      # OPT-IN because only a session started from the extension has a tab. That
+      # session gets a `zimmer-browser-page` server naming this group written
+      # into its runtime config (RuntimeConfigPostProcessor); no catalog entry
+      # names it and no root carries it.
+      #
+      # No tool takes a session or a tab. The link is resolved from the
+      # connection's `session_id`, which — like every scope on this endpoint — is
+      # a scoping boundary and not an authorization one: the fleet shares one
+      # API key. What holds whoever calls is on the browser's side: the tab is
+      # driven only while its side panel is open, and a call to a tool that is
+      # not read-only waits for the human there.
+      Definition.new(klass: "Mcp::Tools::ListPageTools", group: "browser_page", write: false),
+      Definition.new(klass: "Mcp::Tools::CallPageTool", group: "browser_page", write: true)
     ].freeze
 
     module_function

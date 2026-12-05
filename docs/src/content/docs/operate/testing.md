@@ -101,7 +101,7 @@ container entrypoint — not something to do inside a CI change.
 ## What CI does not run
 
 The Playwright scripts under `test/e2e/*.js` (`account_rotation`, `browser_extension`,
-`chat_bubble`, `joystick_menu`, `skills_catalog`) are **not** run in CI — the AO parent never ran
+`browser_extension_interactive`, `chat_bubble`, `joystick_menu`, `skills_catalog`) are **not** run in CI — the AO parent never ran
 them either. They are standalone runners that need a Playwright browser the runner is not
 provisioned for, and `account_rotation_test.js` drives the real Claude Code binary against a mock
 Anthropic server. The `test-system` job covers the overlapping UI through the Ruby browser suite.
@@ -126,6 +126,28 @@ the test releases it, which is how it checks that a second composer opens and ta
 the first message is in flight, that several sends each get their own card, that a refused send
 keeps its text with Retry and Copy, and that a send which fails after its page navigated away comes
 back on the next page of the same site the extension opens on, and never on another site.
+
+`browser_extension_interactive_test.js` is the proof of the extension's
+[interactive mode](/extend/browser-extension/#interactive-mode), from the composer's toggle to a
+page changing. It needs a running server and two keys:
+`BASE_URL=http://localhost:3000 INTERACTIVE_KEY=zmr_… API_KEY=… node test/e2e/browser_extension_interactive_test.js`.
+`INTERACTIVE_KEY` is a Browser interactive key and `API_KEY` a full-API key. `QUICK_ROUTER_KEY`,
+when set, adds the check that a Quick Router key is refused with a message naming the key to mint.
+`SCREENSHOT_DIR` gets a PNG of each step.
+
+It launches Chromium with `--enable-features=WebMCP,WebMCPTesting`, so the fixture page registers
+its tools on native `document.modelContext` and no polyfill is involved. Verified on Chromium 159.
+No agent runs. The session's side of the relay is two MCP tools, and the test makes those
+`tools/call` requests to `/mcp?tool_groups=browser_page&session_id=<id>` itself, with `API_KEY`, as
+an agent's MCP client would. Everything from that request to the page changing is the real path.
+
+It presses Send once for real and asserts that Chrome opened a side panel for the tab, which it
+does in headless Chromium too. Playwright cannot attach to a side panel's document, so after that
+the worker's `openPanel` is replaced with a no-op and the same page, with the same `?tabId=`, is
+opened as a tab. It then checks that a read-only tool runs without a question, that a tool that
+changes the page waits for **Allow once** and the page changes after it, that a declined call does
+not run, that the tools are withheld when the tab moves to another origin until that origin is
+approved, and that closing the panel leaves the session told the browser is not connected.
 
 ## The migrations are replayed, in their own job
 

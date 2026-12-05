@@ -86,6 +86,7 @@ class RuntimeConfigPostProcessor
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
+    inject_browser_page_server!(servers)
     retarget_zimmer_servers_to_current_env!(servers)
     stamp_session_id_on_zimmer_servers!(servers)
     inject_elicitation_env!(servers)
@@ -116,6 +117,7 @@ class RuntimeConfigPostProcessor
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
+    inject_browser_page_server!(servers)
 
     # Nothing injected means no Zimmer entry needs retarget/secret resolution: this
     # path runs only for a session with blank mcp_servers/skills/hooks/plugins, so
@@ -288,6 +290,27 @@ class RuntimeConfigPostProcessor
     end
 
     injected_mcp_servers << injected_name if injected_name
+  end
+
+  # A session the browser extension's interactive mode started is attached to a
+  # browser tab (BrowserLink), and gets the two tools that reach it:
+  # `list_page_tools` and `call_page_tool`, as a `zimmer-browser-page` server
+  # scoped to the `browser_page` tool group. Injected like the self-session
+  # server and for the same reason: it is this instance serving tools about
+  # this session, so no catalog entry could name it.
+  #
+  # Only for a session with a link, so no other session is offered tools that
+  # could only answer "not attached to a browser tab".
+  def inject_browser_page_server!(servers)
+    name = BrowserInteractive::SERVER_NAME
+    return if servers.key?(name)
+    return unless BrowserLink.exists?(session_id: session.id)
+
+    servers[name] = build_http_entry(
+      url: self_session_injector.endpoint_url(tool_groups: BrowserInteractive::TOOL_GROUP, session_id: session.id),
+      headers: self_session_injector.headers
+    )
+    injected_mcp_servers << name
   end
 
   # Retarget every Zimmer MCP server entry at the current Zimmer instance.

@@ -18,6 +18,11 @@
 // with the message's text, a Retry and a Copy: a failed send is never silent.
 // Esc backs out of any step and leaves the cards alone.
 //
+// The composer has two modes, switched in its header. Quick Router is all of
+// the above. Interactive hands the same payload to the service worker instead,
+// which opens the side panel: the conversation, and everything after the first
+// message, happens there (sidepanel.js).
+//
 // Idempotent under re-injection: starting twice starts once.
 (() => {
   if (window.__zimmerQuickRouter) {
@@ -26,6 +31,10 @@
 
   const START_MESSAGE = "zimmer-quick-router:start";
   const SUBMIT_PORT = "zimmer-quick-router:submit";
+  const INTERACTIVE_START_MESSAGE = "zimmer-interactive:start";
+  const MODE_KEY = "composerMode";
+  const QUICK = "quick";
+  const INTERACTIVE = "interactive";
   const HOST_ID = "zimmer-quick-router-host";
 
   // How much of the page travels with the message, after the DOM is reduced
@@ -272,6 +281,9 @@
     .composer header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #4f46e5; color: #fff; font-size: 14px; font-weight: 600; }
     .composer header button { all: unset; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
     .composer header button:hover { background: rgba(255,255,255,0.15); }
+    .composer header .modes { display: flex; gap: 2px; background: rgba(0,0,0,0.18); border-radius: 8px; padding: 2px; }
+    .composer header .modes button { font-size: 12px; font-weight: 600; line-height: 1.3; padding: 4px 10px; border-radius: 6px; color: rgba(255,255,255,0.8); }
+    .composer header .modes button[aria-pressed="true"] { background: #fff; color: #4338ca; }
     .anchor { font-size: 12px; color: #4b5563; padding: 8px 14px; background: #f9fafb; border-bottom: 1px solid #e5e7eb; display: flex; gap: 8px; align-items: baseline; }
     .anchor .tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #4f46e5; flex: none; }
     .anchor .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -312,7 +324,13 @@
 
   // `tray` holds one card per message sent from this page: in flight, sent, or
   // failed. It outlives the composer, so a send never holds the composer up.
-  const state = { host: null, root: null, dock: null, tray: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null, draft: "" };
+  const state = { host: null, root: null, dock: null, tray: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null, draft: "", mode: QUICK };
+
+  // The mode last chosen, on any page. Until it is read the composer opens as
+  // the Quick Router, which is also what an unreadable store leaves it as.
+  chrome.storage.local.get(MODE_KEY).then((stored) => {
+    if (stored[MODE_KEY] === INTERACTIVE) setMode(INTERACTIVE, { remember: false });
+  }).catch(() => {});
 
   // Chrome closes a page's extension ports when it goes into the back/forward
   // cache, and the worker then treats the page as gone. A send whose port
@@ -415,7 +433,20 @@
     const composer = el("div", "composer");
 
     const header = el("header");
-    header.append(el("span", null, "Quick Router"));
+    const modes = el("div", "modes");
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "Mode");
+    for (const [mode, label, title] of [
+      [QUICK, "Quick Router", "Send it and carry on: a session picks it up, and a card links to it."],
+      [INTERACTIVE, "Interactive", "Talk to the session in the side panel. It can use this page's WebMCP tools."]
+    ]) {
+      const button = el("button", null, label);
+      button.dataset.mode = mode;
+      button.title = title;
+      button.addEventListener("click", () => setMode(mode));
+      modes.append(button);
+    }
+    header.append(modes);
     const close = el("button", null, "×");
     close.title = "Cancel (Esc)";
     close.addEventListener("click", cancel);
@@ -438,9 +469,6 @@
     composer.append(anchor);
 
     const textarea = el("textarea");
-    textarea.placeholder = state.pin
-      ? "What did you notice? An agent session picks this up with the page and the pin."
-      : "What did you notice? An agent session picks this up with the page.";
     textarea.value = state.draft;
     textarea.addEventListener("input", () => { state.draft = textarea.value; });
     textarea.addEventListener("keydown", (event) => {
@@ -469,7 +497,30 @@
 
     state.dock.appendChild(composer);
     state.composer = composer;
+    showMode();
     textarea.focus();
+  }
+
+  function setMode(mode, { remember = true } = {}) {
+    state.mode = mode === INTERACTIVE ? INTERACTIVE : QUICK;
+    if (remember) chrome.storage.local.set({ [MODE_KEY]: state.mode }).catch(() => {});
+    showMode();
+  }
+
+  // What the open composer says about the mode it is in. The Quick Router's
+  // wording is what it was before there were two.
+  function showMode() {
+    const composer = state.composer;
+    if (!composer) return;
+    const interactive = state.mode === INTERACTIVE;
+    for (const button of composer.querySelectorAll(".modes button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode));
+    }
+    composer.querySelector(".send").textContent = interactive ? "Start conversation" : "Send to Zimmer";
+    const subject = state.pin ? "the page and the pin" : "the page";
+    composer.querySelector("textarea").placeholder = interactive
+      ? `What do you want to do here? The conversation opens in the side panel, with ${subject}, and the session can use this page's WebMCP tools.`
+      : `What did you notice? An agent session picks this up with ${subject}.`;
   }
 
   // From the composer back to the crosshair. The draft lives in `state.draft`,
@@ -511,7 +562,33 @@
     state.pinEl = null;
     state.pin = null;
 
-    submit(addItem(payload));
+    if (state.mode === INTERACTIVE) {
+      startInteractive(payload);
+    } else {
+      submit(addItem(payload));
+    }
+  }
+
+  // Interactive mode's send. Called straight from the click or the keystroke,
+  // with nothing awaited first: the worker opens the side panel on this
+  // message, and Chrome lets it only while the gesture is still live. The
+  // panel takes it from there. If it could not be opened, the message becomes
+  // a failed card, so the words are not lost.
+  function startInteractive(payload) {
+    const failed = (error) => renderFailed(addItem(payload), { error, retry: false });
+    try {
+      chrome.runtime.sendMessage({ type: INTERACTIVE_START_MESSAGE, payload })
+        .then((result) => {
+          if (result?.ok) {
+            unmountIfIdle();
+          } else {
+            failed(result?.error || "The conversation panel could not be opened.");
+          }
+        })
+        .catch((error) => failed(`The extension could not start the conversation (${error?.message || error}). Reload the page and try again.`));
+    } catch (error) {
+      failed(`The extension could not start the conversation (${error?.message || error}). Reload the page and try again.`);
+    }
   }
 
   function addItem(payload) {

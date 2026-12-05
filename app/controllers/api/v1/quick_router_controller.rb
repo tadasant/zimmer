@@ -168,10 +168,12 @@ class Api::V1::QuickRouterController < Api::BaseController
     native_app_request? ? NATIVE_APP_SOURCE : SOURCE
   end
 
-  # Only a `quick_router` key opens this controller — see Api::BaseController —
-  # besides the iOS app's bearer token.
+  # Only the browser extension's two kinds of key open this controller — see
+  # Api::BaseController — besides the iOS app's bearer token. A
+  # `browser_interactive` key is the extension's too, so one key serves both of
+  # its modes; what it opens beyond this is Api::V1::BrowserSessionsController's.
   def api_key_grant
-    ApiKey::QUICK_ROUTER_GRANT
+    [ ApiKey::QUICK_ROUTER_GRANT, ApiKey::BROWSER_INTERACTIVE_GRANT ]
   end
 
   # Refused before the body is read, as a follow-up's is: the attachments' cap, with
