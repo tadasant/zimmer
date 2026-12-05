@@ -1,0 +1,330 @@
+<% content_for :title, "Prewarming" %>
+<div id="prewarming-page" class="min-h-screen bg-gray-50">
+  <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div class="mb-6">
+      <div class="flex items-center mb-4">
+        <%= link_to root_path, class: "text-gray-500 hover:text-gray-700 mr-4", "aria-label": "Back to sessions" do %>
+          <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z" clip-rule="evenodd" />
+          </svg>
+        <% end %>
+        <h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Prewarming</h1>
+      </div>
+      <p class="text-sm text-gray-600">
+        How often a new session took something already warm — a ready git clone, or a booted Quick Router
+        process — and how much sooner it answered than a session that started cold.
+      </p>
+      <p class="mt-2 text-xs text-gray-500">
+        <span class="font-medium text-gray-600">Time to first response</span> is from the session being
+        created to its first assistant API call, as stamped in its transcript. It includes any queue wait, the
+        clone, the CLI's boot and MCP connect, and the model's own latency. Sessions the token ledger has not
+        read yet (usually the last few minutes) have no figure and are left out of the latency stats.
+      </p>
+    </div>
+
+    <div class="mb-6 border-b border-gray-200">
+      <nav class="-mb-px flex gap-4 sm:gap-6 overflow-x-auto" aria-label="Window">
+        <% PrewarmingAnalytics::WINDOWS.each do |days, label| %>
+          <% active = @analytics.days == days %>
+          <%= link_to label, prewarming_path(days: days),
+                class: "whitespace-nowrap py-3 px-1 border-b-2 text-sm font-medium #{active ? 'border-indigo-500 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'}",
+                "aria-current": (active ? "page" : nil) %>
+        <% end %>
+      </nav>
+    </div>
+
+    <% if @collection_started_at.nil? %>
+      <div id="prewarming-empty" class="bg-white shadow rounded-lg px-4 py-8 sm:px-6 text-center mb-6">
+        <h2 class="text-base font-semibold text-gray-900">No pre-warming outcomes recorded yet</h2>
+        <p class="mt-2 text-sm text-gray-600">
+          A session's outcome is recorded when a warm pool tries to serve its start. None has yet, so there is
+          nothing to compare. Check that a pool is on under <span class="font-medium">Strategies</span> below.
+        </p>
+      </div>
+    <% else %>
+      <p class="mb-4 text-xs text-gray-500">
+        Outcomes recorded since <span class="font-medium text-gray-600"><%= @collection_started_at.to_date.to_fs(:long) %></span>;
+        sessions before that have no outcome and count as not served.
+        Showing sessions created in the last <span class="font-medium text-gray-600"><%= @analytics.label %></span>.
+      </p>
+
+      <% hit = @hit_vs_miss[:hit] %>
+      <% miss = @hit_vs_miss[:miss] %>
+      <dl id="prewarming-headline" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+        <div class="bg-white shadow rounded-lg px-4 py-4 min-w-0">
+          <dt class="text-xs font-medium text-gray-500">Hit rate</dt>
+          <dd class="mt-1 text-2xl font-semibold text-gray-900 tabular-nums"><%= prewarm_rate(@totals[:hit_rate]) %></dd>
+          <dd class="text-xs text-gray-500 tabular-nums"><%= number_with_delimiter(@totals[:hits]) %> of <%= number_with_delimiter(@totals[:served]) %> served starts</dd>
+        </div>
+        <div class="bg-white shadow rounded-lg px-4 py-4 min-w-0">
+          <dt class="text-xs font-medium text-gray-500">Served by a pool</dt>
+          <dd class="mt-1 text-2xl font-semibold text-gray-900 tabular-nums"><%= number_with_delimiter(@totals[:served]) %></dd>
+          <dd class="text-xs text-gray-500 tabular-nums">of <%= number_with_delimiter(@totals[:starts]) %> sessions created</dd>
+        </div>
+        <div class="bg-white shadow rounded-lg px-4 py-4 min-w-0">
+          <dt class="text-xs font-medium text-gray-500">Median first response, hit</dt>
+          <dd class="mt-1 text-2xl font-semibold text-gray-900 tabular-nums"><%= prewarm_duration(hit[:p50]) %></dd>
+          <dd class="text-xs text-gray-500 tabular-nums">p90 <%= prewarm_duration(hit[:p90]) %> · n=<%= hit[:count] %></dd>
+        </div>
+        <div class="bg-white shadow rounded-lg px-4 py-4 min-w-0">
+          <dt class="text-xs font-medium text-gray-500">Median first response, miss</dt>
+          <dd class="mt-1 text-2xl font-semibold text-gray-900 tabular-nums"><%= prewarm_duration(miss[:p50]) %></dd>
+          <dd class="text-xs text-gray-500 tabular-nums">p90 <%= prewarm_duration(miss[:p90]) %> · n=<%= miss[:count] %></dd>
+        </div>
+      </dl>
+      <% if hit[:p50] && miss[:p50] %>
+        <% saved = miss[:p50] - hit[:p50] %>
+        <p class="-mt-3 mb-6 text-sm text-gray-700">
+          <% if saved.positive? %>
+            A hit answered a median <span class="font-semibold tabular-nums"><%= prewarm_duration(saved) %></span> sooner than a miss.
+          <% else %>
+            A hit was not faster than a miss at the median (<span class="tabular-nums"><%= prewarm_duration(-saved) %></span> slower).
+          <% end %>
+          Hits and misses mix agent roots; <span class="font-medium">By agent root</span> below compares like with like.
+        </p>
+      <% end %>
+
+      <% max_bucket = @by_bucket.map { |bucket| bucket[:hits] + bucket[:misses] }.max.to_i %>
+      <div id="prewarming-chart" class="bg-white shadow rounded-lg overflow-hidden mb-6" data-controller="cost-chart">
+        <div class="px-4 py-3 border-b border-gray-200 flex flex-wrap items-baseline justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold text-gray-900">Hits and misses per <%= @analytics.days == 1 ? "hour" : "day" %></h2>
+            <p class="text-xs text-gray-500 mt-0.5">Session starts a pool tried to serve. Hover or tap a bar.</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-gray-600">
+            <span class="flex items-center gap-1"><span class="inline-block h-2.5 w-2.5 rounded-sm bg-indigo-600"></span>Hit</span>
+            <span class="flex items-center gap-1"><span class="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500"></span>Miss</span>
+          </div>
+        </div>
+        <div class="px-4 py-4 overflow-x-auto">
+          <div class="flex items-end gap-1 h-32 min-w-max">
+            <% @by_bucket.each do |bucket| %>
+              <% total = bucket[:hits] + bucket[:misses] %>
+              <% height = max_bucket.positive? ? (total * 100.0 / max_bucket).round(1) : 0 %>
+              <button type="button"
+                      data-cost-chart-target="bar"
+                      data-action="mouseenter->cost-chart#preview mouseleave->cost-chart#restore click->cost-chart#select focus->cost-chart#select"
+                      aria-pressed="false"
+                      aria-label="<%= bucket[:label] %>: <%= bucket[:hits] %> hits, <%= bucket[:misses] %> misses"
+                      class="group flex flex-col justify-end h-full <%= @analytics.days == 1 ? 'w-4 sm:w-5' : 'w-3 sm:w-5' %> shrink-0 focus:outline-none focus:ring-2 focus:ring-indigo-400 rounded-t">
+                <% if total.positive? %>
+                  <div class="w-full flex flex-col gap-0.5 group-hover:opacity-80 group-data-[active=true]:opacity-70" style="height: <%= height %>%">
+                    <% if bucket[:misses].positive? %>
+                      <div class="w-full bg-amber-500 rounded-t" style="flex: <%= bucket[:misses] %> 1 0"></div>
+                    <% end %>
+                    <% if bucket[:hits].positive? %>
+                      <div class="w-full bg-indigo-600 <%= 'rounded-t' unless bucket[:misses].positive? %>" style="flex: <%= bucket[:hits] %> 1 0"></div>
+                    <% end %>
+                  </div>
+                <% else %>
+                  <div class="w-full bg-gray-200 rounded-t" style="height: 2px"></div>
+                <% end %>
+              </button>
+            <% end %>
+          </div>
+          <div class="flex justify-between mt-2 text-xs text-gray-400">
+            <span><%= @by_bucket.first&.dig(:label) %></span>
+            <span><%= @by_bucket.last&.dig(:label) %></span>
+          </div>
+        </div>
+        <div class="border-t border-gray-200 bg-gray-50 px-4 py-3">
+          <% @by_bucket.each_with_index do |bucket, index| %>
+            <% total = bucket[:hits] + bucket[:misses] %>
+            <div data-cost-chart-target="panel" class="<%= 'hidden' unless index == @by_bucket.length - 1 %> flex flex-wrap items-baseline justify-between gap-3 text-sm">
+              <span class="font-medium text-gray-900"><%= bucket[:label] %></span>
+              <span class="text-gray-700 tabular-nums">
+                <%= bucket[:hits] %> hit<%= "s" unless bucket[:hits] == 1 %> · <%= bucket[:misses] %> miss<%= "es" unless bucket[:misses] == 1 %>
+                <% if total.positive? %>· <%= prewarm_rate(bucket[:hits].to_f / total) %><% end %>
+              </span>
+            </div>
+          <% end %>
+        </div>
+      </div>
+
+      <div id="prewarming-latency" class="bg-white shadow rounded-lg overflow-hidden mb-6">
+        <div class="px-4 py-3 border-b border-gray-200">
+          <h2 class="text-sm font-semibold text-gray-900">Time to first response by outcome</h2>
+          <p class="text-xs text-gray-500 mt-0.5">Each session counted once, by the best thing it got: a warm process beats a warm clone.</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-gray-200 text-sm">
+            <thead class="bg-gray-50">
+              <tr class="text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th class="px-4 py-2">Outcome</th>
+                <th class="px-4 py-2 text-right">Sessions</th>
+                <th class="px-4 py-2 text-right">Measured</th>
+                <th class="px-4 py-2 text-right">p50</th>
+                <th class="px-4 py-2 text-right">p90</th>
+                <th class="px-4 py-2 text-right">Mean</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <% @by_outcome.each do |row| %>
+                <tr>
+                  <td class="px-4 py-2 text-gray-900 whitespace-nowrap"><%= row[:label] %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-700"><%= number_with_delimiter(row[:sessions]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-500"><%= number_with_delimiter(row[:latency][:count]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-900"><%= prewarm_duration(row[:latency][:p50]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-700"><%= prewarm_duration(row[:latency][:p90]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-700"><%= prewarm_duration(row[:latency][:mean]) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+        <p class="px-4 py-2 text-xs text-gray-500 border-t border-gray-100">
+          The mean is pulled up by sessions that sat in the queue; read the median first.
+        </p>
+      </div>
+
+      <div id="prewarming-by-strategy" class="bg-white shadow rounded-lg overflow-hidden mb-6">
+        <div class="px-4 py-3 border-b border-gray-200">
+          <h2 class="text-sm font-semibold text-gray-900">By pool</h2>
+          <p class="text-xs text-gray-500 mt-0.5">Each pool on its own terms. A router session can be tried by both: the process first, then the clone.</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-gray-200 text-sm">
+            <thead class="bg-gray-50">
+              <tr class="text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th class="px-4 py-2">Pool</th>
+                <th class="px-4 py-2 text-right">Tried</th>
+                <th class="px-4 py-2 text-right">Claimed</th>
+                <th class="px-4 py-2 text-right">Missed</th>
+                <th class="px-4 py-2 text-right">Hit rate</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <% @by_strategy.each do |row| %>
+                <tr>
+                  <td class="px-4 py-2 text-gray-900">
+                    <div class="whitespace-nowrap"><%= row[:label] %></div>
+                    <% if row[:miss_reasons].any? %>
+                      <div class="mt-0.5 text-xs text-gray-500 break-words">
+                        Misses:
+                        <% row[:miss_reasons].each_with_index do |(reason, count), index| %><%= ", " if index.positive? %><code class="font-mono"><%= reason %></code> <%= count %><% end %>
+                      </div>
+                    <% end %>
+                  </td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-700 align-top"><%= number_with_delimiter(row[:tried]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-700 align-top"><%= number_with_delimiter(row[:claimed]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-700 align-top"><%= number_with_delimiter(row[:missed]) %></td>
+                  <td class="px-4 py-2 text-right tabular-nums text-gray-900 align-top"><%= prewarm_rate(row[:hit_rate]) %></td>
+                </tr>
+              <% end %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <% [ [ "prewarming-by-root", "By agent root", @by_agent_root ], [ "prewarming-by-genesis", "By genesis", @by_genesis ] ].each do |dom_id, title, rows| %>
+        <div id="<%= dom_id %>" class="bg-white shadow rounded-lg overflow-hidden mb-6">
+          <div class="px-4 py-3 border-b border-gray-200">
+            <h2 class="text-sm font-semibold text-gray-900"><%= title %></h2>
+            <p class="text-xs text-gray-500 mt-0.5">Starts a pool tried to serve, with median time to first response on a hit and on a miss.</p>
+          </div>
+          <% if rows.empty? %>
+            <p class="px-4 py-4 text-sm text-gray-500">No session in this window was served by a pool.</p>
+          <% else %>
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-gray-200 text-sm">
+                <thead class="bg-gray-50">
+                  <tr class="text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                    <th class="px-4 py-2"><%= title.delete_prefix("By ").capitalize %></th>
+                    <th class="px-4 py-2 text-right">Served</th>
+                    <th class="px-4 py-2 text-right">Hit rate</th>
+                    <th class="px-4 py-2 text-right">p50 hit</th>
+                    <th class="px-4 py-2 text-right">p50 miss</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  <% rows.each do |row| %>
+                    <tr>
+                      <td class="px-4 py-2 font-mono text-xs text-gray-900 break-all"><%= row[:name] %></td>
+                      <td class="px-4 py-2 text-right tabular-nums text-gray-700"><%= number_with_delimiter(row[:served]) %></td>
+                      <td class="px-4 py-2 text-right tabular-nums text-gray-900"><%= prewarm_rate(row[:hit_rate]) %></td>
+                      <td class="px-4 py-2 text-right tabular-nums text-gray-700"><%= prewarm_duration(row[:hit_p50]) %></td>
+                      <td class="px-4 py-2 text-right tabular-nums text-gray-700"><%= prewarm_duration(row[:miss_p50]) %></td>
+                    </tr>
+                  <% end %>
+                </tbody>
+              </table>
+            </div>
+          <% end %>
+        </div>
+      <% end %>
+    <% end %>
+
+    <h2 id="strategies" class="mt-8 mb-3 text-lg font-semibold text-gray-900">Strategies</h2>
+    <div class="space-y-4">
+      <% strategy_card = "bg-white shadow rounded-lg px-4 py-4 sm:px-6" %>
+      <% on_badge = ->(on) { tag.span(on ? "On" : "Off", class: "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium #{on ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700'}") } %>
+
+      <div id="strategy-warm-clone" class="<%= strategy_card %>">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-medium text-gray-900">Warm clone pool</h3>
+          <%= on_badge.call(@clone_pool[:enabled]) unless @clone_pool[:error] %>
+        </div>
+        <p class="mt-1 text-sm text-gray-600">
+          Ready-made git clones a starting session claims instead of cloning. Scope <code class="font-mono text-xs">router</code>
+          keeps them for the Quick Router alone; <code class="font-mono text-xs">active</code> for every recently active agent root
+          (Settings → Experimental → Warm clones for every active root). <code class="font-mono text-xs">QUICK_ROUTER_WARM_CLONES=0</code> turns it off.
+        </p>
+        <% if @clone_pool[:error] %>
+          <p class="mt-2 text-sm text-yellow-700 break-words">Current state could not be read: <%= @clone_pool[:error] %></p>
+        <% else %>
+          <p class="mt-2 text-sm text-gray-700">
+            Scope <code class="font-mono text-xs"><%= @clone_pool[:scope] || "unknown" %></code> ·
+            <%= @clone_pool[:ready] %> ready across <%= pluralize(@clone_pool[:keys], "repository key") %> ·
+            <%= @clone_pool[:size] %> per key
+            <% if @clone_pool[:last_pass_at] %>· last refill <%= time_ago_in_words(@clone_pool[:last_pass_at]) %> ago<% end %>
+          </p>
+        <% end %>
+        <%= link_to "Details on Health", health_dashboard_path(anchor: "warm-clone-pool"), class: "mt-2 inline-block text-sm text-indigo-600 hover:text-indigo-800" %>
+      </div>
+
+      <div id="strategy-warm-process" class="<%= strategy_card %>">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-medium text-gray-900">Warm router process</h3>
+          <%= on_badge.call(@process_pool[:enabled]) unless @process_pool[:error] %>
+        </div>
+        <p class="mt-1 text-sm text-gray-600">
+          An idle Claude Code process, booted with its MCP servers connected, that a Quick Router request takes instead of
+          spawning one. It makes no API call while it waits
+          (Settings → Experimental → Warm Quick Router process).
+        </p>
+        <% if @process_pool[:error] %>
+          <p class="mt-2 text-sm text-yellow-700 break-words">Current state could not be read: <%= @process_pool[:error] %></p>
+        <% else %>
+          <p class="mt-2 text-sm text-gray-700">
+            <%= @process_pool[:ready] %> of <%= @process_pool[:size] %> ready · replaced after <%= @process_pool[:max_age_minutes] %> minutes
+            <% if @process_pool[:stale] && @process_pool[:enabled] %>· <span class="text-yellow-700">the worker has not reported recently</span><% end %>
+          </p>
+        <% end %>
+        <%= link_to "Details on Health", health_dashboard_path(anchor: "warm-process-pool"), class: "mt-2 inline-block text-sm text-indigo-600 hover:text-indigo-800" %>
+      </div>
+
+      <div id="strategy-live-standby" class="<%= strategy_card %>">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-medium text-gray-900">Live Mode standby</h3>
+          <% unless @live_standby[:error] %>
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium <%= @live_standby[:ready] ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700' %>"><%= @live_standby[:ready] ? "Ready" : "None ready" %></span>
+          <% end %>
+        </div>
+        <p class="mt-1 text-sm text-gray-600">
+          A voice conversation kept ready so the iOS app can open its connection before the person taps New. It is not an
+          agent session, so it is not in the figures above, and whether a New took the standby is not recorded — there is
+          no hit rate for it yet.
+        </p>
+        <% if @live_standby[:error] %>
+          <p class="mt-2 text-sm text-yellow-700 break-words">Current state could not be read: <%= @live_standby[:error] %></p>
+        <% else %>
+          <p class="mt-2 text-sm text-gray-700">
+            <% if @live_standby[:prepared_at] %>Prepared <%= time_ago_in_words(@live_standby[:prepared_at]) %> ago · <% end %>
+            GPT-Live held ready for <%= prewarm_duration(@live_standby[:standby_seconds]) %>
+            (<%= number_to_currency(@live_standby[:standby_cost_usd], precision: 2) %> list) in the last <%= @analytics.label %>
+          </p>
+        <% end %>
+      </div>
+    </div>
+  </div>
+</div>

@@ -638,6 +638,8 @@ Rails.application.routes.draw do
   # Every form on the Costs page, one OperatingCosts::Actions action each.
   post "costs/actions", to: "operating_costs#perform", as: :operating_costs_actions
   get "inference", to: "inference#show", as: :inference
+  # How often a session start took something warm, and what it saved.
+  get "prewarming", to: "prewarming#show", as: :prewarming
   # The surface was called Quotas until it grew a Pi tab that has no quota in
   # it. The old address is kept — permanently, not as a deprecation window —
   # because it is in the wild: Slack messages, alert bodies, and the runbooks
