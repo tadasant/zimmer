@@ -14,15 +14,21 @@
 # | `issues.opened` | `github_issue`, and `github_label` for an issue opened carrying a watched label |
 # | `issues.reopened`, `pull_request.opened`, `pull_request.reopened` | `github_label` — the item re-enters the poller's `is:open` search carrying its labels |
 # | `issues.labeled`, `pull_request.labeled` | `github_label`, for the one label that was added |
+# | `issues.unlabeled`, `pull_request.unlabeled` | `github_label`, to re-arm — fires nothing |
 #
 # `github_issue` conditions fire from `issues.opened` alone: their state is a `created_at` cursor,
 # and nothing but opening an issue creates one.
 #
-# What this does not do is move a condition's cursor or its seen keys. In
+# What this does not do is move a condition's cursor, or ADD a seen key. In
 # `webhook_with_poll_fallback` the poller owns them. It finds the item a minute later, loses the
 # claim this fire took, and records the item then — so the poller's state stays the poller's
 # statement of what it has seen, and an event the webhook never received is still there when the
 # poller looks.
+#
+# The one write it makes is the opposite direction: an `unlabeled` delivery takes a key OUT of a
+# `github_label` seen-set and releases its claim (TriggerCondition#record_github_label_removal!), so
+# that a label removed and put back fires again however short the gap — the poller alone needs its
+# removal grace to notice a removal at all (#1692).
 class GithubEventJob < ApplicationJob
   include GithubTriggerFiring
 
@@ -45,10 +51,16 @@ class GithubEventJob < ApplicationJob
     pull_request.opened pull_request.reopened pull_request.labeled
   ].freeze
 
+  # Deliveries that take a label off an item. They fire nothing; they re-arm the (item, label) key.
+  LABEL_REMOVED_EVENTS = %w[issues.unlabeled pull_request.unlabeled].freeze
+
   # What is kept of a delivery's item: the fields a search-API item carries that the poller reads,
   # and nothing else. `repository_url` is the one the poller derives the repository from, and
   # `state` is the poller's `is:open`.
-  ITEM_FIELDS = %w[number title body html_url repository_url created_at state].freeze
+  #
+  # `updated_at` is the one field the poller does not read: an `unlabeled` delivery's is when the
+  # label came off (TriggerCondition#record_github_label_removal!).
+  ITEM_FIELDS = %w[number title body html_url repository_url created_at updated_at state].freeze
 
   # The item in the shape GithubTriggerSearch reads a search-API item in.
   #
@@ -88,7 +100,7 @@ class GithubEventJob < ApplicationJob
   end
 
   # +event+ is the delivery's "<event>.<action>"; +label+ the name of the label a `labeled`
-  # delivery added, and nil for every other event.
+  # delivery added or an `unlabeled` one removed, and nil for every other event.
   #
   # The arguments are shape-checked rather than trusted, and +item+ has a default, so a job already
   # in the queue when a release changes what this takes fails SOFT: it fires nothing and says so,
@@ -109,6 +121,7 @@ class GithubEventJob < ApplicationJob
 
     fire_issue_conditions(delivery_id, item) if event == ISSUE_OPENED
     fire_label_conditions(delivery_id, event, item, label) if LABEL_EVENTS.include?(event)
+    rearm_label_conditions(delivery_id, item, label) if LABEL_REMOVED_EVENTS.include?(event)
   end
 
   private
@@ -135,6 +148,44 @@ class GithubEventJob < ApplicationJob
         fire(condition, item, event: "label added: #{configured}", via: "webhook", label: configured)
       end
     end
+  end
+
+  # A watched label came off +item+. Every condition that could hold its key drops it now, so the
+  # next add is a new event — see TriggerCondition#record_github_label_removal!.
+  #
+  # The item's state does not matter: a label removed from a closed item is still removed, and the
+  # key would otherwise sit out the poller's removal grace like any other. A condition the poller
+  # has not baselined (or is about to re-baseline) holds no keys and no claims to release, and
+  # writing a seen-set into it would mark it baselined, so it is skipped.
+  def rearm_label_conditions(delivery_id, item, label)
+    return if label.blank?
+
+    each_condition(delivery_id, "github_label", item) do |condition|
+      next unless condition.github_pull_requests? == pull_request?(item)
+      next unless condition.github_repos.any? { |repo| repo.casecmp?(repo_of(item)) }
+      next unless condition.github_baselined?
+      next if condition.github_baseline_retargeted?
+
+      configured = condition.github_labels.find { |watched| searched_label(watched) == label.to_s.downcase }
+      next if configured.nil?
+
+      key = "#{item_key(item)}:#{configured}"
+      if condition.record_github_label_removal!(key, at: removed_at(item))
+        Rails.logger.info "[GithubEventJob] Condition #{condition.id} re-armed #{key} on GitHub delivery #{delivery_id}: " \
+                          "the label was removed, so its next add fires"
+      else
+        Rails.logger.info "[GithubEventJob] Condition #{condition.id} ignored the removal of #{key} on GitHub delivery " \
+                          "#{delivery_id}: a re-add after it has already fired"
+      end
+    end
+  end
+
+  # When the label came off: the item's `updated_at` in the delivery, which GitHub stamps with the
+  # change. A delivery without one is treated as happening now.
+  def removed_at(item)
+    Time.iso8601(item["updated_at"].to_s)
+  rescue ArgumentError
+    Time.current
   end
 
   def each_condition(delivery_id, condition_type, item)

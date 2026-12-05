@@ -1538,9 +1538,9 @@ the body parsed, and one that is not a JSON object is a 400. A request with no `
 
 Every delivery that verifies is recorded in `webhook_deliveries` under its `X-GitHub-Delivery` id,
 whatever its event, so `/supervisor/webhook_deliveries` answers "is GitHub delivering at all". A
-redelivery carries the same id and gets a 200 and nothing else. Six deliveries go further, to
-`GithubEventJob` on the `triggers` queue — the ones that can put an item into a search the poller
-runs. `ping`, a closed issue, a review requested and everything else are acknowledged and fire
+redelivery carries the same id and gets a 200 and nothing else. Eight deliveries go further, to
+`GithubEventJob` on the `triggers` queue — the six that can put an item into a search the poller
+runs, and the two that take a label off one. `ping`, a closed issue, a review requested and everything else are acknowledged and fire
 nothing.
 
 | Delivery | Fires |
@@ -1550,6 +1550,7 @@ nothing.
 | `issues.labeled` | `github_label` conditions watching issues, for the one label that was added |
 | `pull_request.opened`, `pull_request.reopened` | `github_label` conditions watching pull requests, for the labels it carries |
 | `pull_request.labeled` | `github_label` conditions watching pull requests, for the one label that was added |
+| `issues.unlabeled`, `pull_request.unlabeled` | Nothing. They re-arm the label for `github_label` conditions of that kind — see [Removing a label re-arms it](#removing-a-label-re-arms-it) |
 
 `github_issue` conditions fire from `issues.opened` alone: their state is a `created_at` cursor, and
 nothing but opening an issue creates one. `github_label` conditions key an event as *(item, label)*,
@@ -1565,7 +1566,8 @@ poller's `is:open`) and of the watched kind; it is in a watched repo; the condit
 baselined and not re-targeted; the label is one it watches; the poller does not already hold
 `owner/repo#number:label` in its seen-set; and the baseline covers that repo and label. Both render
 through the same `Trigger#interpolate_prompt` and appended context block, fencing included, and spawn
-through the same `Trigger#create_session!`. Neither moves the condition's cursor or its seen keys.
+through the same `Trigger#create_session!`. Neither moves the condition's cursor or adds a seen key;
+the one seen-set write the webhook makes is to take a key out, on an `unlabeled` delivery.
 
 **The poller keeps running**, and the two share `trigger_event_claims` the way Slack's paths do: each
 claims the event for the condition in the transaction that spawns the session, and the path that
@@ -1579,18 +1581,58 @@ poller claims nothing and fires exactly as before.
 | Condition | Claim key | Released |
 | --- | --- | --- |
 | `github_issue` | `github:<repo>#<number>:opened` | after `TriggerEventClaim::RETENTION` (30 days) |
-| `github_label` | `github:<repo>#<number>:label:<label>` | the tick the poller drops that key from its seen-set |
+| `github_label` | `github:<repo>#<number>:label:<label>` | the `unlabeled` delivery for that label, or else the tick the poller drops that key from its seen-set |
 
 An issue is opened once and can never be opened again, so a fixed retention is the right lifetime
 for its claim. **A label is different: removing it and adding it back is a second, legitimate
-event**, and the seen-set is the only thing that knows when that has happened. So a label claim
-lives exactly as long as the poller's key for the same item and label — the tick that accepts a
-removal (after the [removal grace](#the-poll-interval)) deletes the key and the claim in one
-transaction. Re-add the label after that and it fires again, from whichever path sees it first.
+event**, and the seen-set is what knows when that has happened. So a label claim lives exactly as
+long as the poller's key for the same item and label, and whatever drops the key releases the claim
+in the same transaction: the `unlabeled` delivery, or, without one, the tick that accepts the removal
+after the [removal grace](#the-poll-interval). Re-add the label after that and it fires again, from
+whichever path sees it first.
 
-Two consequences worth knowing. **Inside the grace window a re-add fires nothing**, from either
-path: the poller still holds the key, and the webhook mirrors the poller rather than second-guessing
-it, so a label taken off and put back within about three minutes reads as one event.
+#### Removing a label re-arms it
+
+The merge gate depends on this. When a gated PR hits a merge conflict, the producing session takes
+`ready to merge` off, rebases, and puts it back, and the re-add has to bring a fresh gate. The poller
+alone cannot promise that: it sees a removal only as an absence, after the removal grace, and at a
+fifteen-minute interval a rebase is shorter than that. Without the `unlabeled` delivery, the re-add
+fires nothing from either path and the PR sits green and unmerged
+([#1692](https://github.com/tadasant/zimmer/issues/1692)).
+
+An `unlabeled` delivery for a watched label, on a condition of the item's kind that has been
+baselined, does three things under one row lock (`TriggerCondition#record_github_label_removal!`):
+
+1. drops `owner/repo#number:label` from the seen-set and from `seen_missing_counts`;
+2. releases that key's claim;
+3. records the removal in the condition's `label_removals`, with the time.
+
+GitHub does not order its deliveries, and the `triggers` queue runs more than one job at a time, so
+a removal can be processed after the re-add that followed it has already fired. The delivery's
+`updated_at` says when the label came off; if the key already has a claim taken after that, the
+removal is history and changes nothing, so the re-add's claim is not handed back to the poller.
+
+The record is a hold. For `TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD` (5 minutes, longer than the
+3-minute removal grace the poller already trusts GitHub's index to settle within) the poller leaves
+that item and label to the webhook: it does not fire the key, does not write it back into the
+seen-set, and does not release a claim on it. Two races make the hold necessary. A tick whose search
+ran before the removal would otherwise write the key back and swallow the re-add again; and a tick
+reading GitHub's not-yet-updated index would see a labelled item it no longer holds and fire a
+duplicate of the re-add the webhook already fired. The poller's state write takes the same row lock,
+so a removal cannot land between its read and its write, and a poll fire re-reads the hold under
+that lock as it claims, so a removal that lands while earlier fires in the tick are spawning cannot
+slip past it. Removals older than the hold are dropped from `label_removals` on the next tick. On
+`poll` the poller ignores the hold, since nothing is left on the webhook side to defer to.
+
+What this guarantees, with the webhook on and the `unlabeled` delivery accepted: a label removed and
+re-added fires a second time, and a label that stays on never re-fires. The second fire comes from
+the `labeled` delivery when that is processed after the removal, which is the usual order; otherwise
+from the poller, up to the hold later. What it does not: on `poll`, a removal shorter than the
+removal grace is invisible. Both are on the [limitations](/limitations/) page.
+
+Inside the poller's grace window, with no `unlabeled` delivery to say otherwise, **a re-add fires
+nothing** from either path: the poller still holds the key, and the webhook mirrors the poller, so
+a label taken off and put back within the grace reads as one event.
 
 A claim whose key the poller **never** recorded is released on a second path, because nothing can
 drop a key the seen-set never held. That happens when a label goes on and comes off again inside the
@@ -1790,7 +1832,7 @@ The semantics that follow — all of them covered by tests:
 | PR keeps the label across many ticks | Never re-fires — the key stays in the seen-set. |
 | PR already carried the label when you created the trigger | **Does not fire.** The first tick records a baseline and fires nothing. |
 | PR briefly drops out of the search (index blip) then returns | **Does not re-fire.** The key is held through the grace window, so the reappearance is not seen as new. |
-| Label removed, then added again | Fires **again**, once the removal has persisted through the grace window. Removal eventually drops the key; re-adding makes it new. |
+| Label removed, then added again | Fires **again**. With the webhook on, the `unlabeled` delivery drops the key at once, however short the gap ([Removing a label re-arms it](#removing-a-label-re-arms-it)). On `poll`, only once the removal has persisted through the grace window. |
 | Two watched labels added to one item | Two events, so two sessions. Keys are per `(item, label)`. |
 | A tick is skipped (deploy, rate limit) | Harmless. The seen-set is state, not a cursor, so the next tick still sees the label. Misses are only counted on a real poll, so downtime never expires a key's grace early. |
 | PR is closed or merged while labelled | Drops out of the `is:open` search; after the grace window it leaves the seen-set. If it is reopened still labelled, it fires again. |

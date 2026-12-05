@@ -6291,6 +6291,33 @@ There is no reconciliation pass to catch it.
 `github_label` conditions are immune to this: they compare against current state, not a cursor, so a
 late-indexed item simply fires on whichever tick it first appears.
 
+### On `poll`, a label taken off and put back within the removal grace fires once
+
+A `github_label` condition re-fires when its label is removed and added again, but only if Zimmer
+saw the removal. With the webhook on, GitHub's `unlabeled` delivery reports it at once, however short
+the gap. On `poll` the poller is the only witness, and it sees a removal only as an absence: three
+misses at the one-minute default, and two sweeps (15 to 30 minutes) at a fifteen-minute
+[poll interval](/sessions/triggers/#the-poll-interval). A label put back before that reads as never
+having left, so the re-add fires nothing. The poller does not read issue timelines to catch it: that
+is an API call per labelled item per tick, to recover a case the webhook already covers.
+
+Narrower gaps remain with the webhook on:
+
+- An `unlabeled` delivery GitHub never sends, or one Zimmer cannot accept, falls back to the grace
+  above.
+- For 5 minutes after a removal the poller leaves that item and label to the webhook
+  (`TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD`). Any re-add the webhook does not turn into a
+  session in that time waits for the hold to end before the poller fires it. That covers a lost
+  `labeled` delivery, a webhook fire that spawned nothing (burst control, a pending session, a
+  dropped follow-up, a raise), and a `labeled` delivery processed *before* the `unlabeled` one that
+  preceded it.
+- The removal is ordered against the re-add's claim by the delivery's `updated_at`, which GitHub
+  stamps in whole seconds, against Zimmer's clock. A label added and removed inside the same second,
+  or clocks more than a second apart, can make a removal read as older than it is. It then leaves
+  the claim in place, and that re-add waits for the poller's grace or the orphaned-claim sweep.
+
+See [Removing a label re-arms it](/sessions/triggers/#removing-a-label-re-arms-it).
+
 ### A `github_issue` exclusion label only works if it is on the issue at creation
 
 `exclude_labels` keeps an issue from firing a `github_issue` condition, and it is evaluated by the
