@@ -29,6 +29,14 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     }
   end
 
+  def with_local_base_url(value)
+    original = ENV[AppUrl::LOCAL_BASE_URL_KEY]
+    value.nil? ? ENV.delete(AppUrl::LOCAL_BASE_URL_KEY) : ENV[AppUrl::LOCAL_BASE_URL_KEY] = value
+    yield
+  ensure
+    original.nil? ? ENV.delete(AppUrl::LOCAL_BASE_URL_KEY) : ENV[AppUrl::LOCAL_BASE_URL_KEY] = original
+  end
+
   def rpc(method, params = {}, id: 1, headers: @headers, path: "/mcp")
     post path, params: { jsonrpc: "2.0", id: id, method: method, params: params }.to_json, headers: headers
     response.body.presence && JSON.parse(response.body)
@@ -389,6 +397,34 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_includes text, "Still working"
   ensure
     Sessions::SyncReply.reset_semaphore!
+  end
+
+  # A second public hostname (an edge that serves only /mcp, admitted by
+  # ZIMMER_ALLOWED_HOSTS) forwards its own name. The links a tool returns must
+  # still point at the configured host, which serves the pages they name.
+  test "tool links use the configured base URL, not the host the request arrived on" do
+    with_local_base_url("https://zimmer.example.org/") do
+      host! "zimmer-mcp.example.org"
+      body = rpc("tools/call", { "name" => "quick_router", "arguments" => { "prompt" => "a job" } },
+                 headers: @headers.merge("X-Forwarded-Host" => "zimmer-mcp.example.org", "X-Forwarded-Proto" => "https"))
+
+      session = Session.order(:id).last
+      text = body.dig("result", "content", 0, "text")
+      assert_includes text, "https://zimmer.example.org/sessions/#{session.id}"
+      refute_includes text, "zimmer-mcp.example.org"
+    end
+  end
+
+  # Without a configured base URL there is no canonical host to prefer, and the
+  # placeholder or localhost would be worse than the host the caller reached.
+  test "tool links fall back to the request's host when no base URL is configured" do
+    with_local_base_url(nil) do
+      host! "zimmer.self-hosted.example"
+      body = rpc("tools/call", { "name" => "quick_router", "arguments" => { "prompt" => "a job" } })
+
+      session = Session.order(:id).last
+      assert_includes body.dig("result", "content", 0, "text"), "http://zimmer.self-hosted.example/sessions/#{session.id}"
+    end
   end
 
   test "tools/call runs a tool and returns text content" do

@@ -39,6 +39,21 @@ module AppUrl
     resolved.to_s.chomp("/")
   end
 
+  # The base URL for links in a response to a web request — the MCP tools' session,
+  # outcome and transcript links. The configured base URL when the deploy set one,
+  # so a request that arrived on a second hostname (an edge that serves only
+  # `/mcp`, reached via `ZIMMER_ALLOWED_HOSTS`) still gets links to the host that
+  # serves the pages. Unset, it is the request's own base URL: a self-hosted
+  # instance without the variable would otherwise hand out the placeholder or
+  # localhost, and the host the caller reached is the best guess it has.
+  #
+  # @param request_base_url [String] the request's `base_url`
+  # @return [String] no trailing slash
+  def link_base_url(request_base_url, env: Rails.env, secrets_interpolator: SecretsInterpolator.new)
+    configured = secrets_interpolator.get_env_value(base_url_key(env)).presence
+    (configured || request_base_url).to_s.chomp("/")
+  end
+
   # @return [String] the variable `env` reads its base URL from
   def base_url_key(env = Rails.env)
     BASE_URL_KEYS.fetch(env.to_s, LOCAL_BASE_URL_KEY)

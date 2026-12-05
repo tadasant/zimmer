@@ -298,6 +298,12 @@ The list is read from the process environment, not the secret chain, so a base U
 Parameter Store moves the links and the OAuth issuer but not the list. Name that host in
 `ZIMMER_ALLOWED_HOSTS` as well.
 
+A request on a second hostname gets links to the base URL's host, not its own. The session, outcome
+and transcript links that MCP tools return, and the session links in the plugin-trigger and
+work-backlog REST responses, are built from `ZIMMER_PROD_BASE_URL` / `ZIMMER_STAGING_BASE_URL`
+whenever it is set, so an edge that routes only `/mcp` still hands out links that open. With no base
+URL configured, those links use the host the request arrived on.
+
 Admitting every IP literal costs nothing: an IP cannot be a DNS-rebinding target, and Cloudflare only
 routes hostnames it has a record for. Staging's domain is not on production's list, and production's
 is not on staging's.

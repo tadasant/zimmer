@@ -83,4 +83,18 @@ class AppUrlTest < ActiveSupport::TestCase
     assert AppUrl.placeholder?("#{AppUrl::PLACEHOLDER_STAGING_BASE_URL}/")
     refute AppUrl.placeholder?("https://zimmer.tadasant.com")
   end
+
+  test "link_base_url prefers the configured base URL over the request's" do
+    interpolator = stub(get_env_value: "https://zimmer.example.org/")
+
+    assert_equal "https://zimmer.example.org",
+                 AppUrl.link_base_url("https://zimmer-mcp.example.org", env: "production", secrets_interpolator: interpolator)
+  end
+
+  test "link_base_url falls back to the request's base URL when none is configured" do
+    interpolator = stub(get_env_value: nil)
+
+    assert_equal "https://zimmer.self-hosted.example",
+                 AppUrl.link_base_url("https://zimmer.self-hosted.example/", env: "production", secrets_interpolator: interpolator)
+  end
 end

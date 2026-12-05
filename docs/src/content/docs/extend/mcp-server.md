@@ -62,6 +62,11 @@ the log names the key behind each call. See [the REST API's auth](/auth/overview
 MCP clients that only know how to send a bearer token can send the same key as
 `Authorization: Bearer <key>` instead. There is one credential either way.
 
+Links in tool output (session URLs, `/outcomes`, `/costs`, the transcript download) are built on the
+configured base URL (`ZIMMER_PROD_BASE_URL`), not on the host the request came in on, so a client
+that reaches `/mcp` through a second hostname still gets links to the web UI. Only an instance with
+no base URL configured falls back to the request's host.
+
 :::caution[Scoping is an affordance, not a trust boundary]
 A key has a name but no scope — the same caveat as [the REST API](/extend/rest-api/). The scoping below (`tool_groups`, `allowed_agent_roots`) lives in
 the URL, so a caller that holds a key can always widen it by asking for a different URL — or skip MCP
