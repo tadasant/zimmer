@@ -9685,6 +9685,22 @@ slows both paths. The production win is a projection from those numbers. `metada
 - **A non-default effort, or any artifact selection other than the root's defaults, starts cold.**
   So does a request that arrives while the account or its token has just rotated.
 
+## The Prewarming page's latency is observational
+
+`/prewarming` compares time to first response for sessions that hit a warm pool with ones that
+missed, but nothing assigns sessions to either side at random. A miss is usually a second request
+arriving while the pool refills, a busy hour, or a root the pool does not cover, so the two groups
+differ in more than the pool. The by-agent-root table narrows the comparison to like with like; it
+does not remove the bias. The measure itself includes queue wait, so a session that sat in the queue
+behind capacity reads as a slow start whichever side it is on. Live Mode's standby conversation has
+no hit rate at all: `LiveConversation#start_from_standby!` records nothing that says a New took it.
+
+Two markers the page relies on, `warm_process_kept_clone` and `clone_only_start`, are written only
+from the deploy that added the page. Before it, a router session whose claimed process was given up
+reads as a cold miss although it started on a ready clone, and a clone-only start's latency (however
+long the human took to send a prompt) is counted. Both are rare. A session whose fresh start was
+retried pairs the last attempt's outcome with a latency measured from the row's creation.
+
 ## A `sync: true` MCP call holds a web thread, and only one runs at a time
 
 `sync: true` on `quick_router`, `start_session` and `action_session` → `follow_up`

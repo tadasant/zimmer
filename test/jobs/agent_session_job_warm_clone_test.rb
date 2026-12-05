@@ -38,6 +38,7 @@ class AgentSessionJobWarmCloneTest < ActiveJob::TestCase
     assert_enqueued_with(job: WarmClonePoolReplenishJob) { run_clone_setup(session) }
 
     assert_equal "claimed", session.reload.metadata["warm_clone"]
+    assert_equal true, session.metadata["clone_only_start"], "a clone-only start is marked, so its latency is left out"
     assert_includes all_log_content(session), "Claimed a pre-warmed clone from the pool"
   end
 
