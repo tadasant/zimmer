@@ -7,8 +7,8 @@ class PrewarmingAnalyticsTest < ActiveSupport::TestCase
     @now = Time.current.change(usec: 0)
   end
 
-  def start(root:, created_at: @now - 2.hours, clone: nil, process: nil, first_response_after: nil, genesis: nil)
-    metadata = { "agent_root_key" => root }
+  def start(root:, created_at: @now - 2.hours, clone: nil, process: nil, first_response_after: nil, genesis: nil, extra: {})
+    metadata = { "agent_root_key" => root }.merge(extra)
     metadata["warm_clone"] = clone if clone
     metadata["warm_process"] = process if process
     session = Session.create!(title: "s", prompt: "x", git_root: "https://github.com/test/repo.git", branch: "main",
@@ -30,6 +30,32 @@ class PrewarmingAnalyticsTest < ActiveSupport::TestCase
     assert_equal "cold", PrewarmingAnalytics.classify(warm_clone: "missed", warm_process: nil)
     assert_equal "cold", PrewarmingAnalytics.classify(warm_clone: nil, warm_process: "config_mismatch")
     assert_equal "not_served", PrewarmingAnalytics.classify(warm_clone: nil, warm_process: nil)
+    assert_equal "warm_clone", PrewarmingAnalytics.classify(warm_clone: nil, warm_process: "workspace_changed", kept_clone: true),
+                 "a process given up after its claim still left the session a ready clone"
+  end
+
+  test "a given-up process counts as a warm clone, and a clone-only start has no latency" do
+    kept = start(root: "zimmer-router", process: "workspace_changed", first_response_after: 8,
+                 extra: { "warm_process_kept_clone" => true })
+    clone_only = start(root: "zimmer", clone: "claimed", first_response_after: 3600, extra: { "clone_only_start" => true })
+
+    rows = PrewarmingAnalytics.new(days: 1, now: @now).rows.index_by(&:id)
+    assert_equal "warm_clone", rows[kept.id].outcome
+    assert_in_delta 8.0, rows[kept.id].ttfr_seconds
+    assert rows[clone_only.id].hit?, "a clone-only start still counts toward the hit rate"
+    assert_nil rows[clone_only.id].ttfr_seconds, "its first response waits on a human, not the pool"
+  end
+
+  test "daily buckets start on a day boundary and cover today" do
+    start(root: "zimmer", clone: "claimed", created_at: @now.beginning_of_day - 3.days + 1.hour)
+    start(root: "zimmer", clone: "missed", created_at: @now)
+
+    analytics = PrewarmingAnalytics.new(days: 7, now: @now)
+    buckets = analytics.by_bucket
+    assert_equal 7, buckets.size
+    assert_equal (@now - 6.days).beginning_of_day, buckets.first[:at]
+    assert_equal [ 1, 0 ], buckets[3].values_at(:hits, :misses)
+    assert_equal [ 0, 1 ], buckets.last.values_at(:hits, :misses)
   end
 
   test "percentiles interpolate like PERCENTILE_CONT" do

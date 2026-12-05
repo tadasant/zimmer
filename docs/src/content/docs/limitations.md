@@ -9695,6 +9695,12 @@ does not remove the bias. The measure itself includes queue wait, so a session t
 behind capacity reads as a slow start whichever side it is on. Live Mode's standby conversation has
 no hit rate at all: `LiveConversation#start_from_standby!` records nothing that says a New took it.
 
+Two markers the page relies on, `warm_process_kept_clone` and `clone_only_start`, are written only
+from the deploy that added the page. Before it, a router session whose claimed process was given up
+reads as a cold miss although it started on a ready clone, and a clone-only start's latency (however
+long the human took to send a prompt) is counted. Both are rare. A session whose fresh start was
+retried pairs the last attempt's outcome with a latency measured from the row's creation.
+
 ## A `sync: true` MCP call holds a web thread, and only one runs at a time
 
 `sync: true` on `quick_router`, `start_session` and `action_session` → `follow_up`

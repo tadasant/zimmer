@@ -12,9 +12,14 @@
 # * `metadata["warm_clone"]` — WarmClonePool, via AgentSessionJob#record_warm_clone:
 #   `claimed` or `missed`. Absent when the pool did not serve the session.
 # * `metadata["warm_process"]` — WarmProcessPool.record_outcome: `claimed`,
-#   `missed`, or the reason a router session started cold (a config mismatch, a
-#   claim error, …). A claim refused after `claimed` was written overwrites it,
-#   so the value is the final word. Absent when the pool did not serve it.
+#   `missed`, or the reason a router session did not take a process (a config
+#   mismatch, a claim error, `not_started` for a job that died before its
+#   prompt, …). Absent when the pool did not serve it.
+# * `metadata["warm_process_kept_clone"]` — a process claimed and then given up
+#   (WarmProcessPool.abandon!). The session still starts on that process's
+#   ready clone, so it counts as a warm clone, not a cold start.
+# * `metadata["clone_only_start"]` — a clone-only start, which runs no turn: its
+#   first response waits on a human, so it is left out of the latency stats.
 #
 # A router session tries the warm process first and, without one, the clone
 # pool — so one session can carry both keys. It is classified once
@@ -43,8 +48,9 @@ class PrewarmingAnalytics
   }.freeze
   HIT_OUTCOMES = %w[warm_process warm_clone].freeze
 
-  Row = Struct.new(:id, :created_at, :agent_root, :genesis, :warm_clone, :warm_process, :ttfr_seconds, keyword_init: true) do
-    def outcome = PrewarmingAnalytics.classify(warm_clone: warm_clone, warm_process: warm_process)
+  Row = Struct.new(:id, :created_at, :agent_root, :genesis, :warm_clone, :warm_process, :kept_clone, :ttfr_seconds,
+                   keyword_init: true) do
+    def outcome = PrewarmingAnalytics.classify(warm_clone: warm_clone, warm_process: warm_process, kept_clone: kept_clone)
     def hit? = HIT_OUTCOMES.include?(outcome)
     def served? = outcome != "not_served"
   end
@@ -54,9 +60,9 @@ class PrewarmingAnalytics
     WINDOWS.key?(days) ? days : DEFAULT_DAYS
   end
 
-  def self.classify(warm_clone:, warm_process:)
+  def self.classify(warm_clone:, warm_process:, kept_clone: false)
     return "warm_process" if warm_process == "claimed"
-    return "warm_clone" if warm_clone == "claimed"
+    return "warm_clone" if warm_clone == "claimed" || kept_clone
     return "cold" if warm_clone.present? || warm_process.present?
 
     "not_served"
@@ -85,10 +91,14 @@ class PrewarmingAnalytics
 
   attr_reader :days, :since, :now
 
+  COLLECTION_STARTED_CACHE_KEY = "prewarming_analytics/collection_started_at"
+
+  # The window starts on a bucket boundary, so the chart has no partial first
+  # bar: the last 24 clock hours, or the last `days` calendar days, today included.
   def initialize(days: DEFAULT_DAYS, now: Time.current)
     @days = days
     @now = now
-    @since = now - days.days
+    @since = days == 1 ? (now - 23.hours).beginning_of_hour : (now - (days - 1).days).beginning_of_day
   end
 
   def label = WINDOWS.fetch(days, "#{days} days")
@@ -103,11 +113,14 @@ class PrewarmingAnalytics
         :genesis,
         Arel.sql("sessions.metadata->>'warm_clone'"),
         Arel.sql("sessions.metadata->>'warm_process'"),
+        Arel.sql("sessions.metadata->>'warm_process_kept_clone'"),
+        Arel.sql("sessions.metadata->>'clone_only_start'"),
         Arel.sql(first_response_sql)
       )
-      .map do |id, created_at, root, genesis, clone, process, ttfr|
+      .map do |id, created_at, root, genesis, clone, process, kept_clone, clone_only, ttfr|
         Row.new(id: id, created_at: created_at, agent_root: root, genesis: genesis,
-                warm_clone: clone, warm_process: process, ttfr_seconds: ttfr&.to_f)
+                warm_clone: clone, warm_process: process, kept_clone: kept_clone == "true",
+                ttfr_seconds: clone_only == "true" ? nil : ttfr&.to_f)
       end
   end
 
@@ -115,8 +128,12 @@ class PrewarmingAnalytics
 
   # The earliest session either pool ever recorded an outcome on, whatever the
   # window: the page's honest "data begins here". Nil when neither has run.
+  # Cached once found — it never moves later — because no index covers the
+  # predicate and the scan starts at the oldest session.
   def collection_started_at
-    Session.where("metadata->>'warm_clone' IS NOT NULL OR metadata->>'warm_process' IS NOT NULL").minimum(:created_at)
+    Rails.cache.fetch(COLLECTION_STARTED_CACHE_KEY, expires_in: 1.day, skip_nil: true) do
+      Session.where("metadata->>'warm_clone' IS NOT NULL OR metadata->>'warm_process' IS NOT NULL").minimum(:created_at)
+    end
   end
 
   def totals
@@ -162,10 +179,9 @@ class PrewarmingAnalytics
   def by_bucket
     hourly = days == 1
     step = hourly ? 1.hour : 1.day
-    start = hourly ? since.beginning_of_hour : since.to_date.in_time_zone
-    grouped = served_rows.group_by { |row| hourly ? row.created_at.beginning_of_hour : row.created_at.to_date.in_time_zone }
+    grouped = served_rows.group_by { |row| hourly ? row.created_at.beginning_of_hour : row.created_at.beginning_of_day }
     buckets = []
-    cursor = start
+    cursor = since
     while cursor <= now
       group = grouped.fetch(cursor, [])
       hits = group.count(&:hit?)

@@ -690,10 +690,12 @@ read.
 for themselves, over the last 24 hours, 7 days or 30 days. `PrewarmingAnalytics` computes it all; it
 adds no instrumentation of its own.
 
-- **Hit or miss** comes from the outcomes the pools already write on the session:
+- **Hit or miss** comes from the outcomes the pools write on the session:
   `metadata["warm_process"]` and `metadata["warm_clone"]`. A session is counted once, by the best
   thing it got: a warm process, else a warm clone, else **cold** if either pool tried and missed, else
-  **not served**. The hit rate is hits over the sessions a pool tried to serve. The page also shows
+  **not served**. A process claimed and then given up (`WarmProcessPool.abandon!`) leaves the session
+  its ready clone, so it is marked `metadata["warm_process_kept_clone"]` and counts as a warm clone.
+  `not_started`, a job that died before handing the process its prompt, counts as a miss. The hit rate is hits over the sessions a pool tried to serve. The page also shows
   each pool on its own terms (tried, claimed, and the reasons for each miss), a per-hour or per-day
   chart of hits and misses, and hit rate by agent root and by genesis.
 - **Time to first response** is from the session's `created_at` to the earliest
@@ -701,11 +703,13 @@ adds no instrumentation of its own.
   assistant API call. It includes any queue wait, the clone, the CLI's boot and MCP connect, and the
   model's own latency, so the median is the figure to read; the mean is pulled up by sessions that sat
   in the queue. A session the token ledger has not ingested yet has no figure and is left out, not
-  counted as zero. The page shows count, p50, p90 and mean for each outcome, and the median for hits
+  counted as zero, and so is a clone-only start (`metadata["clone_only_start"]`), whose first response
+  waits on a human. The page shows count, p50, p90 and mean for each outcome, and the median for hits
   and misses per agent root, since hits and misses overall mix roots with very different latencies.
-- **Since when.** The page names the first session either pool ever recorded an outcome on. Before
-  then sessions carry no outcome and count as not served; with none at all it shows an empty state
-  rather than zeros.
+- **Since when.** The page names the first session either pool ever recorded an outcome on (cached
+  for a day once found). Before then sessions carry no outcome and count as not served; with none at
+  all it shows an empty state rather than zeros. Windows start on a bucket boundary in the app's time
+  zone (UTC): the last 24 clock hours, or the last 7 or 30 calendar days including today.
 - **Strategies** lists the warm clone pool, the warm router process and Live Mode's
   [standby](/sessions/live/#standby) conversation with their current state. Standby has no hit rate:
   whether a New took the standby conversation is not recorded.

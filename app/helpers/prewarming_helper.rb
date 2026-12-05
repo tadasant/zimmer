@@ -6,10 +6,13 @@ module PrewarmingHelper
     return "—" if seconds.nil?
 
     seconds = seconds.to_f
-    return "#{seconds.round(1)}s" if seconds < 60
-    return "#{(seconds / 60).floor}m #{(seconds % 60).round}s" if seconds < 3600
+    return "#{seconds.round(1)}s" if seconds.round(1) < 60
 
-    "#{(seconds / 3600).floor}h #{((seconds % 3600) / 60).round}m"
+    whole = seconds.round
+    return "#{whole / 60}m #{whole % 60}s" if whole < 3600
+
+    minutes = (seconds / 60).round
+    "#{minutes / 60}h #{minutes % 60}m"
   end
 
   # A share for the Prewarming page: "42%", or "—" when there was nothing to divide.

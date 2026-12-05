@@ -52,7 +52,9 @@ require "fileutils"
 # the template, or one started while the account, its token, the CLI binary or
 # a spawn-env setting have changed since boot, starts cold. So does any claim
 # that errors before the prompt is written. The pool is never why a session
-# fails, and every outcome is recorded as `metadata["warm_process"]`.
+# fails, and every outcome is recorded as `metadata["warm_process"]` (with
+# `metadata["warm_process_kept_clone"]` when a claimed process was given up and
+# the session kept its clone).
 #
 # == Lifetime
 #
@@ -222,9 +224,11 @@ module WarmProcessPool
 
     # A claimed process the session will not use after all. Its clone stays
     # with the session; the sweep removes the rest once the process has exited.
+    # `warm_process_kept_clone` says so, since the session then starts on a
+    # ready clone rather than a cold one (PrewarmingAnalytics).
     def abandon!(entry, session:, reason:)
       entry.terminate!
-      record_outcome(session, reason)
+      record_outcome(session, reason, kept_clone: true)
       forget(entry)
     rescue StandardError => e
       logger.warn("Could not abandon a warm process cleanly", entry: entry.id, error: e.message)
@@ -793,8 +797,10 @@ module WarmProcessPool
       {}
     end
 
-    def record_outcome(session, outcome)
-      session.merge_metadata!("warm_process" => outcome)
+    def record_outcome(session, outcome, kept_clone: false)
+      recorded = { "warm_process" => outcome }
+      recorded["warm_process_kept_clone"] = true if kept_clone
+      session.merge_metadata!(recorded)
     rescue StandardError => e
       logger.warn("Could not record the warm process outcome", session_id: session.id, error: e.message)
     end
