@@ -763,7 +763,7 @@ class GithubTriggerPollerJob < ApplicationJob
       next if condition.github_seen_items.include?(key)
       # Removed again while this tick was firing it: the removal re-armed the key, and recording it
       # here would swallow the next add. See TriggerCondition#record_github_label_removal!.
-      next if condition.github_label_keys_on_removal_hold.include?(key.downcase)
+      next if removal_held_keys(condition).include?(key.downcase)
 
       condition.write_github_state!(
         { "seen_items" => (condition.github_seen_items + [ key ]).sort },
@@ -1033,7 +1033,7 @@ class GithubTriggerPollerJob < ApplicationJob
   # claim this tick thought it was dropping, and any claim there now is a re-add's the webhook has
   # since fired, which releasing would hand back to this poller as a duplicate.
   def respect_label_removals(condition, state, release_keys)
-    on_hold = condition.github_label_keys_on_removal_hold
+    on_hold = removal_held_keys(condition)
     held = ->(key) { on_hold.include?(key.to_s.downcase) }
 
     state = state.merge("label_removals" => condition.github_label_removals_on_hold)
@@ -1043,8 +1043,21 @@ class GithubTriggerPollerJob < ApplicationJob
     [ state, release_keys.reject(&held) ]
   end
 
+  # Read fresh, because +condition+ was loaded when the sweep began.
+  #
+  # Only the webhook records removals, so on `poll` there is nothing it is handling for the poller
+  # to defer to, and a hold left from before a switch back to `poll` must not delay a fire.
   def label_keys_on_removal_hold(condition)
-    TriggerCondition.find_by(id: condition.id)&.github_label_keys_on_removal_hold || Set.new
+    fresh = TriggerCondition.find_by(id: condition.id)
+    fresh ? removal_held_keys(fresh) : Set.new
+  end
+
+  # +condition+'s keys on the removal hold, as already loaded. Every poller read of the hold goes
+  # through here, so the fire, the durability floor and the terminal write agree on it.
+  def removal_held_keys(condition)
+    return Set.new unless Webhooks::Source.github.webhook_enabled?
+
+    condition.github_label_keys_on_removal_hold
   end
 
   def write_locked_state(condition, state, fired:, release_keys:)

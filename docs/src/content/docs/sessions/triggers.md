@@ -1596,8 +1596,8 @@ whichever path sees it first.
 The merge gate depends on this. When a gated PR hits a merge conflict, the producing session takes
 `ready to merge` off, rebases, and puts it back, and the re-add has to bring a fresh gate. The poller
 alone cannot promise that: it sees a removal only as an absence, after the removal grace, and at a
-fifteen-minute interval a rebase is shorter than that. Before the `unlabeled` delivery was read, the
-re-add fired nothing from either path and the PR sat green and unmerged
+fifteen-minute interval a rebase is shorter than that. Without the `unlabeled` delivery, the re-add
+fires nothing from either path and the PR sits green and unmerged
 ([#1692](https://github.com/tadasant/zimmer/issues/1692)).
 
 An `unlabeled` delivery for a watched label, on a condition of the item's kind that has been
@@ -1607,20 +1607,28 @@ baselined, does three things under one row lock (`TriggerCondition#record_github
 2. releases that key's claim;
 3. records the removal in the condition's `label_removals`, with the time.
 
-The record is a hold. For `TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD` (30 minutes, the same index
-lag the orphaned-claim sweep allows) the poller leaves that item and label to the webhook: it does
-not fire the key, does not write it back into the seen-set, and does not release a claim on it. Two
-races make the hold necessary. A tick whose search ran before the removal would otherwise write the
-key back and swallow the re-add again; and a tick reading GitHub's not-yet-updated index would see a
-labelled item it no longer holds and fire a duplicate of the re-add the webhook already fired. The
-poller's state write takes the same row lock, so a removal cannot land between its read and its
-write. Removals older than the hold are dropped from `label_removals` on the next tick.
+GitHub does not order its deliveries, and the `triggers` queue runs more than one job at a time, so
+a removal can be processed after the re-add that followed it has already fired. The delivery's
+`updated_at` says when the label came off; if the key already has a claim taken after that, the
+removal is history and changes nothing, so the re-add's claim is not handed back to the poller.
 
-What this guarantees, with the webhook on: a label removed and re-added fires a second time,
-exactly once, however short the gap, as long as GitHub delivers the `unlabeled` event. A label that
-stays on never re-fires. What it does not: on `poll`, a removal shorter than the removal grace is
-invisible, and a re-add whose own `labeled` delivery is lost fires from the poller only once the
-hold is over. Both are on the [limitations](/limitations/) page.
+The record is a hold. For `TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD` (5 minutes, longer than the
+3-minute removal grace the poller already trusts GitHub's index to settle within) the poller leaves
+that item and label to the webhook: it does not fire the key, does not write it back into the
+seen-set, and does not release a claim on it. Two races make the hold necessary. A tick whose search
+ran before the removal would otherwise write the key back and swallow the re-add again; and a tick
+reading GitHub's not-yet-updated index would see a labelled item it no longer holds and fire a
+duplicate of the re-add the webhook already fired. The poller's state write takes the same row lock,
+so a removal cannot land between its read and its write, and a poll fire re-reads the hold under
+that lock as it claims, so a removal that lands while earlier fires in the tick are spawning cannot
+slip past it. Removals older than the hold are dropped from `label_removals` on the next tick. On
+`poll` the poller ignores the hold, since nothing is left on the webhook side to defer to.
+
+What this guarantees, with the webhook on and the `unlabeled` delivery accepted: a label removed and
+re-added fires a second time, and a label that stays on never re-fires. The second fire comes from
+the `labeled` delivery when that is processed after the removal, which is the usual order; otherwise
+from the poller, up to the hold later. What it does not: on `poll`, a removal shorter than the
+removal grace is invisible. Both are on the [limitations](/limitations/) page.
 
 Inside the poller's grace window, with no `unlabeled` delivery to say otherwise, **a re-add fires
 nothing** from either path: the poller still holds the key, and the webhook mirrors the poller, so

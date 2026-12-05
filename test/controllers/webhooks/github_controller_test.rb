@@ -427,7 +427,10 @@ class Webhooks::GithubLabelDeliveryTest < ActionDispatch::IntegrationTest
   # end to end through the endpoint.
   test "a pull_request.unlabeled delivery re-arms the label, so putting it back fires again" do
     assert_difference(-> { Session.count }, 1) { deliver_labeled(60) }
-    assert_no_difference(-> { Session.count }) { deliver_labeled(60, action: "unlabeled") }
+    # A second on: GitHub stamps the removal in whole seconds, and the claim was taken this one.
+    travel(1.second) do
+      assert_no_difference(-> { Session.count }) { deliver_labeled(60, action: "unlabeled") }
+    end
 
     assert_equal 0, TriggerEventClaim.count
     assert_equal "pull_request.unlabeled", WebhookDelivery.order(:id).last.event_type
