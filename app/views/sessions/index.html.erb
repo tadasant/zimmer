@@ -525,6 +525,7 @@
       <!-- Quick Prompt -->
       <div class="mb-6"
            data-controller="quick-prompt"
+           data-action="dragenter->quick-prompt#dragEnter dragover->quick-prompt#dragOver dragleave->quick-prompt#dragLeave drop->quick-prompt#drop"
            data-quick-prompt-max-image-size-value="<%= ImageStorageService::MAX_IMAGE_SIZE %>"
            data-quick-prompt-max-images-value="<%= SessionsController::MAX_IMAGES_PER_REQUEST %>"
            data-quick-prompt-max-file-size-value="<%= FileStorageService::MAX_FILE_SIZE %>"
@@ -561,7 +562,7 @@
                 class: "flex flex-col flex-1 min-h-0" do %>
             <%= text_area_tag :prompt, nil,
                   placeholder: "What do you want to do?",
-                  data: { quick_prompt_target: "mobileTextarea" },
+                  data: { quick_prompt_target: "mobileTextarea", action: "paste->quick-prompt#paste" },
                   class: "flex-1 w-full resize-none border-0 px-4 py-3 text-base text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-0" %>
 
             <%# Hidden inputs receive the actual files; visible buttons forward
@@ -637,9 +638,18 @@
                 rows: 2,
                 data: {
                   quick_prompt_target: "textarea",
-                  action: "keydown->quick-prompt#submitOnCmdEnter"
+                  action: "keydown->quick-prompt#submitOnCmdEnter paste->quick-prompt#paste"
                 },
                 class: "block w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 placeholder-gray-400 shadow-sm resize-y focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" %>
+
+          <%# Shown while a file is dragged over the box (quick-prompt#dragEnter).
+              pointer-events-none keeps the controls underneath the drop target;
+              aria-hidden keeps a purely visual drag cue out of the a11y tree. %>
+          <div data-quick-prompt-target="dropOverlay"
+               aria-hidden="true"
+               class="hidden absolute -inset-1 z-30 flex items-center justify-center rounded-lg border-2 border-dashed border-indigo-500 bg-indigo-50/95 pointer-events-none">
+            <span class="text-sm font-medium text-indigo-700 px-4 text-center">Drop files to attach them to this prompt</span>
+          </div>
 
           <%# Hidden file inputs and visible attach buttons. Camera input has
               capture="environment" so mobile browsers open the rear camera. %>

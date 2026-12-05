@@ -48,7 +48,7 @@ correct on a laptop.
 | Surface | Where | Offers |
 | --- | --- | --- |
 | **New session prompt** | `/sessions/new` | photos & videos, camera, files, folder |
-| **Dashboard quick prompt** | the box at the top of `/` — a pill that opens a full-screen editor on a phone | photos & videos, camera, files |
+| **Dashboard quick prompt** | the box at the top of `/` — a pill that opens a full-screen editor on a phone | photos & videos, camera, files, drag-and-drop, paste |
 | **Quick Router** | the floating chat bubble on every page (⌘/Ctrl+K); on a phone session page it is the joystick's *Quick Router* petal | photos & videos, camera, files |
 | **Follow-up composer** | the bottom panel on a session page, behind a collapsed drawer on a phone | photos & videos, camera, files, folder (desktop) |
 
@@ -80,6 +80,27 @@ no fallback behind it. Three consequences the code is built around:
 
 Paste works too: `image-attachment` binds a document-level `paste` handler, and a pasted image is
 partitioned exactly like a picked one.
+
+## Drag-and-drop on the dashboard quick prompt
+
+The box at the top of `/` takes files dragged onto it, and an image pasted into its textarea. It
+has no upload step of its own — its files post with the form — so a drop is appended, through a
+`DataTransfer`, to the same hidden `images[]` / `files[]` inputs the attach buttons fill, split by
+the media rule above. The badge, the size and count checks and the submit are the pickers' own.
+
+- **A drop adds to what is attached.** A re-pick through a button still replaces that button's own
+  selection, as a native file input does.
+- **A drop that crosses a count limit is refused as a whole**, and what was attached before it
+  stays. An oversize file is left out and named in the alert, as with a pick.
+- **A folder is refused** with a message: this box has no folder picker, and a folder in a drop is
+  an empty placeholder file.
+- **The box is the drop target, not the page.** A file dropped elsewhere on the board is refused —
+  claimed so the browser does not open it and lose the typed prompt, and attached to nothing. With
+  a session drawer open, its backdrop covers the board and every file drop goes to the drawer's
+  follow-up composer instead.
+- **A drop goes to the form on screen.** At phone width that is the full-screen editor once it is
+  open; with it closed there is no visible form, so the drop is refused rather than filling inputs
+  nobody can see.
 
 ## From the REST API and the iOS app
 
