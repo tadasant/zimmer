@@ -35,7 +35,7 @@ class Api::V1::ExternalAppTriggersController < Api::BaseController
       trigger_id: params[:id],
       variables: request.request_parameters["variables"]
     )
-    body = ExternalApps::Presenter.invocation_json(result, base_url: request.base_url)
+    body = ExternalApps::Presenter.invocation_json(result, base_url: AppUrl.link_base_url(request.base_url))
     status = STATUSES.fetch(result.outcome)
 
     if result.fired?

@@ -28,7 +28,7 @@ class ExternalAppMcpController < McpController
   def mcp_context
     @mcp_context ||= Mcp::ExternalAppContext.new(
       external_app: current_external_app,
-      base_url: request.base_url,
+      base_url: AppUrl.link_base_url(request.base_url),
       caller_fingerprint: HealthActionCooldown.fingerprint(api_key_from_request)
     )
   end

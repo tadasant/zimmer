@@ -195,7 +195,9 @@ class McpController < Api::BaseController
       Mcp::Context.new(
         tool_groups: query["tool_groups"],
         allowed_agent_roots: query["allowed_agent_roots"],
-        base_url: request.base_url,
+        # Links in tool output point at the configured host, not the one this
+        # request arrived on: a second hostname may route only /mcp.
+        base_url: AppUrl.link_base_url(request.base_url),
         caller_fingerprint: HealthActionCooldown.fingerprint(@oauth_grant ? "oauth_grant:#{@oauth_grant.id}" : api_key_from_request),
         # Which session this connection was written for, so the self-management
         # tools can default their "which session is asking" argument instead of
