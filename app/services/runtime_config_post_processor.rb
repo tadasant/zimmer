@@ -293,9 +293,9 @@ class RuntimeConfigPostProcessor
   end
 
   # A session the browser extension's interactive mode started is attached to a
-  # browser tab (BrowserLink), and gets the two tools that reach it:
-  # `list_page_tools` and `call_page_tool`, as a `zimmer-browser-page` server
-  # scoped to the `browser_page` tool group. Injected like the self-session
+  # browser tab (BrowserLink), and gets the tools that reach it — the page's
+  # WebMCP tools, reading the page, acting on it — as a `zimmer-browser-page`
+  # server scoped to the `browser_page` tool group. Injected like the self-session
   # server and for the same reason: it is this instance serving tools about
   # this session, so no catalog entry could name it.
   #
@@ -304,11 +304,14 @@ class RuntimeConfigPostProcessor
   def inject_browser_page_server!(servers)
     name = BrowserInteractive::SERVER_NAME
     return if servers.key?(name)
-    return unless BrowserLink.exists?(session_id: session.id)
+    link = BrowserLink.find_by(session_id: session.id)
+    return if link.nil?
 
+    # The link's token rides beside the API key. It is what lets the page tools
+    # tell this session from any other holder of that key (BrowserLink#mcp_token).
     servers[name] = build_http_entry(
       url: self_session_injector.endpoint_url(tool_groups: BrowserInteractive::TOOL_GROUP, session_id: session.id),
-      headers: self_session_injector.headers
+      headers: self_session_injector.headers.merge(BrowserLink::MCP_TOKEN_HEADER => link.mcp_token)
     )
     injected_mcp_servers << name
   end

@@ -66,6 +66,18 @@ async function arm(tab, { pin }) {
     chrome.storage.session.set({ [`${INTERACTIVE_REATTACH_KEY}${tab.id}`]: Date.now() });
     return;
   }
+  // A click that woke a stopped worker can arrive before the set above has
+  // been read back from storage. Deciding has to wait for it, and the wait
+  // spends the gesture `sidePanel.open` needs. So this click re-attaches a
+  // panel that is open, and a closed one opens on the next click, by which
+  // time the set is loaded.
+  if (!pin && !interactiveTabsLoaded) {
+    await interactiveTabsReady;
+    if (interactiveTabs.has(tab.id)) {
+      chrome.storage.session.set({ [`${INTERACTIVE_REATTACH_KEY}${tab.id}`]: Date.now() });
+      return;
+    }
+  }
 
   const settings = await Settings.loadSettings();
   if (!settings.baseUrl || !settings.apiKey) {
@@ -225,11 +237,12 @@ function sessionLink(body, baseUrl) {
 
 // ---- Interactive mode ----
 
-chrome.storage.session.get(null).then((stored) => {
+let interactiveTabsLoaded = false;
+const interactiveTabsReady = chrome.storage.session.get(null).then((stored) => {
   for (const key of Object.keys(stored)) {
     if (key.startsWith(INTERACTIVE_TAB_KEY)) interactiveTabs.add(Number(key.slice(INTERACTIVE_TAB_KEY.length)));
   }
-});
+}).catch(() => {}).finally(() => { interactiveTabsLoaded = true; });
 chrome.storage.session.onChanged.addListener((changes) => {
   for (const [key, change] of Object.entries(changes)) {
     if (!key.startsWith(INTERACTIVE_TAB_KEY)) continue;

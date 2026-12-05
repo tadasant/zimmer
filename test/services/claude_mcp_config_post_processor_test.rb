@@ -359,7 +359,7 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
 
   test "a session attached to a browser tab gets the browser-page server, beside the self-session one" do
     key, = ApiKey.mint!(name: "chrome", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
-    BrowserLink.create!(session: @session, api_key: key)
+    link = BrowserLink.create!(session: @session, api_key: key)
     write_config({})
 
     processor = build_processor
@@ -370,6 +370,8 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
     query = Rack::Utils.parse_query(URI.parse(entry["url"]).query)
     assert_equal({ "tool_groups" => "browser_page", "session_id" => @session.id.to_s }, query)
     assert_equal "local-test-key", entry.dig("headers", "X-API-Key")
+    assert_equal link.mcp_token, entry.dig("headers", "X-Zimmer-Browser-Link"), "with the link's token, which only this config carries"
+    assert_nil read_config.dig("mcpServers", SELF_SESSION_SERVER, "headers", "X-Zimmer-Browser-Link")
     assert_not_nil read_config.dig("mcpServers", SELF_SESSION_SERVER), "it does not stand in for the self-session server"
     assert_equal [ SELF_SESSION_SERVER, "zimmer-browser-page" ], processor.injected_mcp_servers
   end

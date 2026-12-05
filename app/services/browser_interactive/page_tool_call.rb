@@ -13,16 +13,21 @@ module BrowserInteractive
   # waits, and production's web has three. So: no database connection is held
   # between reads, at most MAX_CONCURRENT_WAITS calls wait at once per process
   # (one over the cap is refused at once, and the session can retry), and every
-  # wait has a ceiling under the proxies' own.
+  # wait, its grace period included, has a ceiling under the proxies' own.
   class PageToolCall
     DEFAULT_TIMEOUT_SECONDS = 50
     MIN_TIMEOUT_SECONDS = 5
-    MAX_TIMEOUT_SECONDS = [ Sessions::SyncReply::MAX_TIMEOUT_SECONDS, 90 ].min
     # A call the panel claimed is already in the page. It gets this much longer
     # to report before the session is told the outcome is unknown.
     RUNNING_GRACE_SECONDS = 8
+    # The grace comes out of the same ceiling Sessions::SyncReply keeps under the
+    # edge's 100-second cut, so the whole hold, grace included, stays inside it.
+    MAX_TIMEOUT_SECONDS = Sessions::SyncReply::MAX_TIMEOUT_SECONDS - RUNNING_GRACE_SECONDS
     POLL_INTERVAL_SECONDS = 0.15
-    MAX_CONCURRENT_WAITS = Integer(ENV.fetch("BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS", "2"))
+    # One, because production's web has three threads and Sessions::SyncReply
+    # may be holding one: a second page wait would leave none for the panel's
+    # own claim and result requests, which are what end the wait.
+    MAX_CONCURRENT_WAITS = Integer(ENV.fetch("BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS", "1"))
 
     Outcome = Struct.new(:ok, :text, keyword_init: true) do
       def ok? = ok
@@ -71,6 +76,9 @@ module BrowserInteractive
           page_origin: @link.page_origin, expires_at: Time.current + @timeout.seconds
         )
         describe(wait_for(tool_call))
+      rescue ActiveRecord::RecordNotFound
+        # The link, and the call with it, went with its session mid-wait.
+        failure("The conversation's browser link was removed while this was waiting. It did not report a result.")
       ensure
         self.class.semaphore.release
       end

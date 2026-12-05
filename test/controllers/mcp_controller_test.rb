@@ -499,4 +499,27 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_includes text, "`zimmer`"
     refute_includes text, "`general-agent`"
   end
+
+  test "the browser link token arrives as a header, and the page tools refuse a connection without it" do
+    key, = ApiKey.mint!(name: "chrome", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
+    session = sessions(:waiting)
+    link = BrowserLink.create!(session: session, api_key: key, page_url: "https://shop.example/", page_origin: "https://shop.example", last_seen_at: Time.current)
+    call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_page_tools", arguments: {} } }
+    path = "/mcp?tool_groups=browser_page&session_id=#{session.id}"
+    api_key = ApiKey.env_keys.first
+
+    post path, params: call, headers: { "X-API-Key" => api_key }, as: :json
+    result = JSON.parse(response.body).fetch("result")
+    assert result["isError"], "the fleet's key and the session's id are not enough"
+    refute_includes result.dig("content", 0, "text"), "shop.example"
+
+    post path, params: call, headers: { "X-API-Key" => api_key, BrowserLink::MCP_TOKEN_HEADER => link.mcp_token }, as: :json
+    result = JSON.parse(response.body).fetch("result")
+    refute result["isError"]
+    assert_includes result.dig("content", 0, "text"), "https://shop.example/"
+
+    # A token in the query string or the body is not one.
+    post "#{path}&browser_link_token=#{link.mcp_token}", params: call.merge(browser_link_token: link.mcp_token), headers: { "X-API-Key" => api_key }, as: :json
+    assert JSON.parse(response.body).dig("result", "isError")
+  end
 end

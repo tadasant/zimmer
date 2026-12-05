@@ -100,6 +100,10 @@ Rails.application.routes.draw do
     resources :session_event_subscriptions, only: [ :index, :show ]
     # Read-only: LiveConversations::BackgroundResults writes every row.
     resources :live_background_results, only: [ :index, :show ]
+    # Read-only: the browser extension's interactive mode writes every row
+    # (Api::V1::BrowserSessionsController, BrowserInteractive::PageToolCall).
+    resources :browser_links, only: [ :index, :show ]
+    resources :browser_tool_calls, only: [ :index, :show ]
     # Read-only: Github::PrWebhookIngest writes every row from a verified delivery.
     resources :github_pr_signals, only: [ :index, :show ]
     # Read-only: McpEventSubscriptionsJob owns every row (see McpEventWebhookSubscriptionDashboard).

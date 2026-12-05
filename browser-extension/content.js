@@ -507,8 +507,7 @@
     showMode();
   }
 
-  // What the open composer says about the mode it is in. The Quick Router's
-  // wording is what it was before there were two.
+  // What the open composer says about the mode it is in.
   function showMode() {
     const composer = state.composer;
     if (!composer) return;

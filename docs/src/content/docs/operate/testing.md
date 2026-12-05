@@ -131,6 +131,8 @@ back on the next page of the same site the extension opens on, and never on anot
 [interactive mode](/extend/browser-extension/#interactive-mode), from the composer's toggle to a
 page changing. It needs a running server and two keys:
 `BASE_URL=http://localhost:3000 INTERACTIVE_KEY=zmr_… API_KEY=… node test/e2e/browser_extension_interactive_test.js`.
+Run it from the repo root, in the server's environment (`RAILS_ENV` and the database variables): it
+asks the app for the link's token with `bin/rails runner`, since that token is served nowhere.
 `INTERACTIVE_KEY` is a Browser interactive key and `API_KEY` a full-API key. `QUICK_ROUTER_KEY`,
 when set, adds the check that a Quick Router key is refused with a message naming the key to mint.
 `SCREENSHOT_DIR` gets a PNG of each step.
@@ -138,8 +140,9 @@ when set, adds the check that a Quick Router key is refused with a message namin
 It launches Chromium with `--enable-features=WebMCP,WebMCPTesting`, so the fixture page registers
 its tools on native `document.modelContext` and no polyfill is involved. Verified on Chromium 159.
 No agent runs. The session's side of the relay is four MCP tools, and the test makes those
-`tools/call` requests to `/mcp?tool_groups=browser_page&session_id=<id>` itself, with `API_KEY`, as
-an agent's MCP client would. Everything from that request to the page changing is the real path.
+`tools/call` requests to `/mcp?tool_groups=browser_page&session_id=<id>` itself, with `API_KEY` and
+the link's token in `X-Zimmer-Browser-Link`, as an agent's MCP client would. It also makes one
+without the token and checks it is refused. Everything from that request to the page changing is the real path.
 
 It presses Send once for real and asserts that Chrome opened a side panel for the tab, which it
 does in headless Chromium too. Playwright cannot attach to a side panel's document, so after that
@@ -150,12 +153,12 @@ not run, that the tools are withheld when the tab moves to another origin until 
 approved, and that closing the panel leaves the session told the browser is not connected.
 
 The fixture also has controls no tool covers, for the DOM path. `read_page` returns the page with a
-reference on a button, a text field and a password field, and without the field's contents or a
-hidden block. A click waits for the human and then empties the cart. With actions allowed on the
+reference on a button, a text field and a password field, and without the field's contents, a
+hidden block, or the text typed in an editable region. A click waits for the human and then empties the cart. With actions allowed on the
 site, `type` with `submit` fills and submits a form with no question. Typing into the password field
 and acting on a reference the page does not have are refused. A `navigate` to another origin is
 asked and, declined, leaves the tab where it is; one the human allows takes the tab there and tells
-the session where it ended up. A full run reports 50 assertions.
+the session where it ended up. A full run, with `QUICK_ROUTER_KEY` set, reports 52 assertions.
 
 ## The migrations are replayed, in their own job
 

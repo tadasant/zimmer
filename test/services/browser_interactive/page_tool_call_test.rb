@@ -144,6 +144,29 @@ class BrowserInteractive::PageToolCallTest < ActiveSupport::TestCase
     end
   end
 
+  test "one wait at a time by default, so the panel's own requests always have a thread" do
+    assert_equal 1, BrowserInteractive::PageToolCall::MAX_CONCURRENT_WAITS
+  end
+
+  test "a link removed mid-wait ends the wait with an answer, and releases the slot" do
+    outcome = run_call { |tick| the_call.delete if tick == 1 }
+    refute outcome.ok?
+    assert_includes outcome.text, "removed"
+    assert_equal 1, BrowserInteractive::PageToolCall.semaphore.available_permits
+  end
+
+  test "a claimed call cannot be reported as denied or cancelled" do
+    outcome = run_call(timeout: 5) do |tick|
+      next unless tick == 1
+
+      the_call.claim!
+      refute the_call.finish!(status: "denied")
+      refute the_call.finish!(status: "cancelled", error: "changed my mind")
+      assert the_call.finish!(status: "completed", result: "ran")
+    end
+    assert outcome.ok?
+  end
+
   test "the slot is released when the wait ends" do
     BrowserInteractive::PageToolCall.reset_semaphore!(1)
     run_call(timeout: 5)
@@ -155,6 +178,8 @@ class BrowserInteractive::PageToolCallTest < ActiveSupport::TestCase
     assert_equal klass::DEFAULT_TIMEOUT_SECONDS, klass.timeout_from(nil)
     assert_equal klass::MIN_TIMEOUT_SECONDS, klass.timeout_from(0.1)
     assert_equal klass::MAX_TIMEOUT_SECONDS, klass.timeout_from(10_000)
+    assert_operator klass::MAX_TIMEOUT_SECONDS + klass::RUNNING_GRACE_SECONDS, :<=, Sessions::SyncReply::MAX_TIMEOUT_SECONDS,
+      "the hold, grace included, stays under the ceiling the proxies allow"
     assert_raises(ArgumentError) { klass.timeout_from("soon") }
   end
 end

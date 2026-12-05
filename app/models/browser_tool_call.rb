@@ -36,8 +36,8 @@ class BrowserToolCall < ApplicationRecord
   STATUSES = [ PENDING, RUNNING, COMPLETED, FAILED, DENIED, TIMED_OUT, CANCELLED ].freeze
   FINISHED = [ COMPLETED, FAILED, DENIED, TIMED_OUT, CANCELLED ].freeze
 
-  # What the panel may report for a call. `denied` and `cancelled` are answers
-  # to a call that never ran, so they are accepted from `pending` as well.
+  # What the panel may report for a call: `completed` or `failed` for one it
+  # claimed, `denied` or `cancelled` for one that never ran.
   REPORTABLE = [ COMPLETED, FAILED, DENIED, CANCELLED ].freeze
 
   RESULT_MAX = 30_000
@@ -62,14 +62,16 @@ class BrowserToolCall < ApplicationRecord
     claimed.positive?
   end
 
-  # Record how the call ended. Only a call that is still open takes an answer,
-  # and only a claimed one can have completed or failed.
+  # Record how the call ended. Only a call that is still open takes an answer.
+  # A claimed one completed or failed; one that never ran was denied or
+  # cancelled. Neither pair is accepted from the other state, so "it did not
+  # run" is never said of a call that was claimed.
   #
   # @return [Boolean] whether this report was the one recorded
   def finish!(status:, result: nil, error: nil, now: Time.current)
     return false unless REPORTABLE.include?(status)
 
-    from = [ COMPLETED, FAILED ].include?(status) ? [ RUNNING ] : [ PENDING, RUNNING ]
+    from = [ COMPLETED, FAILED ].include?(status) ? RUNNING : PENDING
     recorded = self.class.where(id: id, status: from).update_all(
       status: status,
       result: result.nil? ? nil : self.class.cut(result.to_s, RESULT_MAX),

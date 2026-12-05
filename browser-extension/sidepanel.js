@@ -58,8 +58,10 @@ const state = {
   status: null,
   after: null,
   transcriptTag: null,
-  // Origins the human approved for this conversation, and "origin\ntool" pairs
-  // they chose "always allow" for.
+  // Origins the human approved for this conversation, and what they chose to
+  // stop being asked about: `tool:<origin>\n<name>` for one page tool,
+  // `act:<origin>` for actions on a site. Two prefixes, so a page cannot name a
+  // tool into the other's key.
   approved: new Set(),
   allowed: new Set(),
   policy: DEFAULT_CONFIRM,
@@ -142,7 +144,9 @@ async function pageTools(chip) {
   const tools = Array.from(await context.getTools());
   // A Tool does not survive JSON.stringify or structuredClone, so its fields
   // are copied one by one. Before Chrome 155 the schema was a JSON string.
-  page.tools = tools.slice(0, 80).map((tool) => {
+  // Cut here to what Zimmer keeps (BrowserLink's caps), so a page that
+  // registers something enormous cannot push a sync over the body limit.
+  page.tools = tools.filter((tool) => String(tool.name).length <= 128).slice(0, 64).map((tool) => {
     let schema = tool.inputSchema;
     if (typeof schema === "string") {
       try {
@@ -151,12 +155,13 @@ async function pageTools(chip) {
         schema = null;
       }
     }
+    if (!schema || typeof schema !== "object" || JSON.stringify(schema).length > 8000) schema = null;
     const hints = tool.annotations || {};
     return {
       name: String(tool.name),
-      title: tool.title ? String(tool.title) : "",
-      description: String(tool.description || ""),
-      input_schema: schema && typeof schema === "object" ? schema : null,
+      title: tool.title ? String(tool.title).slice(0, 1000) : "",
+      description: String(tool.description || "").slice(0, 1000),
+      input_schema: schema,
       annotations: {
         readOnlyHint: hints.readOnlyHint === true,
         consequentialHint: hints.consequentialHint === true,
@@ -171,7 +176,11 @@ async function pageTools(chip) {
 // Run one tool, as a browser-native WebMCP call. Resolves to
 // `{ ok: true, result }` (the result as the JSON string the browser gives),
 // `{ ok: false, missing: true }` or `{ ok: false, error }`.
-async function pageCall(name, input) {
+//
+// `expectedOrigin` is the site the human approved, checked again here, in the
+// document about to be touched: the tab may have moved since the panel looked.
+async function pageCall(name, input, expectedOrigin) {
+  if (location.origin !== expectedOrigin) return { ok: false, moved: location.origin };
   const context = document.modelContext;
   if (!context || typeof context.getTools !== "function") return { ok: false, missing: true };
   const tool = Array.from(await context.getTools()).find((candidate) => candidate.name === name);
@@ -198,7 +207,8 @@ async function pageCall(name, input) {
 // Only what is rendered counts, as in the Quick Router's capture: nothing
 // hidden, no scripts or styles. What is typed in a field is never returned,
 // only whether it is filled.
-function pageRead(mode, maxChars) {
+function pageRead(mode, maxChars, expectedOrigin) {
+  if (location.origin !== expectedOrigin) return { ok: false, moved: location.origin };
   const store = window.__zimmerRefs || (window.__zimmerRefs = { next: 1, byElement: new WeakMap(), byRef: new Map() });
   const refFor = (element) => {
     let ref = store.byElement.get(element);
@@ -256,7 +266,10 @@ function pageRead(mode, maxChars) {
     const byId = labelled ? labelled.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ") : "";
     const label = element.labels && element.labels[0] ? element.labels[0].innerText : "";
     const tag = element.tagName;
-    const own = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT"
+    // Never the text of something a person types into: that is their words,
+    // not the control's name.
+    const typedInto = element.isContentEditable || ["textbox", "searchbox", "combobox"].includes((element.getAttribute("role") || "").toLowerCase());
+    const own = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || typedInto
       ? (tag === "INPUT" && ["button", "submit", "reset"].includes(element.type) ? element.value : "")
       : element.innerText;
     return clean(element.getAttribute("aria-label") || byId || label || own || element.getAttribute("placeholder")
@@ -273,11 +286,10 @@ function pageRead(mode, maxChars) {
       line += checked ? " (checked)" : " (not checked)";
     } else if (tag === "SELECT") {
       const options = Array.from(element.options).slice(0, 25).map((option) => `"${clean(option.label || option.text, 40)}"`);
-      const chosen = element.selectedOptions[0];
-      line += ` (chosen: "${chosen ? clean(chosen.label || chosen.text, 40) : ""}"; options: ${options.join(", ")}${element.options.length > 25 ? ", …" : ""})`;
+      line += ` (options: ${options.join(", ")}${element.options.length > 25 ? ", …" : ""})`;
     } else if (tag === "INPUT" || tag === "TEXTAREA") {
       line += element.value ? " (filled)" : " (empty)";
-    } else if (element.isContentEditable) {
+    } else if (element.isContentEditable || role === "textbox" || role === "searchbox" || role === "combobox") {
       line += element.innerText.trim() ? " (filled)" : " (empty)";
     }
     if (element.disabled || element.getAttribute("aria-disabled") === "true") line += " (disabled)";
@@ -307,6 +319,8 @@ function pageRead(mode, maxChars) {
       lines.push(describe(node, role));
       return;
     }
+    // A field that is not drawn is still a field: what is in it is not page text.
+    if (tag === "TEXTAREA" || tag === "SELECT" || tag === "INPUT" || node.isContentEditable) return;
     const heading = tag.match(/^H([1-6])$/);
     const block = BLOCK.has(tag);
     if (block) flush();
@@ -346,7 +360,8 @@ function pageRead(mode, maxChars) {
 //
 // These are synthetic events: scripted, so `isTrusted` is false on them. Most
 // pages do not care; one that checks will ignore them.
-async function pageAct(action, input, describeOnly) {
+async function pageAct(action, input, describeOnly, expectedOrigin) {
+  if (location.origin !== expectedOrigin) return { ok: false, moved: location.origin };
   const store = window.__zimmerRefs;
   const clean = (text) => String(text || "").replace(/\s+/g, " ").trim().slice(0, 100);
   let element = null;
@@ -376,8 +391,11 @@ async function pageAct(action, input, describeOnly) {
     const proceed = fire(target, "keydown", { key: "Enter", code: "Enter" });
     fire(target, "keypress", { key: "Enter", code: "Enter" });
     fire(target, "keyup", { key: "Enter", code: "Enter" });
-    // After this function has answered: a submit can replace the document.
-    if (proceed && target.form) setTimeout(() => target.form.requestSubmit(), 0);
+    // What a browser does: Enter submits from a single-line field, and nowhere
+    // else. After this function has answered, since a submit can replace the
+    // document.
+    const singleLine = target.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(target.type);
+    if (proceed && singleLine && target.form) setTimeout(() => target.form.requestSubmit(), 0);
   };
 
   switch (action) {
@@ -467,9 +485,23 @@ function chipFor(extra = {}) {
   return { text: `Zimmer session #${state.sessionId} can use this page`, ...extra };
 }
 
-async function inject(world, func, args) {
-  const [frame] = await chrome.scripting.executeScript({ target: { tabId: TAB_ID }, world, func, args });
-  return frame?.result;
+const INJECT_TIMEOUT_MS = 8000;
+
+// Run one function in the tab. Bounded: a page's polyfill can hand back a
+// promise that never settles, and an open alert() stalls every script in the
+// tab, and neither may freeze the panel. `timeoutMs` is longer only for a
+// page's own tool, which is allowed to take its time.
+async function inject(world, func, args, timeoutMs = INJECT_TIMEOUT_MS) {
+  let timer;
+  const timedOut = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the page did not answer in time")), timeoutMs);
+  });
+  try {
+    const [frame] = await Promise.race([chrome.scripting.executeScript({ target: { tabId: TAB_ID }, world, func, args }), timedOut]);
+    return frame?.result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // The page as it is now. Native WebMCP is in the isolated world, where the
@@ -483,6 +515,8 @@ async function probe(chipExtra) {
     return { access: false, error: error?.message || String(error) };
   }
   if (!info) return { access: false, error: "The page did not answer." };
+  // A sandboxed or file: document has no origin to approve.
+  if (!originOf(info.origin)) return { access: false, error: "This page has no web origin." };
 
   let world = "ISOLATED";
   if (!info.available) {
@@ -593,8 +627,10 @@ async function sync() {
   try {
     const page = await probe();
     state.page = page;
-    if (page.access) state.lastPage = { url: page.url, title: page.title, origin: page.origin };
     const blocked = blockReason(page);
+    // Of a site the human has not approved, the session is told the origin and
+    // nothing else: a URL or a title can be the private part.
+    if (page.access) state.lastPage = blocked ? { origin: page.origin } : { url: page.url, title: page.title, origin: page.origin };
     const tools = blocked ? [] : page.tools;
     renderPageLine(page, blocked);
 
@@ -608,7 +644,8 @@ async function sync() {
 
     const sessionId = state.sessionId;
     const result = await Api.request("POST", path("/sync"), body);
-    if (state.sessionId !== sessionId || state.ended) return;
+    // A conversation that replaced this one mid-request starts its own loop.
+    if (state.sessionId !== sessionId || state.ended) return schedule(0);
 
     if (!result.ok) {
       state.failures += 1;
@@ -628,6 +665,12 @@ async function sync() {
     if (body.tools) state.sentDigest = digest;
     applySync(result.body);
     schedule(isActive() ? SYNC_ACTIVE_MS : SYNC_IDLE_MS);
+  } catch (error) {
+    // Whatever went wrong, the loop goes on: a panel that silently stops
+    // syncing looks connected and is not.
+    state.failures += 1;
+    showSyncError({ error: `The panel hit an error (${error?.message || error}).` });
+    schedule(SYNC_IDLE_MS * 2);
   } finally {
     state.syncing = false;
   }
@@ -671,7 +714,7 @@ function showStatus() {
 
 function needsConfirmation(tool, origin) {
   if (state.policy === "never") return false;
-  if (state.allowed.has(`${origin}\n${tool.name}`)) return false;
+  if (state.allowed.has(`tool:${origin}\n${tool.name}`)) return false;
   if (state.policy === "always") return true;
   // The hints are the page's own claim. A page that lies about them can
   // already run any script it likes on its own origin; the question protects
@@ -718,11 +761,12 @@ async function handleCall(call) {
       return;
     }
     if (answer === "always") {
-      state.allowed.add(`${page.origin}\n${tool.name}`);
+      state.allowed.add(`tool:${page.origin}\n${tool.name}`);
       saveBinding();
     }
   }
 
+  if (state.ended) return;
   // Before the page is touched: only a call Zimmer still holds as pending may
   // run, so one the session was told had timed out never runs late.
   const claim = await Api.request("POST", path(`/tool_calls/${encodeURIComponent(call.call_id)}/claim`), { page_origin: page.origin });
@@ -736,16 +780,18 @@ async function handleCall(call) {
   let outcome;
   try {
     await inject("ISOLATED", pageTools, [chipFor({ flash: true })]).catch(() => {});
-    outcome = await inject(page.world, pageCall, [call.name, call.arguments || {}]);
+    outcome = await inject(page.world, pageCall, [call.name, call.arguments || {}, page.origin], TOOL_TIMEOUT_MS);
   } catch (error) {
-    outcome = { ok: false, error: `The page went away while the tool was running (${error?.message || error}).` };
+    outcome = { ok: false, error: `The page went away or did not answer while the tool was running (${error?.message || error}). It may have taken effect.` };
   }
 
   if (outcome?.ok) {
-    card.finish("done", "Done", outcome.result || "(no result)");
-    await report(call, "completed", { result: outcome.result });
+    const result = cut(outcome.result);
+    card.finish("done", "Done", result || "(no result)");
+    await report(call, "completed", { result });
   } else {
-    const error = outcome?.missing ? `The page no longer offers a tool named ${call.name}.` : (outcome?.error || "The tool failed.");
+    const error = outcome?.moved ? movedMessage(outcome.moved)
+      : outcome?.missing ? `The page no longer offers a tool named ${call.name}.` : (outcome?.error || "The tool failed.");
     card.finish("bad", "Failed", error);
     await report(call, "failed", { error });
   }
@@ -769,6 +815,7 @@ async function handleRead(call) {
   if (!page.access) return fail("cancelled", "the extension cannot reach the page in this tab any more.");
   if (!state.approved.has(page.origin)) return fail("cancelled", `the tab is on ${page.origin}, which has not been approved for this conversation.`);
 
+  if (state.ended) return;
   const claim = await Api.request("POST", path(`/tool_calls/${encodeURIComponent(call.call_id)}/claim`), { page_origin: page.origin });
   if (!claim.ok) {
     card.settled = true;
@@ -777,17 +824,18 @@ async function handleRead(call) {
   }
   let outcome;
   try {
-    outcome = await inject("ISOLATED", pageRead, [call.arguments?.mode || "all", Number(call.arguments?.max_chars) || 20000]);
+    outcome = await inject("ISOLATED", pageRead, [call.arguments?.mode || "all", Math.min(RESULT_MAX, Number(call.arguments?.max_chars) || 20000), page.origin]);
   } catch (error) {
     outcome = { ok: false, error: `the page went away (${error?.message || error}).` };
   }
   card.settled = true;
   if (outcome?.ok) {
     line.textContent = `read the page (${outcome.result.length.toLocaleString()} characters)`;
-    await report(call, "completed", { result: outcome.result });
+    await report(call, "completed", { result: cut(outcome.result) });
   } else {
-    line.textContent = `could not read the page: ${outcome?.error || "no answer"}`;
-    await report(call, "failed", { error: outcome?.error || "The page did not answer." });
+    const error = outcome?.moved ? movedMessage(outcome.moved) : (outcome?.error || "The page did not answer.");
+    line.textContent = `could not read the page: ${error}`;
+    await report(call, "failed", { error });
   }
   syncNow();
 }
@@ -815,7 +863,7 @@ async function waitForLoad() {
 // rest of the conversation — a question per click would be no assistant at all.
 function actionNeedsConfirmation(action, origin) {
   if (QUIET_ACTIONS.has(action) || state.policy === "never") return false;
-  return !state.allowed.has(`${origin}\n*`);
+  return !state.allowed.has(`act:${origin}`);
 }
 
 // One action on the page through the DOM: click, type, choose, press, scroll,
@@ -842,13 +890,14 @@ async function handleAct(call) {
     // What it is aimed at, before anything is touched — and whether it can be done at all.
     let aim;
     try {
-      aim = await inject("ISOLATED", pageAct, [action, input, true]);
+      aim = await inject("ISOLATED", pageAct, [action, input, true, page.origin]);
     } catch (error) {
       aim = { ok: false, error: `The page went away (${error?.message || error}).` };
     }
     if (!aim?.ok) {
-      card.finish("bad", "Failed", aim?.error || "The page did not answer.");
-      await report(call, "cancelled", { error: aim?.error || "The page did not answer." });
+      const error = aim?.moved ? movedMessage(aim.moved) : (aim?.error || "The page did not answer.");
+      card.finish("bad", "Failed", error);
+      await report(call, "cancelled", { error });
       return;
     }
     description = aim.description;
@@ -883,12 +932,13 @@ async function handleAct(call) {
       if (leaving) {
         state.approved.add(destination);
       } else {
-        state.allowed.add(`${page.origin}\n*`);
+        state.allowed.add(`act:${page.origin}`);
       }
       saveBinding();
     }
   }
 
+  if (state.ended) return;
   const claim = await Api.request("POST", path(`/tool_calls/${encodeURIComponent(call.call_id)}/claim`), { page_origin: page.origin });
   if (!claim.ok) {
     return card.finish("bad", "Not run", claim.status === 409
@@ -913,7 +963,7 @@ async function handleAct(call) {
       outcome = { ok: true, result: `Waited ${seconds} seconds.` };
     } else {
       await inject("ISOLATED", pageTools, [chipFor({ flash: true })]).catch(() => {});
-      outcome = await inject("ISOLATED", pageAct, [action, input, false]);
+      outcome = await inject("ISOLATED", pageAct, [action, input, false, page.origin]);
       // A click or a submit may be starting a navigation.
       await sleep(SETTLE_MS);
       const tab = await chrome.tabs.get(TAB_ID).catch(() => null);
@@ -924,7 +974,7 @@ async function handleAct(call) {
   }
 
   if (!outcome?.ok) {
-    const error = outcome?.error || "The action failed.";
+    const error = outcome?.moved ? movedMessage(outcome.moved) : (outcome?.error || "The action failed.");
     card.finish("bad", "Failed", error);
     await report(call, "failed", { error });
     return syncNow();
@@ -937,8 +987,11 @@ async function handleAct(call) {
     where = "\nThe extension can no longer reach the page in this tab.";
   } else {
     where = `\nThe tab is on ${after.url} — "${after.title}".`;
-    if (!state.approved.has(after.origin)) where += ` ${after.origin} is not approved for this conversation, so the page is withheld until the user approves it in the panel.`;
-    else if (after.url !== page.url) where += " The page changed: read it again before acting.";
+    if (!state.approved.has(after.origin)) {
+      where = `\nThe tab left for ${after.origin}, which is not approved for this conversation, so the page there is withheld until the user approves it in the panel.`;
+      addNote(`That took the tab to ${after.origin}, which is not part of this conversation. The session cannot read or act on it unless you allow it above.`);
+    }
+    if (state.approved.has(after.origin) && after.url !== page.url) where += " The page changed: read it again before acting.";
   }
   card.finish("done", "Done", outcome.result);
   await report(call, "completed", { result: outcome.result + where });
@@ -948,13 +1001,32 @@ async function handleAct(call) {
 function describeAction(action, input, description) {
   switch (action) {
     case "click": return `click the ${description}`;
-    case "type": return `type “${String(input.text).slice(0, 200)}” into the ${description}${input.submit ? " and press Enter" : ""}`;
+    case "type": {
+      const text = String(input.text);
+      const shown = text.length > 200 ? `${text.slice(0, 200)}…” (${text.length} characters in all)` : `${text}”`;
+      return `type “${shown} into the ${description}${input.submit ? " and press Enter" : ""}`;
+    }
     case "select_option": return `choose “${input.value}” in the ${description}`;
     case "press_key": return `press ${input.key} on ${description}`;
     case "navigate": return `go to ${input.url}`;
     case "go_back": return "go back";
     default: return action;
   }
+}
+
+// A page's own tool may take its time; Zimmer stops waiting at 90 seconds anyway.
+const TOOL_TIMEOUT_MS = 95000;
+// What Zimmer keeps of a result (BrowserToolCall::RESULT_MAX). Cut here, so a
+// huge one is reported short rather than refused whole for its size.
+const RESULT_MAX = 30000;
+
+function cut(text) {
+  const value = String(text ?? "");
+  return value.length > RESULT_MAX ? `${value.slice(0, RESULT_MAX)}\n[cut at ${RESULT_MAX} of ${value.length} characters]` : value;
+}
+
+function movedMessage(origin) {
+  return `The tab had moved to ${origin} by the time this was about to run, which is not the site it was approved for. Nothing was done there.`;
 }
 
 function addCallCard(call) {

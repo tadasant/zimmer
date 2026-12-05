@@ -1057,7 +1057,10 @@ through the Quick Router ingest, and an id that names no session all answer **40
 session, instruct it, and read what it answers. See
 [the limitation](/limitations/#a-browser-interactive-key-reads-what-its-sessions-answer).
 
-A body over 512 KB is a **413** on every route.
+A body over 512 KB is a **413** on every route, measured on the bytes read as well as the declared
+length, so a chunked request is held to it too. The extension cuts what it sends to Zimmer's caps
+first: 64 tools, 128-character names, 1,000-character titles and descriptions, 8,000-character
+schemas, 30,000-character results.
 
 ### Start a conversation
 
@@ -1094,7 +1097,7 @@ seconds is disconnected. Every field is optional:
 
 | Field | What it is |
 | --- | --- |
-| `page` | `{ url, title, origin, webmcp_available, block_reason }`. `block_reason` is `origin_not_approved`, `no_page_access`, or absent; anything else is stored as absent |
+| `page` | `{ url, title, origin, webmcp_available, block_reason }`. `block_reason` is `origin_not_approved`, `no_page_access`, or absent; anything else is stored as absent. For a site the human has not approved the extension sends `origin` alone, so the session is not told the URL or the title |
 | `tools` | The page's WebMCP tools: `[{ name, title, description, input_schema, annotations }]`. Send it when the list changed. Omitting it leaves the stored list alone; `[]` clears it |
 | `after` | The last message `index` the caller has. Only later messages come back |
 | `transcript_tag` | The `transcript_tag` from the last answer. While it still matches, the transcript is not re-read and `messages` is left out |
@@ -1150,7 +1153,8 @@ archived session, say). **409** on a queue-position conflict; retry.
 panel touches the page. It accepts `page_origin`, recorded on the call. **200** with
 `{ "tool_call": { call_id, kind, name, arguments, status: "running", expires_at } }`. **409** when the
 call is not pending or is past `expires_at`, with `tool_call_status` naming what it is: the session
-stopped waiting, or the call was already taken, and it must not run.
+stopped waiting, or the call was already taken, and it must not run. A call still `pending` and
+past its deadline is refused the same way, and the message says "past its deadline".
 
 `POST /api/v1/browser_sessions/:id/tool_calls/:call_id/result` reports how it ended. `status` is one
 of:
@@ -1159,11 +1163,13 @@ of:
 | --- | --- | --- |
 | `completed` | `result`, as a string, cut at 30,000 characters: the tool's output, the page as text, or what the action did | `running` |
 | `failed` | `error`, cut at 2,000 | `running` |
-| `denied` | — | `pending` or `running` |
-| `cancelled` | `error`, the reason | `pending` or `running` |
+| `denied` | — | `pending` |
+| `cancelled` | `error`, the reason | `pending` |
 
 **200** with `{ "tool_call": { call_id, status } }`. **409** with `tool_call_status` when the call
-had already ended or a completion was sent for a call nobody claimed; nothing is recorded. **422**
+had already ended, a completion or failure was sent for a call nobody claimed, or a denial or
+cancellation was sent for one that was claimed; nothing is recorded. A claimed call has touched the
+page, so it is never recorded as one that did not run. **422**
 for any other `status`. **404** for a `call_id` that is not on this session's link.
 
 ### Disconnect

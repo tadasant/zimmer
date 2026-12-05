@@ -3,7 +3,8 @@
 require "test_helper"
 require "mocha/minitest"
 
-# list_page_tools and call_page_tool: the session's side of the browser link.
+# list_page_tools, call_page_tool, read_page and act_on_page: the session's
+# side of the browser link.
 class Mcp::Tools::PageToolsTest < ActiveSupport::TestCase
   setup do
     @key, = ApiKey.mint!(name: "chrome", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
@@ -18,8 +19,33 @@ class Mcp::Tools::PageToolsTest < ActiveSupport::TestCase
     )
   end
 
-  def context(session_id: @session.id)
-    Mcp::Context.new(tool_groups: "browser_page", session_id: session_id)
+  def context(session_id: @session.id, token: @link.mcp_token)
+    Mcp::Context.new(tool_groups: "browser_page", session_id: session_id, browser_link_token: token)
+  end
+
+  # --- The connection has to be the linked session's own ---
+
+  test "a connection that names the session without its link token is refused by every tool" do
+    other = BrowserLink.create!(session: sessions(:running), api_key: @key, last_seen_at: Time.current)
+    BrowserInteractive::PageToolCall.expects(:new).never
+
+    [ nil, "", "guess", other.mcp_token ].each do |token|
+      {
+        Mcp::Tools::ListPageTools => {}, Mcp::Tools::ReadPage => {},
+        Mcp::Tools::CallPageTool => { "name" => "add_to_cart" }, Mcp::Tools::ActOnPage => { "action" => "click", "ref" => 1 }
+      }.each do |tool, args|
+        error = assert_raises(Mcp::ToolError, "#{tool} with token #{token.inspect}") { tool.new(context: context(token: token)).call(args) }
+        assert_includes error.message, "cannot use the tab"
+      end
+    end
+  end
+
+  test "the token is per link, and reaches the tools only as a request header" do
+    other = BrowserLink.create!(session: sessions(:running), api_key: @key)
+    refute_equal @link.mcp_token, other.mcp_token
+    assert_equal @link.mcp_token, BrowserLink.find(@link.id).mcp_token, "derived, so the same on every read"
+    assert @link.mcp_token?(@link.mcp_token)
+    refute @link.mcp_token?(nil)
   end
 
   test "the group holds the four tools, is opt-in, and its readonly variant cannot call" do
@@ -51,7 +77,7 @@ class Mcp::Tools::PageToolsTest < ActiveSupport::TestCase
 
   test "a session with no link, and a connection naming no session, are told so" do
     [ sessions(:needs_input).id, nil ].each do |session_id|
-      [ Mcp::Tools::ListPageTools, Mcp::Tools::CallPageTool ].each do |tool|
+      [ Mcp::Tools::ListPageTools, Mcp::Tools::CallPageTool, Mcp::Tools::ReadPage ].each do |tool|
         error = assert_raises(Mcp::ToolError) { tool.new(context: context(session_id: session_id)).call("name" => "add_to_cart") }
         assert_match(/not attached to a browser tab|names no session/, error.message)
       end

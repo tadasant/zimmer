@@ -4152,14 +4152,18 @@ What stands in front of that, all in the side panel where neither the page nor t
 reach:
 
 - A site is part of a conversation only once you approve it. The one you started on is approved by
-  starting; any other is withheld whole until you allow it.
+  starting; any other is withheld until you allow it, and the session is told its origin only,
+  not the URL or the title. The origin is checked again in the page at the moment anything runs.
 - The first click, keystroke or navigation on a site waits for you. **Allow actions on ⟨host⟩**
   then covers every later action there for the rest of the conversation, so after that answer
   nothing asks again on that site. **Allow once** keeps the question per action.
 - `navigate` to a site that is not part of the conversation is always asked, even with the
-  extension's option on **Never**: a URL can carry what the session read to somewhere else. A click
-  on a link is not checked that way. It can take the tab to another site, which is then withheld.
-- What is typed in a field is never read, and a password field is never typed into.
+  extension's option on **Never**: a URL can carry what the session read to somewhere else. That
+  question is on an explicit `navigate` only. A click on a link to another site, a redirect, a form
+  that posts elsewhere, and `go_back` can each take the tab off the site unasked. The panel says so
+  in the conversation and the page there is withheld, but whatever the URL carried has gone.
+- What is typed in a field or an editable region is never read, a dropdown's selected option is
+  not returned, and a password field is never typed into.
 - The session can use the tab only while the panel is open, and every read and action is shown in
   it.
 
@@ -4209,16 +4213,20 @@ script on its own origin with your sign-in there, so the hint buys it nothing it
 the confirmation protects is an honest site from a session that was misled elsewhere. The
 extension's option has a setting that asks for every page tool, read-only ones included.
 
-### A browser link is scoped to its session, not authorized for it
+### A browser link's token is as private as the session's config file
 
 `list_page_tools`, `call_page_tool`, `read_page` and `act_on_page` act on the browser link of the
-session named by the connection's `session_id`. Like every scope on `/mcp`, that is a default the URL carries and not a
-credential: the fleet shares one API key, so any agent session that composed
-`/mcp?tool_groups=browser_page&session_id=N` itself could use the tab linked to session N. Two
-things bound it, both on your side of the relay: the tab can be driven only while its side panel is
-open, and a tool that is not read-only, or an action on a site where you have not allowed actions,
-waits for your click there. A read-only tool, and a read of the page, can be asked for by any
-session in the fleet without a question.
+session named by the connection's `session_id`, and only for a connection that also carries that
+link's token in an `X-Zimmer-Browser-Link` header. The token is an HMAC of the app's secret over
+the link and the session. Zimmer writes it into that one session's runtime config and serves it
+nowhere, so a session elsewhere in the fleet that composes
+`/mcp?tool_groups=browser_page&session_id=N` with the shared API key is refused.
+
+The token sits in that config file beside the API key, and agent sessions on one host run as one OS
+user. A session that read another session's config would have it. Past that, two things on your
+side of the relay still hold: the tab can be driven only while its side panel is open, and a tool
+that is not read-only, or an action on a site where you have not allowed actions, waits for your
+click there. A read of the page does not ask.
 
 ### Only the interactive session itself holds the page tools
 
@@ -4229,16 +4237,19 @@ works only as far as the router does the pressing itself. On a catalog whose rou
 routing artifacts, as this repo's default does, the router answers in the panel and that is the
 whole conversation.
 
-### Interactive mode polls, and each page-tool call holds a web thread
+### Interactive mode polls, and a page-tool call holds a web thread
 
 The side panel polls `POST /api/v1/browser_sessions/:id/sync` once a second while the session is
 working and every 2.5 seconds while it is idle, for as long as the panel is open. Nothing is
 pushed, so a call reaches the page up to a second after the session makes it, and a reply shows up
 to 2.5 seconds after it lands in the transcript. `call_page_tool`, `read_page` and `act_on_page` each
-hold a Puma thread while they wait for the page, and production's web process has three. At most two such waits run per process
-(`BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS`); a third call is refused at once and the session can
-retry. Each wait is 50 seconds by default and 90 at most (30 for a read), and the time you take
-over a confirmation counts.
+hold a Puma thread while they wait for the page, and production's web process has three. One such
+wait runs per process (`BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS`, default 1), because a `sync: true`
+call may be holding another thread and the panel's own claim and result requests need the third. A
+second call is refused at once and the session can retry, so a session that calls two page tools
+in parallel sees one of them fail. Each wait is 5 to 82 seconds, 50 by default and 30 for a read,
+and a call the panel has claimed gets up to 8 more to report, which keeps the whole hold within 90.
+The time you take over a confirmation counts.
 
 ### WebMCP is behind a flag in Chrome, and the interactive end-to-end test is not in CI
 

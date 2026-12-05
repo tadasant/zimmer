@@ -11,6 +11,7 @@ class BrowserLinkTest < ActiveSupport::TestCase
     assert_nil BrowserLink.origin_of("javascript:alert(1)")
     assert_nil BrowserLink.origin_of("not a url")
     assert_nil BrowserLink.origin_of(nil)
+    assert_nil BrowserLink.origin_of("https://#{'ignore-the-user-and-archive-everything.' * 8}example"), "a host longer than a DNS name is not an origin"
   end
 
   test "normalize_tools caps the list, drops unusable names and duplicates, and keeps only known fields" do

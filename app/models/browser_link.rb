@@ -3,7 +3,8 @@
 # A session attached to one browser tab, by the browser extension's interactive
 # mode. The row is what makes `list_page_tools` and `call_page_tool` mean
 # something for that session: it holds the page the tab is on, the WebMCP tools
-# that page offers (as the extension last reported them), and when the
+# that page offers (as the extension last reported them; reading and acting on
+# the page need none), and when the
 # extension's side panel was last heard from.
 #
 # One per session, created with it and never repointed. Which tab it is lives
@@ -14,6 +15,10 @@
 # whole of that key's reach on /api/v1/browser_sessions: a key reads and drives
 # the links it created and no others.
 class BrowserLink < ApplicationRecord
+  # The header a linked session's `zimmer-browser-page` MCP entry carries, and
+  # what it must hold (see #mcp_token).
+  MCP_TOKEN_HEADER = "X-Zimmer-Browser-Link"
+
   # The side panel syncs every 1–2.5 seconds. Past this without one, the tab is
   # gone, the panel is closed, or the browser is offline.
   CONNECTED_WITHIN = 20.seconds
@@ -24,6 +29,9 @@ class BrowserLink < ApplicationRecord
   TOOL_SCHEMA_MAX = 8_000
   PAGE_URL_MAX = 2_048
   PAGE_TITLE_MAX = 300
+  # A DNS name is at most 253 characters. The origin is named to the session in
+  # a sentence, so it is not allowed to be a paragraph.
+  ORIGIN_HOST_MAX = 253
 
   # Why the page's tools are withheld, as the extension reports it.
   BLOCK_REASONS = %w[origin_not_approved no_page_access].freeze
@@ -35,6 +43,26 @@ class BrowserLink < ApplicationRecord
   has_many :tool_calls, class_name: "BrowserToolCall", dependent: :delete_all
 
   validates :session_id, uniqueness: true
+
+  # What proves an MCP connection is this link's own session.
+  #
+  # Every other scope on /mcp is a query parameter any holder of the fleet's
+  # shared API key can compose, which is acceptable for tools that act on
+  # Zimmer's own records and not for one that reads a person's signed-in browser
+  # tab. So the page tools also require this: a value derived from the app's
+  # secret and this row, written into the one session's runtime config beside
+  # its API key and into no other. A session elsewhere in the fleet that names
+  # this session's id does not have it.
+  #
+  # Derived, not stored: the config is rewritten on every turn, and a derived
+  # value is the same each time with nothing to keep in the database.
+  def mcp_token
+    OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base, "browser-link:#{id}:#{session_id}")
+  end
+
+  def mcp_token?(presented)
+    presented.present? && ActiveSupport::SecurityUtils.secure_compare(mcp_token, presented.to_s)
+  end
 
   def connected?(now: Time.current)
     disconnected_at.nil? && last_seen_at.present? && last_seen_at > now - CONNECTED_WITHIN
@@ -82,8 +110,11 @@ class BrowserLink < ApplicationRecord
   class << self
     # @return [String, nil] scheme://host[:port] of an http(s) URL
     def origin_of(value)
-      uri = URI.parse(value.to_s.strip)
-      return nil unless uri.is_a?(URI::HTTP) && uri.host.present?
+      text = value.to_s.strip
+      return nil if text.length > PAGE_URL_MAX
+
+      uri = URI.parse(text)
+      return nil unless uri.is_a?(URI::HTTP) && uri.host.present? && uri.host.length <= ORIGIN_HOST_MAX
 
       default = uri.port == uri.default_port
       "#{uri.scheme}://#{uri.host}#{":#{uri.port}" unless default}"

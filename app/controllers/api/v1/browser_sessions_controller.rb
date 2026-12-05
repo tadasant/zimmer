@@ -56,37 +56,15 @@ class Api::V1::BrowserSessionsController < Api::BaseController
     page_context = params[:page_context].to_s.strip.truncate(QuickRouterPrompt::PAGE_CONTEXT_MAX_LENGTH)
     pin = QuickRouterPrompt.normalize_pin(params[:pin])
 
-    augmented = BrowserInteractive::Prompt.augment(
-      prompt: prompt, page_context: page_context, current_url: page_url, page_title: page_title, pin: pin
+    session = BrowserInteractive::StartSession.call(
+      api_key: @authenticated_api_key, prompt: prompt, page_url: page_url, page_title: page_title,
+      page_context: page_context, pin: pin, source: turn_source
     )
-    if augmented.length > Session::PROMPT_MAX_LENGTH
-      return render_api_error("Unprocessable Entity",
-        "prompt and page context together are too long; send less of the page", status: :unprocessable_entity)
-    end
-
-    session = nil
-    ActiveRecord::Base.transaction do
-      session = Session.create_from_agent_root!(
-        agent_root_name: AgentRootsConfig.router_root_name,
-        prompt: augmented,
-        metadata: { source: BrowserInteractive::SOURCE, original_prompt: prompt, current_url: page_url,
-                    page_title: page_title, pin: pin }.compact_blank,
-        genesis: SessionGenesis::WEB_UI,
-        source: turn_source,
-        skip_enqueue: true
-      )
-      # Before the job is enqueued: the session's runtime config is written when
-      # it starts, and the link is what puts the page tools in it.
-      BrowserLink.create!(
-        session: session, api_key: @authenticated_api_key, page_url: page_url.presence,
-        page_title: page_title.presence, page_origin: BrowserLink.origin_of(page_url), last_seen_at: Time.current
-      )
-      HumanMessageCapture.record_web_ui_message(session: session, content: prompt, entry_point: BrowserInteractive::ENTRY_POINT)
-    end
-
-    AgentSessionJob.enqueue_new_session(session.id, images: [], files: [])
 
     render json: session_reference(session), status: :created
+  rescue BrowserInteractive::StartSession::TooLong
+    render_api_error("Unprocessable Entity",
+      "prompt and page context together are too long; send less of the page", status: :unprocessable_entity)
   rescue AgentRootsConfig::AgentRootNotFoundError => e
     render_api_error("Unprocessable Entity", "Router agent root not configured: #{e.message}", status: :unprocessable_entity)
   end
@@ -162,7 +140,8 @@ class Api::V1::BrowserSessionsController < Api::BaseController
     if call.claim!(page_origin: origin)
       render json: { tool_call: tool_call_json(call) }
     else
-      render_api_error("Conflict", "This call is #{call.status.tr('_', ' ')} and must not run", status: :conflict, tool_call_status: call.status)
+      state = call.status == BrowserToolCall::PENDING ? "past its deadline" : call.status.tr("_", " ")
+      render_api_error("Conflict", "This call is #{state} and must not run", status: :conflict, tool_call_status: call.status)
     end
   end
 
@@ -235,8 +214,10 @@ class Api::V1::BrowserSessionsController < Api::BaseController
     AppUrl.placeholder?(base_url) ? nil : "#{base_url}/sessions/#{session_id}"
   end
 
+  # The declared length, and then the bytes themselves: a chunked request
+  # declares none.
   def refuse_an_oversized_body
-    return unless request.content_length.to_i > BODY_LIMIT
+    return unless request.content_length.to_i > BODY_LIMIT || request.raw_post.bytesize > BODY_LIMIT
 
     render_api_error("Too large", "The body may be at most #{BODY_LIMIT / 1.kilobyte} KB", status: :content_too_large)
   end

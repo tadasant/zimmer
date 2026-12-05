@@ -66,15 +66,18 @@ where both shortcuts can also be changed.
   **Always allow this tool here**, or **Deny**.
 - The first click, keystroke or navigation on a site waits too: **Allow once**, **Allow actions on
   ⟨host⟩** (for the rest of the conversation), or **Deny**. Scrolling, waiting and reading never ask.
-  Going to a site that is not part of the conversation is always asked, whatever the options say.
-- A read never returns what is typed in a field, only whether it is filled, and leaves out anything
-  hidden. Typing into a password field is refused: the session asks you to.
+  A navigation the session asks for, to a site that is not part of the conversation, is always
+  asked, whatever the options say. A click on a link, a redirect or Back can still take the tab
+  off the site unasked; the panel says so when it happens and the page there is withheld.
+- A read never returns what is typed in a field or an editable region, only whether it is filled,
+  and leaves out anything hidden. A dropdown lists its options, not which is selected. Typing into a password field is refused: the session asks you to.
 - While the conversation is attached, the page shows a small chip in its bottom-left corner,
   "Zimmer session #N can use this page". It flashes when a call or an action runs.
 - The session can use the tab only while the panel is open. Closing the panel disconnects it at
   once; reopening it (the Zimmer icon on that tab) picks the conversation up. **End** disconnects
   for good and leaves the session running in Zimmer.
-- When the tab moves to another site, the page is withheld: not listed, read, or acted on. Press the
+- When the tab moves to another site, the page is withheld: not listed, read, or acted on, and the
+  session is told the site's origin only. Press the
   Zimmer icon on the tab to attach the conversation to the site it is on. Where the panel shows an
   **Allow ⟨host⟩** button, it also asks Chrome for access to that one site, so the conversation can
   follow the tab back there.

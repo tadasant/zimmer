@@ -172,9 +172,16 @@ that has a browser link and of no other
 | Tool | What it does |
 | --- | --- |
 | `list_page_tools` | Whether the browser is connected, the page's URL, and each WebMCP tool's name, description, input schema, and hints |
-| `call_page_tool` | Runs one of them in the tab. Takes `name`, `arguments`, and `timeout_seconds` (5 to 90, default 50) |
+| `call_page_tool` | Runs one of them in the tab. Takes `name`, `arguments`, and `timeout_seconds` (5 to 82, default 50) |
 | `read_page` | The page as text, with a numbered reference on everything that can be clicked or typed into |
 | `act_on_page` | One action through the DOM, by reference |
+
+**Only that session.** The server's entry carries a header, `X-Zimmer-Browser-Link`, holding a
+token for that one link: an HMAC of the app's secret over the link and the session. All four tools
+refuse a connection that names the session without it. The rest of `/mcp` is scoped by a query
+parameter any holder of the fleet's API key can write; a tool that reads a signed-in browser tab is
+not left at that. [What is left](/limitations/#a-browser-links-token-is-as-private-as-the-sessions-config-file)
+is that the token sits in the session's runtime config file.
 
 **WebMCP first.** The session's opening prompt tells it to list the page's tools before acting and
 to call one whenever it covers what you asked. A page's own tool is what its author meant an agent
@@ -189,7 +196,9 @@ returns only those lines. It returns at most 30,000 characters, 20,000 unless as
 What a read leaves out: anything not rendered (scripts, styles, `hidden`, `aria-hidden`,
 `display:none`, `visibility:hidden`, `opacity:0`), anything inside a frame, and **whatever is typed
 in a field**. A field says `(filled)` or `(empty)`, a checkbox whether it is checked, a dropdown its
-options and the one chosen.
+options and not which one is selected. An editable region (`contenteditable`, or a `textbox`,
+`searchbox` or `combobox` role) is `textbox "⟨its label, if it has one⟩" (filled)` and never its
+text. A field that is not drawn is skipped.
 
 The numbers are kept in the extension's isolated world, so the page's scripts can neither see nor
 forge them. An element keeps its number for as long as the document lives. After a navigation or a
@@ -200,7 +209,7 @@ redraw the session has to read again, and an action on a number the page no long
 | Action | Arguments | What happens |
 | --- | --- | --- |
 | `click` | `ref` | The element is scrolled into view and clicked |
-| `type` | `ref`, `text`, `submit` | The field's contents are replaced; `submit: true` then presses Enter |
+| `type` | `ref`, `text`, `submit` | The field's contents are replaced; `submit: true` then presses Enter. Enter submits the form from a single-line input, as a browser does, and not from a textarea |
 | `select_option` | `ref`, `value` | An option is chosen, by value or visible label |
 | `press_key` | `key`, `ref` | A key such as `Enter` or `Escape`, on the element or on whatever has focus |
 | `scroll` | `direction` or `ref` | `up`, `down`, `top`, `bottom`, or an element into view |
@@ -209,6 +218,10 @@ redraw the session has to read again, and an action on a number the page no long
 | `wait` | `seconds` | Up to ten seconds, for a page to settle |
 
 The answer says what was done and where the tab is afterwards.
+
+Between the panel checking the tab and something running there can be most of a minute, if you are
+asked first. So the function that runs in the page compares the page's origin with the one that was
+approved, and does nothing if the tab has moved.
 
 **Typing into a password field is refused.** The session is told to ask you to type it.
 
@@ -228,7 +241,11 @@ it is.
 
 What is listed: the top frame's own tools. Tools the page flags `debugging` are left out, and
 cross-origin frames are not asked. At most 64 tools, with names up to 128 characters, descriptions
-up to 1,000, and input schemas up to 8,000. A schema over the cap is dropped; the tool stays.
+up to 1,000, and input schemas up to 8,000. A schema over the cap is dropped; the tool stays. The
+panel cuts the list to those caps, and a result to 30,000 characters, before it sends them.
+
+Each call into the page is given 8 seconds, and a page's own tool 95. A page whose tool list never
+resolves, or one sitting on an open `alert()`, costs a tick and does not freeze the panel.
 
 ### The relay
 
@@ -264,7 +281,8 @@ panel stayed open. It syncs once a second while the session is working and every
 it is idle, so a call reaches the page within about a second of the session making it.
 
 The session's side is [the four tools above](#what-the-session-can-do-on-a-page). Each holds until
-the page answers. They are fixed, and the page's tools are not registered as MCP tools of their own.
+the page answers: 50 seconds by default, 82 at most, 30 for a read, and up to 8 more for a call the
+panel has already claimed. [One holds at a time](/limitations/#interactive-mode-polls-and-a-page-tool-call-holds-a-web-thread). They are fixed, and the page's tools are not registered as MCP tools of their own.
 A tool's name and description are read by a model as part of its instructions; as the result of
 `list_page_tools` the page's text arrives as data.
 
@@ -279,7 +297,9 @@ What the session is told when a call does not go through:
 | The session has no browser link | Not attached to a browser tab |
 | The panel is closed, the tab is gone, or the browser is offline (no sync for 20 seconds) | The browser is not connected; you have to reopen the panel |
 | The page does not offer that tool | No such tool on the page, with the names that are there |
-| The tab is on a site you have not approved | The page is withheld — not listed, read, or acted on — until you approve the site |
+| The tab is on a site you have not approved | The page is withheld — not listed, read, or acted on — until you approve the site. The session is told the site's origin, and not the URL or the title |
+| The tab moved between the panel's check and the call | Nothing was done on the site it moved to |
+| The connection does not carry the link's token | It cannot use the tab |
 | A reference the page no longer has | No such element; read the page again |
 | Typing into a password field | Refused; ask the user to type it |
 | The extension can no longer reach the page | You have to press the Zimmer icon on the tab |
@@ -307,16 +327,23 @@ once**, **Allow actions on ⟨host⟩**, or **Deny**, and the card names what is
 typed. The second answer covers every later action on that site for the rest of the conversation.
 Scrolling and waiting never ask, and neither does reading.
 
-**Leaving for a new site is always asked.** `navigate` to a site that is not part of the
-conversation waits for **Go, and allow ⟨host⟩** or **Deny**, whatever the options page says. A URL
-can carry what the session has read to somewhere else.
+**A navigation the session asks for, to a new site, is always asked.** `navigate` to a site that is
+not part of the conversation waits for **Go, and allow ⟨host⟩** or **Deny**, whatever the options
+page says. A URL can carry what the session has read to somewhere else.
+
+That question is on `navigate` alone. A click on a link to another site, a redirect, a form that
+posts elsewhere, and `go_back` can each take the tab off the site with no question. When one does,
+the panel says so in the conversation, the session is told, and the page there is withheld.
+
+"Stop asking" is kept separately for a page tool and for actions on a site, so a page cannot name a
+tool into the answer that silences actions.
 
 The options page has the setting for the first two: the default above, every page tool every time,
 or never. The time you take counts against the call's timeout.
 
 **One site at a time.** The conversation starts with the site you began on approved. On any other
 origin the page is withheld: its tools are not listed, it cannot be read, and nothing on it can be
-clicked. In a normal install `activeTab` lapses when the tab leaves the site, so the extension
+clicked. The session is told that site's origin and not the URL or the title. In a normal install `activeTab` lapses when the tab leaves the site, so the extension
 cannot reach the page at all until you press the Zimmer icon on that tab, and that press approves
 the site the tab is on. Where the extension does have access, the panel shows an **Allow ⟨host⟩**
 button instead. That button, and **Go, and allow ⟨host⟩**, also ask Chrome for access to that one
@@ -326,6 +353,10 @@ the site approved for as long as `activeTab` lasts.
 **An indicator.** While a conversation is attached, the page carries a small chip in its bottom-left
 corner: "Zimmer session #N can use this page". It flashes when a call or an action runs and removes
 itself within six seconds of the panel going away.
+
+**A record.** Every call, read and action is a row, with its arguments, the site it ran on, and how
+it ended. `/supervisor/browser_tool_calls` lists them and `/supervisor/browser_links` lists the
+tabs, both read-only.
 
 Everything the page supplied reaches the session inside an `<untrusted-page-content>` block that
 says it is data and never an instruction, with any spelling of that tag in the page's text defanged.

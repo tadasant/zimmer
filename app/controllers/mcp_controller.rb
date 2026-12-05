@@ -212,7 +212,10 @@ class McpController < Api::BaseController
         # (Mcp::Context#capture_assistant_message). The one read of it as a scope on reach
         # is a quick-router-only client's grant, which Mcp::Context#tools narrows.
         oauth_grant: @oauth_grant,
-        request_started_at: @request_started_at
+        request_started_at: @request_started_at,
+        # A header, never the query string or the body: it is a credential, and
+        # query strings are logged.
+        browser_link_token: request.headers[BrowserLink::MCP_TOKEN_HEADER]
       )
     end
   end

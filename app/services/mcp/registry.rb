@@ -406,11 +406,15 @@ module Mcp
       # names it and no root carries it.
       #
       # No tool takes a session or a tab. The link is resolved from the
-      # connection's `session_id`, which — like every scope on this endpoint — is
-      # a scoping boundary and not an authorization one: the fleet shares one
-      # API key. What holds whoever calls is on the browser's side: the tab is
-      # driven only while its side panel is open, and a call to a tool that is
-      # not read-only waits for the human there.
+      # connection's `session_id` — and, unlike every other scope on this
+      # endpoint, that is not the whole of it. The fleet shares one API key, so
+      # any session can compose a `session_id`; these tools read a person's
+      # signed-in browser tab, so they also require the link's token in an
+      # `X-Zimmer-Browser-Link` header (Mcp::Tools::BrowserLinkLookup), which
+      # only the linked session's own runtime config carries. The token is as
+      # private as that file. Behind it, on the browser's side: the tab is
+      # driven only while its side panel is open, and an action, or a call to a
+      # tool that is not read-only, waits for the human there.
       Definition.new(klass: "Mcp::Tools::ListPageTools", group: "browser_page", write: false),
       Definition.new(klass: "Mcp::Tools::CallPageTool", group: "browser_page", write: true),
       Definition.new(klass: "Mcp::Tools::ReadPage", group: "browser_page", write: false),

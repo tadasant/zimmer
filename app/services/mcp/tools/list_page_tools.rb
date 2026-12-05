@@ -6,7 +6,8 @@ module Mcp
     # as the browser extension last reported it. Only a session started from the
     # extension's interactive mode has a tab (BrowserLink).
     #
-    # In the opt-in `browser_page` group with CallPageTool. The group is what
+    # In the opt-in `browser_page` group with CallPageTool, ReadPage and
+    # ActOnPage. The group is what
     # the injected `zimmer-browser-page` server names; see BrowserInteractive.
     class ListPageTools < Tool
       tool_name "list_page_tools"

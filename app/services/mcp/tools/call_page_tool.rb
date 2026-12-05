@@ -51,19 +51,5 @@ module Mcp
         outcome.text
       end
     end
-
-    # The calling session's browser link, or the error that says it has none.
-    module BrowserLinkLookup
-      module_function
-
-      def for!(context)
-        session_id = context.self_session_id
-        raise ToolError, "This connection names no session, so there is no browser tab to act on." if session_id.nil?
-
-        BrowserLink.find_by(session_id: session_id) ||
-          raise(ToolError, "This session is not attached to a browser tab. Page tools exist only in a conversation started " \
-                           "from the Zimmer browser extension's interactive mode.")
-      end
-    end
   end
 end

@@ -16,7 +16,7 @@ module Mcp
   # which sessions the cross-session wake tool may watch.
   class Context
     attr_reader :tool_groups, :allowed_agent_roots, :base_url, :caller_fingerprint, :self_session_id, :oauth_grant_id,
-                :request_started_at
+                :request_started_at, :browser_link_token
 
     # The SDK wraps whatever is handed to `MCP::Server.new(server_context:)` in an
     # MCP::ServerContext (which carries progress/cancellation plumbing and
@@ -73,9 +73,13 @@ module Mcp
     #   delivers into a session a candidate `live_mode` HumanMessage, recorded only
     #   when the conversation's latest `user` turn was authored by a person
     #   (HumanMessageCapture.record_live_mode_message).
+    # @param browser_link_token [String, nil] the `X-Zimmer-Browser-Link` header, which a session
+    #   attached to a browser tab carries on its `zimmer-browser-page` entry. Unlike everything
+    #   above it IS an authorization: the page tools refuse a connection that does not hold the
+    #   token of the link it names (BrowserLink#mcp_token).
     def initialize(tool_groups: nil, allowed_agent_roots: nil, base_url: nil, caller_fingerprint: nil,
                    session_id: nil, oauth_grant_id: nil, oauth_grant: nil, turn_source: nil,
-                   request_started_at: nil, live_conversation: nil)
+                   request_started_at: nil, live_conversation: nil, browser_link_token: nil)
       @tool_groups = Registry.parse_groups(tool_groups)
       @allowed_agent_roots = parse_list(allowed_agent_roots).presence
       @base_url = base_url.presence || SelfSessionInjector.new.self_target[:base_url]
@@ -86,6 +90,7 @@ module Mcp
       @turn_source = turn_source
       @request_started_at = request_started_at
       @live_conversation = live_conversation
+      @browser_link_token = browser_link_token.presence
     end
 
     # Where the words this connection delivers into a session came from, for the
