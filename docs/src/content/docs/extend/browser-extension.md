@@ -102,10 +102,16 @@ signing in is the fix the card has a **Sign in** link.
 The send is optimistic, but a failure is never silent. The request belongs to the extension's
 service worker, not the page, so navigating away or closing the tab does not cancel it. If it fails
 after the page has gone, the worker keeps the message and its error, the toolbar icon shows a red
-count, and the next time you open the extension on any page the failed card is there, marked with
-the page it came from. Those are kept in the browser's memory only (`chrome.storage.session`), at
-most twenty, and quitting the browser drops them. A send that succeeds after its page has gone needs
-nothing kept: the session exists, and you find it in Zimmer.
+count, and the next time you open the extension on a page of the same site the failed card is
+there, marked with the page it came from. Only the same site: a card is drawn into the page, where
+that page's scripts can read it, so what you typed on one site is never shown on another. Those are
+kept in the browser's memory only (`chrome.storage.session`), at most twenty, and quitting the
+browser drops them. A send that succeeds after its page has gone needs nothing kept: the session
+exists, and you find it in Zimmer. A request Zimmer has not answered in 60 seconds is given up on
+and its card says so; Zimmer may have started the session anyway, so check before you retry.
+
+A failed card lives in its page. Leave the page with one showing and it is gone, the way a failed
+message's text always went with the page. Copy or retry it first.
 
 <kbd>Esc</kbd> closes the crosshair or the composer and leaves the cards alone. With only cards
 showing, <kbd>Esc</kbd> goes to the page.
@@ -174,7 +180,9 @@ flowchart LR
 Send does not wait for that round trip. The content script captures the payload, clears the
 composer, and opens a port to the worker for that one message. The worker sends the request and
 answers on the port. If the port has closed, because the page navigated or the tab was closed, a
-failure is kept for the next page and a success is dropped. If the port closes before an answer
+failure is kept for the next page on the same site and a success is dropped. A page the
+back/forward cache restores has lost its port the same way, and its card says you left before
+Zimmer answered, with no Retry, since the worker may still have that message. If the port closes before an answer
 because the extension itself stopped (reloaded or updated mid-send), the card says the message may
 or may not have arrived and offers Retry, so check Zimmer before you press it.
 

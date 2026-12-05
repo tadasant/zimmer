@@ -36,8 +36,8 @@ message's card says why instead of blaming the key. When the sign-in has expired
 - Type, then `⌘/Ctrl+Enter`. The composer clears at once and a card with a spinner stands for the
   message while it is sent, so you can start the next one straight away. When Zimmer answers, the
   card links to the session it started. If the send fails, the card stays with the reason, your text,
-  **Copy** and **Retry**. A send that fails after you left the page comes back on the next page you
-  open the extension on, and the toolbar icon counts it until then.
+  **Copy** and **Retry**. A send that fails after you left the page comes back the next time you open
+  the extension on that site, and the toolbar icon counts it until then.
 
 Chrome applies an extension's suggested shortcuts when it is installed. A copy loaded before
 `Alt+Shift+X` existed may not have it after a reload — bind it on `chrome://extensions/shortcuts`,

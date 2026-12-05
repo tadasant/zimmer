@@ -16,11 +16,15 @@ const SUBMIT_PORT = "zimmer-quick-router:submit";
 const DROP_PIN_COMMAND = "drop-pin";
 
 // Failed sends whose page went away before the answer came, kept until the
-// extension next opens on a page. In `storage.session`: memory only, cleared
-// when the browser quits, and out of content scripts' reach — the payload is a
-// page's content, which has no business on disk.
+// extension next opens on a page of the same origin. In `storage.session`:
+// memory only, cleared when the browser quits, and out of content scripts'
+// reach — the payload is a page's content, which has no business on disk. The
+// same origin, because a card is drawn into the page's DOM, where the page's
+// own scripts can read it: what was typed on one site is never shown on another.
 const UNDELIVERED_KEY = "undelivered";
 const UNDELIVERED_MAX = 20;
+
+const SUBMIT_TIMEOUT_MS = 60000;
 
 // Two ways to start on the current tab. The toolbar icon, and Alt+Shift+Z bound
 // to it, open the composer at once with the whole page as the context; the
@@ -46,9 +50,11 @@ async function arm(tab, { pin }) {
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
     // Removed only once a page has them: a tab that refused the start leaves
     // them here for the next.
-    await updateUndelivered(async (undelivered) => {
-      await chrome.tabs.sendMessage(tab.id, { type: START_MESSAGE, pin, undelivered });
-      return [];
+    const origin = originOf(tab.url);
+    await updateUndelivered(async (list) => {
+      const here = list.filter((failure) => origin && originOf(failure.payload.page_url) === origin);
+      await chrome.tabs.sendMessage(tab.id, { type: START_MESSAGE, pin, undelivered: here });
+      return list.filter((failure) => !here.includes(failure));
     });
   } catch (error) {
     // chrome:// pages, the Web Store, and PDF viewers refuse injection. There
@@ -100,6 +106,14 @@ function updateUndelivered(change) {
   return run;
 }
 
+function originOf(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 function keepUndelivered(payload, { error, signInUrl }) {
   return updateUndelivered((list) => [...list, { payload, error, signInUrl }].slice(-UNDELIVERED_MAX));
 }
@@ -131,9 +145,15 @@ async function submit(payload) {
       // followed: following one would POST to a login page and read its 200
       // as a sent message.
       credentials: "include",
-      redirect: "manual"
+      redirect: "manual",
+      // The page shows a spinner until this answers; a request that never does
+      // must still end. Zimmer may have started the session anyway.
+      signal: AbortSignal.timeout(SUBMIT_TIMEOUT_MS)
     });
   } catch (error) {
+    if (error?.name === "TimeoutError") {
+      return { ok: false, error: `${baseUrl} did not answer within ${SUBMIT_TIMEOUT_MS / 1000} seconds. It may still have started the session, so check Zimmer before you retry.` };
+    }
     return { ok: false, error: `Could not reach ${baseUrl} (${error?.message || error}). Is the URL right, and can this browser reach it?` };
   }
 
@@ -165,7 +185,7 @@ async function submit(payload) {
 // Linked on the web UI URL Zimmer reports, not on `baseUrl`: the URL the
 // extension sends to can be a host that serves the API and nothing else.
 // Without a usable `session_url`, the session is linked on `baseUrl`. Only an
-// http(s) URL becomes a link, since the toast puts it in an href.
+// http(s) URL becomes a link, since the sent card puts it in an href.
 function sessionLink(body, baseUrl) {
   try {
     const url = new URL(body.session_url);

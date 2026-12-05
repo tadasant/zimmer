@@ -4133,10 +4133,12 @@ itself, or set the base URL to the address people actually use.
 The [browser extension](/extend/browser-extension/)'s send is optimistic, and the request belongs to
 the service worker, so leaving the page does not cancel it. What leaves with the page is the card.
 A send that then succeeds shows nothing anywhere: the session exists, but its link is gone, so find
-it in Zimmer. A send that then fails is kept for the next page the extension opens on, with a count
-on the toolbar icon, but only in `chrome.storage.session`. Quitting the browser before opening the
+it in Zimmer. A send that then fails is kept for the next page on the same site the extension opens
+on, with a count on the toolbar icon, but only in `chrome.storage.session`. If you never open the
+extension on that site again, the count stays and the message is never shown. Quitting the browser before opening the
 extension again drops it, and so does Chrome stopping an idle service worker before the answer
-arrives. Twenty such failures at most are kept; older ones go first.
+arrives. Twenty such failures at most are kept; older ones go first. Once a failed card is on a
+page, it lives only there: leaving the page without Copy or Retry drops it.
 
 ### An unpacked browser extension does not update itself
 

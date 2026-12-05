@@ -125,7 +125,7 @@ to sign in rather than that its key is wrong. Zimmer's own JSON 401 still points
 the test releases it, which is how it checks that a second composer opens and takes typing while
 the first message is in flight, that several sends each get their own card, that a refused send
 keeps its text with Retry and Copy, and that a send which fails after its page navigated away comes
-back on the next page the extension opens on.
+back on the next page of the same site the extension opens on, and never on another site.
 
 ## The migrations are replayed, in their own job
 

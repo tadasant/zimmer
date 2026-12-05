@@ -314,6 +314,12 @@
   // failed. It outlives the composer, so a send never holds the composer up.
   const state = { host: null, root: null, dock: null, tray: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null, draft: "" };
 
+  // Chrome closes a page's extension ports when it goes into the back/forward
+  // cache, and the worker then treats the page as gone. A send whose port
+  // closed while the page was away has an answer the page will never get.
+  let leftPage = false;
+  window.addEventListener("pagehide", () => { leftPage = true; });
+
   function mount() {
     if (state.host) return;
     const host = document.createElement("div");
@@ -546,10 +552,16 @@
     try {
       port = chrome.runtime.connect({ name: SUBMIT_PORT });
       port.onMessage.addListener(settle);
-      port.onDisconnect.addListener(() => settle({
-        ok: false,
-        error: "The extension stopped before Zimmer answered, so this may or may not have arrived. Check Zimmer before you retry."
-      }));
+      port.onDisconnect.addListener(() => settle(leftPage
+        ? {
+            ok: false,
+            retry: false,
+            error: "You left the page before Zimmer answered. If it was sent, the session is in Zimmer; if not, the extension shows it again the next time you open it on this site."
+          }
+        : {
+            ok: false,
+            error: "The extension stopped before Zimmer answered, so this may or may not have arrived. Check Zimmer before you retry."
+          }));
       port.postMessage({ payload: item.payload });
     } catch (error) {
       settle({ ok: false, error: `The extension could not send this (${error?.message || error}). Reload the page and try again.` });
@@ -587,7 +599,9 @@
   // not a resend. `signInUrl`, when the access proxy's sign-in is the fix: a
   // link that opens it in a new tab, so the human does not have to copy a URL
   // out of the text.
-  function renderFailed(item, { error, signInUrl }) {
+  // `retry: false` when a retry could duplicate a send that is still being
+  // answered elsewhere; Copy stays.
+  function renderFailed(item, { error, signInUrl, retry = true }) {
     clearTimeout(item.timer);
     item.node.className = "item failed";
 
@@ -617,9 +631,12 @@
     const buttons = el("div", "buttons");
     const copy = el("button", "copy", "Copy");
     copy.addEventListener("click", () => copyText(message, copy));
-    const retry = el("button", "retry", "Retry");
-    retry.addEventListener("click", () => submit(item));
-    buttons.append(copy, retry);
+    buttons.append(copy);
+    if (retry) {
+      const retryButton = el("button", "retry", "Retry");
+      retryButton.addEventListener("click", () => submit(item));
+      buttons.append(retryButton);
+    }
     item.node.append(buttons);
   }
 
@@ -664,7 +681,8 @@
       cancel();
       return;
     }
-    if (event.key === "Enter" && state.overlay && !state.composer) {
+    // Enter on a card's own button presses that button.
+    if (event.key === "Enter" && state.overlay && !state.composer && !event.composedPath().includes(state.tray)) {
       event.preventDefault();
       event.stopPropagation();
       state.pin = null;
@@ -705,7 +723,8 @@
       startComposer();
     }
     // Sends that failed after the page they were typed on had gone: the worker
-    // kept them, and hands them to the next page the extension opens on.
+    // kept them, and hands them to the next page on the same site the extension
+    // opens on.
     for (const failure of message.undelivered || []) {
       renderFailed(addItem(failure.payload), failure);
     }

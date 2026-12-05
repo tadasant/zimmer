@@ -194,7 +194,7 @@ const FIXTURE = '<!doctype html><html><head><title>Fixture</title></head><body><
     await send('service tokens only');
     await host.locator('.error').waitFor({ timeout: 30000 });
     const serviceOnly = await host.locator('.error').innerText();
-    assert(serviceOnly.includes('service tokens only') && serviceOnly.includes('will not help') && serviceOnly.includes('/api'), `the composer says signing in will not help (${serviceOnly})`);
+    assert(serviceOnly.includes('service tokens only') && serviceOnly.includes('will not help') && serviceOnly.includes('/api'), `the card says signing in will not help (${serviceOnly})`);
     assert(!serviceOnly.includes('Quick Router key'), 'it does not blame the key');
     assert((await host.locator('.failed .message').innerText()) === 'service tokens only', 'the text is kept for a retry');
     assert(received.length === delivered, 'nothing more reached the ingest');
@@ -216,7 +216,7 @@ const FIXTURE = '<!doctype html><html><head><title>Fixture</title></head><body><
     await send('not zimmer');
     await host.locator('.error').waitFor({ timeout: 30000 });
     const notZimmer = await host.locator('.error').innerText();
-    assert(notZimmer.includes('not as Zimmer') && (await host.locator('.toast').count()) === 0, `no toast, and the composer says so (${notZimmer})`);
+    assert(notZimmer.includes('not as Zimmer') && (await host.locator('.toast').count()) === 0, `no toast, and the failed card says so (${notZimmer})`);
     assert(received.length === delivered, 'nothing more reached the ingest');
   } finally {
     edge.close();

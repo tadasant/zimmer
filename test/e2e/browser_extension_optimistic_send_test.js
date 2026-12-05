@@ -13,9 +13,11 @@
 // several sends can be in flight at once, each with its own card; a card ends
 // as the link to its session; a failed send keeps its text, with Retry (which
 // resends the captured payload) and Copy, and a sign-in link when the worker
-// offers one; Esc closes the composer and leaves the cards; and a send that
-// fails after its page navigated away is kept by the worker, counted on the
-// toolbar badge, and handed to the next page the extension opens on.
+// offers one; Esc closes the composer and leaves the cards; a send that fails
+// after its page navigated away is kept by the worker, counted on the toolbar
+// badge, and handed to the next page on the same site the extension opens on —
+// never to another site; and a port the extension closes mid-send ends as a
+// card that says the message may or may not have arrived.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const http = require('http');
@@ -86,7 +88,7 @@ const FIXTURE = `<!doctype html><html><head><title>Fixture</title></head><body>
   fs.cpSync(path.join(__dirname, '..', '..', 'browser-extension'), ext, { recursive: true });
   // Granted statically, for the reason browser_extension_test.js gives.
   const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json')));
-  manifest.host_permissions = [`${BASE_URL}/*`, 'http://127.0.0.1/*'];
+  manifest.host_permissions = [`${BASE_URL}/*`, 'http://127.0.0.1/*', 'http://localhost/*'];
   fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
   const context = await chromium.launchPersistentContext(path.join(work, 'profile'), {
@@ -237,6 +239,17 @@ const FIXTURE = `<!doctype html><html><head><title>Fixture</title></head><body>
       badge = await worker.evaluate(() => chrome.action.getBadgeText({}));
     }
     assert(badge === '1', `the toolbar badge counts the undelivered failure (${badge})`);
+    const other = await context.newPage();
+    await other.goto(FIXTURE_URL.replace('127.0.0.1', 'localhost'));
+    await worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ url: 'http://localhost/*' });
+      await arm(tab, { pin: false });
+    });
+    const ohost = other.locator('#zimmer-quick-router-host');
+    await ohost.locator('.composer').waitFor();
+    assert((await ohost.locator('.failed').count()) === 0, 'a page on another site is not shown it');
+    assert((await worker.evaluate(() => chrome.action.getBadgeText({}))) === '1', 'and it is still kept');
+    await other.close();
     await start(false);
     await host.locator('.failed').waitFor();
     assert((await host.locator('.failed .message').innerText()) === 'sixth: sent, then I navigated away', 'the next page the extension opens on shows it, text and all');
@@ -246,6 +259,23 @@ const FIXTURE = `<!doctype html><html><head><title>Fixture</title></head><body>
     assert((await worker.evaluate(() => chrome.action.getBadgeText({}))) === '', 'the badge clears once a page has it');
     assert((await worker.evaluate(() => chrome.storage.session.get('undelivered'))).undelivered.length === 0, 'and the worker no longer keeps it');
     await page.keyboard.press('Escape');
+    await host.locator('.failed .close').click();
+
+    console.log('Step 9: a port the extension closes mid-send is a "may or may not have arrived"...');
+    await worker.evaluate(() => {
+      globalThis.__cut = (port) => port.disconnect();
+      chrome.runtime.onConnect.addListener(globalThis.__cut);
+    });
+    await start(false);
+    await host.locator('.composer').waitFor();
+    await host.locator('textarea').fill('seventh: the extension reloaded mid-send');
+    await host.locator('.send').click();
+    await host.locator('.failed').waitFor();
+    const stopped = await host.locator('.failed .error').innerText();
+    assert(stopped.includes('may or may not have arrived'), `the card says the outcome is unknown (${stopped})`);
+    assert((await host.locator('.failed .message').innerText()) === 'seventh: the extension reloaded mid-send', 'and keeps the text');
+    await worker.evaluate(() => chrome.runtime.onConnect.removeListener(globalThis.__cut));
+    if (await waitForHeld(1)) release('ok');
     await host.locator('.failed .close').click();
     await page.close();
   } finally {
