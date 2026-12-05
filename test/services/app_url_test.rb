@@ -1,4 +1,5 @@
 require "test_helper"
+require "mocha/minitest"
 
 class AppUrlTest < ActiveSupport::TestCase
   # The meaningful behavior: the host is read from the deploy-provisioned

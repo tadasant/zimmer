@@ -63,7 +63,7 @@ MCP clients that only know how to send a bearer token can send the same key as
 `Authorization: Bearer <key>` instead. There is one credential either way.
 
 Links in tool output (session URLs, `/outcomes`, `/costs`, the transcript download) are built on the
-configured base URL (`ZIMMER_PROD_BASE_URL`), not on the host the request came in on, so a client
+configured base URL (`ZIMMER_PROD_BASE_URL`, or `ZIMMER_STAGING_BASE_URL` / `ZIMMER_LOCAL_BASE_URL`), not on the host the request came in on, so a client
 that reaches `/mcp` through a second hostname still gets links to the web UI. Only an instance with
 no base URL configured falls back to the request's host.
 

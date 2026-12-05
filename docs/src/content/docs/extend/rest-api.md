@@ -1043,6 +1043,8 @@ route on this page answers it `401`, and these two answer every other key `401`:
   `{ outcome, fired, message, trigger: {id, name}, session: {id, status, url} | null }`. `201` when it
   fired; `429` for `burst_notice` / `burst_suppressed`, `409` for `pending_session`, `404` for a
   trigger not on the allowlist, `422` for bad variables and the rest. A disabled plugin gets `403`.
+  The session `url` is built on the configured base URL (`ZIMMER_PROD_BASE_URL`) when one is set,
+  and on the host the request came in on otherwise. So is a work-backlog pull's session `url`.
 
 The full contract, with the MCP equivalent, is on [Zimmer plugins](/extend/zimmer-plugins/#the-plugins-contract).
 Plugins are registered on **Settings → Zimmer plugins** or with the `external_apps` MCP tool group.
