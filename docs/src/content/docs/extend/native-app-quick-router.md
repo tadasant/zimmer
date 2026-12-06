@@ -30,7 +30,7 @@ and every token's `resource` is `<origin>/mcp`. Discovery, the sign-in sheet, `/
 audience against its configured issuer (`OauthServer::Config#resource`), never against the request's
 `Host`. So `/mcp` may be served on a hostname of its own, as long as the edge forwards the request with
 `Host` rewritten to the origin's name. Without that rewrite, Rails' host authorization refuses the
-request, unless the name is in `ZIMMER_ALLOWED_HOSTS`.
+request unless the name is on [the Host allow-list](/operate/deploying/#the-host-allow-list).
 
 **Behind the [Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Cloudflare Access answers
 the app before Zimmer does.** The sign-in sheet is a browser, so it can run Access's own login. Every
@@ -42,10 +42,10 @@ reports a 401 reading `/.well-known/oauth-protected-resource/mcp`.
 Being on the tailnet does not help unless the name resolves to the tailnet address. Public DNS sends the
 custom domain to Cloudflare whether or not Tailscale is on.
 
-The way through is a deployment setting, not app or Zimmer code. There are three:
+There are three ways through. None needs Zimmer code; the first also needs the app to send `/mcp` to a hostname of its own.
 
-- **An Access bypass for the sign-in paths, plus `/mcp` on its own hostname guarded by a device
-  certificate.** This is Tadas's deployment. An open bypass covers `/.well-known/oauth-protected-resource*`,
+- **An Access bypass for the sign-in paths, plus `/mcp` on its own hostname that admits only the
+  phone's device certificate.** This is Tadas's deployment. An open bypass covers `/.well-known/oauth-protected-resource*`,
   `/.well-known/oauth-authorization-server*`, `/oauth/token` and `/oauth/revoke` on the web origin.
   Zimmer already guards each of these itself: the metadata is public by design, and the token endpoint
   needs a PKCE-bound code or a refresh token. `/mcp` stays behind Access on the web origin. The app
@@ -53,8 +53,8 @@ The way through is a deployment setting, not app or Zimmer code. There are three
   Access app. Cloudflare asks every TLS handshake for a client certificate, and a WAF rule blocks any
   request without a verified, unrevoked certificate whose fingerprint is pinned for that hostname. The
   certificate is signed by Cloudflare's managed CA for a key in the phone's Secure Enclave. The tunnel
-  serves exactly `/mcp` there, and every other path is a 404. A stolen token is useless without the
-  phone. The edge is configured outside this repository, and Strad's app chooses the MCP hostname itself.
+  serves exactly `/mcp` there, and every other path is a 404. Off the tailnet, a stolen token is useless
+  without the phone. The edge is configured outside this repository, and Strad's app chooses the MCP hostname itself.
 - **An Access bypass for the sign-in paths and `/mcp`** on the web origin. This is simpler, and it is
   the same opening any remote MCP client, such as a Claude.ai connector, needs. But it leaves `/mcp`
   guarded by the token alone, reachable from anywhere.

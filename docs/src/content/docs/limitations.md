@@ -1729,10 +1729,11 @@ sign-in paths, and serves `/mcp` on a separate hostname that admits only a pinne
 The alternatives are opening `/mcp` in Access too, or resolving the domain to the tailnet on the phone.
 See [Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
 
-**A shortcut or script cannot use the native app's route.** The certificate's key is in the phone's
-Secure Enclave, inside the app's keychain, and the MCP hostname serves only `/mcp`. An iOS Shortcut's
-*Get Contents of URL* cannot present a client certificate. To call Zimmer from a Shortcut through that
-route, the app that holds the certificate has to expose an App Intent and make the call itself.
+**A shortcut or script cannot use the native app's route.** The certificate's private key lives in the
+phone's Secure Enclave, and only the app that made it can use it. An iOS Shortcut's *Get Contents of
+URL* cannot present a client certificate, so the MCP hostname refuses it. To call Zimmer from a Shortcut
+through that route, the app that holds the certificate has to expose an App Intent and make the call
+itself.
 
 **A native app's screen contents leave the phone as the app captured them.** `screen_context` is
 fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen

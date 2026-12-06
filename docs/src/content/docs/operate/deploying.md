@@ -317,8 +317,8 @@ refused Host is logged at ERROR as `[ActionDispatch::HostAuthorization::DefaultR
 `assume_ssl` and `force_ssl` are unaffected. Host authorization runs before the SSL middleware, so a
 forged Host gets a `403`, not an https redirect to itself.
 
-The iOS app's host (`zimmer-app.tadasant.com`) needs no entry here. The edge rewrites its Host to the
-main domain before the request reaches Rails.
+The iOS app's host (`zimmer-app.tadasant.com`) and the native-app MCP host (`zimmer-mcp.tadasant.com`)
+need no entry here. The edge rewrites their Host to the main domain before the request reaches Rails.
 
 ### The iOS app's edge audience
 
