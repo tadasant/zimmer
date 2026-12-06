@@ -57,7 +57,8 @@ final class InAppLinksUITests: XCTestCase {
     }
 
     /// `zimmer://sessions/<id>` opens a session on the deployment in front; a link that is not
-    /// one of ours, or whose page is not https, does nothing and the app does not crash.
+    /// one of ours, or whose page is not https, does nothing and the app does not crash; and a
+    /// page on a deployment this phone does not have opens in the browser.
     func test_a_bare_session_link_opens_here_and_a_malformed_one_is_ignored() throws {
         let app = launch([])
         XCTAssertTrue(app.descendants(matching: .any)["session.row.1038"].waitForExistence(timeout: timeout), "the board")
@@ -72,6 +73,11 @@ final class InAppLinksUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["#1044"].waitForExistence(timeout: timeout), "the session opens in the app")
         XCTAssertEqual(app.state, .runningForeground)
         attachScreenshot(app, named: "open-url-scheme-bare-session")
+
+        // A page on a deployment that is not on this phone is the browser's, as it would have
+        // been without the app: Safari comes to the front.
+        openFromElsewhere(app, "zimmer://open?url=https%3A%2F%2Felsewhere.invalid%2Fsessions%2F1")
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: timeout), "the browser took the page")
     }
 
     /// As another app would: the system hands the URL to the app registered for its scheme. iOS

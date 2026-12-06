@@ -66,7 +66,10 @@ final class Workspaces: ObservableObject {
         switch link {
         case let .page(target): page = target
         case let .path(path):
-            guard let web = active?.origins.web else { return }
+            guard let web = active?.origins.web else {
+                log.info("ignored a zimmer://sessions link with no deployment on this phone")
+                return
+            }
             page = ServerURL.join(web, path)
         }
         showingSwitcher = false

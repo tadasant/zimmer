@@ -88,6 +88,9 @@ final class AppModel: ObservableObject {
     /// A page another app asked for (`Workspaces.openFromElsewhere`) before the sign-in had been
     /// read, opened once `start` has read it.
     private var pendingExternalPage: URL?
+    /// `start` is reading the sign-in: a page that arrives now waits for the answer, even when an
+    /// earlier read (before the phone's first unlock) found none.
+    private var isReadingSignIn = false
     /// When the edge's credential expires, on a deployment that has one.
     @Published private(set) var edgeExpiry: Date?
     /// The navigation stack: session ids, so a push or a deep link can open one.
@@ -259,17 +262,17 @@ final class AppModel: ObservableObject {
     /// time the app comes to the front signed out, because a launch-time Keychain read can
     /// fail (a push before the phone's first unlock) and that is not a sign-out.
     func start() async {
+        isReadingSignIn = true
         let signIn = await connection.auth.signIn
         signedInOrigins = signIn?.origins
         isSignedIn = signIn != nil
-        guard signIn != nil else {
-            openPendingExternalPage()
-            return
-        }
+        isReadingSignIn = false
+        // Before the board loads: the session page loads its own.
+        openPendingExternalPage()
+        guard signIn != nil else { return }
         await renewEdgeAheadOfExpiry()
         await refresh()
         openFixtureScreen()
-        openPendingExternalPage()
         if !environment.isFixture { await PushCoordinator.shared.enable() }
     }
 
@@ -1210,7 +1213,7 @@ final class AppModel: ObservableObject {
     /// Before the sign-in has been read there are no origins to check it against, so it waits
     /// for `start`.
     func openFromElsewhere(_ url: URL) {
-        guard let isSignedIn else {
+        guard let isSignedIn, !isReadingSignIn else {
             pendingExternalPage = url
             return
         }

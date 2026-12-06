@@ -680,13 +680,14 @@ the phone's rather than a deployment's: the call log's level (the last one any d
 the address the sign-in screen offers first (the last one signed in to).
 
 **Links from other apps.** The app registers the `zimmer` URL scheme, so another app on the phone
-can open a Zimmer page in it rather than in Safari. Strad's composer does, with its *Open in
-Zimmer* button. The link is `zimmer://open?url=<the page's https URL, percent-encoded>`, for
+can open a Zimmer page in it rather than in Safari; Strad's composer builds its *Open in Zimmer*
+button on it. The link is `zimmer://open?url=<the page's https URL, percent-encoded>`, for
 example `zimmer://open?url=https%3A%2F%2Fzimmer.tadasant.com%2Fsessions%2F123`, and the page opens
 exactly as a link tapped in a transcript does. If the page is on a deployment behind the one in
 front, the app switches to it first. A page on a deployment that is not on this phone, or one the
-app has no screen for, opens in the browser, and so does any link while no deployment is signed in.
-`zimmer://sessions/<id or slug>` opens a session on the deployment in front. A `url` that is not
+app has no screen for, opens in the browser, and so does a page whose deployment is signed out.
+`zimmer://sessions/<id or slug>` opens a session on the deployment in front, and does nothing with
+no deployment on the phone. A `url` must be percent-encoded. One that is not
 https, or a link in any other shape, does nothing. A plain https link tapped in another app still
 [opens the browser](/limitations/#a-zimmer-https-link-tapped-in-another-app-opens-the-browser).
 

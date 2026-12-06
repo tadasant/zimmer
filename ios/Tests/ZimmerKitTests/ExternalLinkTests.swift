@@ -16,7 +16,7 @@ final class ExternalLinkTests: XCTestCase {
                        "the scheme and host are case-insensitive, and the page keeps its query and fragment")
         XCTAssertEqual(link("zimmer://open?url=https://zimmer.example.com/sessions/123"),
                        .page(URL(string: "https://zimmer.example.com/sessions/123")!),
-                       "a sender that forgot to encode still names the page")
+                       "an unencoded page with no query of its own still reads; senders should encode")
         XCTAssertEqual(link("zimmer://open?other=1&url=https%3A%2F%2Fzimmer.example.com%2F"),
                        .page(URL(string: "https://zimmer.example.com/")!))
     }
