@@ -307,7 +307,8 @@ refused too. The app schedules a notification for an hour into that last week to
 notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
 asks for the renewal once each time Zimmer comes to the front, so a sheet closed unfinished is asked
 for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
-opening Zimmer on the phone renews it.
+opening Zimmer on the phone renews it. The *Ask Zimmer* shortcut is refused the same way, and says to
+open the app and sign in.
 
 This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
 reached production, and two code reads found nothing in the Live changes of the days before that could

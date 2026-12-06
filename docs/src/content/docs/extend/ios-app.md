@@ -778,6 +778,29 @@ does not end the connection either; see
 which happens before the phone's first unlock, is retried on the next request rather than treated as
 signed out.
 
+## Ask Zimmer from a Shortcut
+
+The app adds an **Ask Zimmer** action to Shortcuts and Siri (`StartQuickRouterIntent`, with
+`ZimmerShortcuts` offering it as "Ask Zimmer" with no setup). It takes the words as **Request** and
+starts a Quick Router session from them through `POST /api/v1/quick_router`, the same route the app's
+own Quick Router uses. It runs in the background and does not open the app. It returns a **Zimmer
+Session** that has a *Session ID* and a *URL*, so the next action can show it in a notification or
+open it. Turn on **Spoken** when the words were dictated. The request then carries
+`X-Zimmer-Input-Modality: voice_dictation`, so the agent allows for transcription slips. The
+intended setup on the Action Button is: dictate to the clipboard, stop if that came back empty,
+*Ask Zimmer* with the transcript, then show a notification with the result.
+
+It uses the deployment in front, with the app's own sign-in and app-host edge credential, and
+**never asks for either**. A Shortcut has no screen for a sign-in sheet, so a refusal is the
+answer. If the app has never signed in, or the edge refuses the stored Cloudflare Access credential
+(expired, missing, or redirected to the Access login), or the Zimmer sign-in has ended or is still
+refused after a refresh, Shortcuts shows the same sentence: *"Zimmer needs you to sign in again. Open
+the Zimmer app, sign in, then run this shortcut again."* Opening the app renews the edge credential as
+it does at every launch. Every other failure gets its own short sentence and never the raw HTTP
+answer: a blank request (refused before anything is sent), the server's rate limit, no network, a
+timeout, a 5xx, a refusal in Zimmer's own words, and an answer this build cannot read. The mapping
+is `AskZimmerFailure` in ZimmerKit, tested in `AskZimmerTests`.
+
 ## Push notifications
 
 The app asks for permission after sign-in and registers the phone (`POST /api/v1/apns_devices`). It

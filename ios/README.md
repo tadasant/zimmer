@@ -379,6 +379,9 @@ Each unblocks the next:
 
 ## What is not verified
 
+- **The *Ask Zimmer* shortcut on a device** (`App/Zimmer/Intents/AskZimmerIntent.swift`): CI compiles
+  it, and the start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux. It
+  has not been run from Shortcuts, the Action Button or Siri, and no UI test can drive Shortcuts.
 - **Two deployments signed in on one real phone**: the switcher, the add flow and per-deployment
   isolation are driven against the fixture; the Keychain items per deployment and a push tapped
   from the deployment behind the one in front have not run on a device.

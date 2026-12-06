@@ -23,6 +23,10 @@ public protocol ZimmerAPI: SessionActionsAPI, SessionDetailExtrasAPI, CatalogAPI
     /// Start a Quick Router session from a plain-language request, with what the web
     /// bubble's Advanced accordion and attach buttons add; returns its id.
     func startQuickRouter(_ request: QuickRouterRequest) async throws -> Int
+    /// The same start, saying how the words were produced (`ClientSource.Modality`; nil
+    /// claims nothing), and answered with the new session's URL as well as its id — what
+    /// the *Ask Zimmer* shortcut hands back to the Shortcut that ran it.
+    func startQuickRouter(_ request: QuickRouterRequest, modality: ClientSource.Modality?) async throws -> QuickRouterStart
     /// Register this phone for push notifications (idempotent: an upsert on the token).
     func registerDevice(token: String, environment: APNsEnvironment, deviceName: String?, appVersion: String?) async throws
     /// Unregister it, on sign-out.
@@ -37,6 +41,11 @@ extension ZimmerAPI {
     /// A client that cannot say where a message came from sends it as any other.
     public func followUp(_ id: Int, prompt: String, from source: ClientSource) async throws -> FollowUpResult {
         try await followUp(id, prompt: prompt)
+    }
+
+    /// A client that cannot say where a start came from, or read its URL, starts it as any other.
+    public func startQuickRouter(_ request: QuickRouterRequest, modality: ClientSource.Modality?) async throws -> QuickRouterStart {
+        QuickRouterStart(sessionID: try await startQuickRouter(request), sessionURL: nil)
     }
 
     /// The page's first read: the newest hundred.
@@ -128,8 +137,14 @@ public struct ZimmerHTTPClient: ZimmerAPI {
     }
 
     public func startQuickRouter(_ request: QuickRouterRequest) async throws -> Int {
-        let response: QuickRouterResponse = try await post("/api/v1/quick_router", json: request.json)
-        return response.session_id
+        try await startQuickRouter(request, modality: nil).sessionID
+    }
+
+    public func startQuickRouter(_ request: QuickRouterRequest, modality: ClientSource.Modality?) async throws -> QuickRouterStart {
+        var said = source
+        said.modality = modality
+        let response: QuickRouterResponse = try await post("/api/v1/quick_router", json: request.json, source: said)
+        return QuickRouterStart(sessionID: response.session_id, sessionURL: response.session_url.flatMap(URL.init(string:)))
     }
 
     public func registerDevice(token: String, environment: APNsEnvironment, deviceName: String?, appVersion: String?) async throws {

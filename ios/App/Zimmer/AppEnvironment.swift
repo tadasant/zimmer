@@ -122,6 +122,16 @@ final class AppEnvironment {
         return true
     }
 
+    /// The deployment in front, for a caller with no screen to show: the *Ask Zimmer*
+    /// shortcut. Its own connection from the same Keychain items, never interactive, so a
+    /// refused edge credential fails the call rather than raising a sign-in sheet behind a
+    /// Shortcut. Nil when no deployment is signed in.
+    func backgroundConnection() -> (api: ZimmerAPI, web: URL)? {
+        _ = reloadIfEmpty()
+        guard let deployment = deployments.active else { return nil }
+        return (connectionFor(deployment, interactive: false).api, deployment.origins.web)
+    }
+
     // MARK: - Adding, renaming, ordering and removing
 
     /// A connection for a deployment not on the list yet, to sign in through. Its tokens go to its
