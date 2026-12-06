@@ -241,6 +241,8 @@ expect ITSAppUsesNonExemptEncryption false
 expect CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName AppIcon
 expect ZimmerDefaultAPIBaseURL "$base_url"
 expect ZimmerDefaultWebBaseURL "$web_url"
+# Strad's "Open in Zimmer" sends `zimmer://open?url=…`; without the scheme those links go nowhere.
+expect CFBundleURLTypes:0:CFBundleURLSchemes:0 zimmer
 [ -f "$app/Assets.car" ] || fail "no compiled asset catalog — the app icon is missing"
 [ -f "$app/PrivacyInfo.xcprivacy" ] || fail "no privacy manifest in the app bundle"
 if grep -aq '\$(' "$plist"; then fail "Info.plist carries a malformed \$(...) build setting"; fi

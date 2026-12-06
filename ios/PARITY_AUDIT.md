@@ -69,7 +69,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 
 **Needs something outside this repo**
 
-27. Universal links: a tapped `https://<zimmer>/sessions/:id` never opens the app. Needs the Associated Domains entitlement enabled in the Apple developer portal, plus an `apple-app-site-association` served by Rails and `onOpenURL` in the app (E).
+27. Universal links: a tapped `https://<zimmer>/sessions/:id` never opens the app. Another app can open a page in it through the `zimmer` scheme (`zimmer://open?url=<https URL>`, or `zimmer://sessions/<id>` on the deployment in front): `CFBundleURLTypes` in `Info.plist`, `onOpenURL` in `ZimmerApp.swift`, routed through `Workspaces.openFromElsewhere` and `AppModel.openInApp`. Plain https links still need the Associated Domains entitlement enabled in the Apple developer portal, an `associated-domains` entitlement, and an `apple-app-site-association` served by Rails (E).
 
 ## Matrix
 

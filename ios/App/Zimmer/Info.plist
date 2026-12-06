@@ -35,6 +35,11 @@
     photo and file pickers, which run outside the app and need no key.
     `ios/bin/testflight check` asks every binary in the archived app for the APIs that need a
     purpose string, and fails when one is referenced and its key is missing.
+  * `CFBundleURLTypes` — the `zimmer` scheme, so another app (Strad's "Open in Zimmer") can open
+    a Zimmer page here: `zimmer://open?url=<percent-encoded https URL>`, handled by `onOpenURL`
+    in ZimmerApp.swift. The OAuth callback scheme (`com.tadasant.zimmer`) is deliberately not
+    listed: `ASWebAuthenticationSession` catches its callback itself, and registering it would
+    let any app hand the app a callback.
   * `UIBackgroundModes` `audio` — a Live Mode voice call carries on with the screen locked or the
     app in the background (in the car, mostly). It holds audio only while a call runs.
 -->
@@ -68,6 +73,19 @@
 	<string>$(ZIMMER_DEFAULT_API_BASE_URL)</string>
 	<key>ZimmerBuildEnvironment</key>
 	<string>$(ZIMMER_BUILD_ENVIRONMENT)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.tadasant.zimmer.open</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>zimmer</string>
+			</array>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

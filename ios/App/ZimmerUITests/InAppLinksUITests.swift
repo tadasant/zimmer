@@ -38,6 +38,50 @@ final class InAppLinksUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["#1040"].waitForExistence(timeout: timeout), "Back returns to the transcript")
     }
 
+    /// Strad's "Open in Zimmer": `zimmer://open?url=<https URL>`. The page is on Lab, the fixture's
+    /// second deployment, while Workshop is in front, so the app switches to Lab and opens the
+    /// session there rather than handing the link to Safari.
+    func test_an_open_link_from_another_app_switches_deployment_and_opens_the_session() throws {
+        let app = launch(["-ZimmerFixtureDeployments"])
+        XCTAssertTrue(app.descendants(matching: .any)["session.row.1038"].waitForExistence(timeout: timeout), "Workshop's board")
+        XCTAssertEqual(app.buttons["deployments.open"].label, "Deployment: Workshop")
+
+        openFromElsewhere(app, "zimmer://open?url=https%3A%2F%2Flab.invalid%2Fsessions%2F4207")
+
+        XCTAssertTrue(app.navigationBars["#4207"].waitForExistence(timeout: timeout), "Lab's session opens in the app")
+        XCTAssertEqual(app.state, .runningForeground, "and the app stays in front: no browser took the link")
+        attachScreenshot(app, named: "open-url-scheme-lab-session")
+        app.navigationBars["#4207"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["session.row.4207"].waitForExistence(timeout: timeout), "on Lab's board")
+        XCTAssertTrue(waitForLabel(app.buttons["deployments.open"], "Deployment: Lab"))
+    }
+
+    /// `zimmer://sessions/<id>` opens a session on the deployment in front; a link that is not
+    /// one of ours, or whose page is not https, does nothing and the app does not crash.
+    func test_a_bare_session_link_opens_here_and_a_malformed_one_is_ignored() throws {
+        let app = launch([])
+        XCTAssertTrue(app.descendants(matching: .any)["session.row.1038"].waitForExistence(timeout: timeout), "the board")
+
+        openFromElsewhere(app, "zimmer://open?url=javascript%3Aalert(1)")
+        openFromElsewhere(app, "zimmer://open")
+        openFromElsewhere(app, "zimmer://nonsense/at/all")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(app.descendants(matching: .any)["session.row.1038"].waitForExistence(timeout: timeout), "still on the board")
+
+        openFromElsewhere(app, "zimmer://sessions/1044")
+        XCTAssertTrue(app.navigationBars["#1044"].waitForExistence(timeout: timeout), "the session opens in the app")
+        XCTAssertEqual(app.state, .runningForeground)
+        attachScreenshot(app, named: "open-url-scheme-bare-session")
+    }
+
+    /// As another app would: the system hands the URL to the app registered for its scheme. iOS
+    /// may ask first whether to open Zimmer; that prompt is the system's, and is accepted.
+    private func openFromElsewhere(_ app: XCUIApplication, _ raw: String) {
+        app.open(URL(string: raw)!)
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if prompt.waitForExistence(timeout: 2) { prompt.tap() }
+    }
+
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + arguments

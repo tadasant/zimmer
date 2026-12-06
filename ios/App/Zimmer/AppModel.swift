@@ -85,6 +85,9 @@ final class AppModel: ObservableObject {
     /// after the refusal, and would take the reason away before it could be read.
     private var errorIsReadFailure = false
     @Published private(set) var signedInOrigins: ServerOrigins?
+    /// A page another app asked for (`Workspaces.openFromElsewhere`) before the sign-in had been
+    /// read, opened once `start` has read it.
+    private var pendingExternalPage: URL?
     /// When the edge's credential expires, on a deployment that has one.
     @Published private(set) var edgeExpiry: Date?
     /// The navigation stack: session ids, so a push or a deep link can open one.
@@ -259,10 +262,14 @@ final class AppModel: ObservableObject {
         let signIn = await connection.auth.signIn
         signedInOrigins = signIn?.origins
         isSignedIn = signIn != nil
-        guard signIn != nil else { return }
+        guard signIn != nil else {
+            openPendingExternalPage()
+            return
+        }
         await renewEdgeAheadOfExpiry()
         await refresh()
         openFixtureScreen()
+        openPendingExternalPage()
         if !environment.isFixture { await PushCoordinator.shared.enable() }
     }
 
@@ -1196,6 +1203,26 @@ final class AppModel: ObservableObject {
         log.info("opening \(url.path, privacy: .public) in the app")
         open(link)
         return true
+    }
+
+    /// A page of this deployment another app asked for: its screen here when the app has one,
+    /// and otherwise the browser, which is where the link would have gone without the app.
+    /// Before the sign-in has been read there are no origins to check it against, so it waits
+    /// for `start`.
+    func openFromElsewhere(_ url: URL) {
+        guard let isSignedIn else {
+            pendingExternalPage = url
+            return
+        }
+        if isSignedIn, openInApp(url) { return }
+        log.info("opening a page another app sent in the browser")
+        Task { _ = await UIApplication.shared.open(url) }
+    }
+
+    private func openPendingExternalPage() {
+        guard let url = pendingExternalPage else { return }
+        pendingExternalPage = nil
+        openFromElsewhere(url)
     }
 
     /// Whether the page in front is session `id`'s — pushed as its id, or as the placeholder of

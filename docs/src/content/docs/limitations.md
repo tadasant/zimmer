@@ -286,6 +286,15 @@ stop until it is opened again.
 A push also reaches the phone only from a deployment whose APNs key belongs to the team that signs
 the app. Every deployment the app adds must be configured with such a key, or it sends nothing.
 
+### A Zimmer https link tapped in another app opens the browser
+
+The iOS app opens `zimmer://open?url=…` links, which an app has to write on purpose
+([Links from other apps](/extend/ios-app/#deployments)). A plain `https://<zimmer>/sessions/<id>`
+link tapped in Mail, Messages or Slack still opens Safari. Making those open the app takes
+universal links: the Associated Domains capability turned on for the App ID
+`com.tadasant.zimmer` in the Apple developer portal, an `associated-domains` entitlement, and an
+`apple-app-site-association` file served by each deployment. None of that is done yet.
+
 ### An iOS deployment's app host can't be added after the fact
 
 The iOS app matches a deployment by its server address alone. Adding a server that is already on the

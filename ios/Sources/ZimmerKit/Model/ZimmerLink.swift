@@ -37,9 +37,7 @@ public enum ZimmerLink: Hashable, Sendable {
     /// The page `url` names, when it is on `origins` — either of them, since a link may have
     /// been written against the app host — and the app has a screen for it.
     public init?(url: URL, origins: ServerOrigins) {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == "https",
-              [origins.web, origins.api].contains(where: { Self.sameOrigin(components, $0) })
+        guard origins.serves(url), let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
         let segments = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         let query = Dictionary((components.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
@@ -80,12 +78,6 @@ public enum ZimmerLink: Hashable, Sendable {
         case ("live", _, 1): self = .live
         default: return nil
         }
-    }
-
-    /// Same host, ignoring case, and same port, an absent port being https's 443.
-    private static func sameOrigin(_ link: URLComponents, _ origin: URL) -> Bool {
-        guard let host = link.host?.lowercased(), let originHost = origin.host?.lowercased(), host == originHost else { return false }
-        return (link.port ?? 443) == (origin.port ?? 443)
     }
 
     /// A session slug as the server validates one: lowercase letters, digits and hyphens, and

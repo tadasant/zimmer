@@ -64,6 +64,10 @@ private struct ObservedWorkspaceWindow: View {
                     .environmentObject(workspaces)
             }
             .tint(Theme.accent)
+            // `zimmer://` links from other apps (`CFBundleURLTypes` in Info.plist).
+            .onOpenURL { url in
+                Task { await workspaces.openFromElsewhere(url) }
+            }
             .task(id: ObjectIdentifier(workspaces.model)) {
                 let model = workspaces.model
                 PushCoordinator.shared.model = model
