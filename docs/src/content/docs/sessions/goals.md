@@ -406,7 +406,9 @@ exactly five sanctioned reasons to send it:
    This exists because [a session](https://zimmer.tadasant.com/sessions/31959) built a document the
    operator had to send on, then archived silently, leaving the file in a downloads folder and
    nothing in the queue. It is narrower than it looks: "the user will want to read this" is still
-   not a reason, and an outcome that needs nothing more from the human archives.
+   not a reason, and an outcome that needs nothing more from the human archives. A session with a
+   parent holding the goal sends the deliverable up with `message_parent` and archives, so the goal
+   still leaves one queue entry.
 
 On top of those, one rule bounds the whole queue: **exactly one session per human-initiated goal
 stays unarchived.** Usually that is the router, while it is still orchestrating the sessions below
@@ -422,9 +424,9 @@ The hand-back holds through machine turns and ends when the human replies: the t
 reply goes back to sleep on the session's armed wakes unless it hands back again.
 See [Handing back with a wake armed](/sessions/lifecycle/#handing-back-with-a-wake-armed).
 
-Whatever the ending, the session posts its final report *before* the archive call. The text just
-before the archive is what the human reads, so the prompt forbids archiving straight after a tool
-call with nothing said.
+Before the archive call, the session posts its final report. The text just before the archive is
+what the human reads, so the prompt forbids archiving straight after a tool call with nothing said,
+and a `message_parent` report does not count as having said it.
 
 Anything else — including "the user will want to read this" — goes in the final message, or in
 Slack `#updates` if it is a read-only FYI and the session has a Slack server, and the session
