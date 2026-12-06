@@ -12,7 +12,7 @@ class Api::V1::LiveCostsControllerTest < ActionDispatch::IntegrationTest
   teardown { @saved.nil? ? ENV.delete(ApiKey::ENV_VAR) : ENV[ApiKey::ENV_VAR] = @saved }
 
   test "reads the rollup and the rows on an API key" do
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 60)
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 60)
 
     get "/api/v1/live/costs", params: { days: 3 }, headers: @headers
     assert_response :success
@@ -21,7 +21,7 @@ class Api::V1::LiveCostsControllerTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/live/usage_events", params: { engine: "gpt_live_claude" }, headers: @headers
     assert_response :success
-    assert_equal "gpt-live-1", response.parsed_body["events"].sole["model"]
+    assert_equal "gpt-live-1.1", response.parsed_body["events"].sole["model"]
 
     get "/api/v1/live/costs", params: { engine: "nope" }, headers: @headers
     assert_response :bad_request

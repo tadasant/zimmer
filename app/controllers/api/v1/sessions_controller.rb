@@ -109,13 +109,13 @@ class Api::V1::SessionsController < Api::BaseController
   #     "untagged" or "not_laptop_only" (carplay_ok plus untagged). OMITTED BY
   #     DEFAULT for the same reason; a stale mark counts as untagged.
   #   - view: the dashboard's board view, so a client orders the same rows the web UI
-  #     does. "created_desc" (the default) and "last_touched" (Session::LAST_TOUCHED_ORDER)
-  #     page as usual. "ranked" is Sessions::RankedOrder — priority above spot,
+  #     does. "created_desc" (the default), "last_changed" (Session::LAST_CHANGED_ORDER)
+  #     and "last_touched" (Session::LAST_TOUCHED_ORDER) page as usual. "ranked" is Sessions::RankedOrder — priority above spot,
   #     then precedence, then oldest — which is not one ORDER BY, so it answers the top
   #     SessionsController::BOARD_LIMIT rows in a single page, with `truncated` when
   #     more matched. "board_v2" is Your board (Sessions::BoardV2): the same single
   #     capped page, the rows Uncategorized first and then category by category, each
-  #     most recently touched first, with a `board_categories` sibling listing every
+  #     most recently changed first, with a `board_categories` sibling listing every
   #     category in board order (see #render_board_v2). "user" names the board an
   #     older release drew and answers exactly what "board_v2" does, so an app build
   #     that still asks for it gets today's board (LEGACY_BOARD_VIEW). Any other
@@ -133,6 +133,8 @@ class Api::V1::SessionsController < Api::BaseController
     case params[:view].to_s
     when "", SessionsController::VIEW_MODE_CREATED_DESC
       # The default order.
+    when SessionsController::VIEW_MODE_LAST_CHANGED
+      scope = scope.reorder(Session::LAST_CHANGED_ORDER).order(id: :desc)
     when SessionsController::VIEW_MODE_LAST_TOUCHED
       scope = scope.reorder(Session::LAST_TOUCHED_ORDER).order(id: :desc)
     when SessionsController::VIEW_MODE_RANKED
@@ -143,7 +145,8 @@ class Api::V1::SessionsController < Api::BaseController
       return
     else
       api_views = [
-        SessionsController::VIEW_MODE_CREATED_DESC, SessionsController::VIEW_MODE_LAST_TOUCHED,
+        SessionsController::VIEW_MODE_CREATED_DESC, SessionsController::VIEW_MODE_LAST_CHANGED,
+        SessionsController::VIEW_MODE_LAST_TOUCHED,
         SessionsController::VIEW_MODE_RANKED, SessionsController::VIEW_MODE_BOARD_V2
       ]
       render_api_error("Invalid parameter", "view must be one of: #{api_views.join(', ')}", status: :unprocessable_entity)
@@ -724,7 +727,7 @@ class Api::V1::SessionsController < Api::BaseController
     end
 
     payload = {
-      parent_session: session_json(result.parent),
+      parent_session: result.parent && session_json(result.parent),
       delivery: result.delivery.to_s,
       unarchived_parent: result.unarchived,
       message: message_parent_receipt(result)
@@ -1916,6 +1919,8 @@ class Api::V1::SessionsController < Api::BaseController
   # reading the raw JSON gets told.
   def message_parent_receipt(result)
     base = case result.delivery
+    when :live_conversation
+      "Queued for the Live conversation that started or messaged this session; its assistant brings it up on the person's next turn"
     when :queued
       "Report queued for parent session ##{result.parent.id}. It will be read when that session's current turn ends."
     when :interrupted

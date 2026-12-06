@@ -79,6 +79,14 @@ class Api::V1::OauthGrantsController < Api::BaseController
     @grant = OauthServer::Grant.includes(:client).find(params[:id])
   end
 
+  def registration_label(client)
+    if client.quick_router_only? then "built_in_quick_router_only"
+    elsif client.first_party? then "built_in"
+    elsif client.cimd? then "published"
+    else "self_registered"
+    end
+  end
+
   # What the page shows on a row, as data. `client_name` is the client's own
   # name for itself and untrusted; `client_label` is it or "Unnamed client".
   def grant_json(grant)
@@ -89,7 +97,8 @@ class Api::V1::OauthGrantsController < Api::BaseController
       client_label: grant.client_label,
       client_id: client.client_id,
       first_party: client.first_party?,
-      registration: client.cimd? ? "published" : "self_registered",
+      registration: registration_label(client),
+      quick_router_only: client.quick_router_only?,
       publisher_host: client.cimd? ? client.publisher_host : nil,
       user_email: grant.user_email,
       privilege: grant.privilege,

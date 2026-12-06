@@ -33,11 +33,11 @@ class LiveVoiceEnginesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "gpt_live_claude", response.parsed_body["engine"]
     assert_nil response.parsed_body["client_secret"]
 
-    LiveConversations::GptLiveSession.expects(:start).with(@conversation, sdp: "v=0 offer").returns({ session_id: "live_1", sdp: "v=0 answer", model: "gpt-live-1" })
+    LiveConversations::GptLiveSession.expects(:start).with(@conversation, sdp: "v=0 offer").returns({ session_id: "live_1", sdp: "v=0 answer", model: "gpt-live-1.1" })
     post gpt_live_session_live_conversation_path(@conversation), params: { sdp: "v=0 offer" }, as: :json
     assert_response :success
     assert_equal "v=0 answer", response.parsed_body["sdp"]
-    assert_equal "gpt-live-1 + claude-sonnet-5-5", @conversation.reload.voice_mode
+    assert_equal "gpt-live-1.1 + claude-sonnet-5-5", @conversation.reload.voice_mode
 
     claude = LiveConversationHelpers::FakeClaude.new(responses: [ LiveConversationHelpers::FakeClaude.text("Two sessions are running.") ])
     LiveConversations::ClaudeClient.stubs(:new).returns(claude)
@@ -113,7 +113,7 @@ class LiveVoiceEnginesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "/live/costs shows spend by engine and conversation, and exports the rows" do
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 120,
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 120,
                            live_conversation: @conversation)
 
     get live_costs_path
@@ -130,7 +130,7 @@ class LiveVoiceEnginesControllerTest < ActionDispatch::IntegrationTest
     get live_costs_path(format: :csv, days: 1)
     assert_response :success
     assert_equal "text/csv", response.media_type
-    assert_includes response.body, "gpt-live-1"
+    assert_includes response.body, "gpt-live-1.1"
 
     get live_path
     assert_select "a[data-live-costs-link][href=?]", live_costs_path

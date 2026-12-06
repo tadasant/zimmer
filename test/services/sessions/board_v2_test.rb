@@ -13,18 +13,18 @@ class Sessions::BoardV2Test < ActiveSupport::TestCase
     @ui = BoardCategory.create!(name: "UI")
   end
 
-  def make(title, category: nil, touched: nil, status: :needs_input)
+  def make(title, category: nil, changed: nil, status: :needs_input)
     session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "p", title: title, status: status)
-    session.merge_metadata!("last_user_activity_at" => touched.iso8601) if touched
     session.update_columns(board_category_id: category&.id)
+    session.update_columns(last_changed_at: changed) if changed
     session
   end
 
-  test "groups by category in position order, Uncategorized apart, most recently touched first inside each" do
-    old = make("old infra", category: @infra, touched: 3.hours.ago)
-    fresh = make("fresh infra", category: @infra, touched: 5.minutes.ago)
+  test "groups by category in position order, Uncategorized apart, most recently changed first inside each" do
+    old = make("old infra", category: @infra, changed: 3.hours.ago)
+    fresh = make("fresh infra", category: @infra, changed: 5.minutes.ago)
     loose = make("loose")
-    ui = make("ui", category: @ui, touched: 1.hour.ago)
+    ui = make("ui", category: @ui, changed: 1.hour.ago)
 
     board = Sessions::BoardV2.build(scope: Session.all, limit: 50)
 
@@ -35,15 +35,27 @@ class Sessions::BoardV2Test < ActiveSupport::TestCase
     assert_equal 4, board.session_count
   end
 
-  test "touched means a person's last activity, not updated_at" do
-    chatty = make("chatty agent", category: @infra, touched: 2.hours.ago)
-    chatty.update_columns(updated_at: Time.current)
-    human = make("human touched", category: @infra, touched: 10.minutes.ago)
-    human.update_columns(updated_at: 3.days.ago)
+  test "changed means the last automated change, not a person's last touch or updated_at" do
+    agent_busy = make("agent just replied", category: @infra, changed: 5.minutes.ago)
+    agent_busy.merge_metadata!("last_user_activity_at" => 3.days.ago.iso8601)
+    agent_busy.update_columns(updated_at: 3.days.ago)
+    opened = make("person just opened it", category: @infra, changed: 2.hours.ago)
+    opened.merge_metadata!("last_user_activity_at" => 1.minute.ago.iso8601)
+    opened.update_columns(updated_at: Time.current)
 
     board = Sessions::BoardV2.build(scope: Session.all, limit: 50)
 
-    assert_equal [ human, chatty ], board.sections.first.sessions
+    assert_equal [ agent_busy, opened ], board.sections.first.sessions
+  end
+
+  test "a row the backfill has not reached counts from when it was created" do
+    recent = make("never stamped", category: @infra)
+    recent.update_columns(last_changed_at: nil, created_at: 10.minutes.ago)
+    older = make("stamped an hour ago", category: @infra, changed: 1.hour.ago)
+
+    board = Sessions::BoardV2.build(scope: Session.all, limit: 50)
+
+    assert_equal [ recent, older ], board.sections.first.sessions
   end
 
   test "an empty category still gets a section" do
@@ -83,9 +95,9 @@ class Sessions::BoardV2Test < ActiveSupport::TestCase
     assert_equal [ kept ], board.sections.first.sessions
   end
 
-  test "the cap drops the least recently touched and says so" do
-    newest = make("newest", category: @ui, touched: 1.minute.ago)
-    make("oldest", category: @infra, touched: 5.days.ago)
+  test "the cap drops the least recently changed and says so" do
+    newest = make("newest", category: @ui, changed: 1.minute.ago)
+    make("oldest", category: @infra, changed: 5.days.ago)
 
     board = Sessions::BoardV2.build(scope: Session.all, limit: 1)
 

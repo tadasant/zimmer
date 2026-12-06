@@ -95,6 +95,12 @@ class UnarchiveSessionService
     mark_unarchive_in_flight!
 
     begin
+      # A purged transcript comes back into Postgres before anything resumes, so the
+      # resumed conversation appends to chunks in the ordinary way. After the in-flight
+      # stamp, which stops TranscriptPurgeJob purging it again meanwhile.
+      restore_error = restore_purged_transcript
+      return Result.new(success?: false, error: restore_error) if restore_error
+
       unarchive_with_clone
     ensure
       clear_unarchive_in_flight!
@@ -111,6 +117,21 @@ class UnarchiveSessionService
     session.merge_metadata!(Session::UNARCHIVE_IN_FLIGHT_KEY => Time.current.utc.iso8601)
   rescue StandardError => e
     @logger.warn("Could not mark the unarchive in flight", error: e.message)
+  end
+
+  # nil when the transcript is in Postgres, or a sentence saying why it could not be put
+  # back. Unarchiving without it would resume a session that remembers nothing.
+  def restore_purged_transcript
+    return nil unless Session.where(id: session.id).where.not(transcript_purged_at: nil).exists?
+
+    storage = TranscriptStorage.configuration
+    return "Transcript is in object storage, which is not configured: #{storage.problem || "off"}" unless storage.configured?
+
+    TranscriptRestorer.new(storage.client).restore(session.id)
+    session.reload
+    nil
+  rescue TranscriptRestorer::Failed, TranscriptStorage::Error => e
+    "Transcript could not be restored from object storage: #{e.message}"
   end
 
   # Drops the stamp once the unarchive is over, however it ended. On success the

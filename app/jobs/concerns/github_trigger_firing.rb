@@ -16,7 +16,8 @@
 # The two condition types differ only in the key, and therefore in the claim's lifetime.
 # `github_issue` claims `github:<repo>#<n>:opened`, an event that cannot recur, and expires on
 # TriggerEventClaim::RETENTION. `github_label` claims `github:<repo>#<n>:label:<label>`, an event
-# that CAN recur — a label comes off and goes back on — so its claim is released the tick the poller
+# that CAN recur — a label comes off and goes back on — so its claim is released by the `unlabeled`
+# delivery (TriggerCondition#record_github_label_removal!) or, failing that, the tick the poller
 # drops the same item from its seen-set (GithubTriggerPollerJob#release_label_claims). A claim that
 # outlived the seen-set would silently swallow the re-add, which is #647's direction and the worse
 # one on the merge gate.
@@ -185,8 +186,8 @@ module GithubTriggerFiring
   # callback, which arrives after the session and the claim have both committed.
   #
   # The one thing a label event needs that an issue does not is for that decision to EXPIRE: the
-  # label can come off and go back on. It does, because the claim does — GithubTriggerPollerJob
-  # releases it the tick it drops the item from its seen-set.
+  # label can come off and go back on. It does, because the claim does — an `unlabeled` delivery
+  # releases it, and so does the poller tick that drops the item from its seen-set.
   def fire_claimed(condition, item, event:, via:, label: nil)
     trigger = condition.trigger
     prompt = github_fire_prompt(trigger, item, event: event)
@@ -195,6 +196,16 @@ module GithubTriggerFiring
 
     ActiveRecord::Base.transaction do
       Trigger.lock_spawn_for_transaction!(trigger.id)
+
+      # A poll fire for a label a webhook has just reported removed. The tick read the removal hold
+      # before its fires began, and a removal can land while earlier fires are spawning: it deleted
+      # the claim this would otherwise have lost to, so claiming now would spawn a duplicate of an
+      # event the webhook already handled. Asked under the condition's row lock, which the removal
+      # holds while it deletes the claim, so the two cannot interleave.
+      if via == "poll" && removal_held?(condition, item, label)
+        outcome = :removal_held
+        next
+      end
 
       if TriggerEventClaim.claim!(condition, [ key ], via: via).empty?
         outcome = :claimed_elsewhere
@@ -214,6 +225,10 @@ module GithubTriggerFiring
     end
 
     case outcome
+    when :removal_held
+      Rails.logger.info "#{github_log_tag} Condition #{condition.id} leaves #{item_key(item)} (#{event}) to the webhook: " \
+                        "its label was reported removed while this tick was firing"
+      false
     when :claimed_elsewhere
       Rails.logger.info "#{github_log_tag} Condition #{condition.id} already fired for #{item_key(item)} (#{event}) — " \
                         "the other delivery path claimed it first; skipping"
@@ -257,6 +272,14 @@ module GithubTriggerFiring
 
   # The poller's failures page through its own ERROR line on every tick they recur. A webhook fire is
   # tried once, so it reports here; WARN level, because the poller is still the backstop.
+  def removal_held?(condition, item, label)
+    return false unless condition.condition_type == "github_label"
+
+    TriggerCondition.lock.find(condition.id)
+      .github_label_keys_on_removal_hold
+      .include?("#{item_key(item)}:#{label}".downcase)
+  end
+
   def report_webhook_fire_failure(condition, item, error)
     ErrorReporter.report_exception(
       error,

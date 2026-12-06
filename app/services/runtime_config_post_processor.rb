@@ -101,6 +101,7 @@ class RuntimeConfigPostProcessor
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
+    inject_browser_page_server!(servers)
     retarget_zimmer_servers_to_current_env!(servers)
     stamp_session_id_on_zimmer_servers!(servers)
     # After the steps that rewrite URLs, so nothing moves an entry that carries a
@@ -135,10 +136,12 @@ class RuntimeConfigPostProcessor
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
+    inject_browser_page_server!(servers)
     # A session that had MCP servers and no longer does reaches here with the
     # previous run's entries still on the clone, possibly written before the
     # broker was turned on. No turn's token is minted on this path, so a brokered
-    # entry is only ever removed.
+    # entry is only ever removed. After every injection, so that what Zimmer
+    # injected is known not to be the session's own.
     removed = inject_brokered_credentials!(servers, mint: false)
 
     # Nothing injected means no Zimmer entry needs retarget/secret resolution: this
@@ -318,6 +321,30 @@ class RuntimeConfigPostProcessor
     injected_mcp_servers << injected_name if injected_name
   end
 
+  # A session the browser extension's interactive mode started is attached to a
+  # browser tab (BrowserLink), and gets the tools that reach it — the page's
+  # WebMCP tools, reading the page, acting on it — as a `zimmer-browser-page`
+  # server scoped to the `browser_page` tool group. Injected like the self-session
+  # server and for the same reason: it is this instance serving tools about
+  # this session, so no catalog entry could name it.
+  #
+  # Only for a session with a link, so no other session is offered tools that
+  # could only answer "not attached to a browser tab".
+  def inject_browser_page_server!(servers)
+    name = BrowserInteractive::SERVER_NAME
+    return if servers.key?(name)
+    link = BrowserLink.find_by(session_id: session.id)
+    return if link.nil?
+
+    # The link's token rides beside the API key. It is what lets the page tools
+    # tell this session from any other holder of that key (BrowserLink#mcp_token).
+    servers[name] = build_http_entry(
+      url: self_session_injector.endpoint_url(tool_groups: BrowserInteractive::TOOL_GROUP, session_id: session.id),
+      headers: self_session_injector.headers.merge(BrowserLink::MCP_TOKEN_HEADER => link.mcp_token)
+    )
+    injected_mcp_servers << name
+  end
+
   # Retarget every Zimmer MCP server entry at the current Zimmer instance.
   #
   # Why: a root's default_mcp_servers may reference a catalog entry whose URL
@@ -491,8 +518,13 @@ class RuntimeConfigPostProcessor
   # unless the session also selected one by that name.
   def zimmer_injected_keys
     earlier = session.respond_to?(:custom_metadata) ? Array(session.custom_metadata&.dig("injected_mcp_servers")) : []
-    injected_mcp_servers.map(&:to_s) | (earlier.map(&:to_s) - selected_config_keys)
+    injected_mcp_servers.map(&:to_s) | ZIMMER_RESERVED_KEYS | (earlier.map(&:to_s) - selected_config_keys)
   end
+
+  # Names only Zimmer writes. #inject_browser_page_server! records its entry only
+  # when it adds it, so one already on a reused clone is not in
+  # injected_mcp_servers, and the record of earlier prepares is overwritten by each.
+  ZIMMER_RESERVED_KEYS = [ BrowserInteractive::SERVER_NAME ].freeze
 
   def selected_config_keys = selected_mcp_servers.map { |name| config_key_for(name.to_s) }
 

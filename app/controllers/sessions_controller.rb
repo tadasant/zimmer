@@ -26,13 +26,17 @@ class SessionsController < ApplicationController
   #
   # Your board (`board_v2` in the URL) is the dashboard's centre of gravity: the
   # sessions the filters match, grouped into categories the operator makes and
-  # drags sessions into by hand, most recently touched first inside each. See
+  # drags sessions into by hand, most recently changed first inside each. See
   # Sessions::BoardV2 and BoardCategory. The URL value keeps its `board_v2`
   # spelling because the iOS app and `GET /api/v1/sessions?view=board_v2` already
   # speak it; the older values that named a board are LEGACY_VIEW_MODES below.
-  # The two flat modes flatten the presentation into a single list sorted solely
-  # by one factor — no grouping, no custom ordering, no pinned float.
+  # The flat modes flatten the presentation into a single list sorted solely by
+  # one factor — no grouping, no custom ordering, no pinned float. Last Touched
+  # is when a person last engaged with the session (Session::LAST_TOUCHED_ORDER);
+  # Last Changed is when the agent or Zimmer last changed it, which a person
+  # opening or reading it does not move (Session::LAST_CHANGED_ORDER).
   VIEW_MODE_LAST_TOUCHED = "last_touched".freeze
+  VIEW_MODE_LAST_CHANGED = "last_changed".freeze
   VIEW_MODE_CREATED_DESC = "created_desc".freeze
   # The spot queue, in the order it will be worked. Not a sort of the same grid:
   # it is a two-section list (priority above, spot below, ranked) whose rows are
@@ -40,8 +44,17 @@ class SessionsController < ApplicationController
   VIEW_MODE_RANKED = "ranked".freeze
   VIEW_MODE_BOARD_V2 = "board_v2".freeze
   VALID_VIEW_MODES = [
-    VIEW_MODE_BOARD_V2, VIEW_MODE_LAST_TOUCHED, VIEW_MODE_CREATED_DESC, VIEW_MODE_RANKED
+    VIEW_MODE_BOARD_V2, VIEW_MODE_LAST_CHANGED, VIEW_MODE_LAST_TOUCHED, VIEW_MODE_CREATED_DESC, VIEW_MODE_RANKED
   ].freeze
+
+  # The flat card views: the ORDER BY each sorts on, the card data attribute
+  # `session-grid` places a live arrival by (see _session_card_frame), and the
+  # heading over the list.
+  FLAT_VIEW_MODES = {
+    VIEW_MODE_LAST_CHANGED => { order: Session::LAST_CHANGED_ORDER, sort_key: "lastChangedAt", title: "Sorted by last changed" },
+    VIEW_MODE_LAST_TOUCHED => { order: Session::LAST_TOUCHED_ORDER, sort_key: "lastTouchedAt", title: "Sorted by last touched" },
+    VIEW_MODE_CREATED_DESC => { order: { created_at: :desc }, sort_key: "createdAt", title: "Sorted by created (newest first)" }
+  }.freeze
 
   # Values a previous release wrote — in a ?view= link or in the view cookie —
   # that no longer name a view: "categories" was the card grid and "user" the
@@ -926,6 +939,18 @@ class SessionsController < ApplicationController
 
   # `flash_stream` and `respond_with_flash` — used by the actions below and by
   # UncleLinksController — live in TurboFlash, included above.
+
+  # Brings a purged transcript back from object storage, in the background.
+  def restore_transcript
+    @session = find_session
+    unless @session.transcript_purged?
+      redirect_to @session, notice: "This transcript is already in Zimmer."
+      return
+    end
+
+    TranscriptRestoreJob.perform_later(@session.id)
+    redirect_to @session, notice: "Restoring the transcript from object storage. Reload in a minute."
+  end
 
   def unarchive
     @session = find_session
@@ -2688,21 +2713,16 @@ class SessionsController < ApplicationController
     # solely by the chosen factor, honoring the same filters/visibility but
     # ignoring any grouping. They apply whether or not a search is active (search just
     # narrows the eligible set first).
-    if @view_mode == VIEW_MODE_LAST_TOUCHED || @view_mode == VIEW_MODE_CREATED_DESC
-      flat_sorted =
-        if @view_mode == VIEW_MODE_LAST_TOUCHED
-          sessions.order(Session::LAST_TOUCHED_ORDER)
-        else
-          sessions.order(created_at: :desc)
-        end
-      @flat_sessions = flat_sorted.page(scalar_page_param).per(SESSIONS_PER_PAGE)
-      @flat_view_title = @view_mode == VIEW_MODE_LAST_TOUCHED ? "Sorted by last touched" : "Sorted by created (newest first)"
+    if (flat_view = FLAT_VIEW_MODES[@view_mode])
+      @flat_sessions = sessions.order(flat_view[:order]).page(scalar_page_param).per(SESSIONS_PER_PAGE)
+      @flat_view_title = flat_view[:title]
+      @flat_sort_key = flat_view[:sort_key]
       @any_sessions = @flat_sessions.any?
       return
     end
 
     # Your board: the filtered `sessions`, grouped by the operator's categories;
-    # Sessions::BoardV2 owns the grouping, the last-touched order and the cap.
+    # Sessions::BoardV2 owns the grouping, the last-changed order and the cap.
     if @view_mode == VIEW_MODE_BOARD_V2
       @board_v2 = Sessions::BoardV2.build(scope: sessions, limit: BOARD_LIMIT)
       @board_limit = BOARD_LIMIT

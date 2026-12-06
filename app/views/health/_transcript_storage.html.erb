@@ -43,6 +43,17 @@
         </div>
       </dl>
     <% end %>
+    <% if (purge = storage[:purge]) %>
+      <p class="mt-4 text-sm text-gray-500">
+        Purge: <%= purge[:off_reason] ? "off (#{purge[:off_reason]})" : "on" %>.
+        <%= pluralize(purge[:purged_sessions].to_i, "transcript") %> purged, <%= number_to_human_size(purge[:purged_bytes].to_i) %>.
+        <% if purge[:last_drill_at] %>
+          Last restore drill <%= purge[:last_drill_succeeded] ? "passed" : "failed" %> <%= time_ago_in_words(purge[:last_drill_at]) %> ago.
+        <% else %>
+          No restore drill yet.
+        <% end %>
+      </p>
+    <% end %>
     <p class="mt-4 text-sm text-gray-500">
       <%= storage[:status].message %>.
       <% if storage[:last_verified_at] %>Last verified <%= time_ago_in_words(storage[:last_verified_at]) %> ago.<% end %>

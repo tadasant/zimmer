@@ -74,13 +74,13 @@ class LiveConversations::VoiceEngineTest < ActiveSupport::TestCase
     stub_live_key
     use_voice_engine("gpt_live_claude", voice_engine_conversation_cap_usd: 1.0)
 
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                            seconds: 60 * 17, live_conversation: @conversation) # $0.85
     near = LiveConversations::VoiceEngine.resolve(@conversation, client_engines: %w[gpt_live_claude])
     assert_equal "gpt_live_claude", near.engine
     assert_match(/\$0\.85 of its \$1\.00 per-conversation cap/, near.warning)
 
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                            seconds: 60 * 3, live_conversation: @conversation) # $1.00
     capped = LiveConversations::VoiceEngine.resolve(@conversation, client_engines: %w[gpt_live_claude])
     assert_equal "openai_realtime", capped.engine

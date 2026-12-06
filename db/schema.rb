@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -172,6 +172,44 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.datetime "updated_at", null: false
     t.string "visibility", default: "visible", null: false
     t.index ["position"], name: "index_board_categories_on_position"
+  end
+
+  create_table "browser_links", force: :cascade do |t|
+    t.bigint "api_key_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "disconnected_at"
+    t.datetime "last_seen_at"
+    t.string "page_block_reason"
+    t.string "page_origin"
+    t.string "page_title"
+    t.string "page_url"
+    t.bigint "session_id", null: false
+    t.jsonb "tools", default: [], null: false
+    t.datetime "tools_updated_at"
+    t.datetime "updated_at", null: false
+    t.boolean "webmcp_available", default: false, null: false
+    t.index ["api_key_id"], name: "index_browser_links_on_api_key_id"
+    t.index ["session_id"], name: "index_browser_links_on_session_id", unique: true
+  end
+
+  create_table "browser_tool_calls", force: :cascade do |t|
+    t.jsonb "arguments", default: {}, null: false
+    t.bigint "browser_link_id", null: false
+    t.string "call_id", null: false
+    t.datetime "claimed_at"
+    t.datetime "created_at", null: false
+    t.text "error"
+    t.datetime "expires_at", null: false
+    t.datetime "finished_at"
+    t.string "kind", default: "webmcp", null: false
+    t.string "page_origin"
+    t.text "result"
+    t.string "status", default: "pending", null: false
+    t.string "tool_name", null: false
+    t.datetime "updated_at", null: false
+    t.index ["browser_link_id", "status"], name: "index_browser_tool_calls_on_browser_link_id_and_status"
+    t.index ["browser_link_id"], name: "index_browser_tool_calls_on_browser_link_id"
+    t.index ["call_id"], name: "index_browser_tool_calls_on_call_id", unique: true
   end
 
   create_table "catalog_pins", force: :cascade do |t|
@@ -523,6 +561,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.bigint "session_id", null: false
     t.datetime "updated_at", null: false
     t.index ["session_id", "occurred_at", "id"], name: "index_human_messages_on_session_id_and_occurred_at_and_id"
+  end
+
+  create_table "live_background_results", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.bigint "delivered_after_turn_id"
+    t.datetime "delivered_at"
+    t.string "drop_reason"
+    t.datetime "dropped_at"
+    t.string "event_id", null: false
+    t.string "kind", null: false
+    t.bigint "live_conversation_id", null: false
+    t.text "message"
+    t.datetime "occurred_at", null: false
+    t.datetime "offered_at"
+    t.string "offered_claim"
+    t.bigint "offered_turn_id"
+    t.datetime "raised_at"
+    t.bigint "session_id", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_live_background_results_waiting", where: "((raised_at IS NULL) AND (dropped_at IS NULL))"
+    t.index ["live_conversation_id", "event_id"], name: "index_live_background_results_once", unique: true
+    t.index ["live_conversation_id"], name: "index_live_background_results_on_live_conversation_id"
+    t.index ["session_id"], name: "index_live_background_results_on_session_id"
   end
 
   create_table "live_conversation_turns", force: :cascade do |t|
@@ -1225,6 +1286,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.index ["status"], name: "index_runtime_login_attempts_on_status"
   end
 
+  create_table "session_conversation_texts", force: :cascade do |t|
+    t.bigint "byte_size", default: 0, null: false
+    t.text "content", null: false
+    t.datetime "created_at", null: false
+    t.bigint "session_id", null: false
+    t.datetime "updated_at", null: false
+    t.index ["session_id"], name: "index_session_conversation_texts_on_session_id", unique: true
+  end
+
   create_table "session_event_subscriptions", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.jsonb "event_names", default: [], null: false
@@ -1368,6 +1438,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.boolean "is_autonomous", default: true, null: false
     t.string "job_id"
     t.datetime "last_broadcast_to_index_at"
+    t.datetime "last_changed_at"
     t.datetime "last_timeline_entry_at"
     t.jsonb "mcp_server_env"
     t.jsonb "mcp_server_headers"
@@ -1396,6 +1467,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.integer "transcript_byte_size", default: 0, null: false
     t.string "transcript_digest"
     t.integer "transcript_line_count", default: 0, null: false
+    t.bigint "transcript_purge_copy_id"
+    t.datetime "transcript_purged_at"
+    t.datetime "transcript_restored_at"
     t.datetime "trash_after"
     t.datetime "updated_at", null: false
     t.string "visibility", default: "visible", null: false
@@ -1417,6 +1491,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.index ["genesis"], name: "index_sessions_on_genesis"
     t.index ["heartbeat_enabled"], name: "index_sessions_on_heartbeat_enabled", where: "heartbeat_enabled"
     t.index ["id"], name: "index_sessions_on_id_where_transcript_present", where: "(transcript IS NOT NULL)"
+    t.index ["id"], name: "index_sessions_on_id_where_transcript_purged", where: "(transcript_purged_at IS NOT NULL)"
     t.index ["id"], name: "index_sessions_on_id_where_transcript_stored", where: "(transcript_byte_size > 0)"
     t.index ["id"], name: "index_sessions_on_pr_url_active_id", where: "((status <> ALL (ARRAY[3, 4])) AND ((custom_metadata ->> 'github_pull_request_urls'::text) IS NOT NULL))"
     t.index ["idempotency_key"], name: "index_sessions_on_idempotency_key", unique: true, where: "(idempotency_key IS NOT NULL)"
@@ -1541,6 +1616,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
     t.index ["bucket", "manifest_object"], name: "index_transcript_copies_on_bucket_and_manifest_object", unique: true
     t.index ["bucket", "verified_at"], name: "index_transcript_copies_on_bucket_and_verified_at"
     t.index ["session_id", "transcript_digest"], name: "index_transcript_copies_on_session_id_and_transcript_digest"
+  end
+
+  create_table "transcript_restore_drills", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "detail"
+    t.bigint "session_id", null: false
+    t.boolean "succeeded", default: false, null: false
+    t.bigint "transcript_copy_id"
+    t.datetime "updated_at", null: false
+    t.index ["succeeded", "created_at"], name: "index_transcript_restore_drills_on_succeeded_and_created_at"
   end
 
   create_table "trigger_conditions", force: :cascade do |t|
@@ -1765,6 +1850,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
   add_foreign_key "agent_root_records", "sessions", column: "writing_session_id", on_delete: :nullify
   add_foreign_key "api_keys", "external_apps", on_delete: :cascade
   add_foreign_key "apns_devices", "oauth_server_grants", on_delete: :cascade
+  add_foreign_key "browser_links", "api_keys", on_delete: :cascade
+  add_foreign_key "browser_links", "sessions", on_delete: :cascade
+  add_foreign_key "browser_tool_calls", "browser_links", on_delete: :cascade
   add_foreign_key "category_feedback_events", "categories", column: "auto_category_id", on_delete: :nullify
   add_foreign_key "category_feedback_events", "categories", column: "corrected_category_id", on_delete: :nullify
   add_foreign_key "category_feedback_events", "categories", column: "replay_category_id", on_delete: :nullify
@@ -1778,6 +1866,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
   add_foreign_key "gate_decision_feedbacks", "gate_decisions"
   add_foreign_key "gate_decisions", "sessions", column: "writing_session_id", on_delete: :nullify
   add_foreign_key "human_messages", "sessions", on_delete: :cascade
+  add_foreign_key "live_background_results", "live_conversations", on_delete: :cascade
+  add_foreign_key "live_background_results", "sessions", on_delete: :cascade
   add_foreign_key "live_conversation_turns", "live_conversations", on_delete: :cascade
   add_foreign_key "live_scratchpad_entries", "live_conversations", on_delete: :cascade
   add_foreign_key "live_setting_changes", "live_conversations", on_delete: :nullify
@@ -1808,6 +1898,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_24_180000) do
   add_foreign_key "outcome_analysis_batch_items", "sessions", on_delete: :cascade
   add_foreign_key "outcome_analysis_batches", "sessions", column: "started_by_session_id", on_delete: :nullify
   add_foreign_key "runtime_login_attempts", "claude_accounts", on_delete: :nullify
+  add_foreign_key "session_conversation_texts", "sessions", on_delete: :cascade
   add_foreign_key "session_event_subscriptions", "sessions", on_delete: :cascade
   add_foreign_key "session_events", "sessions", on_delete: :cascade
   add_foreign_key "session_experimental_flags", "sessions", on_delete: :cascade

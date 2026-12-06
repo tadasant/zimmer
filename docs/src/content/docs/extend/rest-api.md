@@ -24,8 +24,11 @@ Any valid full-API key can do anything to any session or trigger, with one excep
 (`POST /sessions/:id/authorize_merge`), which only a person may give. Each key has a name, and
 the request log prints it, never the key. A revoke on `/settings/api_keys` refuses the key from the
 next request on. Every request that presents no key, an unknown key or a revoked one gets the same
-401. The one narrower kind of key is the [Quick Router key](#the-quick-router-ingest): it opens
-`POST /api/v1/quick_router` and every other endpoint on this page refuses it with the same 401.
+401. Two kinds of key are narrower, and both are the browser extension's. The
+[Quick Router key](#the-quick-router-ingest) opens `POST /api/v1/quick_router` and every other
+endpoint on this page refuses it with the same 401. The
+[Browser interactive key](#the-browser-extensions-interactive-sessions) opens that endpoint and
+`/api/v1/browser_sessions`, for the sessions it started there, and is refused everywhere else.
 :::
 
 ## The iOS app's bearer token
@@ -198,7 +201,7 @@ and the model refuses to write one, answering `422`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` | `/sessions` | filters, all combinable as the dashboard's are: `status` (one or several — `status[]=needs_input&status[]=failed` or `status=needs_input,failed` — of `waiting`, `running`, `needs_input`, `failed`, `archived`; naming `archived` includes archived sessions without `show_archived`, and with no `status` archived sessions stay out unless `show_archived=true` (where the dashboard reads ticking nothing as every status); an unknown status is a 422 naming the valid ones), `agent_runtime`, `agent_root` (a catalog name, matched as the dashboard's Advanced filter matches it), `priority_class`, `genesis` (a key from `geneses` in `GET /configs`, each with the label the dashboard shows), `show_archived`, `visibility`, `carplay_fit`, `page`, `per_page`. `visibility` (`on_board` / `off_board` / `backlogged` / `all`) is **unset by default** — see [Board visibility](#board-visibility); so is `carplay_fit` (`carplay_ok` / `laptop_only` / `untagged` / `not_laptop_only`) — see [CarPlay fit](#carplay-fit). `view` orders the rows as the dashboard's board views do: `created_desc` (the default, newest first) and `last_touched` (the last time a person acted on the session, else when it was created) page as usual; `ranked` is the Ranked view's order (`Sessions::RankedOrder`) — priority above spot, then precedence descending, then oldest first — which is not a single `ORDER BY`, so it answers the top 500 in one page (asking for page 2 is a 422), with `truncated: true` when more matched. `board_v2` is [Your board](/sessions/board-v2/): the same single capped page, the rows Uncategorized first and then category by category, each most recently touched first, with `board_categories` beside `sessions` — every category in board order (`id`, `name`, `position`, `collapsed`, `visibility`, `effective_visibility`, `snoozed_until`, `on_board`, `session_count`), the snoozed and backlogged ones last with `on_board: false`, a count, and none of their rows; `pagination.total_count` counts every matching session, those tucked-away ones included. Every `session` carries `board_category_id` (null for Uncategorized). `user` is an alias that answers exactly what `board_v2` answers, so an iOS build that still asks for `user` gets the board. Any other `view` is a 422 naming the four: `created_desc`, `last_touched`, `ranked` and `board_v2`. `include=board_row` adds `board_rows`, keyed by session id: what a dashboard row shows that `session` does not carry — `agent_root` (the catalog name, or null) and `status_summary` (the shape `GET /sessions/:id` returns, or null) — read in one query for the page. Zimmer's own status-summary forks are never listed |
+| `GET` | `/sessions` | filters, all combinable as the dashboard's are: `status` (one or several — `status[]=needs_input&status[]=failed` or `status=needs_input,failed` — of `waiting`, `running`, `needs_input`, `failed`, `archived`; naming `archived` includes archived sessions without `show_archived`, and with no `status` archived sessions stay out unless `show_archived=true` (where the dashboard reads ticking nothing as every status); an unknown status is a 422 naming the valid ones), `agent_runtime`, `agent_root` (a catalog name, matched as the dashboard's Advanced filter matches it), `priority_class`, `genesis` (a key from `geneses` in `GET /configs`, each with the label the dashboard shows), `show_archived`, `visibility`, `carplay_fit`, `page`, `per_page`. `visibility` (`on_board` / `off_board` / `backlogged` / `all`) is **unset by default** — see [Board visibility](#board-visibility); so is `carplay_fit` (`carplay_ok` / `laptop_only` / `untagged` / `not_laptop_only`) — see [CarPlay fit](#carplay-fit). `view` orders the rows as the dashboard's board views do: `created_desc` (the default, newest first), `last_changed` (the last time the agent or Zimmer changed the session — `last_changed_at`, which a person opening or reading it does not move) and `last_touched` (the last time a person acted on the session, else when it was created) page as usual; `ranked` is the Ranked view's order (`Sessions::RankedOrder`) — priority above spot, then precedence descending, then oldest first — which is not a single `ORDER BY`, so it answers the top 500 in one page (asking for page 2 is a 422), with `truncated: true` when more matched. `board_v2` is [Your board](/sessions/board-v2/): the same single capped page, the rows Uncategorized first and then category by category, each most recently changed first, with `board_categories` beside `sessions` — every category in board order (`id`, `name`, `position`, `collapsed`, `visibility`, `effective_visibility`, `snoozed_until`, `on_board`, `session_count`), the snoozed and backlogged ones last with `on_board: false`, a count, and none of their rows; `pagination.total_count` counts every matching session, those tucked-away ones included. Every `session` carries `board_category_id` (null for Uncategorized). `user` is an alias that answers exactly what `board_v2` answers, so an iOS build that still asks for `user` gets the board. Any other `view` is a 422 naming the five: `created_desc`, `last_changed`, `last_touched`, `ranked` and `board_v2`. `include=board_row` adds `board_rows`, keyed by session id: what a dashboard row shows that `session` does not carry — `agent_root` (the catalog name, or null) and `status_summary` (the shape `GET /sessions/:id` returns, or null) — read in one query for the page. Zimmer's own status-summary forks are never listed |
 | `GET` | `/sessions/search` | `q` (or `query`) required (≤1000 chars), `search_contents` (`true` or `1`), `scan_cursor`, plus the same `status` / `agent_runtime` / `agent_root` / `priority_class` / `genesis` / `show_archived` / `visibility` / `carplay_fit` filters as `/sessions`, combined the same way, and `include=board_row` as on `/sessions`. `match` (`phrase`, the default, or `all_words` — see below). Missing/oversized query or an unknown `match` → 400 (the only 400s in the API). Status-summary forks are never listed. See [Searching transcript contents](#searching-transcript-contents) for what `search_contents` changes about the response |
 | `GET` | `/sessions/:id` | always returns top-level `status_summary`, `waiting`, `session_hierarchy`, `human_messages` and `human_message_capture_gaps` beside `session`; `include_transcript=true` adds the raw transcript. `viewed=true`, from the [iOS app](/extend/ios-app/)'s sign-in only, is a person opening the session, as the dashboard's page is: its unread notifications are marked read and it is touched as last touched. From an API key it does nothing — the key is the fleet's, and an agent reading a session must not clear a person's inbox |
 | `POST` | `/sessions` | → 201, or **200 with `idempotent_replay: true`** when `idempotency_key` matches an earlier create. A 201 can carry a `warnings` array when one of the session's MCP servers cannot start. See below. |
@@ -838,9 +841,15 @@ semantics.
 `memory_boost_mb`, `memory_boost_expires_at` (both `null` unless the session holds a
 [memory boost](/sessions/spawning/#a-one-off-memory-boost)),
 `genesis`, `source_context`, `last_turn_source`, `scheduling_class`, `priority_class`, `session_id`, `job_id`,
-`running_job_id`, `archived_at`, `trash_after`, `created_at`, `updated_at`, `session_notes`,
+`running_job_id`, `archived_at`, `trash_after`, `created_at`, `updated_at`, `last_changed_at`, `session_notes`,
 `session_notes_updated_at`, `visibility`, `effective_visibility`, `snoozed_until`, `board_category_id`
 (the [Your board](/sessions/board-v2/) category, or `null` for Uncategorized).
+
+`last_changed_at` is when the agent or Zimmer last changed the session — new transcript output or
+tool calls, a turn starting or ending, a failure — and what `view=last_changed` and Your board sort
+on. A person opening, reading or messaging the session does not move it, unlike `updated_at` and
+`metadata.last_user_activity_at`. Never `null`: `created_at` for a row the backfill has not reached.
+See [The order inside a category](/sessions/board-v2/#the-order-inside-a-category).
 
 `source_context` and `last_turn_source` give the [turn source](/sessions/turn-sources/) of the
 initial prompt and of the latest tagged follow-up, as `{surface, modality, client_version?,
@@ -956,11 +965,13 @@ Five of those fields are easy to misread:
 Quick Router bubble from any page on the web. It is the narrowest endpoint in the API, on purpose.
 
 **It takes a different key.** The `X-API-Key` header must hold a key minted on `/settings/api_keys`
-with **Quick Router only** chosen — an `ApiKey` whose `grant` is `quick_router`. A full-API key, an
+with **Quick Router only** chosen — an `ApiKey` whose `grant` is `quick_router` — or one with
+**Browser interactive** chosen (`browser_interactive`), so that the extension holds one key for both
+of its modes. A full-API key, an
 `API_KEYS` entry, no key and a revoked key all get the same 401 here; and the Quick Router key gets
 that 401 from every other endpoint on this page and from `POST /mcp`. Both directions are one
-comparison in `ApiKey.authenticate`, so the key that sits in a browser's extension storage can
-start Quick Router sessions and read nothing back. There is no CSRF token to present — the request
+check in `ApiKey.authenticate`, against the grants the controller names, so a Quick Router key
+that sits in a browser's extension storage can start Quick Router sessions and read nothing back. There is no CSRF token to present — the request
 comes from the extension's service worker — and no CORS, because an extension's own fetch to a host
 it holds a permission for is exempt from it.
 
@@ -1027,6 +1038,147 @@ dropping pins meets. The `session_url` is built on the instance's configured bas
 (`ZIMMER_PROD_BASE_URL`), not on the host the request came in on, and is left out while that base
 URL is still the `zimmer.example.com` placeholder.
 
+## The browser extension's interactive sessions
+
+`/api/v1/browser_sessions` is the surface behind the
+[browser extension's interactive mode](/extend/browser-extension/#interactive-mode): a conversation
+held in Chrome's side panel, in which the session can use the page: call the WebMCP tools it offers,
+read it, and act on it through the DOM. The extension's side panel is its only intended caller.
+
+**It takes its own key.** The `X-API-Key` header must hold a key minted on `/settings/api_keys` with
+**Browser interactive** chosen — an `ApiKey` whose `grant` is `browser_interactive`. A Quick Router
+key, a full-API key, an `API_KEYS` entry, no key, and a revoked key all get the same 401. Beyond
+this section the key opens [`POST /api/v1/quick_router`](#the-quick-router-ingest) and nothing else.
+
+**A key reaches only the sessions it started here.** Every route below `:id` finds the session's
+browser link through the calling key. A session another key started, a session this key started
+through the Quick Router ingest, and an id that names no session all answer **404**.
+
+**This key reads.** `sync` returns the session's conversation, so whoever holds the key can start a
+session, instruct it, and read what it answers. See
+[the limitation](/limitations/#a-browser-interactive-key-reads-what-its-sessions-answer).
+
+A body over 512 KB is a **413** on every route, measured on the bytes read as well as the declared
+length, so a chunked request is held to it too. The extension cuts what it sends to Zimmer's caps
+first: 64 tools, 128-character names, 1,000-character titles and descriptions, 8,000-character
+schemas, 30,000-character results.
+
+### Start a conversation
+
+`POST /api/v1/browser_sessions` takes `prompt` (required), `page_url`, `page_title`, `page_context`,
+and `pin`, with the caps and shapes the [Quick Router ingest](#the-quick-router-ingest) gives them.
+It takes none of that route's other fields.
+
+It creates a session on the router root with `genesis` `web_ui`, `metadata.source`
+`browser_extension_interactive`, and `metadata.original_prompt` holding the words as typed. The
+prompt is the Quick Router's for the same page and pin, behind an `<interactive-browser-conversation>`
+block that tells the session where it is and that it holds the page tools. In the same transaction
+it creates the session's browser link, which is what puts the
+[`zimmer-browser-page` server](/extend/mcp-server/#scoped-variants-tool_groups) in the session's
+runtime config, and records the words as a
+[human message](/sessions/hierarchy-and-human-messages/#what-is-captured-and-what-is-not) with entry
+point `browser_extension.interactive`.
+
+```jsonc
+// 201
+{ "session_id": 4123, "session_url": "https://zimmer.example.com/sessions/4123" }
+```
+
+`session_url` is left out while the base URL is the placeholder, as on the Quick Router ingest.
+Errors: **422** for a blank prompt, prompt and page together over the cap, or a router root the
+catalog cannot resolve, and **429** (with `retry_after`) past 10 sessions a minute from one client
+address.
+
+### Sync
+
+`POST /api/v1/browser_sessions/:id/sync` is the panel's one request per tick. It stamps the link as
+seen, which is what "the browser is connected" means to the session's
+[page tools](/extend/browser-extension/#what-the-session-can-do-on-a-page): a link not synced for 20
+seconds is disconnected. Every field is optional:
+
+| Field | What it is |
+| --- | --- |
+| `page` | `{ url, title, origin, webmcp_available, block_reason }`. `block_reason` is `origin_not_approved`, `no_page_access`, or absent; anything else is stored as absent. For a site the human has not approved the extension sends `origin` alone, so the session is not told the URL or the title |
+| `tools` | The page's WebMCP tools: `[{ name, title, description, input_schema, annotations }]`. Send it when the list changed. Omitting it leaves the stored list alone; `[]` clears it |
+| `after` | The last message `index` the caller has. Only later messages come back |
+| `transcript_tag` | The `transcript_tag` from the last answer. While it still matches, the transcript is not re-read and `messages` is left out |
+
+The tools are shaped, not trusted: at most 64; a name that is blank, over 128 characters, or holds
+control or formatting characters drops the tool; `title` and `description` are cut to 1,000
+characters; an `input_schema` that is not an object or is over 8,000 characters as JSON is dropped;
+`annotations` keeps `readOnlyHint`, `consequentialHint`, and `untrustedContentHint`, each true only
+when sent as `true`; duplicate names keep the first.
+
+```jsonc
+// 200
+{
+  "session": { "id": 4123, "status": "running", "title": "Add two blue widgets", "url": "https://zimmer.example.com/sessions/4123" },
+  "transcript_tag": "18344",
+  "messages": [
+    { "index": 0, "role": "user", "text": "Add two blue widgets to my cart.", "tools": [], "timestamp": "2026-12-05T18:02:11Z" },
+    { "index": 3, "role": "assistant", "text": "Adding them.", "tools": ["mcp__zimmer-browser-page__call_page_tool"], "timestamp": "2026-12-05T18:02:19Z" }
+  ],
+  "tool_calls": [
+    { "call_id": "0b0c…", "kind": "webmcp", "name": "add_to_cart", "arguments": { "item": "Blue widget", "quantity": 2 }, "status": "pending", "expires_at": "2026-12-05T18:03:09.120Z" }
+  ]
+}
+```
+
+`session.status` is the session's state (`waiting`, `running`, `needs_input`, `archived`, `failed`).
+`messages` is the conversation for a narrow panel: `index` is the transcript index, the first user
+message is the words as typed without the page block, tool results are left out, a tool call is
+reduced to its name in `tools`, and `text` is cut at 12,000 characters. `tool_calls` holds the calls
+that are `pending` and not past `expires_at`. A call is listed on every sync until it is claimed or
+answered, so the caller deduplicates on `call_id`.
+
+A call's `kind` says what the session asked for:
+
+| `kind` | `name` | `arguments` |
+| --- | --- | --- |
+| `webmcp` | The page tool's name | The tool's input |
+| `read` | `read_page` | `mode` (`all` or `interactive`) and `max_chars` |
+| `act` | The action: `click`, `type`, `select_option`, `press_key`, `scroll`, `navigate`, `go_back` or `wait` | Only what that action reads: `ref`, `text`, `submit`, `value`, `key`, `direction`, `url`, `seconds` |
+
+### Send a follow-up
+
+`POST /api/v1/browser_sessions/:id/messages` takes `prompt`. It follows the rule
+[`follow_up`](#sessions) does: queued behind a turn that is underway (**202**,
+`{ "delivered": "queued" }`), delivered at once otherwise (**200**, `{ "delivered": "sent" }`). The
+words are recorded as a human message, entry point `browser_extension.interactive`. **422** for a
+blank or over-long prompt, or with the session's own reason when it cannot take a follow-up (an
+archived session, say). **409** on a queue-position conflict; retry.
+
+### Claim and answer a tool call
+
+`POST /api/v1/browser_sessions/:id/tool_calls/:call_id/claim` takes a `pending` call before the
+panel touches the page. It accepts `page_origin`, recorded on the call. **200** with
+`{ "tool_call": { call_id, kind, name, arguments, status: "running", expires_at } }`. **409** when the
+call is not pending or is past `expires_at`, with `tool_call_status` naming what it is: the session
+stopped waiting, or the call was already taken, and it must not run. A call still `pending` and
+past its deadline is refused the same way, and the message says "past its deadline".
+
+`POST /api/v1/browser_sessions/:id/tool_calls/:call_id/result` reports how it ended. `status` is one
+of:
+
+| `status` | With | Accepted from |
+| --- | --- | --- |
+| `completed` | `result`, as a string, cut at 30,000 characters: the tool's output, the page as text, or what the action did | `running` |
+| `failed` | `error`, cut at 2,000 | `running` |
+| `denied` | — | `pending` |
+| `cancelled` | `error`, the reason | `pending` |
+
+**200** with `{ "tool_call": { call_id, status } }`. **409** with `tool_call_status` when the call
+had already ended, a completion or failure was sent for a call nobody claimed, or a denial or
+cancellation was sent for one that was claimed; nothing is recorded. A claimed call has touched the
+page, so it is never recorded as one that did not run. **422**
+for any other `status`. **404** for a `call_id` that is not on this session's link.
+
+### Disconnect
+
+`DELETE /api/v1/browser_sessions/:id` is the panel closing: **204**. The link is marked
+disconnected and its `pending` calls are cancelled. The session keeps running, and the next `sync`
+connects the link again.
+
 ## Zimmer plugins
 
 A [Zimmer plugin](/extend/zimmer-plugins/)'s key opens two routes and nothing else. Every other
@@ -1038,6 +1190,8 @@ route on this page answers it `401`, and these two answer every other key `401`:
   `{ outcome, fired, message, trigger: {id, name}, session: {id, status, url} | null }`. `201` when it
   fired; `429` for `burst_notice` / `burst_suppressed`, `409` for `pending_session`, `404` for a
   trigger not on the allowlist, `422` for bad variables and the rest. A disabled plugin gets `403`.
+  The session `url` is built on the configured base URL (`ZIMMER_PROD_BASE_URL`) when one is set,
+  and on the host the request came in on otherwise. So is a work-backlog pull's session `url`.
 
 The full contract, with the MCP equivalent, is on [Zimmer plugins](/extend/zimmer-plugins/#the-plugins-contract).
 Plugins are registered on **Settings → Zimmer plugins** or with the `external_apps` MCP tool group.
@@ -1328,6 +1482,7 @@ Voice — the relay a client holding the audio connection makes:
   `session` when the call changed a Live setting an open call can take. Send `session` as a
   `session.update` when it is there, otherwise send `tools` in one. Send `output` back as a
   `function_call_output` item.
+- `POST /live_conversations/:id/background_results` → `{results: [{id, text}]}`: claim [work that came back by itself](/sessions/live/#work-coming-back-by-itself) for a voice call to hand its model. `claim` is `<call id>:<number>`; the same claim answers the same results. With `delivered` (result ids) it claims nothing and records that the call's model has been handed those. `GET /live_conversations?call=<call id>` says how many are waiting (`background_results`).
 - `POST /live_conversations/:id/session_update` → `{session}`: the `session.update` payload that
   brings an open call up to the current Live settings and guidance. Send it after the settings
   changed somewhere else, such as the app's own settings screen. `model` records the model the call
@@ -1431,7 +1586,7 @@ commit_date}, environment: {rails_env, ruby_version, rails_version}}`, read once
 
 `GET /oauth_grants` → `{oauth_grants: [...]}`, the page's **MCP connections**: active first, most
 recently used first, at most 50. Each row is `{id, client_name, client_label, client_id,
-first_party, registration (published|self_registered), publisher_host, user_email, privilege,
+first_party, registration (published|self_registered|built_in|built_in_quick_router_only), quick_router_only, publisher_host, user_email, privilege,
 acts_as_you, status (active|revoked), current, created_at, last_used_at, scope_changed_at,
 scope_change_reason, revoked_at, revocation_reason}`. `current` is true on the caller's own
 connection, so the app can say "this phone". The list, and every write in this section, is the
@@ -1456,7 +1611,7 @@ agent_sessions_use_it, last_used_at, created_at, revoked_at}`. `fingerprint` is 
 characters of the key's SHA-256; the key itself is never in a list. `agent_sessions_use_it` marks the
 key this deployment hands its own agent sessions, which the page warns about before a revoke.
 
-`POST /api_keys` (`name`, `grant` `api` | `quick_router`, default `api`; also as `api_key[name]`,
+`POST /api_keys` (`name`, `grant` `api` | `quick_router` | `browser_interactive`, default `api`; also as `api_key[name]`,
 `api_key[grant]` as the page's form sends them) → 201 `{api_key, token}`. `token` is the only copy
 of the key there will ever be; the response is `Cache-Control: no-store`. 422 with the page's
 messages (`Name has already been taken`, the 100-character limit, control characters, a grant a

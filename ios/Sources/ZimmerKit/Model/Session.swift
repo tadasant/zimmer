@@ -86,6 +86,10 @@ public struct SessionSummary: Hashable, Sendable, Codable, Identifiable {
     public var prompt: String?
     public var createdAt: Date?
     public var updatedAt: Date?
+    /// When the agent or Zimmer last changed the session — new transcript output or tool
+    /// calls, a turn starting or ending, a failure (`Session#last_changed_at`). A person
+    /// opening or reading it does not move it. Nil from a server that predates it.
+    public var lastChangedAt: Date?
     public var archivedAt: Date?
     /// When a trashed session's clone and attachments are deleted for good.
     public var trashAfter: Date?
@@ -154,6 +158,7 @@ public struct SessionSummary: Hashable, Sendable, Codable, Identifiable {
         case agentRuntime = "agent_runtime"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
+        case lastChangedAt = "last_changed_at"
         case archivedAt = "archived_at"
         case trashAfter = "trash_after"
         case notes = "session_notes"
@@ -190,7 +195,8 @@ public struct SessionSummary: Hashable, Sendable, Codable, Identifiable {
         visibility: SessionVisibility? = nil, snoozedUntil: Date? = nil,
         priorityClass: String? = nil, precedence: Int? = nil, effort: EffortSummary? = nil, model: String? = nil,
         agentRoot: String? = nil, lastUserActivityAt: Date? = nil, pullRequests: [PullRequestLink] = [],
-        genesis: String? = nil, autoCompactWindow: Int? = nil, boardCategoryID: Int? = nil
+        genesis: String? = nil, autoCompactWindow: Int? = nil, boardCategoryID: Int? = nil,
+        lastChangedAt: Date? = nil
     ) {
         self.id = id
         self.slug = slug
@@ -200,6 +206,7 @@ public struct SessionSummary: Hashable, Sendable, Codable, Identifiable {
         self.prompt = prompt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.lastChangedAt = lastChangedAt
         self.archivedAt = archivedAt
         self.goal = goal
         self.notes = notes
@@ -233,6 +240,9 @@ public struct SessionSummary: Hashable, Sendable, Codable, Identifiable {
     /// When a person last did something to this session — the web UI's "Last Touched" key,
     /// which falls back to when the session was created.
     public var lastTouchedAt: Date? { metadata?.lastUserActivityAt ?? createdAt }
+    /// When the agent or Zimmer last changed this session — the web UI's "Last Changed" key and
+    /// Your board's order inside a category, which falls back to when the session was created.
+    public var lastChangedOrCreatedAt: Date? { lastChangedAt ?? createdAt }
     public var pullRequests: [PullRequestLink] { customMetadata?.pullRequests ?? [] }
 
     /// The PR the web UI's Merge button is offered for: the newest one, open, with CI green

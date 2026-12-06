@@ -7,7 +7,7 @@ class LiveConversations::CostReportTest < ActiveSupport::TestCase
     gpt = create_live_conversation(mode: "voice", title: "GPT call")
     gpt.end!
     rt = create_live_conversation(mode: "voice", title: "Realtime call")
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 120, live_conversation: gpt)
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 120, live_conversation: gpt)
     LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "delegation", vendor: "anthropic", model: "claude-sonnet-5-5",
                            input_tokens: 10_000, output_tokens: 1_000, latency_ms: 1_800, live_conversation: gpt, billing_basis: "subscription")
     LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "turn_latency", vendor: "zimmer", first_audio_ms: 900, live_conversation: gpt)
@@ -15,7 +15,7 @@ class LiveConversations::CostReportTest < ActiveSupport::TestCase
     LiveUsageEvent.record!(engine: "openai_realtime", operation: "voice_tokens", vendor: "openai_realtime", model: "gpt-realtime-2.1-mini",
                            audio_output_tokens: 10_000, live_conversation: rt)
     LiveUsageEvent.record!(engine: "livekit_claude", operation: "engine_fallback", vendor: "zimmer", error: "not built", live_conversation: rt)
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 600,
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 600,
                            live_conversation: gpt, occurred_at: 30.days.ago) # outside the window
 
     report = LiveConversations::CostReport.new(days: 7).as_api_json
@@ -24,7 +24,7 @@ class LiveConversations::CostReportTest < ActiveSupport::TestCase
     assert_in_delta 0.1 + 0.2, report[:totals][:billed_usd], 0.000001
     assert_in_delta 0.1 + 0.03 + 0.2, report[:totals][:list_usd], 0.000001
     gpt_row = report[:by_mode].find { |row| row[:engine] == "gpt_live_claude" }
-    assert_equal "gpt-live-1 + claude-sonnet-5-5", gpt_row[:mode]
+    assert_equal "gpt-live-1.1 + claude-sonnet-5-5", gpt_row[:mode]
     assert_in_delta 0.1, gpt_row[:billed_usd], 0.000001
     assert_in_delta 0.13, gpt_row[:list_usd], 0.000001
     assert_equal 1, gpt_row[:delegations]
@@ -91,7 +91,7 @@ class LiveConversations::CostReportTest < ActiveSupport::TestCase
     LiveSetting.editable.update!(voice_engine_conversation_cap_usd: 1.0)
     LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "delegation", vendor: "anthropic", model: "claude-sonnet-5-5",
                            input_tokens: 1_000_000, live_conversation: conversation, billing_basis: "subscription")
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                            seconds: 60, live_conversation: conversation)
 
     claude = LiveUsageEvent.find_by!(operation: "delegation")
@@ -113,7 +113,7 @@ class LiveConversations::CostReportTest < ActiveSupport::TestCase
 
   test "a connection held ready and never taken is money, and no conversation" do
     held = create_live_conversation(status: LiveConversation::STANDBY)
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1.1",
                            seconds: 600, live_conversation: held)
 
     report = LiveConversations::CostReport.new(days: 1)

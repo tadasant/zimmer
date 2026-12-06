@@ -19,7 +19,7 @@ module Mcp
       tool_name "action_session"
 
       SESSION_ID_DESC = 'Session ID (numeric) or slug (string). Required for most actions. Not required for "refresh_all" and "bulk_archive".'
-      ACTION_DESC = 'Action to perform: "follow_up", "pause", "restart", "start_now", "force_start", "archive", "unarchive", "change_mcp_servers", "change_model", "change_effort", "change_skills", "change_hooks", "change_plugins", "change_goal", "change_auto_compact_window", "set_memory_boost", "clear_memory_boost", "change_scheduling_class", "change_precedence", "pause_into_spot_queue", "toggle_push_notifications", "set_heartbeat", "fork", "regenerate_status_summary", "refresh", "refresh_all", "update_notes", "update_title", "set_visibility", "set_carplay_fit", "remove_uncle", "bulk_archive"'
+      ACTION_DESC = 'Action to perform: "follow_up", "pause", "restart", "start_now", "force_start", "archive", "unarchive", "change_mcp_servers", "change_model", "change_effort", "change_skills", "change_hooks", "change_plugins", "change_goal", "change_auto_compact_window", "set_memory_boost", "clear_memory_boost", "change_scheduling_class", "change_precedence", "pause_into_spot_queue", "toggle_push_notifications", "set_heartbeat", "fork", "regenerate_status_summary", "restore_transcript", "refresh", "refresh_all", "update_notes", "update_title", "set_visibility", "set_carplay_fit", "remove_uncle", "bulk_archive"'
 
       SCHEDULING_CLASS_DESC = 'Required for "change_scheduling_class" action. "priority" (starts whenever it is ready) or "spot" (starts only while a Claude Code account is under both quota targets and a session slot is free, and then in precedence order). Send null to clear the choice and go back to deriving the class from the session\'s origin. This moves ONE session: use it to release a spot session held behind the quota gate without touching the trigger that spawned it or the policy every other session of its genesis shares. Demoting to "spot" without also passing "precedence" or "place" leaves the session wherever its existing rank puts it, which is usually the bottom — pass one of them when you mean it to be worked on soon, and "place": "top_of_spot" when you mean it to be worked on first.'
       PROMPT_DESC = 'Required for "follow_up" action. The prompt to send to the agent. Not used for other actions.'
@@ -98,6 +98,7 @@ module Mcp
         set_heartbeat
         fork
         regenerate_status_summary
+        restore_transcript
         refresh
         refresh_all
         update_notes
@@ -194,7 +195,8 @@ module Mcp
         - **toggle_push_notifications**: Toggle push notifications on a session
         - **set_heartbeat**: Toggle a session's heartbeat and/or set its interval (provide "enabled" and/or "interval_seconds"). When enabled and the session sits in needs_input, a recurring nudge prompts it to keep working toward its goal; set "enabled" to false to stop the nudges.
         - **fork**: Fork a session from a specific transcript message (requires "message_index"). A fork carries the source session's repository and MCP servers, so on a connection restricted to specific agent roots only sessions belonging to one of those roots can be forked
-        - **regenerate_status_summary**: Rewrite the session's Status blurb — the 2-3 sentence "where things stand" shown at the top of its detail page, and returned by get_session. Forced: it regenerates even when Zimmer considers the cached blurb current. Zimmer writes this automatically when a session comes to rest (needs_input or failed) and at no other time, so reach for this only when you need a summary of a session that has NOT changed status since its last one — never in a loop, and never to poll: it forks the session and spends a full agent turn. Because it forks, a connection restricted to specific agent roots may only use it on a session belonging to one of those roots. Errors, rather than queuing work that cannot run, in the two cases that cannot produce a summary at all: a session with no transcript, or one that is itself a summary fork. An archived session is a normal candidate, however long ago it was archived — the fork answers from the session's conversation, so Zimmer having reclaimed the working clone does not stop it.
+        - **regenerate_status_summary**: Rewrite the session's Status blurb — the 2-3 sentence "where things stand" shown at the top of its detail page, and returned by get_session. Forced: it regenerates even when Zimmer considers the cached blurb current. Zimmer writes this automatically when a session comes to rest (needs_input or failed) and at no other time, so reach for this only when you need a summary of a session that has NOT changed status since its last one — never in a loop, and never to poll: it forks the session and spends a full agent turn. Because it forks, a connection restricted to specific agent roots may only use it on a session belonging to one of those roots. Errors, rather than queuing work that cannot run, in the two cases that cannot produce a summary at all: a session with no transcript, or one that is itself a summary fork. An archived session is a normal candidate, however long ago it was archived — the fork answers from the session's conversation, so Zimmer having reclaimed the working clone does not stop it. A session whose transcript was purged to object storage needs restore_transcript first, and errors until then.
+        - **restore_transcript**: Bring back a transcript that TranscriptPurgeJob moved to object storage, so it reads in full again in Zimmer and in get_session. Queued: it is read back, checked against the session's own digest, and written into Zimmer in the background. Errors when the transcript was never purged. Unarchiving a purged session restores it on its own.
         - **refresh**: Refresh a single session's status from the execution provider
         - **refresh_all**: Refresh all active sessions (no session_id needed)
         - **update_notes**: Update the notes on a session (requires "session_notes")
@@ -398,6 +400,8 @@ module Mcp
         when "set_heartbeat" then set_heartbeat(find_session(args["session_id"]), args)
         when "fork" then fork_session(fenced_session(args["session_id"], action), args)
         when "regenerate_status_summary" then regenerate_status_summary(fenced_session(args["session_id"], action))
+        # Not fenced: a restore puts back what the session already held and spawns nothing.
+        when "restore_transcript" then restore_transcript(find_session(args["session_id"]))
         when "refresh" then refresh(find_session(args["session_id"]))
         when "refresh_all" then refresh_all
         when "update_notes" then update_notes(find_session(args["session_id"]), args)
@@ -758,6 +762,8 @@ module Mcp
       end
 
       def archive(session, args)
+        return already_archived(session) if session.archived?
+
         unless session.may_archive?
           raise ToolError, "Session cannot be trashed from current status: #{session.status}"
         end
@@ -768,8 +774,13 @@ module Mcp
         archived = guarded_archive(session, args, actor: actor) do
           destroyed_turn = refuse_archive_over_live_turn(session, args, in_flight: in_flight)
         end
-        # A concurrent archive won the lock.
-        raise ToolError, "Session cannot be trashed from current status: #{session.status}" unless archived
+        unless archived
+          # A concurrent archive won the lock: the session is archived, which is
+          # what the caller asked for. The lock reloaded it.
+          return already_archived(session) if session.archived?
+
+          raise ToolError, "Session cannot be trashed from current status: #{session.status}"
+        end
 
         # After the transition, not before: a line claiming a turn was destroyed
         # must not outlive an archive that then raised and left the session
@@ -794,6 +805,24 @@ module Mcp
           ]
         end
         lines.join("\n")
+      end
+
+      # Archiving an archived session is a success, not an error. As an error
+      # ("cannot be trashed from current status: archived") it read to the Live
+      # Mode assistant as a failed archive, so it kept offering to archive — or
+      # trash — a session that was long done.
+      def already_archived(session)
+        [
+          "## Session Already Archived",
+          "",
+          "- **Session ID:** #{session.id}",
+          "- **Title:** #{session.title}",
+          "- **Status:** #{session.status}",
+          "- **Archived At:** #{session.archived_at&.iso8601}",
+          "",
+          "Nothing to do: this session is already archived, which is done. Do not try to archive or trash it again, " \
+          "and do not bring it up as pending work."
+        ].join("\n")
       end
 
       # Refuse to archive a session that has an agent turn in flight, unless the
@@ -1210,6 +1239,20 @@ module Mcp
           "",
           "- **Session:** ##{session.id}",
           "- **Message:** A generation was queued to rewrite the status summary. Read it back with get_session once it finishes."
+        ].join("\n")
+      end
+
+      # Queues TranscriptRestoreJob for a transcript purged to object storage. The same
+      # job the session page's Restore button queues.
+      def restore_transcript(session)
+        raise ToolError, "Session ##{session.id}'s transcript is already in Zimmer; nothing to restore." unless session.transcript_purged?
+
+        TranscriptRestoreJob.perform_later(session.id)
+        [
+          "## Transcript Restore Queued",
+          "",
+          "- **Session:** ##{session.id}",
+          "- **Message:** It is being read back from object storage and checked against the session's digest. Read it with get_session in a minute."
         ].join("\n")
       end
 

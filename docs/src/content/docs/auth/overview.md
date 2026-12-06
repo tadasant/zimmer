@@ -14,7 +14,7 @@ flowchart TB
         W["Web UI · /inference · /settings · /jobs<br/>/supervisor · /settings/api_keys · /health · /cable<br/>OFF by default: the perimeter is the wall<br/>ON: Google Workspace (hd) + authenticator code"]
     end
     subgraph api["2 · Client → REST API"]
-        A["X-API-Key header (or Bearer on /mcp)<br/>vs api_keys rows: API_KEYS entries + minted keys<br/>named, revocable; one grant: api or quick_router<br/>+ on /mcp only: OAuth access tokens Zimmer issues"]
+        A["X-API-Key header (or Bearer on /mcp)<br/>vs api_keys rows: API_KEYS entries + minted keys<br/>named, revocable; one grant each: api, quick_router,<br/>browser_interactive or external_app<br/>+ on /mcp only: OAuth access tokens Zimmer issues"]
     end
     subgraph harness["3 · Zimmer → Agent vendor"]
         H["ClaudeAccount pool (claude_code + codex)<br/>OAuth refresh + rotation on quota<br/>tokens on disk AND in Postgres<br/>(pi: a provider API key, no pool)"]
@@ -27,7 +27,7 @@ flowchart TB
     W -. "when on" .-> GG["Google"]
     C["Script / MCP self-session"] --> A
     R["Remote MCP client<br/>(Claude.ai connector)"] -. OAuth .-> A
-    X["Browser extension<br/>(quick_router key)"] --> A
+    X["Browser extension<br/>(quick_router or<br/>browser_interactive key)"] --> A
     W --> H
     W -. mints and revokes .-> A
     H --> V["Anthropic · OpenAI"]
@@ -147,18 +147,28 @@ The success line is INFO, so it stays in the container's stdout, tagged with the
 refusal that names a known key (revoked, or no longer in `API_KEYS`) is WARN, so it ships to obs.
 `last_used_at` is stamped at most once a minute per key.
 
-Every key has a **grant**, and there are three. `api` is the whole REST API and `POST /mcp` — every
+Every key has a **grant**, and there are four. `api` is the whole REST API and `POST /mcp` — every
 `API_KEYS` entry is this, and so is a minted key unless the page was told otherwise. `quick_router`
 opens exactly one endpoint, [`POST /api/v1/quick_router`](/extend/rest-api/#the-quick-router-ingest),
 which creates a Quick Router session and returns its id and URL; it is the
 [browser extension](/extend/browser-extension/)'s credential, and it is narrow because of where it
 lives — a browser profile on a machine that browses the open web. `ApiKey.authenticate` takes the
-grant the calling controller honours and matches it exactly, so a `quick_router` key presented to
-`/api/v1/sessions` or `/mcp` is refused the way a revoked key is (and logged at WARN, by name), and
-an `api` key presented to the Quick Router ingest is refused too. The grant is a column the
-comparison reads, not a promise about how the key is used.
+grant, or grants, the calling controller names, and the key's grant has to be one of them. So a
+`quick_router` key presented to `/api/v1/sessions` or `/mcp` is refused the way a revoked key is
+(and logged at WARN, by name), and an `api` key presented to the Quick Router ingest is refused
+too. The grant is a column the comparison reads, not a promise about how the key is used.
 
-The third, `external_app`, is a [Zimmer plugin](/extend/zimmer-plugins/)'s key. It opens
+`browser_interactive` is the extension's other key, for its
+[interactive mode](/extend/browser-extension/#interactive-mode). It opens the Quick Router ingest,
+which names both grants so that one key serves both of the extension's modes, and
+[`/api/v1/browser_sessions`](/extend/rest-api/#the-browser-extensions-interactive-sessions), where it
+reaches only the sessions it started there: each route finds the session's browser link through the
+calling key, and anything else is a 404. Everywhere else it is refused like a `quick_router` key.
+It is a separate grant, and not a wider `quick_router`, so that a key minted to be write-only stays
+write-only. It is not write-only itself. It reads the conversations it started, so
+[a lifted one is worth more](/limitations/#a-browser-interactive-key-reads-what-its-sessions-answer).
+
+The fourth, `external_app`, is a [Zimmer plugin](/extend/zimmer-plugins/)'s key. It opens
 `POST /mcp/external_app` and `/api/v1/external_app/...`, which list and invoke the triggers on its
 plugin's allowlist, and nothing else. Such a key always belongs to one plugin
 (`api_keys.external_app_id`, enforced by a check constraint as well as the model). It is minted from
@@ -172,8 +182,9 @@ applying. A row with no `grant` predates the column, so it predates the only gra
 Skipping that made every authenticated request 500 in production on 2026-09-11; see
 [the deploy rule](/operate/deploying/#and-it-happened-again-with-a-bigger-blast-radius).
 That reasoning runs one way only: it is safe while the column has never existed, and rolling the
-migration back once `quick_router` keys exist would read every one of them as `api` — a full-API
-credential sitting in a browser. Revoke the extension's key before any such rollback.
+migration back once `quick_router` or `browser_interactive` keys exist would read every one of them
+as `api` — a full-API credential sitting in a browser. Revoke the extension's key before any such
+rollback.
 
 `POST /mcp` takes one more credential: an OAuth access token from Zimmer's own authorization server.
 A remote MCP client such as a Claude.ai custom connector gets one after a signed-in person approves
@@ -183,8 +194,8 @@ nothing on `/api/v1`. See [Connecting to /mcp over OAuth](/auth/mcp-authorizatio
 What it still isn't:
 
 - **No scoping within the API.** Any valid `api` key can read, mutate, and delete every session,
-  and trigger. The `quick_router` and `external_app` grants are closed doors beside that one, not a
-  permission system behind it.
+  and trigger. The `quick_router`, `browser_interactive` and `external_app` grants are closed doors
+  beside that one, not a permission system behind it.
 - **No per-session identity.** The agents share the deployment's self-session key. See
   [the limitation](/limitations/#api-keys-have-names-but-no-scope-and-the-whole-fleet-shares-one).
 
@@ -198,8 +209,9 @@ session's environment holds only that shared key (`ZIMMER_PROD_API_KEY`, or
 list is still one `/proc` read away, because sessions run as the app's Unix user. Only a minted key is
 out of an agent's reach. From there you can:
 
-- **Create** a named key, choosing what it opens: **Full API**, or **Quick Router only** for the
-  browser extension. Copy it from the page, because it is not shown again.
+- **Create** a named key, choosing what it opens: **Full API**, **Quick Router only** for the
+  browser extension, or **Browser interactive** for the extension's interactive mode. Copy it from
+  the page, because it is not shown again.
 - **Revoke** a key. It is refused from the next request on. Revoking is a timestamp, not a delete, so
   that a revoked `API_KEYS` entry stays revoked while the key is still in the variable.
 - **Restore** a revoked key, if you revoked the wrong one. It authenticates again at once.
@@ -223,8 +235,11 @@ printf %s "$KEY" | sha256sum | cut -c1-8
 These endpoints take a different credential instead:
 
 - `POST /api/v1/quick_router` — the browser extension's ingest. It takes a key with the
-  `quick_router` grant (above) and refuses every `api` key, so the one credential a browser holds
-  opens one write and no read.
+  `quick_router` or `browser_interactive` grant (above) and refuses every `api` key. With a
+  `quick_router` key, the one credential a browser holds opens one write and no read.
+- `/api/v1/browser_sessions` — the extension's interactive mode. It takes a key with the
+  `browser_interactive` grant and refuses every other key, and a key reaches only the sessions it
+  started there.
 - `POST /mcp/external_app`, `GET /api/v1/external_app/triggers` and
   `POST /api/v1/external_app/triggers/:id/invoke` — a [Zimmer plugin](/extend/zimmer-plugins/)'s
   surface. They take a key with the `external_app` grant and refuse every other key.

@@ -27,17 +27,17 @@ class LiveConversations::GptLiveSessionTest < ActiveSupport::TestCase
 
     started = LiveConversations::GptLiveSession.start(conversation, sdp: "v=0 offer", client: client)
 
-    assert_equal({ session_id: "live_123", sdp: "v=0 answer", model: "gpt-live-1" }, started)
+    assert_equal({ session_id: "live_123", sdp: "v=0 answer", model: "gpt-live-1.1" }, started)
     body = client.requests.sole
     assert_equal({ "type" => "webrtc", "sdp" => "v=0 offer" }, body["transport"])
     session = body["session"]
-    assert_equal "gpt-live-1", session["model"]
+    assert_equal "gpt-live-1.1", session["model"]
     assert_equal({ "type" => "client" }, session["delegation"])
     assert_equal "marin", session.dig("audio", "output", "voice")
     assert_includes session["instructions"], "You have no tools"
     assert_includes session["instructions"], "Them: Start the docs fix."
     assert_not_includes session["instructions"], "`list_mcp_servers`"
-    assert_equal "gpt-live-1", conversation.reload.model
+    assert_equal "gpt-live-1.1", conversation.reload.model
   end
 
   test "a voice GPT-Live refuses is dropped rather than failing the call" do

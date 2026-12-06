@@ -1361,7 +1361,7 @@ class AgentSessionJob < ApplicationJob
             clone_path = clone_result[:clone_path]
             working_directory = clone_result[:working_directory]
 
-            record_warm_clone(session, clone_result[:warm], log_buffer) if warm_eligible
+            record_warm_clone(session, clone_result[:warm], log_buffer, clone_only: clone_only) if warm_eligible
 
             # A session that was created before its agent root's directory was
             # renamed — and only started afterwards — asks for a path this commit
@@ -2890,12 +2890,17 @@ class AgentSessionJob < ApplicationJob
   # Note on a session the pool serves whether its clone came from the pool, and ask
   # for the pool to be refilled. Bookkeeping only: the clone already exists, so
   # nothing here may fail the session's start.
-  def record_warm_clone(session, claimed, log_buffer)
+  #
+  # A clone-only start is marked as one: it runs no turn, so its first response
+  # waits on a human and says nothing about the pool (PrewarmingAnalytics).
+  def record_warm_clone(session, claimed, log_buffer, clone_only: false)
     log_buffer.add(
       claimed ? "Claimed a pre-warmed clone from the pool" : "No pre-warmed clone was ready; cloned cold",
       level: "info"
     )
-    session.merge_metadata!("warm_clone" => claimed ? "claimed" : "missed")
+    outcome = { "warm_clone" => claimed ? "claimed" : "missed" }
+    outcome["clone_only_start"] = true if clone_only
+    session.merge_metadata!(outcome)
     WarmClonePoolReplenishJob.perform_later
   rescue StandardError => e
     log_buffer.add("Could not record the warm clone outcome: #{e.class}: #{e.message}", level: "warning")

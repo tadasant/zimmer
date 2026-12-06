@@ -395,8 +395,279 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
   end
 
   test "the controller's firing events and the job's label events do not drift apart" do
-    assert_equal (GithubEventJob::LABEL_EVENTS | [ GithubEventJob::ISSUE_OPENED ]).sort,
+    assert_equal (GithubEventJob::LABEL_EVENTS | GithubEventJob::LABEL_REMOVED_EVENTS | [ GithubEventJob::ISSUE_OPENED ]).sort,
       Webhooks::GithubController::FIRING_EVENTS.keys.sort
+  end
+
+  # --- an `unlabeled` delivery re-arms the key (#1692) ---------------------------------------
+  #
+  # The poller can only see a removal as an absence, and only accepts one after its removal grace.
+  # The merge gate's conflict recovery takes `ready to merge` off and puts it back after a rebase —
+  # often well inside that grace at a slow poll interval. Without the `unlabeled` delivery, the
+  # re-add fires nothing from either path.
+
+  # +at+ is when the label came off, carried as the delivery's `updated_at`. GitHub's has whole
+  # seconds; this one keeps the fraction so a claim taken earlier in the same second reads as earlier.
+  def unlabel(object, label: LABEL, event: "pull_request.unlabeled", at: Time.current, **options)
+    deliver_label(object.merge("updated_at" => at.utc.iso8601(6)), event: event, label: label, **options)
+  end
+
+  def seen_key(number)
+    "tadasant/zimmer##{number}:ready to merge"
+  end
+
+  # Stub the label search so +block+ runs once, while the tick is between reading the condition and
+  # writing it back. (Mocha may evaluate a `with` matcher more than once per call.)
+  def during_search(&block)
+    ran = false
+    GithubSearchService.stubs(:search_issues).with do |*|
+      block.call unless ran
+      ran = true
+    end
+  end
+
+  test "removed and re-added between two polls, the label fires a second time" do
+    pull_request = github_pull_request(number: 80, labels: [ LABEL ])
+    assert_equal 1, fires(pull_request)
+    poll_label_items([ searched_pull_request(pull_request) ])
+    assert_equal [ seen_key(80) ], @condition.reload.github_seen_items
+
+    # Off, and straight back on — no poll in between, so the poller never saw it gone.
+    unlabel(github_pull_request(number: 80))
+    assert_empty @condition.reload.github_seen_items
+    assert_equal 0, TriggerEventClaim.count
+    assert_equal 1, fires(pull_request)
+
+    assert_equal 2, Session.for_trigger(@trigger.id).count
+  end
+
+  test "the removal re-arms a key whose miss streak had already begun" do
+    pull_request = github_pull_request(number: 81, labels: [ LABEL ])
+    poll_label_items([ searched_pull_request(pull_request) ])
+    poll_label_items([])
+    assert_equal({ seen_key(81) => 1 }, @condition.reload.github_seen_missing_counts)
+
+    unlabel(github_pull_request(number: 81))
+
+    assert_empty @condition.reload.github_seen_items
+    assert_empty @condition.github_seen_missing_counts
+    assert_equal 1, fires(pull_request)
+  end
+
+  test "the observed shape: fired, removed before any poll, re-added 26 minutes later — fires again" do
+    pull_request = github_pull_request(number: 82, labels: [ LABEL ])
+    assert_equal 1, fires(pull_request)
+    unlabel(github_pull_request(number: 82))
+    poll_label_items([])
+
+    # Without the delivery the orphaned claim stands until INDEX_LAG_GRACE (30 minutes) and
+    # swallows this re-add; the poller then records the key as fired behind it.
+    travel 26.minutes do
+      assert_equal 1, fires(pull_request)
+      poll_label_items([ searched_pull_request(pull_request) ])
+    end
+
+    assert_equal 2, Session.for_trigger(@trigger.id).count
+  end
+
+  test "a label that stays on through many polls still fires once, removal or not elsewhere" do
+    pull_request = github_pull_request(number: 83, labels: [ LABEL ])
+    other = github_pull_request(number: 84)
+
+    assert_difference(-> { Session.count }, 1) do
+      deliver_label(pull_request)
+      5.times { poll_label_items([ searched_pull_request(pull_request) ]) }
+      # Another PR's removal does not disturb this one's key.
+      unlabel(other)
+      5.times { poll_label_items([ searched_pull_request(pull_request) ]) }
+    end
+    assert_equal [ seen_key(83) ], @condition.reload.github_seen_items
+  end
+
+  test "inside the hold, a stale search that still shows the label neither fires nor re-records it" do
+    pull_request = github_pull_request(number: 85, labels: [ LABEL ])
+    deliver_label(pull_request)
+    poll_label_items([ searched_pull_request(pull_request) ])
+    unlabel(github_pull_request(number: 85))
+
+    # GitHub's index has not caught up with the removal yet.
+    assert_no_difference(-> { Session.count }) { poll_label_items([ searched_pull_request(pull_request) ]) }
+    assert_empty @condition.reload.github_seen_items
+    assert_equal 0, TriggerEventClaim.count
+
+    # Caught up: the label is gone, and the removal ages out of the condition's state.
+    travel(TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD + 1.minute) { poll_label_items([]) }
+    assert_empty @condition.reload.github_label_removals
+    assert_equal 1, fires(pull_request)
+  end
+
+  test "a re-add the webhook fires inside the hold is not fired again by the poller after it" do
+    pull_request = github_pull_request(number: 86, labels: [ LABEL ])
+    deliver_label(pull_request)
+    poll_label_items([ searched_pull_request(pull_request) ])
+    unlabel(github_pull_request(number: 86))
+
+    assert_difference(-> { Session.count }, 1) do
+      deliver_label(pull_request)
+      poll_label_items([ searched_pull_request(pull_request) ])
+      travel(TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD + 1.minute) do
+        poll_label_items([ searched_pull_request(pull_request) ])
+        poll_label_items([ searched_pull_request(pull_request) ])
+      end
+    end
+
+    # After the hold the poller meets the webhook's claim and records the key, as it always did.
+    assert_equal [ seen_key(86) ], @condition.reload.github_seen_items
+    assert_equal "webhook", TriggerEventClaim.sole.claimed_via
+  end
+
+  test "a re-add whose delivery never arrives is fired by the poller once the hold is over" do
+    pull_request = github_pull_request(number: 87, labels: [ LABEL ])
+    poll_label_items([ searched_pull_request(pull_request) ])
+    unlabel(github_pull_request(number: 87))
+
+    assert_no_difference(-> { Session.count }) { poll_label_items([ searched_pull_request(pull_request) ]) }
+    travel(TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD + 1.minute) do
+      assert_difference(-> { Session.count }, 1) { poll_label_items([ searched_pull_request(pull_request) ]) }
+    end
+  end
+
+  # The race the hold exists for: a tick reads the seen-set, searches, and the removal lands in
+  # between. Writing its stale view back would restore the key and swallow the re-add again.
+  test "a tick whose search predates the removal does not write the removed key back" do
+    pull_request = github_pull_request(number: 88, labels: [ LABEL ])
+    poll_label_items([ searched_pull_request(pull_request) ])
+
+    condition = @condition.reload
+    during_search do
+      TriggerCondition.find(condition.id).record_github_label_removal!(seen_key(88))
+    end.returns([ searched_pull_request(pull_request) ])
+    GithubTriggerPollerJob.new.send(:process_condition, condition)
+
+    assert_empty @condition.reload.github_seen_items
+    assert_equal 1, fires(pull_request)
+  end
+
+  # And its mirror on the claim: a tick dropping the key at the end of its grace must not release a
+  # claim the webhook took for the re-add after the removal re-armed it.
+  test "a tick dropping a re-armed key leaves the re-add's fresh claim alone" do
+    pull_request = github_pull_request(number: 89, labels: [ LABEL ])
+    poll_label_items([ searched_pull_request(pull_request) ])
+    (GithubTriggerPollCadence.new.removal_grace_misses - 1).times { poll_label_items([]) }
+
+    condition = @condition.reload
+    during_search do
+      TriggerCondition.find(condition.id).record_github_label_removal!(seen_key(89))
+      deliver_label(pull_request)
+    end.returns([])
+    GithubTriggerPollerJob.new.send(:process_condition, condition)
+
+    assert_equal "webhook", TriggerEventClaim.sole.claimed_via
+    travel(TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD + 1.minute) do
+      assert_no_difference(-> { Session.count }) { poll_label_items([ searched_pull_request(pull_request) ]) }
+    end
+  end
+
+  test "an unlabeled delivery for a label the condition does not watch changes nothing" do
+    poll_label_items([ searched_pull_request(github_pull_request(number: 90, labels: [ LABEL ])) ])
+
+    unlabel(github_pull_request(number: 90), label: "bug")
+
+    assert_equal [ seen_key(90) ], @condition.reload.github_seen_items
+    assert_equal 1, TriggerEventClaim.count
+    assert_empty @condition.github_label_removals
+  end
+
+  test "an unlabeled delivery matches the label and the repository case-insensitively" do
+    poll_label_items([ searched_pull_request(github_pull_request(number: 91, labels: [ LABEL ])) ])
+
+    unlabel(github_pull_request(number: 91, repo: "TadasAnt/Zimmer"), label: "Ready To Merge",
+            repository: { "full_name" => "TadasAnt/Zimmer" })
+    assert_empty @condition.reload.github_seen_items
+    assert_equal 0, TriggerEventClaim.count
+  end
+
+  test "an unlabeled delivery leaves an un-baselined condition un-baselined" do
+    configure_condition(@condition.configuration.except("seen_items"))
+
+    unlabel(github_pull_request(number: 92))
+
+    refute @condition.reload.github_baselined?
+  end
+
+  test "an issue's unlabeled delivery re-arms a condition watching issues, not one watching PRs" do
+    poll_label_items([ searched_pull_request(github_pull_request(number: 93, labels: [ LABEL ])) ])
+    unlabel(github_issue(number: 93), event: "issues.unlabeled")
+    assert_equal [ seen_key(93) ], @condition.reload.github_seen_items
+
+    configure_condition(@condition.configuration.merge(
+      "target" => "issue", "seen_items" => [ seen_key(93) ],
+      "baseline_scope" => { "repos" => [ REPO ], "target" => "issue", "labels" => [ LABEL ] }
+    ))
+    unlabel(github_issue(number: 93), event: "issues.unlabeled")
+    assert_empty @condition.reload.github_seen_items
+  end
+
+  test "on poll, an unlabeled delivery is left to the removal grace" do
+    poll_label_items([ searched_pull_request(github_pull_request(number: 94, labels: [ LABEL ])) ])
+    ENV["GITHUB_TRIGGER_INGEST_MODE"] = "poll"
+
+    unlabel(github_pull_request(number: 94))
+
+    assert_equal [ seen_key(94) ], @condition.reload.github_seen_items
+  end
+
+  # GitHub does not order deliveries. A removal processed after the re-add that followed it fired
+  # must not release that re-add's claim, or the poller fires the re-add a second time.
+  test "a removal processed after the re-add it preceded has fired changes nothing" do
+    pull_request = github_pull_request(number: 96, labels: [ LABEL ])
+    removed_at = 1.minute.ago
+    poll_label_items([ searched_pull_request(pull_request) ])
+    TriggerEventClaim.update_all(created_at: 10.minutes.ago)
+    GithubTriggerPollCadence.new.removal_grace_misses.times { poll_label_items([]) }
+
+    assert_equal 1, fires(pull_request)
+    unlabel(github_pull_request(number: 96), at: removed_at)
+
+    assert_equal 1, TriggerEventClaim.count
+    assert_empty @condition.reload.github_label_removals
+    assert_no_difference(-> { Session.count }) { poll_label_items([ searched_pull_request(pull_request) ]) }
+  end
+
+  # The fire's claim is taken long after the tick read the hold; a removal landing in between
+  # deleted the claim the poll fire would otherwise have lost to.
+  test "a poll fire rechecks the hold when it claims, so a removal mid-tick cannot cause a duplicate" do
+    pull_request = github_pull_request(number: 97, labels: [ LABEL ])
+    deliver_label(pull_request)
+    unlabel(github_pull_request(number: 97))
+
+    # The tick read the hold before the removal landed.
+    job = GithubTriggerPollerJob.new
+    job.stubs(:label_keys_on_removal_hold).returns(Set.new)
+    GithubSearchService.stubs(:search_issues).returns([ searched_pull_request(pull_request) ])
+    assert_no_difference(-> { Session.count }) { job.send(:process_condition, @condition.reload) }
+    assert_empty @condition.reload.github_seen_items
+  end
+
+  test "a hold left over from the webhook does not delay the poller once GitHub is back on poll" do
+    pull_request = github_pull_request(number: 98, labels: [ LABEL ])
+    poll_label_items([ searched_pull_request(pull_request) ])
+    unlabel(github_pull_request(number: 98))
+    ENV["GITHUB_TRIGGER_INGEST_MODE"] = "poll"
+
+    assert_difference(-> { Session.count }, 1) do
+      3.times { poll_label_items([ searched_pull_request(pull_request) ]) }
+    end
+    assert_equal [ seen_key(98) ], @condition.reload.github_seen_items
+  end
+
+  test "a UI edit keeps the removals the webhook recorded" do
+    poll_label_items([ searched_pull_request(github_pull_request(number: 95, labels: [ LABEL ])) ])
+    unlabel(github_pull_request(number: 95))
+
+    @condition.update!(configuration: { "repos" => [ REPO ], "target" => "pull_request", "labels" => [ LABEL ] })
+
+    assert_equal [ seen_key(95) ], @condition.reload.github_label_removals.keys
   end
 
   # --- spawning nothing, and failing ------------------------------------------------------

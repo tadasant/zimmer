@@ -133,9 +133,9 @@ const FIXTURE = '<!doctype html><html><head><title>Fixture</title></head><body><
     assert(refusal.includes('redirected') && refusal.includes('https://'), `the redirect to the login page is reported (${refusal})`);
     assert(!refusal.includes('Quick Router key'), 'it does not blame the key');
     assert((await host.locator('.error a').count()) === 0, 'an http redirect offers no sign-in link');
-    assert((await host.locator('textarea').inputValue()) === 'before signing in', 'the text is kept for a retry');
+    assert((await host.locator('.failed .message').innerText()) === 'before signing in', 'the text is kept for a retry');
     assert(received.length === 0, 'nothing reached the ingest');
-    await page.keyboard.press('Escape');
+    await host.locator('.failed .close').click();
 
     console.log('Step 1b: on an https URL, a redirect is a sign-in to run, on a path Zimmer answers...');
     // The stand-in edge is http, so the https branch is checked in the worker
@@ -184,7 +184,7 @@ const FIXTURE = '<!doctype html><html><head><title>Fixture</title></head><body><
     await host.locator('.error').waitFor({ timeout: 30000 });
     const wrongKey = await host.locator('.error').innerText();
     assert(wrongKey.includes('Invalid or missing API key') && wrongKey.includes('Quick Router key'), `Zimmer's own refusal names the key (${wrongKey})`);
-    await page.keyboard.press('Escape');
+    await host.locator('.failed .close').click();
     await worker.evaluate((k) => chrome.storage.local.set({ apiKey: k }), KEY);
 
     const delivered = received.length;
@@ -194,11 +194,11 @@ const FIXTURE = '<!doctype html><html><head><title>Fixture</title></head><body><
     await send('service tokens only');
     await host.locator('.error').waitFor({ timeout: 30000 });
     const serviceOnly = await host.locator('.error').innerText();
-    assert(serviceOnly.includes('service tokens only') && serviceOnly.includes('will not help') && serviceOnly.includes('/api'), `the composer says signing in will not help (${serviceOnly})`);
+    assert(serviceOnly.includes('service tokens only') && serviceOnly.includes('will not help') && serviceOnly.includes('/api'), `the card says signing in will not help (${serviceOnly})`);
     assert(!serviceOnly.includes('Quick Router key'), 'it does not blame the key');
-    assert((await host.locator('textarea').inputValue()) === 'service tokens only', 'the text is kept for a retry');
+    assert((await host.locator('.failed .message').innerText()) === 'service tokens only', 'the text is kept for a retry');
     assert(received.length === delivered, 'nothing more reached the ingest');
-    await page.keyboard.press('Escape');
+    await host.locator('.failed .close').click();
 
     console.log('Step 5: a 403 from the edge is about the account, not a missing sign-in...');
     mode = 'forbidden';
@@ -209,14 +209,14 @@ const FIXTURE = '<!doctype html><html><head><title>Fixture</title></head><body><
     // Signing in again would reuse the refused account, so the way out is a sign-out first.
     assert(forbidden.includes(`${BASE_URL}/cdn-cgi/access/logout`) && forbidden.includes(`${BASE_URL}/api/v1/health`), `the 403 says to sign out, then sign in on a path Zimmer answers (${forbidden})`);
     assert((await host.locator('.error a').count()) === 0, 'the 403 offers no one-click sign-in, which would reuse the refused account');
-    await page.keyboard.press('Escape');
+    await host.locator('.failed .close').click();
 
     console.log('Step 6: a URL that answers 200 but is not Zimmer is not a sent message...');
     mode = 'not-zimmer';
     await send('not zimmer');
     await host.locator('.error').waitFor({ timeout: 30000 });
     const notZimmer = await host.locator('.error').innerText();
-    assert(notZimmer.includes('not as Zimmer') && (await host.locator('.toast').count()) === 0, `no toast, and the composer says so (${notZimmer})`);
+    assert(notZimmer.includes('not as Zimmer') && (await host.locator('.toast').count()) === 0, `no toast, and the failed card says so (${notZimmer})`);
     assert(received.length === delivered, 'nothing more reached the ingest');
   } finally {
     edge.close();

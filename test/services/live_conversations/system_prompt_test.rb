@@ -104,7 +104,7 @@ class LiveConversations::SystemPromptTest < ActiveSupport::TestCase
     prompt = LiveConversations::SystemPrompt.build_front_end(create_live_conversation(mode: "voice"))
 
     assert_includes prompt, "You cannot end this call yourself, and saying goodbye does not end it"
-    assert_includes prompt, "delegate it at once, every time, even if you already said goodbye"
+    assert_includes prompt, "delegate it at once, every time, before you say anything else"
     assert_operator prompt.index("## How this call works (written by Zimmer)"), :<, prompt.index("You cannot end this call yourself")
   end
 

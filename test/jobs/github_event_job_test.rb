@@ -172,10 +172,10 @@ class GithubEventJobTest < ActiveJob::TestCase
 
   # --- the payload ----------------------------------------------------------------------
 
-  test "only the fields the poller reads are kept of a delivered issue" do
+  test "only the fields the poller reads, and when the item changed, are kept of a delivered issue" do
     item = GithubEventJob.item_arguments(github_issue(number: 8, labels: [ "bug" ]))
 
-    assert_equal %w[body created_at html_url labels number repository_url state title user], item.keys.sort
+    assert_equal %w[body created_at html_url labels number repository_url state title updated_at user], item.keys.sort
     assert_equal [ { "name" => "bug" } ], item["labels"]
     assert_equal({ "login" => "octocat" }, item["user"])
     assert_includes GithubEventJob.item_arguments(github_issue(pull_request: true)).keys, "pull_request"

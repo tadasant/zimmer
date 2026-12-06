@@ -31,26 +31,26 @@ dark mode, so the app's dark mode is built on the PWA's navy (the manifest's `#0
 the sign-in screen, empty states, the status summary's edge. Every token is in one file,
 `ios/App/Zimmer/Support/Theme.swift`. It is laid out the way the Motet app's design layer is.
 
-- **Lists sessions** in one of the web UI's four board views, from the view menu: *Your board*
-  (the default — see below), *Last Touched*, *Created*, and *Ranked* (priority above spot, then
+- **Lists sessions** in one of the web UI's five board views, from the view menu: *Your board*
+  (the default — see below), *Last Changed*, *Last Touched*, *Created*, and *Ranked* (priority above spot, then
   precedence, then oldest first, as *Priority* and *Spot queue* sections). The view you pick is
   remembered; until you pick one, the app opens on Your board, and so does a choice an older build
   remembered as `user`, the board the dashboard drew before Your board was your categories. The
   server orders each view (`GET /api/v1/sessions?view=`), so the app shows the same sessions the
-  web board does: the first 500 by Last Touched or Created, or the top 500 of Your board and
+  web board does: the first 500 by Last Changed, Last Touched or Created, or the top 500 of Your board and
   Ranked; when more match, the list says so. In Ranked, *Reorder Spot Queue* (view menu) puts drag
   handles on the spot queue. A drop tells the server the nearest spot rows it landed between, as the web UI's drag-and-drop does, and the list is read again: a row
   dropped among the priority rows settles back into the spot block, since precedence cannot lift
   it out. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
   priority row would lose its precedence. *Start Now*
   (press and hold a waiting session, or its session menu) takes its next turn now.
-- **[Your board](/sessions/board-v2/)** (`?view=board_v2`) draws Last Touched's compact rows under your own
-  categories: *Uncategorized* first, then each category in your order, most recently touched first
-  inside each. Tap a category's header to collapse or expand it (stored on the category, so the web
+- **[Your board](/sessions/board-v2/)** (`?view=board_v2`) draws the flat views' compact rows under your own
+  categories: *Uncategorized* first, then each category in your order, most recently changed first
+  inside each (the agent's or Zimmer's last change, which opening a session does not move). Tap a category's header to collapse or expand it (stored on the category, so the web
   tab agrees). Press and hold a row for **Move to Category** — the same write as the web tab's drag
   (`PATCH /api/v1/sessions/:id/board_category`); the row moves at the tap and moves back if the
   server refuses. Snoozed and backlogged categories sit at the foot with their session counts and a
-  **Wake** button. A search draws its hits flat, most recently touched first, so a hit in a
+  **Wake** button. A search draws its hits flat, most recently changed first, so a hit in a
   collapsed or tucked-away category is never hidden. Creating, renaming, deleting, reordering, snoozing and backlogging categories are
   on the web tab and MCP.
 - **Filters** as the web UI's filter form does, every filter combining with every other. The
@@ -731,8 +731,17 @@ and sends it as `cf-access-token` on every machine call, never in `Authorization
 controller names with `accepts_native_app_tokens`, and `test/config/native_app_api_coverage_test.rb`
 reads the app's Swift sources and fails unless an action behind every path the app calls accepts it. Paths are joined so that none contains `//`, which the app
 host's tunnel answers with a 404. The JWT lives about 30 days. The app
-runs the handoff again when less than a day is left, or when Access refuses a call: a redirect to
+runs the handoff again when less than a week is left, checked at launch and every time the phone's
+own screen comes to the front, or when Access refuses a call: a redirect to
 `*.cloudflareaccess.com`, which the app never follows, or a 401/403 page with `cf-access-aud`.
+
+The handoff is a sign-in sheet, so only the phone's screen can run it. A request the car makes with
+the phone locked, or with Zimmer not in front on it, does not try to open one: it fails at once as the
+edge refusing the phone. A Live call from the car that fails this way, or because Zimmer's own sign-in
+has ended, is not retried. The car's tile says *Sign in on your phone* until you open Zimmer on the
+phone and the next tap goes through. So that it rarely comes to that, the app schedules a phone
+notification for an hour into that last week, *Open Zimmer to stay signed in*; opening Zimmer from it
+renews the credential. See [Limitations](/limitations/#a-phone-used-only-from-the-car-must-be-opened-once-a-month).
 
 **Then Zimmer**, as a public OAuth client of [Zimmer's authorization server](/auth/mcp-authorization-server/#tokens),
 under the built-in `zimmer-ios` client:

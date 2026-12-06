@@ -51,7 +51,7 @@ export function readCardDelivery(element) {
     agentRoot: element.dataset.agentRoot || "",
     // Your board's category, or "" for Uncategorized.
     boardCategoryId: element.dataset.boardCategoryId || "",
-    lastTouched: Number(element.dataset.lastTouched) || 0,
+    lastChanged: Number(element.dataset.lastChanged) || 0,
     // When the server read the row this was rendered from, in epoch ms.
     readAt: Number(element.dataset.readAt) || 0,
     // The Undo reply: the operator putting back a card this page took away.

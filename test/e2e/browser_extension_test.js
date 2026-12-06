@@ -178,11 +178,13 @@ const FIXTURE = `<!doctype html><html><head><title>Fixture</title></head><body>
     await host.locator('textarea').fill('will be refused');
     await host.locator('.send').click();
     await host.locator('.error').waitFor({ timeout: 30000 });
-    assert((await host.locator('.error').innerText()).includes('refused'), 'Zimmer\'s refusal is shown in the composer');
-    assert((await host.locator('textarea').inputValue()) === 'will be refused', 'the text is kept for a retry');
+    assert((await host.locator('.error').innerText()).includes('refused'), 'Zimmer\'s refusal is shown on the message\'s card');
+    assert((await host.locator('.failed .message').innerText()) === 'will be refused', 'the text is kept for a retry');
     await shot(page, '06-refused');
     await page.keyboard.press('Escape');
-    assert((await host.count()) === 0, 'Esc tears everything down');
+    assert((await host.locator('.failed').count()) === 1, 'Esc leaves a failed message\'s card alone');
+    await host.locator('.failed .close').click();
+    assert((await host.count()) === 0, 'discarding the last card tears everything down');
     await page.close();
 
     console.log('Step 6: the session exists in Zimmer...');

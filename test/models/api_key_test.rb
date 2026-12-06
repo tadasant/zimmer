@@ -346,4 +346,20 @@ class ApiKeyTest < ActiveSupport::TestCase
     refute api_key.self_session_key?(ApiKey.digest("env-key-two"))
     refute api_key.self_session_key?(nil)
   end
+
+  test "a browser_interactive key opens only the surfaces that name it" do
+    _key, token = ApiKey.mint!(name: "chrome, interactive", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
+
+    assert ApiKey.authenticate(token, grant: ApiKey::BROWSER_INTERACTIVE_GRANT).authenticated?
+    assert ApiKey.authenticate(token, grant: [ ApiKey::QUICK_ROUTER_GRANT, ApiKey::BROWSER_INTERACTIVE_GRANT ]).authenticated?
+    assert_equal :wrong_grant, ApiKey.authenticate(token).refusal
+    assert_equal :wrong_grant, ApiKey.authenticate(token, grant: ApiKey::QUICK_ROUTER_GRANT).refusal
+  end
+
+  test "naming two grants does not let a quick_router key into a surface that names only the other" do
+    _key, token = ApiKey.mint!(name: "chrome, quick router", grant: ApiKey::QUICK_ROUTER_GRANT)
+
+    assert ApiKey.authenticate(token, grant: [ ApiKey::QUICK_ROUTER_GRANT, ApiKey::BROWSER_INTERACTIVE_GRANT ]).authenticated?
+    assert_equal :wrong_grant, ApiKey.authenticate(token, grant: ApiKey::BROWSER_INTERACTIVE_GRANT).refusal
+  end
 end

@@ -229,7 +229,7 @@ narrowed variants of the full tool, with the same name and the same action bodie
 | Tool | On `live_mode` |
 | --- | --- |
 | `quick_router` | `LiveModeQuickRouter`. Takes `prompt` and nothing else: no scheduling class, context, sync wait or idempotency key. It is the only way to start work, since there is no `start_session`. |
-| `get_user_view` | `LiveModeGetUserView`. `order` defaults to `last_touched`. It takes `status`, `carplay_fit`, `order`, `page` and `per_page`. `order: "board"` reads [Your board](/sessions/board-v2/)'s order, as the full tool's default does. |
+| `get_user_view` | `LiveModeGetUserView`. `order` defaults to `last_touched`. It takes `status`, `carplay_fit`, `order`, `page` and `per_page`. `order: "board"` reads [Your board](/sessions/board-v2/)'s order, as the full tool's default does; `order: "last_changed"` reads the Last Changed view. |
 | `quick_search_sessions` | `LiveModeSearchSessions`. Searches titles and metadata only, always includes archived sessions, always `match: "all_words"`, and returns short rows. There is no `search_contents`. |
 | `get_session` | As it is. |
 | `action_session` | `LiveModeActionSession`. `follow_up` (with `force_immediate`, and no goal or sync), `archive` (never forced), `unarchive` and `set_carplay_fit`. |
@@ -270,6 +270,53 @@ conversation's mode when the tool runs, and names the client that last drove the
 (`live_conversations.client_surface`: web, ios, carplay or mcp). The background agent can then keep
 what it reports back short enough for the live model to say aloud.
 
+### Work coming back by itself
+
+What a conversation starts comes back to it without being asked after. Starting a session
+(`quick_router`) or messaging one (`follow_up`) subscribes the conversation to that session's [MCP
+events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events), for three days from the last time it
+was started or messaged there (`LiveConversations::BackgroundResults`). Only that session's: Live Mode
+deals with one boundary, the way a parent session does. What the sessions under it do is theirs to report
+up, and Live Mode hears it when the session it started reports.
+
+| What the session Live Mode started or messaged does | Brought up |
+| --- | --- |
+| Reports with `message_parent` | Yes, in its own words |
+| Fails | Yes |
+| Rests in `needs_input` | Yes, if it is still there when the conversation is next answered |
+| Is archived | Yes |
+
+A router usually archives once it has started a worker, so "finished" from a router can mean "routed".
+Its report is the answer. A session that reported `done` or `question` does not come back a second time
+for stopping, until somebody messages it again; it does for failing. A session's newer state replaces its
+older one not yet said.
+
+**A new conversation severs the ties.** Results come back only to the conversation that started or
+messaged the session, and only while it is open. Nothing carries over to the next conversation, and an
+ended one hears nothing more.
+
+**It is said on your next turn, never in the middle of a silence.** A typed reply and a GPT-Live
+delegation put what is waiting on the thread before the model is asked. During a call the client learns
+that something is waiting from the poll it already makes every five seconds, claims it (`POST
+/live_conversations/:id/background_results`) while nothing is being said, heard or run, and hands it to the
+voice model as context that asks for no speech: `session.thinking.append` on GPT-Live, a `system`
+conversation item on Realtime. The web dock and the iOS app, phone and CarPlay, do this; an iOS build from
+before it hears a result on the next thing it delegates, or the next typed turn.
+
+**Once.** A claim gives a result to one answer or one call, and repeating a claim gives the same answer. A
+typed or delegated result counts as said when that answer is given, and one that failed gives it back. On a
+call, the client reports that its model has the result, and it counts as said when the assistant answers you
+after you have spoken since; a call that dropped before then leaves it for the next one. Claude is told which
+results the call's voice already has. Only a line a signed-in person wrote uses a result up. A result is dropped if its session has moved on, or you asked about that session here, before
+it was offered, and if a day passes.
+
+What the model is given is a headline and at most 700 characters: the session's own report, its current
+status summary, or its last message. It is on the thread as a `background_results` tool turn, which the
+page shows as **Came back**. It is agent-written text and is treated as a tool result: never a `user` turn,
+so it is nobody's words, records no human message, does not make the conversation agent-written, and cannot
+answer a merge question. Every line of it is quoted, and the model is told not to raise it in an answer that
+asks whether to merge. `/supervisor/live_background_results` lists every one with what became of it.
+
 ### Answering a session counts as yours
 
 When you answer a session through Live Mode, typed or spoken, the session's
@@ -307,6 +354,15 @@ So the live model says the message is sent, then checks back with `get_session` 
 follow_up_resleep` means the session has answered. It does not reach for `start_now`, `restart` or
 `force_start` to deliver anything. Those refuse a sleeping session, and their refusals say to
 send a follow-up instead, and whether the last one was already answered.
+
+The model sees at most the first 12,000 characters of any tool result
+(`LiveConversationTurn::MODEL_OUTPUT_LIMIT`); the full output stays on the turn for you. A cut
+result ends with a note giving the shown and total sizes and telling the model to ask for less rather
+than repeat the call. `get_session` puts a requested transcript slice near the top, and on this path
+Zimmer caps the slice at 6,000 characters (`ToolBridge::LIVE_TRANSCRIPT_MAX_CHARS`, the smaller of
+that and any `transcript_max_chars` the model passed). A capped read keeps the newest messages, so the
+session's latest message falls inside the first 12,000 even when its goal, hierarchy and message
+record are large, or its last messages are long.
 
 ### Finding an earlier session
 
@@ -523,9 +579,18 @@ loses nothing, and calling again is one tap.
   an event did not come. A move to another conversation is not followed while a hang-up is pending,
   and a `switch_live_conversation` in the same reply is answered but not acted on: the hang-up wins. A client that does not say `hangs_up`, an iOS build from before it for instance, gets
   `hang_up` refused, and the model tells the person to tap End.
-- **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating:
-  Claude calls `hang_up`, the delegation answers `end_call`, and the client ends the call once the
-  goodbye after it has been said. GPT-Live is told that a goodbye of its own ends nothing and that a
+- **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating.
+  OpenAI's GPT-Live session takes no function tools: a tool runs only on a backend model, so a
+  `hang_up` of GPT-Live's own is not possible. A delegated line that is only a request to hang up
+  ("hang up", "Zimmer, hang up", "okay, end the call, thanks", "that's all, bye", but not "pause";
+  `LiveConversations::HangUpRequest`) does not start Claude. Zimmer runs the same `hang_up` Claude
+  would have called, with the same tool turn and `tool_call` row under the delegation's id, and the
+  delegation answers "Okay, hanging up." with `end_call` straight away, ahead of the spend cap and of
+  other delegations still running. Any other line goes to Claude, which calls `hang_up` when the
+  line asks for it, and the delegation answers `end_call` once the run is over. That is the slow
+  path, about twenty seconds. Either way the client ends the call once the goodbye after it has been
+  said. The line checked is the one the client sent with the delegation, or, when it sent none, the
+  person's last line if it was recorded in the last 15 seconds. GPT-Live is told that a goodbye of its own ends nothing and that a
   hang-up is always delegated, but it can still answer one itself ("Okay, hanging up. Bye!"). So
   both clients (`GptLiveCall` on the web, `GptLiveConductor` on the phone and in the car) also end
   the call when the person's line asked to hang up ("hang up", "end the call", "stop listening",
@@ -854,7 +919,7 @@ until somebody picks one.
 | Engine | What runs the call | Where |
 | --- | --- | --- |
 | `openai_realtime` | OpenAI Realtime, as described under [Voice](#voice): one model is the voice and the reasoning, at the voice model and reasoning effort the settings name. The default, and a full mode in its own right, measured the same way as the other two | web, phone, car |
-| `gpt_live_claude` | OpenAI's GPT-Live (`gpt-live-1`) as the full-duplex voice, with Claude doing the work | web, phone, car |
+| `gpt_live_claude` | OpenAI's GPT-Live (`gpt-live-1.1`) as the full-duplex voice, with Claude doing the work | web, phone, car |
 | `livekit_claude` | A LiveKit Agents cascade: speech-to-text, then Claude, then text-to-speech | not built; always falls back |
 
 **`gpt_live_claude`.** GPT-Live has no tools of its own. Its instructions are the root's AGENTS.md,
@@ -907,7 +972,8 @@ once the conversation has ended or left `gpt_live_claude`. The CLI reaches it at
 (`AppUrl`), the way agent sessions reach `/mcp`. The token, the request and the instructions go to the
 CLI in mode-0600 files and on stdin, never on its command line. Each tool call is recorded as a tool
 turn and a `tool_call` row under the delegation's id, which is also how Zimmer learns that Claude hung
-up.
+up. A plain "hang up" never gets this far: it is answered without a run
+([Hanging up by voice](#hanging-up-by-voice)).
 
 A failure is loud. It is logged at WARN as `[live.claude] delegation failed kind=… exit=… model=…
 message=…`, and it goes on the ledger with its kind and whatever the run spent. The voice says what
@@ -993,7 +1059,7 @@ Every billable or measured step of a voice call is a row in the voice-engine led
 | `call` | any | the dock, when a call ends (and its minutes so far when the tab closes): its length, which cost per minute is reckoned against. Filed only under the engine the call ran on (no cost) |
 
 Every row also carries its **mode**: the engine with the models it ran on, such as
-`gpt-realtime-2.1 · effort high`, `gpt-realtime-2.1-mini`, or `gpt-live-1 + claude-sonnet-5-5`. So
+`gpt-realtime-2.1 · effort high`, `gpt-realtime-2.1-mini`, or `gpt-live-1.1 + claude-sonnet-5-5`. So
 two Realtime models, or the same model at two efforts, are compared as separate modes rather than
 averaged into one engine. A call's mode is settled when it starts, from what the call was actually
 started with, which is not the settings when OpenAI refused them, and the call's usage is filed

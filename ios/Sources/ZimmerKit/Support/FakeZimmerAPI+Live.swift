@@ -17,6 +17,8 @@ struct FakeLiveState: Sendable {
     var telemetryBatches: [LiveTelemetryBatch] = []
     /// Every standby connection granted (`livePrewarmGrant`).
     var prewarmMints = 0
+    /// Zimmer's Live setting *Paid standby cap per day* above 0. Off, as the server's default is.
+    var paidStandby = false
     /// Every voice-engine ledger row the app reported (`reportLiveUsage`).
     var usageEvents: [LiveUsageEvent] = []
     /// Every delegation the app asked Zimmer to answer.
@@ -113,6 +115,14 @@ extension FakeZimmerAPI {
         let all = liveState.conversations.values.filter { $0.status != .standby }.sorted { $0.id > $1.id }
         return LiveOverview(conversations: all, current: all.first { $0.status.isOpen }?.id)
     }
+
+    public func liveConversations(call: String) async throws -> LiveOverview {
+        try await liveConversations()
+    }
+
+    public func claimLiveBackgroundResults(_ id: Int, claim: String) async throws -> [LiveBackgroundResult] { [] }
+
+    public func reportLiveBackgroundResults(_ id: Int, claim: String, delivered: [Int]) async throws {}
 
     public func liveConversation(_ id: Int, afterTurn: Int?) async throws -> LiveConversation {
         guard let conversation = liveState.conversations[id] else { throw ZimmerError.http(status: 404, message: "Live conversation not found") }
@@ -231,7 +241,7 @@ extension FakeZimmerAPI {
         }
         let requested = liveState.settingOverrides["voice_engine"]?.string ?? LiveVoiceEngine.realtime
         if requested == LiveVoiceEngine.gptLive, engines.contains(requested) {
-            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: requested, requested: requested), model: "gpt-live-1")
+            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: requested, requested: requested), model: "gpt-live-1.1")
         }
         let secret = LiveClientSecret(clientSecret: "ek_fixture", model: "gpt-realtime-2.1-mini",
                                       websocketURL: URL(string: "wss://realtime.invalid/v1/realtime?model=gpt-realtime-2.1-mini")!)
@@ -247,7 +257,7 @@ extension FakeZimmerAPI {
         guard liveState.settingOverrides["voice_engine"]?.string == LiveVoiceEngine.gptLive else {
             throw ZimmerError.http(status: 409, message: "This call is not running on gpt_live_claude. Start the call again.")
         }
-        return GptLiveAnswer(sessionID: "sess_fixture", sdp: "v=0\r\n", model: "gpt-live-1")
+        return GptLiveAnswer(sessionID: "sess_fixture", sdp: "v=0\r\n", model: "gpt-live-1.1")
     }
 
     public func answerLiveDelegation(_ id: Int, delegationID: String, pendingUserText: String) async throws -> LiveDelegation {
@@ -263,18 +273,30 @@ extension FakeZimmerAPI {
     public var usageEvents: [LiveUsageEvent] { liveState.usageEvents }
 
     /// As the server: refused on a conversation that is neither active nor kept ready;
-    /// changes nothing on the conversation, and is counted so a test can see it happened.
+    /// changes nothing on the conversation, and is counted so a test can see it happened. A
+    /// GPT-Live hold bills, so it is refused (409) until paid standby is turned on (`allowPaidStandby`),
+    /// as the server refuses it by default: every test and fixture run takes the path a phone on
+    /// production's default settings takes.
     public func livePrewarmGrant(_ id: Int) async throws -> LiveCallGrant {
         guard [.active, .standby].contains(liveState.conversations[id]?.status) else {
             throw ZimmerError.http(status: 409, message: "This conversation has ended. Start a new one.")
         }
-        liveState.prewarmMints += 1
         if liveState.settingOverrides["voice_engine"]?.string == LiveVoiceEngine.gptLive {
-            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: LiveVoiceEngine.gptLive, requested: LiveVoiceEngine.gptLive), model: "gpt-live-1")
+            guard liveState.paidStandby else {
+                throw ZimmerError.http(status: 409, message: "Paid standby is off (its daily cap is 0).")
+            }
+            liveState.prewarmMints += 1
+            return LiveCallGrant(engine: .gptLive, choice: LiveEngineChoice(engine: LiveVoiceEngine.gptLive, requested: LiveVoiceEngine.gptLive), model: "gpt-live-1.1")
         }
+        liveState.prewarmMints += 1
         let secret = LiveClientSecret(clientSecret: "ek_fixture_warm", model: "gpt-realtime-2.1-mini",
                                       websocketURL: URL(string: "wss://realtime.invalid/v1/realtime?model=gpt-realtime-2.1-mini")!, listening: "always")
         return LiveCallGrant(engine: .realtime(secret), model: secret.model)
+    }
+
+    /// Turn paid standby on, as raising the Live setting above 0 does on the server.
+    public func allowPaidStandby() {
+        liveState.paidStandby = true
     }
 
     /// How many standby connections were granted.

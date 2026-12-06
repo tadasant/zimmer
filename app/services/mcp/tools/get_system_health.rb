@@ -225,7 +225,17 @@ module Mcp
         return [] if status.nil? || (!storage[:configured] && status.status == :healthy)
 
         [ "- **Transcript storage:** #{status.message} (#{storage[:copied_sessions].to_i} session(s) copied, " \
-          "#{storage[:set_aside].to_i} set aside because their chunks disagree with the row, #{storage[:failing].to_i} failing)" ]
+          "#{storage[:set_aside].to_i} set aside because their chunks disagree with the row, #{storage[:failing].to_i} failing)",
+          *transcript_purge_line(storage[:purge]) ]
+      end
+
+      def transcript_purge_line(purge)
+        return [] if purge.nil?
+
+        drill = purge[:last_drill_at] ? "last restore drill #{purge[:last_drill_succeeded] ? "passed" : "FAILED"} at #{purge[:last_drill_at].utc.iso8601}" : "no restore drill yet"
+        state = purge[:off_reason] ? "off (#{purge[:off_reason]})" : "on"
+        [ "  - Purge: #{state}; #{purge[:purged_sessions].to_i} session(s) purged, " \
+          "#{ActiveSupport::NumberHelper.number_to_human_size(purge[:purged_bytes].to_i)}; #{drill}" ]
       end
 
       # Size on disk, space in use, and the largest tables, so "what is filling the

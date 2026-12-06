@@ -2987,7 +2987,7 @@ Two actions stream a card as well, because a broadcast cannot reach one:
 - **Undo** puts it back, on both surfaces for the same reason: it prepends the card into
   `#sessions_grid` and into the session's own category list on Your board. Its own restore broadcast
   is a `replace`, and there is nothing left in the DOM to replace. On Your board the restored card
-  lands at the top of its category and the board's controller re-sorts it by last touched, so it
+  lands at the top of its category and the board's controller re-sorts it by last changed, so it
   goes where the order says rather than where the stream put it. In a snoozed or backlogged
   category there is no list to prepend into, so it stays off the board with its category.
 

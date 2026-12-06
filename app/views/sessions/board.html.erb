@@ -39,7 +39,7 @@
           live_insert: !@search_active %>
   <% else %>
     <%# Flat sort views: a single list of cards sorted solely by the chosen
-        factor (last touched, or created desc). Honors the same filters/search
+        factor (last changed, last touched, or created desc). Honors the same filters/search
         as every other view.
 
         The cards update live, and every open page has its own filters, so the
@@ -50,7 +50,7 @@
         session it has never rendered. %>
     <div data-controller="session-grid"
          <%= tag.attributes(data: dashboard_card_filter_data(:session_grid)) %>
-         data-session-grid-sort-key-value="<%= @view_mode == SessionsController::VIEW_MODE_LAST_TOUCHED ? "lastTouchedAt" : "createdAt" %>"
+         data-session-grid-sort-key-value="<%= @flat_sort_key %>"
          data-session-grid-page-value="<%= @flat_sessions.current_page %>"
          data-session-grid-per-page-value="<%= @flat_sessions.limit_value %>">
       <div id="<%= Session::CARD_DELIVERIES_TARGET %>" hidden></div>

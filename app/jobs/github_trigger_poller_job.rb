@@ -46,7 +46,10 @@
 #   key is therefore retained through GithubTriggerPollCadence#removal_grace_misses consecutive
 #   misses — tracked in the companion `seen_missing_counts` — and only then accepted as genuinely
 #   unlabelled. A real removal simply takes that many ticks to register before a re-add counts as
-#   a new event.
+#   a new event — on `poll`. With the webhook on, an `unlabeled` delivery drops the key at once
+#   (TriggerCondition#record_github_label_removal!), and for GITHUB_LABEL_REMOVAL_HOLD afterwards
+#   this poller neither fires that key nor writes it back (#respect_label_removals), because its
+#   search may predate the removal or still be the stale index (#1692).
 #   This is also why a `github_label` claim cannot have a fixed lifetime. The claim exists so
 #   that this poller and Webhooks::GithubController do not both fire one label event, so it has
 #   to stop existing at exactly the moment this seen-set stops calling the label seen: the tick
@@ -587,8 +590,19 @@ class GithubTriggerPollerJob < ApplicationJob
     retained = current_keys & seen
     fired = Set.new
 
+    # Keys a webhook reported unlabelled within TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD. Read
+    # fresh rather than from +condition+, which was loaded when the sweep began. The webhook owns
+    # these: this search may still be the pre-removal index, and firing from it would duplicate a
+    # re-add the webhook has already fired (or fire a label that is no longer there).
+    on_hold = label_keys_on_removal_hold(condition)
+
     (current_keys - seen - absorbed).sort.each do |key|
       item, label = candidates[key]
+      if on_hold.include?(key.downcase)
+        Rails.logger.info "[GithubTriggerPollerJob] Condition #{condition.id} leaves #{key} to the webhook: " \
+                          "its label was reported removed within the removal hold"
+        next
+      end
       next unless fire(condition, item, event: "label added: #{label}", label: label)
 
       fired << key
@@ -744,10 +758,18 @@ class GithubTriggerPollerJob < ApplicationJob
     return if condition.github_watch_scope != scope
     return if condition.github_seen_items.include?(key)
 
-    condition.write_github_state!(
-      { "seen_items" => (condition.github_seen_items + [ key ]).sort },
-      fired: true
-    )
+    condition.transaction do
+      condition.lock!
+      next if condition.github_seen_items.include?(key)
+      # Removed again while this tick was firing it: the removal re-armed the key, and recording it
+      # here would swallow the next add. See TriggerCondition#record_github_label_removal!.
+      next if removal_held_keys(condition).include?(key.downcase)
+
+      condition.write_github_state!(
+        { "seen_items" => (condition.github_seen_items + [ key ]).sort },
+        fired: true
+      )
+    end
   rescue => e
     Rails.logger.warn "[GithubTriggerPollerJob] Could not record fired key #{key} for condition " \
                       "#{condition.id} immediately (#{e.message}); the end-of-tick write is the fallback"
@@ -985,14 +1007,60 @@ class GithubTriggerPollerJob < ApplicationJob
   # closes it: when the scope moved, we drop this tick's state on the floor and let the next
   # tick baseline against what the user actually asked for.
   def write_state(condition, scope, state, fired: false, release_keys: [])
-    condition.reload
+    # Locked, because GithubEventJob writes this row too: an `unlabeled` delivery drops a seen key
+    # (TriggerCondition#record_github_label_removal!), and an unlocked read-modify-write here would
+    # put it straight back.
+    condition.transaction do
+      condition.lock!
 
-    if condition.github_watch_scope != scope
-      Rails.logger.info "[GithubTriggerPollerJob] Condition #{condition.id} was re-scoped mid-poll; " \
-                        "discarding this tick's state so the next one re-baselines"
-      return
+      if condition.github_watch_scope != scope
+        Rails.logger.info "[GithubTriggerPollerJob] Condition #{condition.id} was re-scoped mid-poll; " \
+                          "discarding this tick's state so the next one re-baselines"
+        next
+      end
+
+      state, release_keys = respect_label_removals(condition, state, release_keys) if condition.condition_type == "github_label"
+      write_locked_state(condition, state, fired: fired, release_keys: release_keys)
     end
+  end
 
+  # Fold the removals a webhook reported (TriggerCondition#record_github_label_removal!) into a
+  # label tick's state, read under the row lock so none can land between this and the write.
+  #
+  # A key on the removal hold is neither held in the seen-set nor counted as missing: this tick's
+  # search may predate the removal or still be the stale index, so whatever it says about that key
+  # is not evidence. And its claim is not released by a drop — the removal already released the
+  # claim this tick thought it was dropping, and any claim there now is a re-add's the webhook has
+  # since fired, which releasing would hand back to this poller as a duplicate.
+  def respect_label_removals(condition, state, release_keys)
+    on_hold = removal_held_keys(condition)
+    held = ->(key) { on_hold.include?(key.to_s.downcase) }
+
+    state = state.merge("label_removals" => condition.github_label_removals_on_hold)
+    state["seen_items"] = state["seen_items"].reject(&held) if state.key?("seen_items")
+    state["seen_missing_counts"] = state["seen_missing_counts"].reject { |key, _| held.call(key) } if state.key?("seen_missing_counts")
+
+    [ state, release_keys.reject(&held) ]
+  end
+
+  # Read fresh, because +condition+ was loaded when the sweep began.
+  #
+  # Only the webhook records removals, so on `poll` there is nothing it is handling for the poller
+  # to defer to, and a hold left from before a switch back to `poll` must not delay a fire.
+  def label_keys_on_removal_hold(condition)
+    fresh = TriggerCondition.find_by(id: condition.id)
+    fresh ? removal_held_keys(fresh) : Set.new
+  end
+
+  # +condition+'s keys on the removal hold, as already loaded. Every poller read of the hold goes
+  # through here, so the fire, the durability floor and the terminal write agree on it.
+  def removal_held_keys(condition)
+    return Set.new unless Webhooks::Source.github.webhook_enabled?
+
+    condition.github_label_keys_on_removal_hold
+  end
+
+  def write_locked_state(condition, state, fired:, release_keys:)
     return condition.write_github_state!(state, fired: fired) if release_keys.empty?
 
     # One transaction, because the two halves are one statement about the same keys and the order

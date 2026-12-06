@@ -19,6 +19,7 @@ class MoveBlockingMaintenanceJobsToLane < PostDeployTask
     TokenUsageBackfillJob
     TranscriptArchiveJob
     TranscriptCopyJob
+    TranscriptPurgeJob
     TriggerPromotionReleaseJob
     WarmClonePoolReplenishJob
     WarmProcessPoolReplenishJob

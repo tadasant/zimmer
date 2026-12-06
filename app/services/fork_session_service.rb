@@ -241,6 +241,9 @@ class ForkSessionService
     # `transcript_present?`, not `transcript.blank?`: the question is whether there
     # is a conversation at all, and the row answers it without reassembling one.
     return "Source session has no transcript" unless source_session.transcript_present?
+    if source_session.transcript_purged?
+      return "Source session's transcript is in object storage; restore it (restore_transcript) before forking"
+    end
 
     clone_error = validate_source_clone
     return clone_error if clone_error

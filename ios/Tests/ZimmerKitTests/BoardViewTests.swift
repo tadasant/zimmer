@@ -34,6 +34,29 @@ final class BoardViewTests: XCTestCase {
         XCTAssertEqual(BoardView.created.sections(rows)[0].sessions.map(\.id), [5, 1, 3, 4, 2])
     }
 
+    func testLastChangedIgnoresTouchesAndFallsBackToCreated() {
+        let rows = [
+            SessionSummary(id: 1, status: .needsInput, createdAt: ago(10), lastUserActivityAt: ago(0)),
+            SessionSummary(id: 2, status: .needsInput, createdAt: ago(50), lastChangedAt: ago(1)),
+            SessionSummary(id: 3, status: .needsInput, createdAt: ago(5)),
+        ]
+        XCTAssertEqual(BoardView.lastChanged.rawValue, "last_changed", "the web UI's ?view=")
+        XCTAssertEqual(BoardView.lastChanged.label, "Last Changed")
+        XCTAssertEqual(BoardView.lastChanged.sections(rows)[0].sessions.map(\.id), [2, 3, 1],
+                       "2 changed a minute ago; 1 was only touched, so it counts from when it was created")
+        XCTAssertEqual(BoardView.lastTouched.sections(rows)[0].sessions.map(\.id), [1, 3, 2])
+    }
+
+    func testLastChangedIsReadFromTheRow() throws {
+        let json: [String: Any] = ["sessions": [
+            ["id": 1, "status": "running", "created_at": "2026-10-09T12:00:00Z", "last_changed_at": "2026-10-10T12:00:00Z"],
+            ["id": 2, "status": "running", "created_at": "2026-10-09T12:00:00Z"],
+        ]]
+        let rows = try ZimmerJSON.decoder.decode(SessionListResponse.self, from: JSONSerialization.data(withJSONObject: json)).sessions
+        XCTAssertEqual(rows[0].lastChangedOrCreatedAt, ZimmerJSON.parseDate("2026-10-10T12:00:00Z"))
+        XCTAssertEqual(rows[1].lastChangedOrCreatedAt, ZimmerJSON.parseDate("2026-10-09T12:00:00Z"), "a server that predates it falls back to created")
+    }
+
     func testTiesBreakNewestIdFirstInNewestFirstViewsAndOldestFirstInRanked() {
         let sameSecond = [
             SessionSummary(id: 10, status: .running, createdAt: ago(1), priorityClass: "spot", precedence: 1),

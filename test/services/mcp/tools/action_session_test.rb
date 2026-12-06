@@ -764,9 +764,27 @@ class Mcp::Tools::ActionSessionTest < ActiveSupport::TestCase
     assert_equal "[State Machine] Session moved to trash by an undeclared MCP API caller", line
   end
 
-  test "archive refuses an already archived session" do
-    error = assert_raises(Mcp::ToolError) { @tool.call("action" => "archive", "session_id" => sessions(:archived).id) }
-    assert_match(/cannot be trashed/, error.message)
+  # An "archive" of a session that is already archived got what it asked for.
+  # As an error it read to the Live Mode assistant as a failed archive, and it
+  # went on offering to archive or trash a never-started session that had been
+  # archived the day before (session 25061).
+  test "archive of an already archived session succeeds and changes nothing" do
+    session = sessions(:archived)
+    archived_at = 1.day.ago.change(usec: 0)
+    session.update_columns(archived_at: archived_at, metadata: { "status_before_archive" => "waiting" })
+
+    result = nil
+    assert_no_difference -> { session.logs.count } do
+      result = @tool.call("action" => "archive", "session_id" => session.id)
+    end
+
+    assert_match(/Session Already Archived/, result)
+    assert_match(/Nothing to do: this session is already archived/, result)
+    assert_match(/Do not try to archive or trash it again/, result)
+    assert_no_match(/cannot be trashed/, result)
+    session.reload
+    assert_predicate session, :archived?
+    assert_equal archived_at, session.archived_at
   end
 
   # The incident this refusal exists for: an agent finishes a task, self-archives,

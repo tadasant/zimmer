@@ -1512,8 +1512,8 @@ one-time schedules.
 
 ### The Ranked view
 
-`/?view=ranked` — one of four dashboard views, beside [Your board](/sessions/board-v2/) (the
-desktop default), Last Touched and Created. It is the queue's own screen: priority sessions stack above the
+`/?view=ranked` — one of five dashboard views, beside [Your board](/sessions/board-v2/) (the
+desktop default), Last Changed, Last Touched and Created. It is the queue's own screen: priority sessions stack above the
 queue,
 the spot queue is listed under them highest-precedence first, and both halves are editable in place:
 

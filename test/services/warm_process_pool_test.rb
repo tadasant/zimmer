@@ -291,6 +291,7 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     assert File.directory?(entry.clone_path)
     assert_not File.exist?(entry.dir)
     assert_equal "workspace_changed", session.reload.metadata["warm_process"]
+    assert_equal true, session.metadata["warm_process_kept_clone"]
   end
 
   test "a worker restart between the claim and the prompt never costs the session its clone" do

@@ -120,8 +120,16 @@ class TriggerCondition < ApplicationRecord
   # them — see #preserve_github_poll_state for why they are merged back in.
   GITHUB_POLL_STATE_KEYS = %w[
     seen_items seen_missing_counts baseline_scope last_issue_at seen_issue_keys
-    issue_repo_baselines
+    issue_repo_baselines label_removals
   ].freeze
+
+  # How long after a webhook reports a watched label REMOVED the poller keeps its hands off that
+  # (item, label) key: it neither fires it nor holds it in the seen-set. See
+  # #record_github_label_removal! for why the hold exists. It is longer than the three-minute
+  # removal grace the poller already trusts GitHub's index to settle a label change within, and
+  # short because every webhook fire that spawns nothing inside it (burst control, a pending
+  # session) waits for it to end before the poller retries.
+  GITHUB_LABEL_REMOVAL_HOLD = 5.minutes
 
   # The same problem on the Slack side, and worse: these keys are every cursor the
   # Slack poller owns, so a plain "save" in the UI — which submits only the rendered
@@ -670,6 +678,94 @@ class TriggerCondition < ApplicationRecord
   def github_seen_missing_counts
     raw = configuration["seen_missing_counts"]
     raw.is_a?(Hash) ? raw : {}
+  end
+
+  # Companion to seen_items, written by GithubEventJob from an `unlabeled` delivery:
+  # "owner/repo#number:label" => when the webhook reported that label removed (ISO 8601).
+  # See #record_github_label_removal!.
+  def github_label_removals
+    raw = configuration["label_removals"]
+    raw.is_a?(Hash) ? raw : {}
+  end
+
+  # The seen keys a webhook reported removed within GITHUB_LABEL_REMOVAL_HOLD of +now+, DOWNCASED
+  # (compare with `key.downcase`). For these the poller fires nothing and holds nothing: its search
+  # may still be the pre-removal index.
+  def github_label_keys_on_removal_hold(now = Time.current)
+    github_label_removals_on_hold(now).keys.map(&:downcase).to_set
+  end
+
+  # The removals still inside the hold, for a write that should carry them forward and let the
+  # expired ones go.
+  def github_label_removals_on_hold(now = Time.current)
+    cutoff = now - GITHUB_LABEL_REMOVAL_HOLD
+    github_label_removals.select do |_, at|
+      removed_at = begin
+        Time.iso8601(at.to_s)
+      rescue ArgumentError
+        nil
+      end
+      removed_at && removed_at >= cutoff
+    end
+  end
+
+  # A webhook reported +seen_key+'s label removed. Re-arm it, now, rather than when the poller's
+  # removal grace runs out.
+  #
+  # The poller can only observe a removal as an absence from its search, and only accepts one after
+  # GithubTriggerPollCadence#removal_grace_misses consecutive misses — 3 minutes at the one-minute
+  # default, 15 to 30 at a fifteen-minute interval. To the poller alone, a label taken off and put
+  # back inside that window never left: the key stays seen, the claim stays live, and the re-add
+  # fires nothing from either path (#1692 — the merge gate's own "take it off, rebase, put it back"
+  # recovery).
+  # The `unlabeled` delivery IS the removal, so it does three things in one locked write:
+  #
+  # - drops the key from the seen-set and its miss count, so a re-add is a new key;
+  # - releases the key's claim, so the re-add's fire can claim it;
+  # - records the removal, which the poller reads for GITHUB_LABEL_REMOVAL_HOLD. Without it, two
+  #   races would undo the first two: a tick whose search predates the removal writes the key
+  #   straight back into the seen-set (swallowing the re-add again), and a tick whose search is
+  #   still the stale, pre-removal index sees a labelled item that is no longer seen and fires a
+  #   duplicate session for the event the webhook already handled (#704). During the hold the
+  #   webhook owns the key; after it, the poller's search is trusted again.
+  #
+  # +at+ is when the label came off — the delivery's `updated_at` — not when this job runs. GitHub does
+  # not order deliveries and the job queue runs more than one at a time, so a removal can be
+  # processed after the re-add that followed it has already fired. A claim taken after +at+ is that
+  # re-add's, and the removal is history: it changes nothing, or deleting the claim would hand the
+  # re-add back to the poller as a duplicate (#704). Returns whether the key was re-armed.
+  #
+  # Keys are matched case-insensitively, because the webhook reads the repository's casing from a
+  # different field than the poller's search does.
+  def record_github_label_removal!(seen_key, at: Time.current)
+    claims = TriggerEventClaim.where(
+      trigger_condition_id: id,
+      event_key: TriggerEventClaim.github_label_event_key_from_seen_key(seen_key)
+    )
+
+    transaction do
+      lock!
+      next false if claims.where("created_at > ?", at).exists?
+
+      matches = ->(key) { key.to_s.casecmp?(seen_key) }
+      seen = github_seen_items
+      held = seen.find(&matches) || seen_key
+      # The hold is stamped with NOW, not +at+: it guards this poller's ticks from here on, and a
+      # removal processed late must still be protected from the tick that is running as it lands.
+      now = Time.current
+      removals = github_label_removals_on_hold(now).reject { |key, _| matches.call(key) }
+
+      update_columns(
+        configuration: configuration.merge(
+          "seen_items" => seen.reject(&matches),
+          "seen_missing_counts" => github_seen_missing_counts.reject { |key, _| matches.call(key) },
+          "label_removals" => removals.merge(held => now.utc.iso8601(6))
+        ),
+        updated_at: now
+      )
+      claims.delete_all
+      true
+    end
   end
 
   # What the seen-set is a baseline OF: the repos, target and labels that were being

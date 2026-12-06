@@ -481,7 +481,61 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
     end
   end
 
-  # --- which entry is it? ---------------------------------------------------
+  # --- a session attached to a browser tab (BrowserInteractive) --------------
+  #
+  # Its `zimmer-browser-page` entry is injected by Zimmer, so the broker step, which
+  # runs after every injection, must never count it as the session's own.
+
+  def link_a_browser_tab
+    key, = ApiKey.mint!(name: "chrome", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
+    BrowserLink.create!(session: @session, api_key: key)
+  end
+
+  def browser_page_entry(runtime, text) = server_table(runtime, text)[BrowserInteractive::SERVER_NAME]
+
+  test "off, a session attached to a browser tab gets exactly what it would without the broker, on both paths" do
+    link = link_a_browser_tab
+    cases = RUNTIMES.keys.product([ false, true ])
+    with_catalog(declared: true) do
+      both_grant_states do |state|
+        actual = cases.map { |runtime, baseline| prepared(runtime, true, baseline: baseline) }
+        RuntimeConfigPostProcessor.any_instance.stubs(:inject_brokered_credentials!).returns(false)
+        RuntimeConfigPostProcessor.any_instance.stubs(:forget_brokered_entries!)
+        without = cases.map { |runtime, baseline| prepared(runtime, true, baseline: baseline) }
+        RuntimeConfigPostProcessor.any_instance.unstub(:inject_brokered_credentials!, :forget_brokered_entries!)
+
+        cases.each_with_index do |(runtime, baseline), i|
+          assert_equal without[i], actual[i], "#{state}, #{runtime}, baseline: #{baseline}"
+          assert_equal link.mcp_token, browser_page_entry(runtime, actual[i]).dig(runtime == :codex ? "http_headers" : "headers", BrowserLink::MCP_TOKEN_HEADER),
+            "#{state}, #{runtime}, baseline: #{baseline}"
+        end
+      end
+    end
+  end
+
+  test "on, the browser-page entry survives a catalog that cannot be read and a brokered entry being removed, on both paths" do
+    link = link_a_browser_tab
+    RUNTIMES.each_key do |runtime|
+      fs = MockFileSystemAdapter.new
+      turn_token_broker_off
+      with_catalog(declared: true) { prepared(runtime, true, fs: fs) }
+      turn_token_broker_on
+      with_catalog(declared: true) do
+        ServersConfig.stubs(:all!).raises(AirCatalogService::CatalogError, "down")
+        text = prepared(runtime, true, fs: fs)
+        refute_includes text, STATIC_KEY, runtime
+        assert_includes text, link.mcp_token, runtime
+
+        @session.update_columns(mcp_servers: [])
+        text = prepared(runtime, true, fs: fs, baseline: true)
+        refute_includes text, "image-diff", runtime
+        assert_includes text, link.mcp_token, runtime
+        ServersConfig.unstub(:all!)
+      end
+      @session.update_columns(mcp_servers: %w[image-diff], metadata: { "agent_root_key" => "general-agent" })
+    end
+  end
+
 
   LOCAL_X = "@local/image-diff"
   OTHER_X = "@b/c/image-diff"

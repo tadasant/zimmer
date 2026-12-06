@@ -324,7 +324,7 @@ class Api::V1::LiveConversationsControllerTest < ActionDispatch::IntegrationTest
     post "/api/v1/live_conversations/#{id}/client_secret", params: { engines: [ "gpt_live_claude" ] }, headers: car, as: :json
     assert_response :success
     standby.reload
-    assert_equal [ "gpt_live_claude", "gpt-live-1", "carplay", true ], standby.values_at(:voice_engine, :model, :client_surface, :car_call)
+    assert_equal [ "gpt_live_claude", "gpt-live-1.1", "carplay", true ], standby.values_at(:voice_engine, :model, :client_surface, :car_call)
     assert_equal LiveConversations::VoiceEngine.mode_for("gpt_live_claude"), standby.voice_mode, "written here: a held session never asks for another"
   end
 
@@ -416,7 +416,7 @@ class Api::V1::LiveConversationsControllerTest < ActionDispatch::IntegrationTest
 
     assert_raises(LiveConversations::Actions::Refused) { LiveConversations::Actions.new(conversation, client_surface: "web").gpt_live_session(sdp: "v=0", standby: true) }
 
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1", seconds: 60 * 150) # $3.00
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1.1", seconds: 60 * 150) # $3.00
     post "#{base}/client_secret", params: { prewarm: "1", standby: "1", engines: [ "gpt_live_claude" ] }, headers: car, as: :json
     assert_response :conflict
     assert_match(/daily cap \(\$3\.00 of \$3\.00 today\)/, response.parsed_body["message"])
@@ -701,12 +701,12 @@ class Api::V1::LiveConversationsControllerTest < ActionDispatch::IntegrationTest
     post "#{base}/client_secret", params: { listening_modes: "1", engines: [ "gpt_live_claude" ] }, headers: car, as: :json
     assert_response :success
     assert_equal "gpt_live_claude", response.parsed_body["engine"]
-    assert_equal "gpt-live-1", response.parsed_body["model"]
+    assert_equal "gpt-live-1.1", response.parsed_body["model"]
     assert_equal "debug", response.parsed_body["telemetry"]
     assert_nil response.parsed_body["client_secret"]
     assert_equal [ "gpt_live_claude", "carplay" ], conversation.reload.values_at(:voice_engine, :client_surface)
 
-    LiveConversations::GptLiveSession.expects(:start).with(conversation, sdp: "v=0 offer").returns({ session_id: "live_1", sdp: "v=0 answer", model: "gpt-live-1" })
+    LiveConversations::GptLiveSession.expects(:start).with(conversation, sdp: "v=0 offer").returns({ session_id: "live_1", sdp: "v=0 answer", model: "gpt-live-1.1" })
     post "#{base}/gpt_live_session", params: { sdp: "v=0 offer" }, headers: car, as: :json
     assert_response :success
     assert_equal [ "live_1", "v=0 answer" ], response.parsed_body.values_at("session_id", "sdp")
@@ -718,12 +718,18 @@ class Api::V1::LiveConversationsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "Two sessions are running." ], response.parsed_body["chunks"]
     assert_equal false, response.parsed_body["end_call"]
 
+    # "Hang up" ends the call in this one request, with no Claude run behind it.
+    post "#{base}/delegations", params: { delegation_id: "item_d2", pending_user_text: "Zimmer, hang up." }, headers: car, as: :json
+    assert_response :success
+    assert_equal [ [ "Okay, hanging up." ], true, true ], response.parsed_body.values_at("chunks", "end_call", "hung_up")
+    assert_equal 1, claude.requests.size
+
     post "#{base}/usage", params: { events: [ { engine: "gpt_live_claude", operation: "voice_session", key: "ios1.1", seconds: 60 },
                                               { engine: "gpt_live_claude", operation: "turn_latency", key: "ios1.2", first_audio_ms: 900 } ] },
                           headers: car, as: :json
     assert_response :created
     assert_equal 2, response.parsed_body["recorded"]
-    assert_equal %w[delegation voice_session turn_latency], LiveUsageEvent.order(:id).pluck(:operation)
+    assert_equal %w[delegation tool_call voice_session turn_latency], LiveUsageEvent.order(:id).pluck(:operation)
   end
 
   test "an app that does not say it runs GPT-Live falls back to Realtime, saying why" do
@@ -763,6 +769,26 @@ class Api::V1::LiveConversationsControllerTest < ActionDispatch::IntegrationTest
                                                                         headers: @headers.merge("X-Zimmer-Client" => "carplay/1.7.0"), as: :json
     assert_response :conflict
     assert_match(/cannot hold ready/, response.parsed_body["message"])
+  end
+
+  test "the app is told something came back and claims it; an API key reads the count and cannot claim" do
+    conversation = create_live_conversation(mode: "voice")
+    session = Session.create!(agent_runtime: "claude_code", prompt: "work", git_root: "https://github.com/test/repo.git", branch: "main", title: "Build")
+    LiveConversations::BackgroundResults.subscribe(conversation, session)
+    LiveConversations::BackgroundResults.receive(SessionEvents::Publish.message(session, reason: "done", message: "Green."))
+    url = "/api/v1/live_conversations/#{conversation.id}/background_results"
+
+    post url, params: { claim: "call-12345678:1" }, headers: @key_headers, as: :json
+    assert_response :forbidden
+    get "/api/v1/live_conversations", params: { call: "call-12345678" }, headers: @key_headers
+    assert_equal 1, response.parsed_body["background_results"]
+
+    post url, params: { claim: "call-12345678:1" }, headers: @headers, as: :json
+    id = response.parsed_body["results"].sole["id"]
+    post url, params: { claim: "call-12345678:2", delivered: [ id ] }, headers: @headers, as: :json
+    assert_response :success
+    get "/api/v1/live_conversations", params: { call: "call-12345678" }, headers: @headers
+    assert_equal 0, response.parsed_body["background_results"]
   end
 
   test "an API key cannot start a GPT-Live session, ask Claude, or write the cost ledger" do

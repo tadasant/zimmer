@@ -35,6 +35,12 @@ module OauthServer
 
   SCOPES_SUPPORTED = [ SCOPE, ACT_AS_HUMAN_SCOPE ].freeze
 
+  # Reported in the token response of a grant whose client is a
+  # QuickRouterApps app, so the client can see its reach: `quick_router` and no
+  # other tool. It is not stored on the grant and not requestable — the client
+  # decides it, not the request — so it is not in SCOPES_SUPPORTED.
+  QUICK_ROUTER_ONLY_SCOPE = "zimmer:quick-router-only"
+
   # The two privilege levels the consent screen and the connections page offer,
   # by the scope string a grant carries for each.
   ACT_AS_HUMAN = "act_as_human"

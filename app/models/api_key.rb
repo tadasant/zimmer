@@ -25,6 +25,13 @@ require "digest"
 # check constraint both say so. It is minted from the app's settings page or
 # `action_external_app`, never from the API keys form, which has no app to give it.
 #
+# The fourth is `browser_interactive` — the browser extension's interactive mode.
+# It opens the Quick Router ingest too, and `/api/v1/browser_sessions`, where it
+# reaches only the sessions it started there (BrowserLink#api_key): it can read
+# their conversation, send them follow-ups, and relay their page-tool calls. It
+# is a separate grant, and not a wider `quick_router`, so that a key minted to
+# be write-only stays write-only.
+#
 # Every read of that column goes through `effective_grant`, which answers `api`
 # when the table does not have the column at all. Code that hard-requires a column its own
 # deploy adds is code that breaks whenever the migration has not run yet, and on
@@ -77,10 +84,13 @@ class ApiKey < ApplicationRecord
   API_GRANT = "api"
   QUICK_ROUTER_GRANT = "quick_router"
   EXTERNAL_APP_GRANT = "external_app"
-  GRANTS = [ API_GRANT, QUICK_ROUTER_GRANT, EXTERNAL_APP_GRANT ].freeze
+  # The browser extension's interactive mode: the Quick Router ingest, plus
+  # /api/v1/browser_sessions for the sessions this key started there.
+  BROWSER_INTERACTIVE_GRANT = "browser_interactive"
+  GRANTS = [ API_GRANT, QUICK_ROUTER_GRANT, EXTERNAL_APP_GRANT, BROWSER_INTERACTIVE_GRANT ].freeze
   # The grants the API keys form offers. A plugin key needs an app to belong to,
   # so it is minted from that app instead.
-  FORM_GRANTS = [ API_GRANT, QUICK_ROUTER_GRANT ].freeze
+  FORM_GRANTS = [ API_GRANT, QUICK_ROUTER_GRANT, BROWSER_INTERACTIVE_GRANT ].freeze
 
   FINGERPRINT_LENGTH = 8
 
@@ -126,9 +136,11 @@ class ApiKey < ApplicationRecord
     # key does not open the Quick Router endpoint and a `quick_router` key does
     # not open the API. The default is the whole API, so the REST and MCP
     # controllers name nothing and refuse the narrow key without knowing it exists.
+    # A surface that honours more than one grant names each of them: the Quick
+    # Router ingest takes a `quick_router` key and a `browser_interactive` one.
     #
     # @param presented [String, nil] the key off the request
-    # @param grant [String] the grant this surface honours
+    # @param grant [String, Array<String>] the grant, or grants, this surface honours
     # @return [Authentication]
     def authenticate(presented, grant: API_GRANT)
       return refuse(:missing) if presented.blank?
@@ -142,7 +154,7 @@ class ApiKey < ApplicationRecord
       return refuse(:unknown) if api_key.nil?
       return refuse(:revoked, api_key) if api_key.revoked?
       return refuse(:retired, api_key) if api_key.env? && !in_env
-      return refuse(:wrong_grant, api_key) unless api_key.effective_grant == grant
+      return refuse(:wrong_grant, api_key) unless Array(grant).include?(api_key.effective_grant)
 
       api_key.record_use!
       Authentication.new(api_key: api_key, refusal: nil)
@@ -233,6 +245,7 @@ class ApiKey < ApplicationRecord
   def revoked? = revoked_at.present?
   def quick_router? = effective_grant == QUICK_ROUTER_GRANT
   def external_app? = effective_grant == EXTERNAL_APP_GRANT
+  def browser_interactive? = effective_grant == BROWSER_INTERACTIVE_GRANT
 
   # What this key opens — `api` on a database whose `grant` column has not been
   # added yet. Every read of the attribute goes through here, the dashboard's
