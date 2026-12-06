@@ -356,6 +356,16 @@ So tier 1 skips values on an explicit allowlist:
   replayed that name got a 400 from the API
   ([#1603](https://github.com/tadasant/zimmer/issues/1603)). A credential-named variable is redacted
   whatever its suffix or value.
+- **By shape: account identifiers.** A username, login, email address or account id is who signs in,
+  not what proves it. A single-token value (letters, digits, `.` `_` `+` `-` `@`) under a name that is,
+  or ends in `_` and, one of `USER`, `USERNAME`, `USER_NAME`, `USER_ID`, `LOGIN`, `LOGIN_NAME`, `EMAIL`,
+  `EMAIL_ADDRESS` or `ACCOUNT_ID` (`IDENTIFIER_VARIABLE_NAME`, upper case) is skipped. A login username
+  sat in the secret bundle beside its password, so a human who typed that username into a message saw it
+  come back as `[REDACTED:ENV:…_USERNAME:…]` ([session 31960](https://zimmer.tadasant.com/sessions/31960)).
+  The password beside it is still redacted, and so is a value under an identifier name that has a `:`,
+  `/` or `=` in it (a `user:password` pair, a URL, base64), a value of 20 or more characters with no `@`
+  that mixes capitals, lowercase and digits (a token stored under the wrong name), or a name that also
+  says credential (`*_TOKEN_USER`).
 
 The allowlist is exact. It never exempts part of a value, so a credential that *contains* the base URL
 (a webhook URL on the same host) is a value of its own and is still redacted whole, and a URL carrying
@@ -368,6 +378,20 @@ The list is deploy configuration rather than a Settings-page field on purpose. I
 a setting that any API key or agent session could write would let a session exempt the credential it
 wants to read. There is no general "plain URLs are public" rule in tier 1 either: a Slack-style webhook
 URL has no userinfo and no query and is still a credential.
+
+### What a human types is redacted like everything else
+
+Redaction never touches the message on its way to the agent. The runtime gets the prompt as typed;
+`TranscriptRedactor` runs on the transcript Zimmer reads back to store, render and archive. A human
+can still see their own words redacted in the session view, and an agent sees the redacted copy when
+it reads a transcript through Zimmer (`get_session`, a fork, an unarchive).
+
+A human's turns are not exempt from that, on purpose. People paste credentials into chats, and the
+stored transcript is downloadable, so an exemption would keep exactly the values this redactor exists
+to remove. The line-by-line scan also cannot tell a human's turn from a tool result by line: Claude
+Code writes both as `type: "user"` records. The fix for an identifier redacted out of a typed message
+is to stop treating identifiers as secrets (above), not to stop redacting what humans type. A pasted
+prompt is also covered by the placeholder rules below.
 
 ### Resource names are not credentials
 

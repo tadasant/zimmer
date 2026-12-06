@@ -919,6 +919,58 @@ token=#{'Zz9' * 12}
     end
   end
 
+  # Session 31960: a plain username in the secret bundle beside its password
+  # came back as `[REDACTED:ENV:<NAME>_USERNAME:18ch]` wherever it was typed.
+  test "a username, login, email or account id is not a known secret, but its password still is" do
+    bundle = {
+      "FIXTURE_PORTAL_USERNAME" => "fixture.owner.42",
+      "FIXTURE_PORTAL_PASSWORD" => "Fixture-Portal-Pass-9z",
+      "FIXTURE_SMTP_USER" => "mailer-fixture-01",
+      "FIXTURE_ADMIN_LOGIN" => "fixture_admin_login",
+      "FIXTURE_ACCOUNT_EMAIL" => "someone+fixture@example.test",
+      "FIXTURE_CLOUD_ACCOUNT_ID" => "acct-0f1e2d3c4b5a"
+    }
+    with_bundle(bundle) do
+      known = TranscriptRedactor.known_secrets.to_h
+      %w[fixture.owner.42 mailer-fixture-01 fixture_admin_login someone+fixture@example.test acct-0f1e2d3c4b5a].each do |value|
+        refute known.key?(value), value
+      end
+      assert_equal "ENV:FIXTURE_PORTAL_PASSWORD", known["Fixture-Portal-Pass-9z"]
+
+      typed = %({"type":"user","message":{"content":"log in as fixture.owner.42 with Fixture-Portal-Pass-9z"}})
+      assert_equal %({"type":"user","message":{"content":"log in as fixture.owner.42 with [REDACTED:ENV:FIXTURE_PORTAL_PASSWORD:22ch]"}}),
+        TranscriptRedactor.redact(typed)
+    end
+  end
+
+  test "an identifier-named variable still redacts a value that is not a single identifier, or a credential-named one" do
+    bundle = {
+      "FIXTURE_PROXY_USER" => "proxyuser:Pr0xyPassw0rd",
+      "FIXTURE_FEED_LOGIN" => "https://feed.example.test/u/abc123",
+      "FIXTURE_TOKEN_USER" => "fixture-token-user-01",
+      "FIXTURE_USER_PASSWORD" => "fixture-user-password-01",
+      "FIXTURE_SVC_USER" => "c3ZjdXNlcjpzdmNwYXNz==",
+      "FIXTURE_REGISTRY_LOGIN" => "Rg7kQ2mZx9LpW4vTn8Hs"
+    }
+    with_bundle(bundle) do
+      known = TranscriptRedactor.known_secrets.to_h
+      bundle.each { |name, value| assert_equal "ENV:#{name}", known[value], name }
+    end
+  end
+
+  test "a bare identifier name is exempt, and a value shared with a password is still that password" do
+    bundle = {
+      "EMAIL" => "fixture.person@example.test",
+      "FIXTURE_SHARED_USER" => "shared-value-fixture",
+      "FIXTURE_SHARED_PASSWORD" => "shared-value-fixture"
+    }
+    with_bundle(bundle) do
+      known = TranscriptRedactor.known_secrets.to_h
+      refute known.key?("fixture.person@example.test")
+      assert_equal "ENV:FIXTURE_SHARED_PASSWORD", known["shared-value-fixture"]
+    end
+  end
+
   test "a value with a digit or a capital under a non-credential name is still a known secret" do
     with_bundle({ "FIXTURE_WEBHOOK_PATH" => "hooks_a1b2c3d4e5", "FIXTURE_OPAQUE" => "MixedCaseOpaqueValue" }) do
       known = TranscriptRedactor.known_secrets.to_h
