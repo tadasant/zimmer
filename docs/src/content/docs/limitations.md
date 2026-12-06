@@ -1724,9 +1724,16 @@ can be asked to report what it read.
 **A native app cannot get past Cloudflare Access on its own.** Behind the
 [Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Access refuses a quick-router-only
 app's discovery, token and `/mcp` calls with a `401` before Zimmer sees them. Only Zimmer's own iOS app
-has an edge sign-in. The deployment has to open those paths in Access, or resolve the domain to the
-tailnet on the phone. See
-[Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+has an edge sign-in. The deployment has to open a way through at the edge. Tadas's deployment opens the
+sign-in paths, and serves `/mcp` on a separate hostname that admits only a pinned device certificate.
+The alternatives are opening `/mcp` in Access too, or resolving the domain to the tailnet on the phone.
+See [Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+
+**A shortcut or script cannot use the native app's route.** The certificate's private key lives in the
+phone's Secure Enclave, and only the app that made it can use it. An iOS Shortcut's *Get Contents of
+URL* cannot present a client certificate, so the MCP hostname refuses it. To call Zimmer from a Shortcut
+through that route, the app that holds the certificate has to expose an App Intent and make the call
+itself.
 
 **A native app's screen contents leave the phone as the app captured them.** `screen_context` is
 fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen
