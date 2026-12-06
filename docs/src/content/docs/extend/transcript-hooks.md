@@ -74,6 +74,34 @@ of evidence count:
 | **Re-created** | The URL is in a *failed* create, next to "already exists" (the PR for the branch we just pushed) | Must match `git_root` |
 | **Claimed** | The agent's own prose says it opened the PR — "Opened PR: `<url>`" | Must match `git_root` |
 
+#### When the URL never reaches the transcript, Zimmer asks GitHub
+
+Every row above reads a URL that the session printed. Some creates print none that the transcript
+keeps. Since `gh` 2.106.0, `gh pr create` prints its URL and then a seven-line `gh event listen`
+hint on stderr, so the old idiom `gh pr create … 2>&1 | tail -2` keeps two lines of hint and drops
+the URL. Session [31733](https://zimmer.tadasant.com/sessions/31733) opened its PR that way, and its
+prose said "PR is open: `<url>`", which is not a creation claim. Nothing was recorded for five hours.
+The merge poller could not tell the session about its PR, and a voice approval of the merge was
+refused with "This session has no PR."
+
+`Github::SessionPrReconciler` is the backstop. It asks GitHub which PRs have, as their head, a
+branch this session pushed (`gh pr list --repo <session repo> --head <branch> --state all`), and
+links them. It runs from two places, through `GithubSessionPrReconcileJob`:
+
+- **From the hook, within seconds.** A create that ran, was not seen to fail, and printed no URL the
+  hook could take is recorded under `custom_metadata["github_pr_unresolved_creates"]`, keyed by
+  tool-call id and holding the `--head` (or REST `head=`) it named. That key is also what stops the
+  rescan on every broadcast from enqueuing the lookup again.
+- **At rest.** `warn_if_pr_goal_captured_no_url`, when a session with a PR-flavored goal reaches a
+  rest state with nothing recorded, enqueues the same lookup before it warns. That pass also reads the
+  branch the clone has checked out, which catches creates the hook cannot see at all: a wrapper
+  script, or a subagent.
+
+The base branch, `main`, `master` and `HEAD` are never asked about. Three guards keep the lookup
+from adopting someone else's PR: the PR must have been opened after the session was created (less
+two minutes for clock skew), no other session may already record it, and the lookup only reaches the
+session's own repository. Each link is written to the session's timeline as `[GitHub] Linked <url>`.
+
 `gh pr create` goes through GitHub's GraphQL API, so a GraphQL outage sends agents to the REST
 endpoint instead — which is how [#89](https://github.com/tadasant/zimmer/issues/89) happened again on
 2026-08-17, with a PR opened by a retry loop around `gh api ... -X POST` recorded nowhere. What makes

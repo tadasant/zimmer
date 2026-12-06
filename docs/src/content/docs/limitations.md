@@ -7279,7 +7279,12 @@ Heuristics have two failure directions and neither announces itself:
 - **Too tight** and a session's own PR is never recorded, so `Github::PrPollPass` and all three of
   its evaluators quietly do nothing for it. A PR
   opened through a path the hook can't see — the web UI, a wrapper script, an MCP tool whose name is
-  not `create_pull_request` — and never mentioned in the agent's prose lands here. The shapes are
+  not `create_pull_request` — and never mentioned in the agent's prose lands here, unless
+  `Github::SessionPrReconciler` finds it on GitHub by branch (see
+  [transcript hooks](/extend/transcript-hooks/)). That lookup runs when a recognised create printed no
+  URL, and at rest for a session whose goal asks for a PR. A session with neither, on a branch that
+  is gone by the time it rests, is still missed, and so is a PR whose head branch has a different name
+  in a fork. The shapes are
   enumerated, so each new one costs a session before it is recognised: the REST fallback agents reach
   for when GitHub's GraphQL API is down took session
   [5679](https://zimmer.tadasant.com/sessions/5679) to discover, and the GitHub MCP route was
@@ -8322,8 +8327,11 @@ ways to not fire.
 `TranscriptHooks::GithubPrUrlHook` — a deliberately tight heuristic over the transcript. A PR
 opened through a wrapper script, a subagent whose tool calls do not reach the main transcript, an
 MCP tool on a Pi session (where every server is called through one proxy tool), or against a
-different repository than the session's own (the `same_repo?` gate) records nothing. `warn_if_pr_goal_captured_no_url` notices and writes a
-session-timeline warning, but nothing the agent reads. The prompt and the goal text both tell the
+different repository than the session's own (the `same_repo?` gate) records nothing from the
+transcript. `warn_if_pr_goal_captured_no_url` then asks GitHub for a PR on the session's branch and
+links it if one was opened after the session started (`Github::SessionPrReconciler`), so a PR on the
+session's own repo and branch is linked at the first rest. What it cannot find — another repository,
+a branch already switched away from — gets a session-timeline warning, but nothing the agent reads. The prompt and the goal text both tell the
 agent to check `get_session` and archive if no URL was recorded, which is an instruction, not a
 guarantee.
 
