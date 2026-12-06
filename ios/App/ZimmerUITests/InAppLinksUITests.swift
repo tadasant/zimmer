@@ -77,7 +77,9 @@ final class InAppLinksUITests: XCTestCase {
         // A page on a deployment that is not on this phone is the browser's, as it would have
         // been without the app: Safari comes to the front.
         openFromElsewhere(app, "zimmer://open?url=https%3A%2F%2Felsewhere.invalid%2Fsessions%2F1")
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: timeout), "the browser took the page")
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: timeout), "the browser took the page")
+        XCTAssertNotEqual(app.state, .runningForeground, "and the app is no longer in front")
     }
 
     /// As another app would: the system hands the URL to the app registered for its scheme. iOS
