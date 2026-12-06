@@ -371,7 +371,7 @@ archived it:
 *Intentionally*, they mean more than that. `archived` is what a completed session looks like:
 the agent is told, in `OrchestratorSystemPromptBuilder` and in the goal text, to archive itself
 as its last act. `needs_input` is a deliberate signal that a human is required, and there are
-exactly four sanctioned reasons to send it:
+exactly five sanctioned reasons to send it:
 
 1. The agent lacked the authorization scope or tools to finish, with no parent session to report
    back to and no root it could spawn that has the scope. When there *is* a parent, the prompt names the route: `action_session` with
@@ -400,6 +400,13 @@ exactly four sanctioned reasons to send it:
    it has one, and archives. A session whose own written answer is
    the deliverable, with nothing else holding the ask, still rests here.
 4. Rare: an ambiguity both too dangerous and too irreversible to guess at.
+5. The human still has to act on the session's deliverable outside Zimmer: a file to send on, a
+   draft to review and send, a form to sign, a payment to make. The final message says what they
+   must do, and the queue entry is their reminder, because an archived session reminds nobody.
+   This exists because [a session](https://zimmer.tadasant.com/sessions/31959) built a document the
+   operator had to send on, then archived silently, leaving the file in a downloads folder and
+   nothing in the queue. It is narrower than it looks: "the user will want to read this" is still
+   not a reason, and an outcome that needs nothing more from the human archives.
 
 On top of those, one rule bounds the whole queue: **exactly one session per human-initiated goal
 stays unarchived.** Usually that is the router, while it is still orchestrating the sessions below
@@ -414,6 +421,10 @@ does every later turn, even one that answered a human, so the prompt tells it to
 The hand-back holds through machine turns and ends when the human replies: the turn carrying the
 reply goes back to sleep on the session's armed wakes unless it hands back again.
 See [Handing back with a wake armed](/sessions/lifecycle/#handing-back-with-a-wake-armed).
+
+Whatever the ending, the session posts its final report *before* the archive call. The text just
+before the archive is what the human reads, so the prompt forbids archiving straight after a tool
+call with nothing said.
 
 Anything else — including "the user will want to read this" — goes in the final message, or in
 Slack `#updates` if it is a read-only FYI and the session has a Slack server, and the session
