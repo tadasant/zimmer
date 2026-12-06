@@ -81,7 +81,7 @@ module Mcp
         **Session statuses:**
         - waiting: Not executing. Either its turn has been handed over and is queued for one of Zimmer's agent worker threads (it starts on its own, usually within minutes), or it is dormant — held at the spot gate, paused for quota headroom, parked on an auth outage, or asleep on a wake it armed. `get_session` names which. A `waiting` session is still in flight; it is not waiting on you.
         - running: An agent worker thread is executing a turn — the process is alive
-        - needs_input: The agent's turn ended and the session is idle. Agents are instructed to archive themselves when they run to completion, so a session resting here is meant to be one that needs a human — it lacked the scope or tools to finish, it is holding a PR whose merge disposition is unsettled, a human invoked it to explore or ask something, or it hit a dangerous irreversible ambiguity. Check the session transcript, since a session can also land here having simply stopped.
+        - needs_input: The agent's turn ended and the session is idle. Agents are instructed to archive themselves when they run to completion, so a session resting here is meant to be one that needs a human — it lacked the scope or tools to finish, it is holding a PR whose merge disposition is unsettled, a human invoked it to explore or ask something, or it hit a dangerous irreversible ambiguity, or the human still has to act on its deliverable outside Zimmer. Check the session transcript, since a session can also land here having simply stopped.
         - failed: Session encountered an error
         - archived: Session completed and archived
       DESC
