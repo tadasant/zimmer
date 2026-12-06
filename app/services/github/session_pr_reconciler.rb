@@ -108,40 +108,8 @@ module Github
       BASE_BRANCH_NAMES.include?(branch) || branch == session.branch
     end
 
-    # The branch the session's clone has checked out, when the clone itself
-    # created it from the base branch — or nil: no clone to ask (archived and
-    # cleaned up, or never cloned), a detached HEAD, or a branch that came from
-    # anywhere else.
     def clone_branch
-      dir = session.metadata&.dig("working_directory").presence || session.metadata&.dig("clone_path").presence
-      return nil if dir.nil? || !File.directory?(dir)
-
-      branch = git(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
-      return nil if branch.nil?
-
-      branch if created_here_from_base?(git(dir, "reflog", "show", "--format=%gs", "refs/heads/#{branch}"))
-    rescue => e
-      Rails.logger.warn "[Github::SessionPrReconciler] Session #{session.id}: could not read the clone's branch: #{e.message}"
-      nil
-    end
-
-    # Whether a branch's reflog opens with its creation from the base branch:
-    # `git checkout -b x` writes "branch: Created from HEAD", `git branch x main`
-    # writes "branch: Created from main". A branch made from a remote-tracking ref
-    # (`git checkout x` of someone's pushed branch) names that ref instead, and a
-    # `gh pr checkout` writes a fetch, not a creation.
-    def created_here_from_base?(reflog)
-      first = reflog.to_s.lines.last.to_s.strip
-      origin = first[/\Abranch: Created from (.+)\z/, 1]
-      return false if origin.nil?
-
-      base = session.branch.presence || "main"
-      [ "HEAD", base, "origin/#{base}", "refs/heads/#{base}", "refs/remotes/origin/#{base}" ].include?(origin)
-    end
-
-    def git(dir, *args)
-      stdout, _stderr, status = BoundedSubprocess.run([ "git", "-C", dir, *args ], timeout: 10)
-      status&.success? ? stdout.to_s.strip.presence : nil
+      Github::SessionCloneBranch.new(session).call
     end
 
     # The PRs whose head is +branch+ on +repo+, in any state: a PR that was opened
