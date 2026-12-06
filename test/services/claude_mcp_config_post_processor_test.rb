@@ -357,6 +357,31 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
     assert_equal [ SUBAGENT_SERVER ], processor.injected_mcp_servers
   end
 
+  test "a session attached to a browser tab gets the browser-page server, beside the self-session one" do
+    key, = ApiKey.mint!(name: "chrome", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
+    link = BrowserLink.create!(session: @session, api_key: key)
+    write_config({})
+
+    processor = build_processor
+    processor.post_process!
+
+    entry = read_config.dig("mcpServers", "zimmer-browser-page")
+    assert_not_nil entry, "the browser-page server should be injected for a linked session"
+    query = Rack::Utils.parse_query(URI.parse(entry["url"]).query)
+    assert_equal({ "tool_groups" => "browser_page", "session_id" => @session.id.to_s }, query)
+    assert_equal "local-test-key", entry.dig("headers", "X-API-Key")
+    assert_equal link.mcp_token, entry.dig("headers", "X-Zimmer-Browser-Link"), "with the link's token, which only this config carries"
+    assert_nil read_config.dig("mcpServers", SELF_SESSION_SERVER, "headers", "X-Zimmer-Browser-Link")
+    assert_not_nil read_config.dig("mcpServers", SELF_SESSION_SERVER), "it does not stand in for the self-session server"
+    assert_equal [ SELF_SESSION_SERVER, "zimmer-browser-page" ], processor.injected_mcp_servers
+  end
+
+  test "a session with no browser link is not offered the browser-page server" do
+    write_config({})
+    build_processor.post_process!
+    assert_nil read_config.dig("mcpServers", "zimmer-browser-page")
+  end
+
   test "post_process! does NOT inject the subagent server when root has no default_subagent_roots but injects self-session server" do
     # the general-agent root has no default_subagent_roots
     @session.update!(metadata: { "agent_root_key" => "general-agent" })

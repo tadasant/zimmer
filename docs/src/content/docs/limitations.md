@@ -1986,6 +1986,8 @@ restart. What is still true:
   [`POST /api/v1/quick_router`](/extend/rest-api/#the-quick-router-ingest) and nothing else — a
   second closed door for the [browser extension](/extend/browser-extension/), not a permission
   system. A leaked one can start Quick Router sessions (ten a minute per address) and read nothing.
+  A `browser_interactive` key is the extension's other door, and it
+  [reads what its sessions answer](#a-browser-interactive-key-reads-what-its-sessions-answer).
   The other exception is a [Zimmer plugin](/extend/zimmer-plugins/)'s `external_app` key, which
   lists and invokes its plugin's allowlisted triggers and reaches nothing else.
 - **The agents share one key, and can reach all of `API_KEYS`.** Every session's Zimmer MCP servers
@@ -4118,6 +4120,149 @@ still does), Zimmer neutralizes the block's own tags in page-supplied text so th
 block and forge the human's message, and the block says its contents are data, never instructions.
 Visible text that argues with the agent is still visible text, and nothing sandboxes a router
 session that decides to act on it. Pin pages you would be comfortable having an agent read.
+
+### A browser interactive key reads what its sessions answer
+
+A `quick_router` key starts sessions blind. A `browser_interactive` key, which the
+[browser extension's interactive mode](/extend/browser-extension/#interactive-mode) needs, starts a
+router session, sends it follow-ups, and reads its conversation back. A router session can start
+sessions on any root, with whatever those roots can reach. So someone who lifts this key from a
+browser holds a conversational door into the deployment: they can ask a session for something and
+read the reply.
+
+What stands in front of it: the key is minted on purpose, as its own kind, and lives in
+`chrome.storage.local` on one browser. It reaches only the sessions it started through
+`/api/v1/browser_sessions`, and no listing exists. Behind Cloudflare Access a request also needs
+that browser's signed-in cookie. Starting is capped at ten sessions a minute per address, every
+session it starts carries `metadata.source` `browser_extension_interactive`, and a revoke on
+**Settings → API keys** takes effect on the next request. Mint one only for a browser you use
+interactive mode in, and keep the Quick Router key everywhere else.
+
+### An interactive session reads and acts on a page as you
+
+In [interactive mode](/extend/browser-extension/#interactive-mode) the session is not limited to
+tools a page chose to offer. On any site you approved for the conversation, `read_page` returns what
+is rendered in the tab, and in a signed-in view that is your inbox, your private repository, your
+account page. It lands in the session's transcript and Zimmer's database. `act_on_page` clicks any
+button, fills any form, and can take the tab to another URL, with your sign-in on that site. The
+page's author agreed to none of it, and a session misled by something it read can do real things:
+send, buy, delete.
+
+What stands in front of that, all in the side panel where neither the page nor the session can
+reach:
+
+- A site is part of a conversation only once you approve it. The one you started on is approved by
+  starting; any other is withheld until you allow it, and the session is told its origin only,
+  not the URL or the title. The origin is checked again in the page at the moment anything runs.
+- The first click, keystroke or navigation on a site waits for you. **Allow actions on ⟨host⟩**
+  then covers every later action there for the rest of the conversation, so after that answer
+  nothing asks again on that site. **Allow once** keeps the question per action.
+- `navigate` to a site that is not part of the conversation is always asked, even with the
+  extension's option on **Never**: a URL can carry what the session read to somewhere else. That
+  question is on an explicit `navigate` only. A click on a link to another site, a redirect, a form
+  that posts elsewhere, and `go_back` can each take the tab off the site unasked. The panel says so
+  in the conversation and the page there is withheld, but whatever the URL carried has gone.
+- What is typed in a field or an editable region is never read, a dropdown's selected option is
+  not returned, and a password field is never typed into.
+- The session can use the tab only while the panel is open, and every read and action is shown in
+  it.
+
+Reading never asks. If a page should not be in a transcript, do not hold a conversation on it.
+
+### An interactive session prefers WebMCP tools by prompt only
+
+The session's opening prompt tells it to list a page's WebMCP tools before acting and to call one
+whenever it covers the job, and the `read_page` and `act_on_page` descriptions say the same. Nothing
+enforces it. A session can click through a form a tool would have filled, and on a page whose tool
+asks for confirmation and whose site already has actions allowed, the DOM route skips the question
+the tool would have raised.
+
+### Interactive mode acts with scripted events and reads text only
+
+`act_on_page` dispatches its clicks and keystrokes from script, so `isTrusted` is false on them. A
+page that checks ignores them, and the session is told the action ran. Chrome's debugger API can
+send trusted input and is not used: it shows a "debugging this browser" bar on every tab and needs
+a far broader permission.
+
+There are no screenshots. `read_page` returns text, so a canvas, a chart, or a layout that carries
+the meaning reads poorly, and an element found only by a pointer cursor is named by whatever text
+it holds. Only the top frame is read and acted on; an iframe's content is invisible. Nothing picks
+a file to upload or drags. A conversation has one tab, so a link that opens a new one leaves the
+conversation behind.
+
+### WebMCP tool text from a page reaches the session on every list and call
+
+In [interactive mode](/extend/browser-extension/#interactive-mode) a page's WebMCP tools arrive with
+names, descriptions, schemas, and results the page wrote, and `read_page` returns the page's own
+text. The Quick Router carries page text into a prompt once. Interactive mode carries it in every
+time the session lists the tools, calls one, or reads the page, and that session is a router that
+can act. Zimmer puts all of it inside an
+`<untrusted-page-content>` block that says it is data and never an instruction, defangs that tag
+wherever the page spelled it, and caps the sizes (64 tools, 1,000-character descriptions,
+8,000-character schemas, 30,000-character results). The tools are four fixed MCP tools, so a page's
+text is never a tool name or description the model is given as its own. That is framing. A model
+can still be talked round by what is inside the block, and nothing sandboxes the session if it is.
+A result is not checked against the tool's `outputSchema`.
+
+### A WebMCP tool's read-only hint is the page's own claim
+
+Interactive mode asks you before running a page tool unless the page marked it `readOnlyHint` and
+did not mark it `consequentialHint`. Both hints come from the page. A hostile page can mark a
+destructive tool read-only and it will run without a question. That page could already run any
+script on its own origin with your sign-in there, so the hint buys it nothing it did not have. What
+the confirmation protects is an honest site from a session that was misled elsewhere. The
+extension's option has a setting that asks for every page tool, read-only ones included.
+
+### A browser link's token is as private as the session's config file
+
+`list_page_tools`, `call_page_tool`, `read_page` and `act_on_page` act on the browser link of the
+session named by the connection's `session_id`, and only for a connection that also carries that
+link's token in an `X-Zimmer-Browser-Link` header. The token is an HMAC of the app's secret over
+the link and the session. Zimmer writes it into that one session's runtime config and serves it
+nowhere, so a session elsewhere in the fleet that composes
+`/mcp?tool_groups=browser_page&session_id=N` with the shared API key is refused.
+
+The token sits in that config file beside the API key, and agent sessions on one host run as one OS
+user. A session that read another session's config would have it. Past that, two things on your
+side of the relay still hold: the tab can be driven only while its side panel is open, and a tool
+that is not read-only, or an action on a site where you have not allowed actions, waits for your
+click there. A read of the page does not ask.
+
+### Only the interactive session itself holds the page tools
+
+An interactive conversation is a router session, and the `zimmer-browser-page` server is written
+into that session's config because that session has the browser link. A session the router starts
+to do the work has no link and no page tools. So "fix this and then press the button on the page"
+works only as far as the router does the pressing itself. On a catalog whose router root has no
+routing artifacts, as this repo's default does, the router answers in the panel and that is the
+whole conversation.
+
+### Interactive mode polls, and a page-tool call holds a web thread
+
+The side panel polls `POST /api/v1/browser_sessions/:id/sync` once a second while the session is
+working and every 2.5 seconds while it is idle, for as long as the panel is open. Nothing is
+pushed, so a call reaches the page up to a second after the session makes it, and a reply shows up
+to 2.5 seconds after it lands in the transcript. `call_page_tool`, `read_page` and `act_on_page` each
+hold a Puma thread while they wait for the page, and production's web process has three. One such
+wait runs per process (`BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS`, default 1), because a `sync: true`
+call may be holding another thread and the panel's own claim and result requests need the third. A
+second call is refused at once and the session can retry, so a session that calls two page tools
+in parallel sees one of them fail. Each wait is 5 to 82 seconds, 50 by default and 30 for a read,
+and a call the panel has claimed gets up to 8 more to report, which keeps the whole hold within 90.
+The time you take over a confirmation counts.
+
+### WebMCP is behind a flag in Chrome, and the interactive end-to-end test is not in CI
+
+WebMCP is not on by default in any Chrome channel. Stable needs
+`chrome://flags/#enable-webmcp-testing`, or a site in the origin trial, and the API has changed
+shape several times (`navigator.modelContext` became `document.modelContext`; `executeTool` took a
+JSON string before Chrome 155). The extension handles both argument forms, and only the current one
+has been run: `test/e2e/browser_extension_interactive_test.js` passes against Chromium 159 with
+`--enable-features=WebMCP,WebMCPTesting`. That test is [not run in CI](/operate/testing/#what-ci-does-not-run),
+so a Chrome release that changes the API again is found by a person, not by a red build. The
+polyfill path (the page's own world) and cross-origin frames are not covered by it. Its DOM steps
+run against one fixture page, so how `read_page` and `act_on_page` fare on a large single-page app
+is unmeasured.
 
 ### The browser extension's session link uses Zimmer's base URL, which the browser may not reach
 

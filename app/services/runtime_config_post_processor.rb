@@ -86,6 +86,7 @@ class RuntimeConfigPostProcessor
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
+    inject_browser_page_server!(servers)
     retarget_zimmer_servers_to_current_env!(servers)
     stamp_session_id_on_zimmer_servers!(servers)
     inject_elicitation_env!(servers)
@@ -116,6 +117,7 @@ class RuntimeConfigPostProcessor
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
+    inject_browser_page_server!(servers)
 
     # Nothing injected means no Zimmer entry needs retarget/secret resolution: this
     # path runs only for a session with blank mcp_servers/skills/hooks/plugins, so
@@ -288,6 +290,30 @@ class RuntimeConfigPostProcessor
     end
 
     injected_mcp_servers << injected_name if injected_name
+  end
+
+  # A session the browser extension's interactive mode started is attached to a
+  # browser tab (BrowserLink), and gets the tools that reach it — the page's
+  # WebMCP tools, reading the page, acting on it — as a `zimmer-browser-page`
+  # server scoped to the `browser_page` tool group. Injected like the self-session
+  # server and for the same reason: it is this instance serving tools about
+  # this session, so no catalog entry could name it.
+  #
+  # Only for a session with a link, so no other session is offered tools that
+  # could only answer "not attached to a browser tab".
+  def inject_browser_page_server!(servers)
+    name = BrowserInteractive::SERVER_NAME
+    return if servers.key?(name)
+    link = BrowserLink.find_by(session_id: session.id)
+    return if link.nil?
+
+    # The link's token rides beside the API key. It is what lets the page tools
+    # tell this session from any other holder of that key (BrowserLink#mcp_token).
+    servers[name] = build_http_entry(
+      url: self_session_injector.endpoint_url(tool_groups: BrowserInteractive::TOOL_GROUP, session_id: session.id),
+      headers: self_session_injector.headers.merge(BrowserLink::MCP_TOKEN_HEADER => link.mcp_token)
+    )
+    injected_mcp_servers << name
   end
 
   # Retarget every Zimmer MCP server entry at the current Zimmer instance.

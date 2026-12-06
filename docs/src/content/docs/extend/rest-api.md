@@ -24,8 +24,11 @@ Any valid full-API key can do anything to any session or trigger, with one excep
 (`POST /sessions/:id/authorize_merge`), which only a person may give. Each key has a name, and
 the request log prints it, never the key. A revoke on `/settings/api_keys` refuses the key from the
 next request on. Every request that presents no key, an unknown key or a revoked one gets the same
-401. The one narrower kind of key is the [Quick Router key](#the-quick-router-ingest): it opens
-`POST /api/v1/quick_router` and every other endpoint on this page refuses it with the same 401.
+401. Two kinds of key are narrower, and both are the browser extension's. The
+[Quick Router key](#the-quick-router-ingest) opens `POST /api/v1/quick_router` and every other
+endpoint on this page refuses it with the same 401. The
+[Browser interactive key](#the-browser-extensions-interactive-sessions) opens that endpoint and
+`/api/v1/browser_sessions`, for the sessions it started there, and is refused everywhere else.
 :::
 
 ## The iOS app's bearer token
@@ -961,11 +964,13 @@ Five of those fields are easy to misread:
 Quick Router bubble from any page on the web. It is the narrowest endpoint in the API, on purpose.
 
 **It takes a different key.** The `X-API-Key` header must hold a key minted on `/settings/api_keys`
-with **Quick Router only** chosen — an `ApiKey` whose `grant` is `quick_router`. A full-API key, an
+with **Quick Router only** chosen — an `ApiKey` whose `grant` is `quick_router` — or one with
+**Browser interactive** chosen (`browser_interactive`), so that the extension holds one key for both
+of its modes. A full-API key, an
 `API_KEYS` entry, no key and a revoked key all get the same 401 here; and the Quick Router key gets
 that 401 from every other endpoint on this page and from `POST /mcp`. Both directions are one
-comparison in `ApiKey.authenticate`, so the key that sits in a browser's extension storage can
-start Quick Router sessions and read nothing back. There is no CSRF token to present — the request
+check in `ApiKey.authenticate`, against the grants the controller names, so a Quick Router key
+that sits in a browser's extension storage can start Quick Router sessions and read nothing back. There is no CSRF token to present — the request
 comes from the extension's service worker — and no CORS, because an extension's own fetch to a host
 it holds a permission for is exempt from it.
 
@@ -1031,6 +1036,147 @@ client address — the ceiling on what a leaked key can spend from one place, no
 dropping pins meets. The `session_url` is built on the instance's configured base URL
 (`ZIMMER_PROD_BASE_URL`), not on the host the request came in on, and is left out while that base
 URL is still the `zimmer.example.com` placeholder.
+
+## The browser extension's interactive sessions
+
+`/api/v1/browser_sessions` is the surface behind the
+[browser extension's interactive mode](/extend/browser-extension/#interactive-mode): a conversation
+held in Chrome's side panel, in which the session can use the page: call the WebMCP tools it offers,
+read it, and act on it through the DOM. The extension's side panel is its only intended caller.
+
+**It takes its own key.** The `X-API-Key` header must hold a key minted on `/settings/api_keys` with
+**Browser interactive** chosen — an `ApiKey` whose `grant` is `browser_interactive`. A Quick Router
+key, a full-API key, an `API_KEYS` entry, no key, and a revoked key all get the same 401. Beyond
+this section the key opens [`POST /api/v1/quick_router`](#the-quick-router-ingest) and nothing else.
+
+**A key reaches only the sessions it started here.** Every route below `:id` finds the session's
+browser link through the calling key. A session another key started, a session this key started
+through the Quick Router ingest, and an id that names no session all answer **404**.
+
+**This key reads.** `sync` returns the session's conversation, so whoever holds the key can start a
+session, instruct it, and read what it answers. See
+[the limitation](/limitations/#a-browser-interactive-key-reads-what-its-sessions-answer).
+
+A body over 512 KB is a **413** on every route, measured on the bytes read as well as the declared
+length, so a chunked request is held to it too. The extension cuts what it sends to Zimmer's caps
+first: 64 tools, 128-character names, 1,000-character titles and descriptions, 8,000-character
+schemas, 30,000-character results.
+
+### Start a conversation
+
+`POST /api/v1/browser_sessions` takes `prompt` (required), `page_url`, `page_title`, `page_context`,
+and `pin`, with the caps and shapes the [Quick Router ingest](#the-quick-router-ingest) gives them.
+It takes none of that route's other fields.
+
+It creates a session on the router root with `genesis` `web_ui`, `metadata.source`
+`browser_extension_interactive`, and `metadata.original_prompt` holding the words as typed. The
+prompt is the Quick Router's for the same page and pin, behind an `<interactive-browser-conversation>`
+block that tells the session where it is and that it holds the page tools. In the same transaction
+it creates the session's browser link, which is what puts the
+[`zimmer-browser-page` server](/extend/mcp-server/#scoped-variants-tool_groups) in the session's
+runtime config, and records the words as a
+[human message](/sessions/hierarchy-and-human-messages/#what-is-captured-and-what-is-not) with entry
+point `browser_extension.interactive`.
+
+```jsonc
+// 201
+{ "session_id": 4123, "session_url": "https://zimmer.example.com/sessions/4123" }
+```
+
+`session_url` is left out while the base URL is the placeholder, as on the Quick Router ingest.
+Errors: **422** for a blank prompt, prompt and page together over the cap, or a router root the
+catalog cannot resolve, and **429** (with `retry_after`) past 10 sessions a minute from one client
+address.
+
+### Sync
+
+`POST /api/v1/browser_sessions/:id/sync` is the panel's one request per tick. It stamps the link as
+seen, which is what "the browser is connected" means to the session's
+[page tools](/extend/browser-extension/#what-the-session-can-do-on-a-page): a link not synced for 20
+seconds is disconnected. Every field is optional:
+
+| Field | What it is |
+| --- | --- |
+| `page` | `{ url, title, origin, webmcp_available, block_reason }`. `block_reason` is `origin_not_approved`, `no_page_access`, or absent; anything else is stored as absent. For a site the human has not approved the extension sends `origin` alone, so the session is not told the URL or the title |
+| `tools` | The page's WebMCP tools: `[{ name, title, description, input_schema, annotations }]`. Send it when the list changed. Omitting it leaves the stored list alone; `[]` clears it |
+| `after` | The last message `index` the caller has. Only later messages come back |
+| `transcript_tag` | The `transcript_tag` from the last answer. While it still matches, the transcript is not re-read and `messages` is left out |
+
+The tools are shaped, not trusted: at most 64; a name that is blank, over 128 characters, or holds
+control or formatting characters drops the tool; `title` and `description` are cut to 1,000
+characters; an `input_schema` that is not an object or is over 8,000 characters as JSON is dropped;
+`annotations` keeps `readOnlyHint`, `consequentialHint`, and `untrustedContentHint`, each true only
+when sent as `true`; duplicate names keep the first.
+
+```jsonc
+// 200
+{
+  "session": { "id": 4123, "status": "running", "title": "Add two blue widgets", "url": "https://zimmer.example.com/sessions/4123" },
+  "transcript_tag": "18344",
+  "messages": [
+    { "index": 0, "role": "user", "text": "Add two blue widgets to my cart.", "tools": [], "timestamp": "2026-12-05T18:02:11Z" },
+    { "index": 3, "role": "assistant", "text": "Adding them.", "tools": ["mcp__zimmer-browser-page__call_page_tool"], "timestamp": "2026-12-05T18:02:19Z" }
+  ],
+  "tool_calls": [
+    { "call_id": "0b0c…", "kind": "webmcp", "name": "add_to_cart", "arguments": { "item": "Blue widget", "quantity": 2 }, "status": "pending", "expires_at": "2026-12-05T18:03:09.120Z" }
+  ]
+}
+```
+
+`session.status` is the session's state (`waiting`, `running`, `needs_input`, `archived`, `failed`).
+`messages` is the conversation for a narrow panel: `index` is the transcript index, the first user
+message is the words as typed without the page block, tool results are left out, a tool call is
+reduced to its name in `tools`, and `text` is cut at 12,000 characters. `tool_calls` holds the calls
+that are `pending` and not past `expires_at`. A call is listed on every sync until it is claimed or
+answered, so the caller deduplicates on `call_id`.
+
+A call's `kind` says what the session asked for:
+
+| `kind` | `name` | `arguments` |
+| --- | --- | --- |
+| `webmcp` | The page tool's name | The tool's input |
+| `read` | `read_page` | `mode` (`all` or `interactive`) and `max_chars` |
+| `act` | The action: `click`, `type`, `select_option`, `press_key`, `scroll`, `navigate`, `go_back` or `wait` | Only what that action reads: `ref`, `text`, `submit`, `value`, `key`, `direction`, `url`, `seconds` |
+
+### Send a follow-up
+
+`POST /api/v1/browser_sessions/:id/messages` takes `prompt`. It follows the rule
+[`follow_up`](#sessions) does: queued behind a turn that is underway (**202**,
+`{ "delivered": "queued" }`), delivered at once otherwise (**200**, `{ "delivered": "sent" }`). The
+words are recorded as a human message, entry point `browser_extension.interactive`. **422** for a
+blank or over-long prompt, or with the session's own reason when it cannot take a follow-up (an
+archived session, say). **409** on a queue-position conflict; retry.
+
+### Claim and answer a tool call
+
+`POST /api/v1/browser_sessions/:id/tool_calls/:call_id/claim` takes a `pending` call before the
+panel touches the page. It accepts `page_origin`, recorded on the call. **200** with
+`{ "tool_call": { call_id, kind, name, arguments, status: "running", expires_at } }`. **409** when the
+call is not pending or is past `expires_at`, with `tool_call_status` naming what it is: the session
+stopped waiting, or the call was already taken, and it must not run. A call still `pending` and
+past its deadline is refused the same way, and the message says "past its deadline".
+
+`POST /api/v1/browser_sessions/:id/tool_calls/:call_id/result` reports how it ended. `status` is one
+of:
+
+| `status` | With | Accepted from |
+| --- | --- | --- |
+| `completed` | `result`, as a string, cut at 30,000 characters: the tool's output, the page as text, or what the action did | `running` |
+| `failed` | `error`, cut at 2,000 | `running` |
+| `denied` | — | `pending` |
+| `cancelled` | `error`, the reason | `pending` |
+
+**200** with `{ "tool_call": { call_id, status } }`. **409** with `tool_call_status` when the call
+had already ended, a completion or failure was sent for a call nobody claimed, or a denial or
+cancellation was sent for one that was claimed; nothing is recorded. A claimed call has touched the
+page, so it is never recorded as one that did not run. **422**
+for any other `status`. **404** for a `call_id` that is not on this session's link.
+
+### Disconnect
+
+`DELETE /api/v1/browser_sessions/:id` is the panel closing: **204**. The link is marked
+disconnected and its `pending` calls are cancelled. The session keeps running, and the next `sync`
+connects the link again.
 
 ## Zimmer plugins
 
@@ -1464,7 +1610,7 @@ agent_sessions_use_it, last_used_at, created_at, revoked_at}`. `fingerprint` is 
 characters of the key's SHA-256; the key itself is never in a list. `agent_sessions_use_it` marks the
 key this deployment hands its own agent sessions, which the page warns about before a revoke.
 
-`POST /api_keys` (`name`, `grant` `api` | `quick_router`, default `api`; also as `api_key[name]`,
+`POST /api_keys` (`name`, `grant` `api` | `quick_router` | `browser_interactive`, default `api`; also as `api_key[name]`,
 `api_key[grant]` as the page's form sends them) → 201 `{api_key, token}`. `token` is the only copy
 of the key there will ever be; the response is `Cache-Control: no-store`. 422 with the page's
 messages (`Name has already been taken`, the 100-character limit, control characters, a grant a

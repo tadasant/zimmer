@@ -100,6 +100,10 @@ Rails.application.routes.draw do
     resources :session_event_subscriptions, only: [ :index, :show ]
     # Read-only: LiveConversations::BackgroundResults writes every row.
     resources :live_background_results, only: [ :index, :show ]
+    # Read-only: the browser extension's interactive mode writes every row
+    # (Api::V1::BrowserSessionsController, BrowserInteractive::PageToolCall).
+    resources :browser_links, only: [ :index, :show ]
+    resources :browser_tool_calls, only: [ :index, :show ]
     # Read-only: Github::PrWebhookIngest writes every row from a verified delivery.
     resources :github_pr_signals, only: [ :index, :show ]
     # Read-only: McpEventSubscriptionsJob owns every row (see McpEventWebhookSubscriptionDashboard).
@@ -261,6 +265,18 @@ Rails.application.routes.draw do
       # page. Write-only by shape — one action, one response — and opened by an
       # ApiKey with the `quick_router` grant, which nothing else here accepts.
       post "quick_router", to: "quick_router#create"
+
+      # The browser extension's interactive mode: a conversation in the side
+      # panel, and the relay for the page's WebMCP tools. Authenticated by an
+      # ApiKey with the `browser_interactive` grant, for the sessions it started.
+      resources :browser_sessions, only: [ :create, :destroy ] do
+        member do
+          post :sync
+          post :messages
+          post "tool_calls/:call_id/claim", action: :claim_tool_call, as: :claim_tool_call
+          post "tool_calls/:call_id/result", action: :finish_tool_call, as: :finish_tool_call
+        end
+      end
       # Live Mode, for the iOS app; an API key may only read. The same verbs as
       # the web routes; see Api::V1::LiveConversationsController.
       get "live", to: "live_conversations#modes"

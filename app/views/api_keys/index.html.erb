@@ -19,7 +19,8 @@
         The keys that open the REST API and the MCP endpoint at <code class="bg-gray-100 px-1 rounded">/mcp</code>.
         A full-API key can do everything — there are no per-resource scopes. The one narrower kind is a
         Quick Router key, which opens <code class="bg-gray-100 px-1 rounded">POST /api/v1/quick_router</code> and nothing else;
-        it is the key the browser extension holds. Keys for Zimmer plugins are narrower still, and are
+        it is the key the browser extension holds. A Browser interactive key is the extension's too: it also opens
+        <code class="bg-gray-100 px-1 rounded">/api/v1/browser_sessions</code>, for the conversations it started and no others. Keys for Zimmer plugins are narrower still, and are
         created on <%= link_to "the plugin's own page", external_apps_path, class: "text-indigo-600 hover:text-indigo-500" %>.
         The request log names the key behind each call,
         and revoking one refuses it from the next request on, without a restart.
@@ -39,6 +40,11 @@
             <p class="mt-2 text-sm text-green-800">
               Paste it into the Zimmer extension's options, with this instance's URL. It starts Quick Router
               sessions and cannot read anything back.
+            </p>
+          <% elsif @api_key.browser_interactive? %>
+            <p class="mt-2 text-sm text-green-800">
+              Paste it into the Zimmer extension's options, with this instance's URL. It serves both of the extension's
+              modes: it starts sessions, and it reads and answers the interactive conversations it started.
             </p>
           <% end %>
         </div>
@@ -83,6 +89,11 @@
                   <input type="radio" name="api_key[grant]" value="<%= ApiKey::QUICK_ROUTER_GRANT %>" <%= "checked" if attempted_grant == ApiKey::QUICK_ROUTER_GRANT %>
                          class="mt-0.5 h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500">
                   <span><span class="font-medium">Quick Router only</span> — for the browser extension. Starts a Quick Router session from a page and reads nothing; refused everywhere else.</span>
+                </label>
+                <label class="flex items-start gap-2 text-sm text-gray-700">
+                  <input type="radio" name="api_key[grant]" value="<%= ApiKey::BROWSER_INTERACTIVE_GRANT %>" <%= "checked" if attempted_grant == ApiKey::BROWSER_INTERACTIVE_GRANT %>
+                         class="mt-0.5 h-4 w-4 border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                  <span><span class="font-medium">Browser interactive</span> — for the browser extension's interactive mode. Everything a Quick Router key does, and it reads and replies to the conversations it started, and lets them call the page's WebMCP tools. It can read what those sessions answer, so treat it as more than write-only.</span>
                 </label>
               </div>
             </fieldset>
@@ -132,6 +143,10 @@
                       <% if api_key.quick_router? %>
                         <span class="inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800"
                               title="Opens POST /api/v1/quick_router and nothing else">Quick Router only</span>
+                      <% end %>
+                      <% if api_key.browser_interactive? %>
+                        <span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800"
+                              title="Opens the Quick Router ingest and /api/v1/browser_sessions, for the sessions it started">Browser interactive</span>
                       <% end %>
                       <% if api_key.external_app? %>
                         <% if api_key.external_app %>
