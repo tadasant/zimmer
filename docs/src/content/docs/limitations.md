@@ -1833,13 +1833,13 @@ gap is worth naming precisely:
   capital groups (`ABCD-EFGH-IJKL-MNOP`), upper-case hex (`DEAD_BEEF_CAFE_FACE`), and an upper-case
   run anywhere but the end still redact.
 - **A credential stored under a username-, login- or email-style name is not redacted by value.**
-  Tier 1 skips a single-token value (letters, digits, `.` `_` `+` `-` `@`) under a variable whose name
-  ends in `_USER`, `_USERNAME`, `_USER_NAME`, `_USER_ID`, `_LOGIN`, `_LOGIN_NAME`, `_EMAIL`,
-  `_EMAIL_ADDRESS` or `_ACCOUNT_ID`, because those name *who* signs in and redacting them cut a typed
+  Tier 1 skips a single-token value (letters, digits, `.` `_` `+` `-` `@`) under a variable named, or
+  ending in `_` and, `USER`, `USERNAME`, `USER_NAME`, `USER_ID`, `LOGIN`, `LOGIN_NAME`, `EMAIL`,
+  `EMAIL_ADDRESS` or `ACCOUNT_ID`, because those name *who* signs in and redacting them cut a typed
   username out of a message ([session 31960](https://zimmer.tadasant.com/sessions/31960)). A variable
-  misnamed that way that actually holds a secret passes through tier 1; the shape patterns still apply
-  to it. A credential-named variable is never exempt, and a `user:password` pair or a URL under an
-  identifier name is still redacted.
+  misnamed that way that actually holds a short or lowercase secret passes through tier 1; the shape
+  patterns still apply to it. A credential-named variable is never exempt, and a `user:password` pair,
+  a URL, a base64 value, or a long mixed-case-and-digit value under an identifier name is still redacted.
 - **A password shaped like a placeholder is not redacted.** A value-capturing rule skips a value that
   is wholly a name in placeholder delimiters (`<…>`, `${VAR}`, a single-case `$VAR`, `{{var}}`,
   uppercase `%VAR%`) or one repeated character, because agents write those as fill-in-the-blanks for

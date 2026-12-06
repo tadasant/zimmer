@@ -158,21 +158,26 @@ module TranscriptRedactor
   # of value a human types into a message, an agent reads off a page, and a
   # tool result echoes back — so exact-matching it cuts ordinary text out of
   # transcripts. A web-UI user quoted a message whose plain username had come
-  # back as `[REDACTED:ENV:FETCHPET_USERNAME:18ch]` (session 31960): the
-  # variable sat in the secret bundle beside its password, and tier 1 matched
-  # every value in the bundle.
+  # back as `[REDACTED:ENV:<NAME>_USERNAME:…]` (session 31960): the variable
+  # sat in the secret bundle beside its password, and tier 1 matched every
+  # value in the bundle.
   #
   # So a value is not taken when the variable's NAME ends in an identifier
   # noun (IDENTIFIER_VARIABLE_NAME) and the value is a single identifier token
   # (IDENTIFIER_VALUE): letters, digits and `.` `_` `+` `-` `@`, which covers a
-  # handle, an email address and an id. A value with a `:` or a `/` — a
-  # `user:password` pair, a URL — is still taken whatever the name says. As
+  # handle, an email address and an id. A value with a `:`, a `/` or a `=` —
+  # a `user:password` pair, a URL, base64 padding — is still taken whatever
+  # the name says, and so is an opaque one (OPAQUE_IDENTIFIER_LENGTH): a
+  # value of that length or more with no `@` that mixes capitals, lowercase
+  # and digits reads as a token stored under the wrong name (`REGISTRY_LOGIN`
+  # holding an access token), not as something a person types. As
   # with the configuration rule, a name that matches SENSITIVE_KEY is never
   # exempt (`FIXTURE_USER_PASSWORD` ends in PASSWORD, not USER, and
   # `FIXTURE_TOKEN_USER` says token), and the identifier's PASSWORD sibling is
   # untouched: only the half of the pair that is not a credential is skipped.
   IDENTIFIER_VARIABLE_NAME = /(?:\A|_)(?:USER|USERNAME|USER_NAME|USER_ID|LOGIN|LOGIN_NAME|EMAIL|EMAIL_ADDRESS|ACCOUNT_ID)\z/
   IDENTIFIER_VALUE = /\A[A-Za-z0-9._+@\-]+\z/
+  OPAQUE_IDENTIFIER_LENGTH = 20
 
   # The known-value allowlist: values Zimmer resolves but that are not secret,
   # so tier 1 never redacts them.
@@ -747,7 +752,17 @@ module TranscriptRedactor
     # @param value [String]
     # @return [Boolean]
     def account_identifier?(name, value)
-      name.to_s.match?(IDENTIFIER_VARIABLE_NAME) && value.is_a?(String) && value.match?(IDENTIFIER_VALUE)
+      return false unless name.to_s.match?(IDENTIFIER_VARIABLE_NAME)
+      return false unless value.is_a?(String) && value.match?(IDENTIFIER_VALUE)
+
+      !opaque_identifier?(value)
+    end
+
+    # A value too random to be a handle a person chose. See
+    # OPAQUE_IDENTIFIER_LENGTH.
+    def opaque_identifier?(value)
+      value.length >= OPAQUE_IDENTIFIER_LENGTH && !value.include?("@") &&
+        value.match?(/[A-Z]/) && value.match?(/[a-z]/) && value.match?(/[0-9]/)
     end
 
     # @return [Array<String>] the defaults plus ALLOWLIST_VARIABLES_ENV

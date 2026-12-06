@@ -357,13 +357,15 @@ So tier 1 skips values on an explicit allowlist:
   ([#1603](https://github.com/tadasant/zimmer/issues/1603)). A credential-named variable is redacted
   whatever its suffix or value.
 - **By shape: account identifiers.** A username, login, email address or account id is who signs in,
-  not what proves it. A single-token value (letters, digits, `.` `_` `+` `-` `@`) under a name ending
-  in `_USER`, `_USERNAME`, `_USER_NAME`, `_USER_ID`, `_LOGIN`, `_LOGIN_NAME`, `_EMAIL`,
-  `_EMAIL_ADDRESS` or `_ACCOUNT_ID` (`IDENTIFIER_VARIABLE_NAME`) is skipped. A login username sat in the
-  secret bundle beside its password, so a human who typed that username into a message saw it come back
-  as `[REDACTED:ENV:…_USERNAME:18ch]` ([session 31960](https://zimmer.tadasant.com/sessions/31960)).
-  The password beside it is still redacted, and so is a value under an identifier name that has a `:` or
-  a `/` in it (a `user:password` pair, a URL), or a name that also says credential (`*_TOKEN_USER`).
+  not what proves it. A single-token value (letters, digits, `.` `_` `+` `-` `@`) under a name that is,
+  or ends in `_` and, one of `USER`, `USERNAME`, `USER_NAME`, `USER_ID`, `LOGIN`, `LOGIN_NAME`, `EMAIL`,
+  `EMAIL_ADDRESS` or `ACCOUNT_ID` (`IDENTIFIER_VARIABLE_NAME`, upper case) is skipped. A login username
+  sat in the secret bundle beside its password, so a human who typed that username into a message saw it
+  come back as `[REDACTED:ENV:…_USERNAME:…]` ([session 31960](https://zimmer.tadasant.com/sessions/31960)).
+  The password beside it is still redacted, and so is a value under an identifier name that has a `:`,
+  `/` or `=` in it (a `user:password` pair, a URL, base64), a value of 20 or more characters with no `@`
+  that mixes capitals, lowercase and digits (a token stored under the wrong name), or a name that also
+  says credential (`*_TOKEN_USER`).
 
 The allowlist is exact. It never exempts part of a value, so a credential that *contains* the base URL
 (a webhook URL on the same host) is a value of its own and is still redacted whole, and a URL carrying
@@ -388,7 +390,8 @@ A human's turns are not exempt from that, on purpose. People paste credentials i
 stored transcript is downloadable, so an exemption would keep exactly the values this redactor exists
 to remove. The line-by-line scan also cannot tell a human's turn from a tool result by line: Claude
 Code writes both as `type: "user"` records. The fix for an identifier redacted out of a typed message
-is to stop treating identifiers as secrets (above), not to stop redacting what humans type.
+is to stop treating identifiers as secrets (above), not to stop redacting what humans type. A pasted
+prompt is also covered by the placeholder rules below.
 
 ### Resource names are not credentials
 

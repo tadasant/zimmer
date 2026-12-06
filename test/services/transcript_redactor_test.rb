@@ -948,11 +948,26 @@ token=#{'Zz9' * 12}
       "FIXTURE_PROXY_USER" => "proxyuser:Pr0xyPassw0rd",
       "FIXTURE_FEED_LOGIN" => "https://feed.example.test/u/abc123",
       "FIXTURE_TOKEN_USER" => "fixture-token-user-01",
-      "FIXTURE_USER_PASSWORD" => "fixture-user-password-01"
+      "FIXTURE_USER_PASSWORD" => "fixture-user-password-01",
+      "FIXTURE_SVC_USER" => "c3ZjdXNlcjpzdmNwYXNz==",
+      "FIXTURE_REGISTRY_LOGIN" => "Rg7kQ2mZx9LpW4vTn8Hs"
     }
     with_bundle(bundle) do
       known = TranscriptRedactor.known_secrets.to_h
       bundle.each { |name, value| assert_equal "ENV:#{name}", known[value], name }
+    end
+  end
+
+  test "a bare identifier name is exempt, and a value shared with a password is still that password" do
+    bundle = {
+      "EMAIL" => "fixture.person@example.test",
+      "FIXTURE_SHARED_USER" => "shared-value-fixture",
+      "FIXTURE_SHARED_PASSWORD" => "shared-value-fixture"
+    }
+    with_bundle(bundle) do
+      known = TranscriptRedactor.known_secrets.to_h
+      refute known.key?("fixture.person@example.test")
+      assert_equal "ENV:FIXTURE_SHARED_PASSWORD", known["shared-value-fixture"]
     end
   end
 
