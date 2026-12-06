@@ -22,12 +22,15 @@ module Github
   #   - the `--head` of a create the hook saw run and print no URL
   #     (`github_pr_unresolved_creates`, written by the hook), and
   #   - the branch the session's clone has checked out, which catches the creates
-  #     the hook cannot see at all — a wrapper script, a subagent.
+  #     the hook cannot see at all — a wrapper script, a subagent. Only when the
+  #     clone's reflog says the branch was created there from the base branch
+  #     (`git checkout -b`), so a branch the session merely checked out — a
+  #     teammate's, `develop`, a `gh pr checkout` — is not read as one it pushed.
   #
   # The session's base branch and the usual default names are never asked about:
   # every PR in a repo targets them, and none of those is evidence of anything.
   #
-  # Three guards keep this from adopting someone else's PR, which is the opposite
+  # Four guards keep this from adopting someone else's PR, which is the opposite
   # failure (#214) and the one GithubPrUrlHook is built around:
   #
   #   - **Opened after the session was created.** A session that checks out an
@@ -35,7 +38,8 @@ module Github
   #   - **Recorded by no other session.** If another session's transcript already
   #     shows it opening the PR, that session holds it.
   #   - **The session's own repository only.** The lookup is `--repo` the clone's
-  #     own remote, so a branch name shared with another repo cannot reach in.
+  #     own remote, and a PR from a fork (`isCrossRepository`) is refused, so a
+  #     branch name shared with another repository cannot reach in.
   #
   # Every link is written to the session's timeline, so a PR attached this way is
   # never attached silently.
@@ -104,17 +108,40 @@ module Github
       BASE_BRANCH_NAMES.include?(branch) || branch == session.branch
     end
 
-    # The branch the session's clone has checked out, or nil when there is no
-    # clone to ask (archived and cleaned up, or never cloned).
+    # The branch the session's clone has checked out, when the clone itself
+    # created it from the base branch — or nil: no clone to ask (archived and
+    # cleaned up, or never cloned), a detached HEAD, or a branch that came from
+    # anywhere else.
     def clone_branch
       dir = session.metadata&.dig("working_directory").presence || session.metadata&.dig("clone_path").presence
       return nil if dir.nil? || !File.directory?(dir)
 
-      stdout, _stderr, status = BoundedSubprocess.run([ "git", "-C", dir, "symbolic-ref", "--quiet", "--short", "HEAD" ], timeout: 10)
-      status&.success? ? stdout.to_s.strip.presence : nil
+      branch = git(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+      return nil if branch.nil?
+
+      branch if created_here_from_base?(git(dir, "reflog", "show", "--format=%gs", "refs/heads/#{branch}"))
     rescue => e
       Rails.logger.warn "[Github::SessionPrReconciler] Session #{session.id}: could not read the clone's branch: #{e.message}"
       nil
+    end
+
+    # Whether a branch's reflog opens with its creation from the base branch:
+    # `git checkout -b x` writes "branch: Created from HEAD", `git branch x main`
+    # writes "branch: Created from main". A branch made from a remote-tracking ref
+    # (`git checkout x` of someone's pushed branch) names that ref instead, and a
+    # `gh pr checkout` writes a fetch, not a creation.
+    def created_here_from_base?(reflog)
+      first = reflog.to_s.lines.last.to_s.strip
+      origin = first[/\Abranch: Created from (.+)\z/, 1]
+      return false if origin.nil?
+
+      base = session.branch.presence || "main"
+      [ "HEAD", base, "origin/#{base}", "refs/heads/#{base}", "refs/remotes/origin/#{base}" ].include?(origin)
+    end
+
+    def git(dir, *args)
+      stdout, _stderr, status = BoundedSubprocess.run([ "git", "-C", dir, *args ], timeout: 10)
+      status&.success? ? stdout.to_s.strip.presence : nil
     end
 
     # The PRs whose head is +branch+ on +repo+, in any state: a PR that was opened
@@ -122,7 +149,7 @@ module Github
     def prs_on_branch(repo, branch)
       command = [
         "gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
-        "--json", "url,createdAt,headRefName", "--limit", "10"
+        "--json", "url,createdAt,headRefName,isCrossRepository", "--limit", "10"
       ]
       result = GithubCli.run(command, timeout: LOOKUP_TIMEOUT)
 
@@ -136,7 +163,11 @@ module Github
 
       # `--head` is a filter GitHub applies, but the answer is checked rather than
       # trusted: adopting a PR on some other branch is the failure this guards.
-      prs.select { |pr| pr.is_a?(Hash) && pr["headRefName"] == branch && pr["url"].is_a?(String) }
+      # `--head` matches the branch name alone, so a fork's same-named branch would
+      # pass it; the session pushes to its own repository, never a fork's.
+      prs.select do |pr|
+        pr.is_a?(Hash) && pr["headRefName"] == branch && pr["isCrossRepository"] == false && pr["url"].is_a?(String)
+      end
     rescue JSON::ParserError => e
       Rails.logger.warn "[Github::SessionPrReconciler] Unparseable gh pr list output for #{repo}@#{branch}: #{e.message}"
       []
@@ -155,8 +186,8 @@ module Github
              .exists?
     end
 
-    # Append under a row lock, so a transcript hook writing the same key at the
-    # same moment cannot have its URL overwritten by this one's read of the list.
+    # Append under a row lock. GithubPrUrlHook takes the same lock for its own
+    # append, so neither writer can put back a list that is missing the other's URL.
     def link!(urls)
       return [] if urls.empty?
 

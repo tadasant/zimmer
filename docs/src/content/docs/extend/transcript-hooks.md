@@ -95,12 +95,20 @@ links them. It runs from two places, through `GithubSessionPrReconcileJob`:
 - **At rest.** `warn_if_pr_goal_captured_no_url`, when a session with a PR-flavored goal reaches a
   rest state with nothing recorded, enqueues the same lookup before it warns. That pass also reads the
   branch the clone has checked out, which catches creates the hook cannot see at all: a wrapper
-  script, or a subagent.
+  script, or a subagent. It reads that branch only when the clone's reflog says it was created there
+  from the base branch (`git checkout -b`). A branch the session merely checked out, such as a
+  teammate's, `develop`, or a `gh pr checkout`, is not one it pushed.
 
-The base branch, `main`, `master` and `HEAD` are never asked about. Three guards keep the lookup
-from adopting someone else's PR: the PR must have been opened after the session was created (less
-two minutes for clock skew), no other session may already record it, and the lookup only reaches the
-session's own repository. Each link is written to the session's timeline as `[GitHub] Linked <url>`.
+The base branch, `main`, `master` and `HEAD` are never asked about. A create aimed at another
+repository records no head. Four guards keep the lookup from adopting someone else's PR:
+
+- the PR was opened after the session was created (less two minutes for clock skew);
+- no other session already records it;
+- the lookup reaches only the session's own repository;
+- the PR does not come from a fork (`isCrossRepository`).
+
+Each link is written to the session's timeline as `[GitHub] Linked <url>`. The hook's own append
+takes the same row lock as the reconciler's, so neither writer can drop the other's URL.
 
 `gh pr create` goes through GitHub's GraphQL API, so a GraphQL outage sends agents to the REST
 endpoint instead — which is how [#89](https://github.com/tadasant/zimmer/issues/89) happened again on

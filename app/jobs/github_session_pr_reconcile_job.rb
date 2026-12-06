@@ -12,15 +12,21 @@
 #   - The session's rest states (pause, fail, archive), when its goal asks for a
 #     PR and none is recorded — the backstop for creates the hook cannot see.
 #
-# One at a time per session, and a second enqueue while one is queued is a
-# no-op: the pass reads the whole state fresh, so two of them say nothing more
-# than one.
+# One queued and one running per session. A second enqueue while one is still
+# queued is a no-op, because the queued pass has not read anything yet. An
+# enqueue while one is *running* is kept, because the running pass may already
+# have read the state the enqueue is about (a create the hook just recorded);
+# GoodJob retries it once the first finishes.
+#
+# On `default`, not `pollers`: this is event-driven and per session, and a burst
+# of sessions coming to rest must not hold up the periodic pollers' three threads.
 class GithubSessionPrReconcileJob < ApplicationJob
-  queue_as :pollers
+  queue_as :default
 
   good_job_control_concurrency_with(
     key: -> { "github_session_pr_reconcile_#{arguments.first}" },
-    total_limit: 1
+    enqueue_limit: 1,
+    perform_limit: 1
   )
 
   # @param session_id [Integer]

@@ -38,8 +38,18 @@ class Github::SessionPrReconcilerTest < ActiveSupport::TestCase
     GithubCli.stub(:run, @fake) { Github::SessionPrReconciler.call(@session) }
   end
 
-  def pr(url: PR_URL, branch: BRANCH, created_at: 1.hour.ago)
-    { "url" => url, "headRefName" => branch, "createdAt" => created_at.utc.iso8601 }
+  def pr(url: PR_URL, branch: BRANCH, created_at: 1.hour.ago, cross_repository: false)
+    { "url" => url, "headRefName" => branch, "createdAt" => created_at.utc.iso8601, "isCrossRepository" => cross_repository }
+  end
+
+  # A real clone: a commit on main, then whatever +setup+ does to it.
+  def with_clone
+    Dir.mktmpdir do |dir|
+      git = ->(*args) { system("git", "-C", dir, *args, out: File::NULL, err: File::NULL, exception: true) }
+      git.call("init", "-q", "-b", "main")
+      git.call("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x")
+      yield dir, git
+    end
   end
 
   def tracked_urls
@@ -54,7 +64,7 @@ class Github::SessionPrReconcilerTest < ActiveSupport::TestCase
     assert_equal [ PR_URL ], tracked_urls
     assert @session.custom_metadata.dig("github_pr_tracking_started_at", PR_URL).present?
     assert_equal [ "gh", "pr", "list", "--repo", "owner/repo", "--head", BRANCH, "--state", "all",
-                   "--json", "url,createdAt,headRefName", "--limit", "10" ], @calls.first
+                   "--json", "url,createdAt,headRefName,isCrossRepository", "--limit", "10" ], @calls.first
   end
 
   test "is idempotent: a second pass links nothing new and logs nothing" do
@@ -93,6 +103,11 @@ class Github::SessionPrReconcilerTest < ActiveSupport::TestCase
     assert_equal [], reconcile({ BRANCH => [ pr(branch: "feat/someone-else") ] })
   end
 
+  test "does not adopt a fork's PR from a same-named branch" do
+    assert_equal [], reconcile({ BRANCH => [ pr(cross_repository: true) ] })
+    assert_nil tracked_urls
+  end
+
   test "never asks about the session's base branch or the default names" do
     @session.update!(custom_metadata: { "github_pr_unresolved_creates" => {
       "a" => { "head" => "main" }, "b" => { "head" => "master" }, "c" => { "head" => "HEAD" }
@@ -116,9 +131,9 @@ class Github::SessionPrReconcilerTest < ActiveSupport::TestCase
 
   # --- The clone's branch: the creates the hook cannot see ----------------------
 
-  test "asks about the branch the clone has checked out when no create named one" do
-    Dir.mktmpdir do |dir|
-      system("git", "-C", dir, "init", "-q", "-b", "feat/wrapper-script", exception: true)
+  test "asks about a branch the clone created from the base when no create named one" do
+    with_clone do |dir, git|
+      git.call("checkout", "-q", "-b", "feat/wrapper-script")
       @session.update!(metadata: { "working_directory" => dir }, custom_metadata: {})
 
       assert_equal [ "feat/wrapper-script" ], Github::SessionPrReconciler.new(@session).candidate_branches
@@ -126,9 +141,18 @@ class Github::SessionPrReconcilerTest < ActiveSupport::TestCase
     end
   end
 
+  test "a branch the clone merely checked out from elsewhere is not read as one the session pushed" do
+    with_clone do |dir, git|
+      git.call("update-ref", "refs/remotes/origin/develop", "HEAD")
+      git.call("checkout", "-q", "-b", "develop", "origin/develop")
+      @session.update!(metadata: { "working_directory" => dir }, custom_metadata: {})
+
+      assert_equal [], Github::SessionPrReconciler.new(@session).candidate_branches
+    end
+  end
+
   test "a clone on the base branch contributes nothing" do
-    Dir.mktmpdir do |dir|
-      system("git", "-C", dir, "init", "-q", "-b", "main", exception: true)
+    with_clone do |dir, _git|
       @session.update!(metadata: { "working_directory" => dir }, custom_metadata: {})
 
       assert_equal [], Github::SessionPrReconciler.new(@session).candidate_branches

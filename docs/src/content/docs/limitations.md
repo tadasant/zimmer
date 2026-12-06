@@ -7282,9 +7282,12 @@ Heuristics have two failure directions and neither announces itself:
   not `create_pull_request` — and never mentioned in the agent's prose lands here, unless
   `Github::SessionPrReconciler` finds it on GitHub by branch (see
   [transcript hooks](/extend/transcript-hooks/)). That lookup runs when a recognised create printed no
-  URL, and at rest for a session whose goal asks for a PR. A session with neither, on a branch that
-  is gone by the time it rests, is still missed, and so is a PR whose head branch has a different name
-  in a fork. The shapes are
+  URL, and at rest for a session whose goal asks for a PR. Some cases are still missed:
+  - a session that has neither;
+  - a session whose clone is already cleaned up (archive), or is on a different branch, by the time
+    the rest-time pass runs;
+  - a PR opened from a fork;
+  - a PR opened from a branch the session did not create from the base itself. The shapes are
   enumerated, so each new one costs a session before it is recognised: the REST fallback agents reach
   for when GitHub's GraphQL API is down took session
   [5679](https://zimmer.tadasant.com/sessions/5679) to discover, and the GitHub MCP route was

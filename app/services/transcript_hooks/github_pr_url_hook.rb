@@ -393,7 +393,7 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     # on a branch this session pushed, and Github::SessionPrReconciler links it
     # when it finds one. Every rest, not once: the PR may be opened after the
     # first one, and a session on its base branch costs the pass a `git
-    # rev-parse` and no GitHub call.
+    # symbolic-ref` and no GitHub call.
     enqueue_pr_reconcile(session)
 
     return if session.logs.where(level: "warning").where("content LIKE ?", "#{MISSING_PR_URL_WARNING_MARKER}%").exists?
@@ -448,7 +448,18 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     hand_unresolved_creates_to_reconciler
     return if new_pr_urls.empty?
 
-    existing_urls = get_custom_metadata("github_pull_request_urls") || []
+    # Read and write under the row lock Github::SessionPrReconciler appends under,
+    # so a URL it links between this read and this write is not overwritten. The
+    # reload first is what this always did before reading the list, and it is
+    # also what `with_lock` demands of a row with unsaved in-memory changes.
+    session.reload
+    session.with_lock { record_urls(new_pr_urls) }
+  end
+
+  private
+
+  def record_urls(new_pr_urls)
+    existing_urls = session.custom_metadata&.dig("github_pull_request_urls") || []
     # Add new URLs to the end (most recent last), avoiding duplicates
     updated_urls = existing_urls + (new_pr_urls - existing_urls)
 
@@ -457,7 +468,7 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     # Track when each PR URL was first associated with this session
     # This timestamp is used to filter out historical comments that existed
     # before the session started tracking the PR
-    existing_timestamps = get_custom_metadata("github_pr_tracking_started_at") || {}
+    existing_timestamps = session.custom_metadata&.dig("github_pr_tracking_started_at") || {}
     updated_timestamps = existing_timestamps.dup
     current_time = Time.current.iso8601
 
@@ -473,8 +484,6 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     Rails.logger.info "[GithubPrUrlHook] Found #{new_pr_urls.size} new PR URL(s) for session #{session.id}: #{new_pr_urls.join(', ')}"
   end
 
-  private
-
   # Record each create that printed no PR URL — once, by tool-call id, with the
   # branch it names — and ask Github::SessionPrReconciler to find its PR on
   # GitHub. The record is what keeps a transcript rescanned on every broadcast
@@ -486,7 +495,13 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
   def hand_unresolved_creates_to_reconciler
     return if unresolved_creates.empty?
 
-    known = get_custom_metadata(Github::SessionPrReconciler::UNRESOLVED_CREATES_KEY) || {}
+    # Checked against the row already in memory first: once a session has an
+    # unresolved create, every rescan finds it again, and a reload of the whole
+    # row per broadcast to learn "already handed over" would be wasted.
+    key = Github::SessionPrReconciler::UNRESOLVED_CREATES_KEY
+    return if unresolved_creates.keys.all? { |id| session.custom_metadata&.dig(key)&.key?(id) }
+
+    known = get_custom_metadata(key) || {}
     fresh = unresolved_creates.reject { |id, _| known.key?(id) }
     return if fresh.empty?
 
@@ -503,11 +518,19 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
   # with no `--head` opens the PR from the branch the clone has checked out, which
   # the reconciler reads for itself. An `owner:branch` head is reduced to the
   # branch, which is what GitHub's `--head` filter matches.
+  #
+  # Also nil for a create aimed at another repository: the reconciler only asks
+  # the session's own, and the same branch name there is somebody else's.
   def create_head_branch(command)
     segments_of(command).each do |segment|
       head = if gh_pr_create?(segment)
+        named = segment.scan(REPO_FLAG_PATTERN).flatten.map { |repo| normalize_repo(repo) }
+        next if named.any? && !named.include?(target_owner_repo)
+
         segment[CREATE_HEAD_FLAG_PATTERN, 1]
       elsif rest_pr_create?(segment)
+        next unless rest_create_repos(segment).include?(target_owner_repo)
+
         segment[REST_HEAD_FIELD_PATTERN, 1]
       end
       return head.split(":", 2).last if head.present?

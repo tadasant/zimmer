@@ -2254,6 +2254,23 @@ class TranscriptHooks::GithubPrUrlHookTest < ActiveSupport::TestCase
     assert_equal "feat/rest", unresolved_creates.dig("toolu_rest", "head")
   end
 
+  test "a create aimed at another repository records no head: the reconciler asks only this one" do
+    run_hook claude_pr_create("Warning: 1 uncommitted change", id: "toolu_other",
+                              command: "gh pr create --repo other/proj --head feat/x --fill | tail -1")
+
+    assert unresolved_creates.key?("toolu_other")
+    assert_nil unresolved_creates.dig("toolu_other", "head")
+  end
+
+  test "a URL the hook records is appended to one the reconciler linked meanwhile, not written over it" do
+    @session.update!(custom_metadata: { "github_pull_request_urls" => [ "https://github.com/owner/repo/pull/7" ] })
+    @session.custom_metadata = {} # what this hook instance read before the reconciler wrote
+
+    run_hook claude_pr_create("https://github.com/owner/repo/pull/123")
+
+    assert_equal [ "https://github.com/owner/repo/pull/7", "https://github.com/owner/repo/pull/123" ], tracked_urls
+  end
+
   test "a create that recorded its URL is not handed to the reconciler" do
     assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) do
       run_hook claude_pr_create("https://github.com/owner/repo/pull/123")
