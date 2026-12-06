@@ -12,7 +12,7 @@ class Mcp::Tools::GetLiveCostsTest < ActiveSupport::TestCase
   end
 
   test "answers the cost report as JSON, narrowed by engine and window" do
-    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1", seconds: 60)
+    LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1", seconds: 60)
     LiveUsageEvent.record!(engine: "openai_realtime", operation: "voice_tokens", vendor: "openai_realtime", model: "gpt-realtime-2.1-mini", audio_output_tokens: 1_000)
 
     all = JSON.parse(@tool.call({ "days" => 2 }))

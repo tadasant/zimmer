@@ -13,7 +13,9 @@
 # them. See docs/sessions/live.md.
 #
 # Lifecycle: preparing (AGENTS.md being fetched) → active → ended, or failed
-# when it could not be prepared. At most one open conversation at a time. An
+# when it could not be prepared. At most one open conversation at a time. Beside
+# them, at most one `standby`: kept ready for the next New, on no list and not
+# open until it is taken (LiveConversations::Standby, #start_from_standby!). An
 # ended conversation can come back (reopen!, through LiveConversations::Switch):
 # the same row, so its id, its thread and the sessions it touched all survive.
 class LiveConversation < ApplicationRecord
@@ -23,7 +25,8 @@ class LiveConversation < ApplicationRecord
   ACTIVE = "active"
   ENDED = "ended"
   FAILED = "failed"
-  STATUSES = [ PREPARING, ACTIVE, ENDED, FAILED ].freeze
+  STANDBY = "standby"
+  STATUSES = [ STANDBY, PREPARING, ACTIVE, ENDED, FAILED ].freeze
   OPEN_STATUSES = [ PREPARING, ACTIVE ].freeze
 
   # A text turn whose job died mid-flight must not leave the thread locked
@@ -36,6 +39,10 @@ class LiveConversation < ApplicationRecord
   # The assistant's notes for this conversation (LiveConversations::Scratchpad).
   has_many :scratchpad_entries, -> { order(:id) }, class_name: "LiveScratchpadEntry", dependent: :delete_all, inverse_of: :live_conversation
 
+  # What came back from work it started, and the sessions it hears from.
+  has_many :background_results, class_name: "LiveBackgroundResult", dependent: :delete_all, inverse_of: :live_conversation
+  has_many :event_subscriptions_held, as: :subscriber, class_name: "SessionEventSubscription", dependent: :delete_all
+
   validates :mode, inclusion: { in: ->(_) { LiveConversations.mode_keys } }
   validates :status, inclusion: { in: STATUSES }
   validates :agent_root, :model, presence: true
@@ -43,7 +50,8 @@ class LiveConversation < ApplicationRecord
   validate :mode_instructions_is_a_map_of_modes
 
   scope :unfinished, -> { where(status: OPEN_STATUSES) }
-  scope :recent_first, -> { order(updated_at: :desc, id: :desc) }
+  # Every list of conversations. The one kept in standby is on none of them.
+  scope :recent_first, -> { where.not(status: STANDBY).order(updated_at: :desc, id: :desc) }
   # What Switch can move to, the most recently left first. A conversation nobody
   # said anything in is not one to go back to, and one from a retired root has
   # no instructions Live Mode reads any more.
@@ -53,6 +61,9 @@ class LiveConversation < ApplicationRecord
       .order(Arel.sql("ended_at DESC NULLS LAST"), id: :desc)
   }
 
+  # A conversation that is over hears nothing more, and owes nothing it had not
+  # said: a new conversation severs the ties (LiveConversations::BackgroundResults).
+  after_update_commit :sever_background_results, if: -> { saved_change_to_status? && (ended? || failed?) }
   after_update_commit :broadcast_header, if: -> { saved_change_to_status? || saved_change_to_mode? || saved_change_to_responding_since? || saved_change_to_mcp_servers? || saved_change_to_title? }
 
   # The TurnSource surfaces a client driving a conversation can be.
@@ -67,6 +78,9 @@ class LiveConversation < ApplicationRecord
     unfinished.order(id: :desc).first
   end
 
+  # The one kept ready for the next New, or nil.
+  def self.standby = find_by(status: STANDBY)
+
   # The conversation "go back" means: the one left most recently.
   def self.previous = to_go_back_to.first
 
@@ -78,6 +92,7 @@ class LiveConversation < ApplicationRecord
   def active? = status == ACTIVE
   def ended? = status == ENDED
   def failed? = status == FAILED
+  def standby? = status == STANDBY
   def open? = OPEN_STATUSES.include?(status)
 
   def responding?
@@ -245,6 +260,17 @@ class LiveConversation < ApplicationRecord
     )
   end
 
+  # From standby to the current conversation: the person chose New. Only Start
+  # calls this, under the locks that keep it the only open one. It starts now,
+  # whenever it was made ready, and on `attributes` (Start's seed) rather than
+  # the ones it has been standing by on.
+  def start_from_standby!(attributes)
+    now = Time.current
+    # Nobody's until now, so nothing anybody left on it comes with it.
+    scratchpad_entries.delete_all
+    update!(**attributes, agent_wrote_scratchpad_at: nil, created_at: now, last_activity_at: now, car_call: false, voice_engine: nil, voice_engine_fallback: nil, voice_mode: nil)
+  end
+
   def fail!(message)
     update!(status: FAILED, error_message: message.to_s.truncate(2_000), ended_at: Time.current, responding_since: nil)
   end
@@ -285,6 +311,12 @@ class LiveConversation < ApplicationRecord
   end
 
   private
+
+  def sever_background_results
+    LiveConversations::BackgroundResults.sever(self)
+  rescue StandardError => e
+    ErrorReporter.report_exception(e, context: { source: "LiveConversation#sever_background_results", live_conversation_id: id })
+  end
 
   def mcp_servers_is_a_list_of_names
     return if mcp_servers.is_a?(Array) && mcp_servers.all? { |name| name.is_a?(String) && name.present? }

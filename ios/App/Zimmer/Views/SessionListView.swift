@@ -640,7 +640,7 @@ private struct SessionContextMenu: View {
             }
         }
         // The web card's heart, on the views that draw cards.
-        if model.view == .lastTouched || model.view == .created, session.status != .archived {
+        if model.view == .lastChanged || model.view == .lastTouched || model.view == .created, session.status != .archived {
             let enabled = session.heartbeatEnabled ?? false
             Button {
                 Task { await model.perform(enabled ? "Heartbeat off" : "Heartbeat on", on: session.id, optimistic: { $0.expectHeartbeat(enabled: !enabled) }) { try await $0.setHeartbeat(session.id, enabled: !enabled) } }

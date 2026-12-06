@@ -41,6 +41,21 @@ class Api::V1::SessionsBoardViewsTest < ActionDispatch::IntegrationTest
     assert_equal [ newest.id, middle.id, old_but_touched.id ], ids_for(nil), "the default is still newest created first"
   end
 
+  test "view=last_changed orders by the last automated change, not a person's touch, falling back to created" do
+    agent_replied = make("replied", created: 3.days.ago)
+    agent_replied.update_columns(last_changed_at: 5.minutes.ago)
+    opened = make("opened", created: 2.days.ago, touched: 1.minute.ago)
+    opened.update_columns(last_changed_at: 1.day.ago)
+    never = make("never stamped", created: 1.hour.ago)
+    never.update_columns(last_changed_at: nil)
+
+    assert_equal [ agent_replied.id, never.id, opened.id ], ids_for("last_changed")
+    row = JSON.parse(response.body)["sessions"].first
+    assert_equal agent_replied.reload.last_changed_at.iso8601, row["last_changed_at"]
+    never_row = JSON.parse(response.body)["sessions"].find { |s| s["id"] == never.id }
+    assert_equal never.reload.created_at.iso8601, never_row["last_changed_at"], "never null: created_at until backfilled"
+  end
+
   test "view=ranked is Sessions::RankedOrder: priority, then precedence, then oldest" do
     spot_low = make("spot low", created: 1.hour.ago, precedence: 1)
     spot_high_old = make("spot high old", created: 2.days.ago, precedence: 9)

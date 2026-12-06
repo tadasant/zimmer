@@ -72,14 +72,14 @@ class TranscriptCopyJob < ApplicationJob
     private
 
     def eligible(now:)
-      Session.archived.where(archived_at: ...(now - copy_after_days.days))
+      Session.archived.where(archived_at: ...(now - copy_after_days.days)).where(transcript_purged_at: nil)
         .where("sessions.transcript_byte_size > 0").where.not(transcript_digest: nil)
     end
   end
 
   def perform(budget: SLICE_BUDGET, now: Time.current)
     result = { copied: 0, skipped: 0, failed: 0, store_failed: 0, bytes: 0 }
-    storage = TranscriptStorage.configuration
+    storage = TranscriptStorage.record_configuration
     unless storage.configured?
       Rails.logger.warn("[TranscriptCopyJob] not copying: #{storage.problem}") if storage.problem
       return result

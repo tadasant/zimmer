@@ -16,7 +16,7 @@ module Mcp
   # which sessions the cross-session wake tool may watch.
   class Context
     attr_reader :tool_groups, :allowed_agent_roots, :base_url, :caller_fingerprint, :self_session_id, :oauth_grant_id,
-                :request_started_at
+                :request_started_at, :browser_link_token
 
     # The SDK wraps whatever is handed to `MCP::Server.new(server_context:)` in an
     # MCP::ServerContext (which carries progress/cancellation plumbing and
@@ -55,7 +55,8 @@ module Mcp
     # @param oauth_grant_id [Integer, nil] the OauthServer::Grant this request authenticated with, nil
     #   for an API key. A grant is what a remote MCP client such as a Claude.ai connector holds after a
     #   human approved it, so it says the caller is that human's assistant rather than one of the
-    #   fleet's agents. It grants nothing and scopes nothing. On its own it names who approved the
+    #   fleet's agents. It grants nothing, and scopes nothing except on a quick-router-only client's
+    #   grant, which #tools narrows to `quick_router`. On its own it names who approved the
     #   CLIENT, not who wrote a given argument; only a grant that also holds
     #   OauthServer::ACT_AS_HUMAN_SCOPE — the approver's explicit choice — makes the words its client
     #   delivers into a session a HumanMessage (see #capture_assistant_message).
@@ -72,9 +73,13 @@ module Mcp
     #   delivers into a session a candidate `live_mode` HumanMessage, recorded only
     #   when the conversation's latest `user` turn was authored by a person
     #   (HumanMessageCapture.record_live_mode_message).
+    # @param browser_link_token [String, nil] the `X-Zimmer-Browser-Link` header, which a session
+    #   attached to a browser tab carries on its `zimmer-browser-page` entry. Unlike everything
+    #   above it IS an authorization: the page tools refuse a connection that does not hold the
+    #   token of the link it names (BrowserLink#mcp_token).
     def initialize(tool_groups: nil, allowed_agent_roots: nil, base_url: nil, caller_fingerprint: nil,
                    session_id: nil, oauth_grant_id: nil, oauth_grant: nil, turn_source: nil,
-                   request_started_at: nil, live_conversation: nil)
+                   request_started_at: nil, live_conversation: nil, browser_link_token: nil)
       @tool_groups = Registry.parse_groups(tool_groups)
       @allowed_agent_roots = parse_list(allowed_agent_roots).presence
       @base_url = base_url.presence || SelfSessionInjector.new.self_target[:base_url]
@@ -85,6 +90,7 @@ module Mcp
       @turn_source = turn_source
       @request_started_at = request_started_at
       @live_conversation = live_conversation
+      @browser_link_token = browser_link_token.presence
     end
 
     # Where the words this connection delivers into a session came from, for the
@@ -104,13 +110,37 @@ module Mcp
       end
     end
 
+    # The tools this connection sees. A grant whose client is a quick-router-only
+    # app (OauthServer::QuickRouterApps) sees the full `quick_router` and nothing
+    # else, whatever `?tool_groups=` asks for: the groups can narrow it to none
+    # (`live_mode` swaps in its prompt-only variant, which is not kept), never widen it.
     def tools
-      @tools ||= Registry.tools_for(@tool_groups)
+      @tools ||= begin
+        tools = Registry.tools_for(@tool_groups)
+        quick_router_only? ? tools.select { |tool| tool == Tools::QuickRouter } : tools
+      end
+    end
+
+    # Whether this connection's grant reaches `quick_router` and nothing else.
+    def quick_router_only?
+      oauth? && oauth_grant&.client&.quick_router_only? == true
     end
 
     # Agent roots this connection may spawn sessions for, nil when unrestricted.
     def restricted?
       !@allowed_agent_roots.nil?
+    end
+
+    # Whether sessions of this agent root are ones this connection may act on.
+    # The allowlist and the root are both reduced to canonical tokens first, for
+    # the reason Mcp::Tool#canonical_root_token gives.
+    #
+    # @param root [String, nil] a session's `metadata["agent_root_key"]`
+    def root_allowed?(root)
+      return false if root.blank?
+
+      @allowed_root_tokens ||= Array(@allowed_agent_roots).map { |name| canonical_root(name) }
+      @allowed_root_tokens.include?(canonical_root(root))
     end
 
     # Whether this request authenticated with an OAuth access token rather than an API key.
@@ -136,6 +166,8 @@ module Mcp
     # @return [HumanMessage, nil]
     def capture_assistant_message(session, content, entry_point)
       if @live_conversation
+        # What comes of it comes back to the conversation by itself.
+        LiveConversations::BackgroundResults.subscribe(@live_conversation, session)
         message = HumanMessageCapture.record_live_mode_message(
           session: session, conversation: @live_conversation, content: content,
           entry_point: entry_point.to_s.sub(/\Aoauth\./, "live_mode.")
@@ -178,6 +210,11 @@ module Mcp
       (@live_capture_declines ||= []) << "Session #{session&.id}: not recorded as the person's own words, because #{reason}."
     rescue => e
       Rails.logger.error("[Mcp::Context] could not explain a declined Live Mode capture: #{e.class}: #{e.message}")
+    end
+
+    def canonical_root(name)
+      @catalog_roots ||= AgentRootsConfig.all
+      ArtifactIdentity.find(@catalog_roots, name)&.name || name
     end
 
     # Positive integers only. A blank, zero, negative or non-numeric value means

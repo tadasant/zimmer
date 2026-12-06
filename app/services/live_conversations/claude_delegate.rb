@@ -34,6 +34,14 @@ module LiveConversations
   # "still working on the last one" rather than starving the tool calls it
   # would be waiting on.
   #
+  # A plain request to hang up (HangUpRequest) never reaches Claude: GPT-Live
+  # has no tools, so it delegates "hang up" like anything else, and a Claude
+  # run for it takes about 20 seconds before the call closes. Such a line runs
+  # the same `hang_up` the MCP endpoint would have run for Claude — the same
+  # ToolBridge call, tool turn and `tool_call` ledger row — and answers at once
+  # with `end_call`. It is checked before the spend cap and the concurrency
+  # limit, since hanging up costs nothing and must not wait behind other work.
+  #
   # The answer is split into chunks under GPT-Live's 500-token limit on one
   # `session.commentary.append`.
   class ClaudeDelegate
@@ -42,6 +50,10 @@ module LiveConversations
     # ~4 characters a token keeps a chunk well under GPT-Live's 500 tokens.
     CHUNK_CHARS = 1_400
     PENDING_MAX_CHARS = 4_000
+    # With no pending line, the person's last recorded line counts as the one
+    # delegated only if it is this fresh.
+    RECENT_LINE_WINDOW = 15.seconds
+    HANGING_UP = "Okay, hanging up."
     ENGINE = VoiceEngine::GPT_LIVE
     MAX_CONCURRENT = [ ConnectionBudget.puma_threads - 2, 1 ].max
     RUNNING = { count: 0 }
@@ -70,6 +82,8 @@ module LiveConversations
     end
 
     def call
+      return hang_up_now if HangUpRequest.plain?(delegated_line)
+
       check = SpendGuard.check(engine: ENGINE, conversation: @conversation, setting: @setting)
       if check.blocked?
         return result("I've hit the spend cap for this voice engine: #{check.reason}. I'm ending this call; call again and " \
@@ -77,7 +91,6 @@ module LiveConversations
       end
 
       return busy_result unless claim_slot
-
       begin
         run_claude(check)
       ensure
@@ -88,22 +101,52 @@ module LiveConversations
     private
 
     def run_claude(check)
+      # Into the thread Claude reads, so a result that came back is in its answer.
+      @results = BackgroundResults.offer_for_answer(@conversation, claim: BackgroundResults::DELEGATION_CLAIM)
       started = monotonic_ms
       answer = client.run(prompt: request_text, system: system_prompt, model: model,
                           mcp_token: DelegationToken.mint(@conversation, delegation_id: @delegation_id))
       record_answer(answer, monotonic_ms - started)
       hung_up = hung_up?
       text = answer.text.squish
+      text.present? ? BackgroundResults.answered(@results) : BackgroundResults.give_back(@results)
       text = "I couldn't finish that in time. Ask again, or narrow it down." if text.blank? && !hung_up
       result(text, end_call: hung_up, hung_up: hung_up, warning: check.warning, rounds: answer.num_turns)
     rescue ClaudeClient::NotConfiguredError
       raise
     rescue ClaudeClient::Error => e
       record_failure(e, monotonic_ms - started)
+      BackgroundResults.give_back(@results)
       # A goodbye already asked for still ends the call, whatever came after it.
-      return result("Okay, hanging up.", end_call: true, hung_up: true, warning: nil, rounds: 0) if hung_up?
+      return result(HANGING_UP, end_call: true, hung_up: true, warning: nil, rounds: 0) if hung_up?
 
       result(failure_text(e), end_call: false, warning: nil, rounds: 0)
+    end
+
+    # The person asked to hang up and nothing else: `hang_up` through the
+    # bridge, recorded as the MCP endpoint records Claude's call to it, with no
+    # Claude run. A bridge that refuses it (it never should here) falls back to
+    # saying so rather than ending the call.
+    def hang_up_now
+      started = monotonic_ms
+      bridge = ToolBridge.new(@conversation, can_reattach: false, can_hang_up: true)
+      outcome = bridge.execute(ToolBridge::HANG_UP, {}, call_id: "direct_#{SecureRandom.hex(6)}")
+      LiveDelegationMcpController.record_tool_call(@conversation, @delegation_id, ToolBridge::HANG_UP, outcome, monotonic_ms - started)
+      Rails.logger.info("[live.claude] delegation answered without Claude: hang-up (conversation=#{@conversation.id} " \
+                        "delegation=#{@delegation_id} hung_up=#{outcome.hung_up})")
+      return result(outcome.output.to_s.squish, end_call: false, warning: nil, rounds: 0) unless outcome.hung_up
+
+      result(HANGING_UP, end_call: true, hung_up: true, warning: nil, rounds: 0)
+    end
+
+    # The line GPT-Live delegated: the client's pending text, or else the
+    # person's last recorded line when it was just said (the client may have
+    # written it as a turn before the delegation arrived).
+    def delegated_line
+      return @pending if @pending.present?
+
+      turn = @conversation.turns.where(role: "user").reorder(id: :desc).first
+      turn.content.to_s if turn && turn.created_at >= RECENT_LINE_WINDOW.ago
     end
 
     def claim_slot
@@ -218,7 +261,10 @@ module LiveConversations
     end
 
     def line_for(turn)
-      if turn.tool?
+      if turn.tool_name == BackgroundResults::TOOL_NAME && @results.map(&:offered_turn_id).exclude?(turn.id)
+        row = LiveBackgroundResult.find_by(offered_turn_id: turn.id)
+        row && "[#{BackgroundResults.mention(row)}]"
+      elsif turn.tool?
         "[#{turn.tool_name} → #{turn.model_output.to_s.squish.truncate(TURN_CHARS)}]"
       elsif turn.content.present?
         "#{turn.user? ? 'Them' : 'You'}: #{turn.content.to_s.squish.truncate(TURN_CHARS)}"

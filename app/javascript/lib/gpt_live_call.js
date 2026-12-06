@@ -2,7 +2,7 @@ import { csrfHeaders } from "lib/csrf"
 import { LiveUsageReporter } from "lib/live_usage_reporter"
 
 // A Live voice call on the `gpt_live_claude` engine: OpenAI's GPT-Live
-// (`gpt-live-1`) as the full-duplex voice, with Claude doing the work.
+// (`gpt-live-1.1`) as the full-duplex voice, with Claude doing the work.
 //
 // GPT-Live has no tools. When the person asks for something that needs Zimmer
 // (or real thought), it emits `session.delegation.created`; this posts the
@@ -33,6 +33,9 @@ import { LiveUsageReporter } from "lib/live_usage_reporter"
 //                thinking), each delegation in flight is a running tool (the
 //                working loop, through any filler GPT-Live says over it), and a
 //                delegation Zimmer could not answer is actionFailed → onCue
+//   results      work that came back from the background, as quiet
+//                `session.thinking.append` while the call is idle
+//                (lib/live_background_results)
 //   cost         the session's seconds, each turn's time to first audio, and
 //                the call's length → POST usage (lib/live_usage_reporter)
 //   end          `session.close`, then wait for `session.closed` (its usage)
@@ -52,6 +55,8 @@ const HEARD_IDLE_MS = 600
 // Thinking (after heard, or after Claude answered) with nothing said this long:
 // GPT-Live is not answering, so the call goes back to listening, quietly.
 const ANSWER_GRACE_MS = 8000
+// The longest a finished line waits for the one before it to be recorded.
+const RECORD_PATIENCE_MS = 2000
 // A long call's seconds are reported as it goes, so a tab that dies takes at
 // most this much unreported time with it.
 const SESSION_REPORT_MS = 60000
@@ -265,6 +270,21 @@ export class GptLiveCall {
     if (content) this.send({ type: "session.commentary.append", event_id: this.eventId(), delegation_id: delegationId, content })
   }
 
+  // Nothing running, being said or being heard: context added now is what the
+  // next turn starts from, and cancels no acknowledgement of a delegation.
+  idle() {
+    return Boolean(this.startedAt) && !this.ended && !this.closing && !this.goodbyePending && !this.hangingUp &&
+      this.delegations.size === 0 && !this.saying && !this.personTalking
+  }
+
+  // Context the model does not speak: a result that came back from the
+  // background, for the person's next turn.
+  addContext(content) {
+    if (this.channel?.readyState !== "open") return false
+    this.send({ type: "session.thinking.append", event_id: this.eventId(), delegation_id: null, content })
+    return true
+  }
+
   // The backend asked to end the call (a hang-up, or a spend cap): let the
   // goodbye be said, then close — or after GOODBYE_GRACE_MS, whatever is still
   // sounding. The call ends when the speech that starts after this stops, not
@@ -302,8 +322,18 @@ export class GptLiveCall {
     if (text) this.recordTurn("assistant", text)
   }
 
+  // One at a time and in the order said: sent side by side, a question can be
+  // recorded after its answer. A line waits at most
+  // RECORD_PATIENCE_MS for the one before it.
   recordTurn(role, content) {
-    this.post(this.urls.turns, { role, content }).catch(() => {})
+    const send = () => this.post(this.urls.turns, { role, content }).catch(() => {})
+    // The call is over, and the page may be going: nothing waits.
+    const previous = this.ended ? null : this.recording
+    const recording = previous
+      ? Promise.race([ previous, new Promise((resolve) => setTimeout(resolve, RECORD_PATIENCE_MS)) ]).then(send)
+      : send()
+    this.recording = recording
+    recording.then(() => { if (this.recording === recording) this.recording = null })
   }
 
   // Close the session and wait (briefly) for `session.closed`, which carries

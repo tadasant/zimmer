@@ -50,13 +50,12 @@ public actor FakeZimmerAPI: ZimmerAPI {
     /// Inbox is read, so a board that does not read again on coming back to its tab shows it.
     private let trashedElsewhere: Int?
     /// Writes the fake refuses, by name (`refusableWrites`), so a screen can be seen putting
-    /// back what it showed at the tap. And how long every write waits before answering, so a
-    /// screen can be photographed showing a change the server has not yet taken.
+    /// back what it showed at the tap.
     public let refuses: Set<String>
-    public let writeDelay: Duration?
-    /// How long opening a session (its first detail read) waits before answering,
-    /// so a test can act on the page while it is still loading — type into the composer.
-    public let readDelay: Duration?
+    /// What the fake does not answer until it is let go: a write, so a screen can be seen
+    /// showing a change the server has not yet taken, or opening a session, so a test can act
+    /// on the page while it is still loading — type into the composer.
+    public let hold: FixtureHold?
     /// The names `refuses` takes.
     public static let refusableWrites: Set<String> = [
         "follow_up", "trash", "unarchive", "visibility", "quick_router", "create_session", "elicitation", "notification", "trigger", "fork",
@@ -98,6 +97,7 @@ public actor FakeZimmerAPI: ZimmerAPI {
     var liveState = FakeLiveState.sample()
     /// How long the next client secret takes to mint.
     var liveSecretHold: Duration?
+    var liveStartHold: Duration?
 
     /// `live`: a running session's agent keeps talking, a line per read of its conversation
     /// after the first, so a screen that reads again can be seen to. `longTranscript`: 1044's
@@ -106,19 +106,20 @@ public actor FakeZimmerAPI: ZimmerAPI {
     /// site-wide banners show.
     /// `relayOnly`: the sign-in does not act as you, so a change to MCP Apps is a 403.
     /// `liveSettings`: Live settings already away from their default, as a voice call leaves
-    /// them. `liveSecretHold`: the first call stays on Connecting… this long.
+    /// them. `liveSecretHold`: the first call stays on Connecting… this long. `liveStartHold`: the first
+    /// new conversation takes this long to be answered.
     public init(sessions: [SessionSummary] = FakeZimmerAPI.sampleSessions(), now: Date = Date(), live: Bool = false,
                 longTranscript: Bool = false, relayOnly: Bool = false, degraded: Bool = false, trashedElsewhere: Int? = nil,
-                refuses: Set<String> = [], writeDelay: Duration? = nil, readDelay: Duration? = nil,
-                liveSettings: [String: JSONValue] = [:], liveSecretHold: Duration? = nil,
+                refuses: Set<String> = [], hold: FixtureHold? = nil,
+                liveSettings: [String: JSONValue] = [:], liveSecretHold: Duration? = nil, liveStartHold: Duration? = nil,
                 web: URL = URL(string: "https://fixture.invalid")!) {
         self.live = live
         self.liveState.settingOverrides = liveSettings
         self.liveSecretHold = liveSecretHold
+        self.liveStartHold = liveStartHold
         self.trashedElsewhere = trashedElsewhere
         self.refuses = refuses
-        self.writeDelay = writeDelay
-        self.readDelay = readDelay
+        self.hold = hold
         self.degraded = degraded
         self.relayOnly = relayOnly
         self.inference = FakeInference(now: now)
@@ -225,7 +226,7 @@ public actor FakeZimmerAPI: ZimmerAPI {
 
     /// As the server: opening a session marks its notifications read.
     public func openSession(_ id: Int) async throws -> SessionDetail {
-        if let readDelay { try? await Task.sleep(for: readDelay) }
+        try await hold?.wait(FixtureHold.openSession)
         let detail = try await session(id)
         markRead(session: id)
         return detail
@@ -364,19 +365,20 @@ public actor FakeZimmerAPI: ZimmerAPI {
         return categorized(carplayMarked(now, wired(ran(trashed([
             SessionSummary(id: 1042, title: "Add a CarPlay scene to the iOS app", status: .running,
                            agentRuntime: "claude_code", createdAt: ago(90), updatedAt: ago(2),
-                           priorityClass: "spot", precedence: 30, lastUserActivityAt: ago(70)),
+                           priorityClass: "spot", precedence: 30, lastUserActivityAt: ago(70), lastChangedAt: ago(70)),
             SessionSummary(id: 1038, title: "PR #1261 is green and ready — merge it?", status: .needsInput,
                            agentRuntime: "claude_code", createdAt: ago(240), updatedAt: ago(6),
                            goal: "Unmerged PR is open and CI is green.",
                            priorityClass: "priority", precedence: 5,
                            effort: EffortSummary(level: "high", source: "default", default: "high", levels: ["low", "medium", "high", "xhigh", "max"]),
                            model: "opus", agentRoot: "zimmer", lastUserActivityAt: ago(30),
-                           pullRequests: [PullRequestLink(url: URL(string: "https://github.com/tadasant/zimmer/pull/1261")!, state: "open", ci: "pass")]),
+                           pullRequests: [PullRequestLink(url: URL(string: "https://github.com/tadasant/zimmer/pull/1261")!, state: "open", ci: "pass")],
+                           lastChangedAt: ago(30)),
             SessionSummary(id: 1035, title: "Which Postgres version should staging run?", status: .needsInput,
                            agentRuntime: "codex", createdAt: ago(300), updatedAt: ago(41),
                            // Free text, not a catalog goal: the page shows the words themselves.
                            goal: "Recommend the Postgres version staging should run, with the trade-offs either way.",
-                           priorityClass: "spot", precedence: 20, lastUserActivityAt: ago(3)),
+                           priorityClass: "spot", precedence: 20, lastUserActivityAt: ago(3), lastChangedAt: ago(3)),
             SessionSummary(id: 1031, title: "Nightly dependency sweep", status: .waiting,
                            agentRuntime: "claude_code", createdAt: ago(20), updatedAt: ago(20),
                            priorityClass: "spot", precedence: 50, genesis: "schedule"),
@@ -979,7 +981,7 @@ extension FakeZimmerAPI {
         let listed = rows.filter { $0.boardCategoryID.map { !tucked.contains($0) } ?? true }
         let categories = boardCategories.filter(\.onBoard) + boardCategories.filter { !$0.onBoard }
         return SessionSearchResult(
-            sessions: BoardView.lastTouchedFirst(listed),
+            sessions: BoardView.lastChangedFirst(listed),
             categories: categories.map { category in
                 var category = category
                 category.sessionCount = rows.filter { $0.boardCategoryID == category.id }.count
@@ -1359,10 +1361,10 @@ extension FakeZimmerAPI {
         inbox.removeAll(where: \.read)
     }
 
-    /// Every write of the fixture goes through here: it waits `writeDelay`, and a write named
+    /// Every write of the fixture goes through here: it waits while `hold` holds it, and a write named
     /// in `refuses` is refused as a server that could not take it would refuse it.
     func write(_ name: String) async throws {
-        if let writeDelay { try? await Task.sleep(for: writeDelay) }
+        try await hold?.wait(name)
         if refuses.contains(name) {
             throw ZimmerError.http(status: 503, message: "The fixture refused this \(name.replacingOccurrences(of: "_", with: " ")), to show it being put back.")
         }

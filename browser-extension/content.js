@@ -10,9 +10,18 @@
 // - Pin (Alt+Shift+X): arm → the page gets a crosshair and a banner → one click
 //   drops the pin and opens the composer. Enter while armed skips the pin.
 //
-// Either way, Send hands the payload to the service worker, which is the only
-// part that talks to Zimmer → a toast with a link to the new session. Esc backs
-// out of any step.
+// Either way, Send is optimistic: the payload is captured, the composer and pin
+// clear at once, and a small card in the corner stands for the message while
+// the service worker — the only part that talks to Zimmer — sends it. The human
+// can open the composer again and write the next one straight away. Each card
+// ends as a link to the new session, or, when the send failed, as the error
+// with the message's text, a Retry and a Copy: a failed send is never silent.
+// Esc backs out of any step and leaves the cards alone.
+//
+// The composer has two modes, switched in its header. Quick Router is all of
+// the above. Interactive hands the same payload to the service worker instead,
+// which opens the side panel: the conversation, and everything after the first
+// message, happens there (sidepanel.js).
 //
 // Idempotent under re-injection: starting twice starts once.
 (() => {
@@ -21,7 +30,11 @@
   }
 
   const START_MESSAGE = "zimmer-quick-router:start";
-  const SUBMIT_MESSAGE = "zimmer-quick-router:submit";
+  const SUBMIT_PORT = "zimmer-quick-router:submit";
+  const INTERACTIVE_START_MESSAGE = "zimmer-interactive:start";
+  const MODE_KEY = "composerMode";
+  const QUICK = "quick";
+  const INTERACTIVE = "interactive";
   const HOST_ID = "zimmer-quick-router-host";
 
   // How much of the page travels with the message, after the DOM is reduced
@@ -258,11 +271,19 @@
     .banner kbd { font-family: inherit; background: #374151; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
     .pin { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 9999px 9999px 9999px 0;
       transform: rotate(-45deg); background: #4f46e5; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.35); z-index: 2147483647; pointer-events: none; }
-    .composer { position: fixed; right: 16px; bottom: 16px; width: 380px; max-width: calc(100vw - 32px); z-index: 2147483647;
-      background: #fff; color: #111827; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,0.25); overflow: hidden; }
+    .dock { position: fixed; right: 16px; bottom: 16px; width: 380px; max-width: calc(100vw - 32px); z-index: 2147483647;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .dock > * { pointer-events: auto; }
+    .tray { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; padding: 16px; margin: -16px; pointer-events: none; }
+    .tray > * { pointer-events: auto; }
+    .tray:empty { display: none; }
+    .composer { background: #fff; color: #111827; border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 16px 48px rgba(0,0,0,0.25); overflow: hidden; }
     .composer header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #4f46e5; color: #fff; font-size: 14px; font-weight: 600; }
     .composer header button { all: unset; cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
     .composer header button:hover { background: rgba(255,255,255,0.15); }
+    .composer header .modes { display: flex; gap: 2px; background: rgba(0,0,0,0.18); border-radius: 8px; padding: 2px; }
+    .composer header .modes button { font-size: 12px; font-weight: 600; line-height: 1.3; padding: 4px 10px; border-radius: 6px; color: rgba(255,255,255,0.8); }
+    .composer header .modes button[aria-pressed="true"] { background: #fff; color: #4338ca; }
     .anchor { font-size: 12px; color: #4b5563; padding: 8px 14px; background: #f9fafb; border-bottom: 1px solid #e5e7eb; display: flex; gap: 8px; align-items: baseline; }
     .anchor .tag { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #4f46e5; flex: none; }
     .anchor .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -275,19 +296,49 @@
     .send { all: unset; cursor: pointer; background: #4f46e5; color: #fff; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 8px; }
     .send:hover { background: #4338ca; }
     .send[disabled] { opacity: 0.6; cursor: default; }
-    .error { padding: 8px 14px; font-size: 12px; color: #991b1b; background: #fef2f2; border-top: 1px solid #fecaca; }
-    .toast { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; background: #065f46; color: #ecfdf5; font-size: 13px; padding: 10px 14px; border-radius: 10px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.25); display: flex; gap: 12px; align-items: center; max-width: calc(100vw - 32px); }
+    .item { font-size: 13px; line-height: 1.4; padding: 10px 14px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.22);
+      display: flex; gap: 10px; align-items: center; flex: none; }
+    .item button { all: unset; cursor: pointer; }
+    .item .close { font-size: 16px; line-height: 1; padding: 0 4px; flex: none; }
+    .pending { background: #1f2937; color: #f9fafb; }
+    .pending .label { flex: none; }
+    .pending .snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9ca3af; }
+    .spinner { width: 14px; height: 14px; flex: none; border-radius: 9999px; border: 2px solid rgba(255,255,255,0.25); border-top-color: #fff;
+      animation: zimmer-spin 0.8s linear infinite; }
+    @keyframes zimmer-spin { to { transform: rotate(360deg); } }
+    .toast { background: #065f46; color: #ecfdf5; }
     .toast a { color: #fff; font-weight: 600; }
-    .error a { color: #991b1b; font-weight: 600; }
-    .toast button { all: unset; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; }
-    @media (max-width: 480px) { .composer { right: 8px; left: 8px; bottom: 8px; width: auto; max-width: none; } }
+    .toast .label { flex: 1; }
+    .failed { background: #fef2f2; color: #7f1d1d; border: 1px solid #fecaca; flex-direction: column; align-items: stretch; gap: 8px; }
+    .failed .top { display: flex; gap: 10px; align-items: flex-start; }
+    .failed .error { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+    .failed .error a { color: #991b1b; font-weight: 600; }
+    .failed .origin { font-size: 11px; color: #991b1b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .failed .message { background: #fff; color: #111827; border: 1px solid #fecaca; border-radius: 6px; padding: 6px 8px; font-size: 13px;
+      white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; user-select: text; cursor: text; }
+    .failed .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+    .failed .buttons button { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 6px; border: 1px solid #fecaca; color: #991b1b; background: #fff; }
+    .failed .buttons button.retry { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    @media (max-width: 480px) { .dock { right: 8px; left: 8px; bottom: 8px; width: auto; max-width: none; } }
   `;
 
-  const state = { host: null, root: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null, draft: "", toastTimer: null, sending: false };
+  // `tray` holds one card per message sent from this page: in flight, sent, or
+  // failed. It outlives the composer, so a send never holds the composer up.
+  const state = { host: null, root: null, dock: null, tray: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null, draft: "", mode: QUICK };
+
+  // The mode last chosen, on any page. Until it is read the composer opens as
+  // the Quick Router, which is also what an unreadable store leaves it as.
+  chrome.storage.local.get(MODE_KEY).then((stored) => {
+    if (stored[MODE_KEY] === INTERACTIVE) setMode(INTERACTIVE, { remember: false });
+  }).catch(() => {});
+
+  // Chrome closes a page's extension ports when it goes into the back/forward
+  // cache, and the worker then treats the page as gone. A send whose port
+  // closed while the page was away has an answer the page will never get.
+  let leftPage = false;
+  window.addEventListener("pagehide", () => { leftPage = true; });
 
   function mount() {
-    clearToast();
     if (state.host) return;
     const host = document.createElement("div");
     host.id = HOST_ID;
@@ -295,27 +346,27 @@
     const root = host.attachShadow({ mode: "open" });
     const style = document.createElement("style");
     style.textContent = STYLES;
-    root.appendChild(style);
+    const dock = el("div", "dock");
+    const tray = el("div", "tray");
+    dock.append(tray);
+    root.append(style, dock);
     document.documentElement.appendChild(host);
-    state.host = host;
-    state.root = root;
+    Object.assign(state, { host, root, dock, tray });
     document.addEventListener("keydown", onKeydown, true);
   }
 
   function unmount() {
-    clearToast();
     document.removeEventListener("keydown", onKeydown, true);
     state.host?.remove();
-    Object.assign(state, { host: null, root: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null, sending: false });
+    Object.assign(state, { host: null, root: null, dock: null, tray: null, overlay: null, banner: null, pinEl: null, composer: null, pin: null });
   }
 
-  // A toast's own timer must only ever remove the toast: starting again during
-  // those seconds mounts a new overlay or composer that the timer has no
-  // business tearing down.
-  function clearToast() {
-    if (state.toastTimer) clearTimeout(state.toastTimer);
-    state.toastTimer = null;
-    state.root?.querySelector(".toast")?.remove();
+  // The host goes once nothing is showing: no crosshair, no composer, and no
+  // card. A card's own timer or close button ends only that card, so it never
+  // tears down a composer opened in the meantime.
+  function unmountIfIdle() {
+    if (state.overlay || state.composer || state.tray?.childElementCount) return;
+    unmount();
   }
 
   function el(tag, className, text) {
@@ -382,7 +433,20 @@
     const composer = el("div", "composer");
 
     const header = el("header");
-    header.append(el("span", null, "Quick Router"));
+    const modes = el("div", "modes");
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "Mode");
+    for (const [mode, label, title] of [
+      [QUICK, "Quick Router", "Send it and carry on: a session picks it up, and a card links to it."],
+      [INTERACTIVE, "Interactive", "Talk to the session in the side panel. It can use this page's WebMCP tools."]
+    ]) {
+      const button = el("button", null, label);
+      button.dataset.mode = mode;
+      button.title = title;
+      button.addEventListener("click", () => setMode(mode));
+      modes.append(button);
+    }
+    header.append(modes);
     const close = el("button", null, "×");
     close.title = "Cancel (Esc)";
     close.addEventListener("click", cancel);
@@ -405,9 +469,6 @@
     composer.append(anchor);
 
     const textarea = el("textarea");
-    textarea.placeholder = state.pin
-      ? "What did you notice? An agent session picks this up with the page and the pin."
-      : "What did you notice? An agent session picks this up with the page.";
     textarea.value = state.draft;
     textarea.addEventListener("input", () => { state.draft = textarea.value; });
     textarea.addEventListener("keydown", (event) => {
@@ -434,17 +495,36 @@
       composer.addEventListener(type, (event) => event.stopPropagation());
     }
 
-    state.root.appendChild(composer);
+    state.dock.appendChild(composer);
     state.composer = composer;
+    showMode();
     textarea.focus();
+  }
+
+  function setMode(mode, { remember = true } = {}) {
+    state.mode = mode === INTERACTIVE ? INTERACTIVE : QUICK;
+    if (remember) chrome.storage.local.set({ [MODE_KEY]: state.mode }).catch(() => {});
+    showMode();
+  }
+
+  // What the open composer says about the mode it is in.
+  function showMode() {
+    const composer = state.composer;
+    if (!composer) return;
+    const interactive = state.mode === INTERACTIVE;
+    for (const button of composer.querySelectorAll(".modes button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode));
+    }
+    composer.querySelector(".send").textContent = interactive ? "Start conversation" : "Send to Zimmer";
+    const subject = state.pin ? "the page and the pin" : "the page";
+    composer.querySelector("textarea").placeholder = interactive
+      ? `What do you want to do here? The conversation opens in the side panel, with ${subject}, and the session can use this page's WebMCP tools.`
+      : `What did you notice? An agent session picks this up with ${subject}.`;
   }
 
   // From the composer back to the crosshair. The draft lives in `state.draft`,
   // so it comes back with the composer the pin opens.
   function repin() {
-    // Mid-send the composer stays: its reply is the only word on whether the
-    // message arrived.
-    if (state.sending) return;
     state.composer?.remove();
     state.composer = null;
     state.pinEl?.remove();
@@ -453,117 +533,232 @@
     arm();
   }
 
-  // `signInUrl`, when the access proxy's sign-in is the fix: a link that opens
-  // it in a new tab, so the human does not have to copy a URL out of the text.
-  function showError(message, signInUrl) {
-    state.composer?.querySelector(".error")?.remove();
-    const error = el("div", "error", message);
-    if (isWebUrl(signInUrl)) {
-      const link = el("a", null, "Sign in ↗");
-      link.href = signInUrl;
-      link.target = "_blank";
-      link.rel = "noopener";
-      error.append(" ", link);
-    }
-    state.composer?.appendChild(error);
-    const button = state.composer?.querySelector(".send");
-    if (button) {
-      button.disabled = false;
-      button.textContent = "Send to Zimmer";
-    }
-  }
-
-  async function send() {
-    if (state.sending) return;
+  // Send, optimistically. Everything the message needs is captured now — the
+  // words, the page as it is at this moment, the pin — and then the composer
+  // and the pin clear, so the next message can be started while this one is in
+  // flight. The card that replaces the composer is this message's only record
+  // until Zimmer answers, so it stays until it has said how the send ended.
+  function send() {
     const textarea = state.composer?.querySelector("textarea");
-    const button = state.composer?.querySelector(".send");
     const prompt = (textarea?.value || "").trim();
     if (!prompt) {
       textarea?.focus();
       return;
     }
 
-    state.sending = true;
-    button.disabled = true;
-    button.textContent = "Sending…";
-    state.composer.querySelector(".error")?.remove();
+    const payload = {
+      prompt,
+      page_url: location.href,
+      page_title: document.title,
+      page_context: capturePageContext(),
+      pin: state.pin
+    };
 
-    let result;
-    try {
-      const payload = {
-        prompt,
-        page_url: location.href,
-        page_title: document.title,
-        page_context: capturePageContext(),
-        pin: state.pin
-      };
-      result = await chrome.runtime.sendMessage({ type: SUBMIT_MESSAGE, payload });
-    } catch (error) {
-      result = { ok: false, error: `The extension could not send this (${error?.message || error}). Try again.` };
-    }
-    state.sending = false;
-
-    if (!result?.ok) {
-      showError(result?.error || "Zimmer did not accept the message.", result?.signInUrl);
-      return;
-    }
-
-    // Esc may have torn everything down while the request was out. It arrived
-    // all the same, so the toast still says so — a silent send reads as a lost
-    // one, and invites a second.
     state.draft = "";
-    state.composer?.remove();
+    state.composer.remove();
     state.composer = null;
     state.pinEl?.remove();
     state.pinEl = null;
+    state.pin = null;
+
+    if (state.mode === INTERACTIVE) {
+      startInteractive(payload);
+    } else {
+      submit(addItem(payload));
+    }
+  }
+
+  // Interactive mode's send. Called straight from the click or the keystroke,
+  // with nothing awaited first: the worker opens the side panel on this
+  // message, and Chrome lets it only while the gesture is still live. The
+  // panel takes it from there. If it could not be opened, the message becomes
+  // a failed card, so the words are not lost.
+  function startInteractive(payload) {
+    const failed = (error) => renderFailed(addItem(payload), { error, retry: false });
+    try {
+      chrome.runtime.sendMessage({ type: INTERACTIVE_START_MESSAGE, payload })
+        .then((result) => {
+          if (result?.ok) {
+            unmountIfIdle();
+          } else {
+            failed(result?.error || "The conversation panel could not be opened.");
+          }
+        })
+        .catch((error) => failed(`The extension could not start the conversation (${error?.message || error}). Reload the page and try again.`));
+    } catch (error) {
+      failed(`The extension could not start the conversation (${error?.message || error}). Reload the page and try again.`);
+    }
+  }
+
+  function addItem(payload) {
     mount();
-    toast(result.sessionUrl);
+    const node = el("div", "item");
+    state.tray.appendChild(node);
+    return { payload, node, timer: null };
+  }
+
+  function removeItem(item) {
+    clearTimeout(item.timer);
+    item.node.remove();
+    unmountIfIdle();
+  }
+
+  // One port per send. The worker answers on it once, and keeps the request
+  // going if this page goes away first. A port that closes before an answer
+  // means the extension itself stopped — reloaded or updated mid-send — so
+  // whether the message arrived is unknown, and the card says so.
+  function submit(item) {
+    renderPending(item);
+    let settled = false;
+    let port = null;
+    const settle = (result) => {
+      if (settled) return;
+      settled = true;
+      try {
+        port?.disconnect();
+      } catch {
+        // Already closed.
+      }
+      if (result?.ok) {
+        renderSent(item, result.sessionUrl);
+      } else {
+        renderFailed(item, result || {});
+      }
+    };
+    try {
+      port = chrome.runtime.connect({ name: SUBMIT_PORT });
+      port.onMessage.addListener(settle);
+      port.onDisconnect.addListener(() => settle(leftPage
+        ? {
+            ok: false,
+            retry: false,
+            error: "You left the page before Zimmer answered. If it was sent, the session is in Zimmer; if not, the extension shows it again the next time you open it on this site."
+          }
+        : {
+            ok: false,
+            error: "The extension stopped before Zimmer answered, so this may or may not have arrived. Check Zimmer before you retry."
+          }));
+      port.postMessage({ payload: item.payload });
+    } catch (error) {
+      settle({ ok: false, error: `The extension could not send this (${error?.message || error}). Reload the page and try again.` });
+    }
+  }
+
+  function renderPending(item) {
+    clearTimeout(item.timer);
+    item.node.className = "item pending";
+    item.node.replaceChildren(el("span", "spinner"), el("span", "label", "Sending…"), el("span", "snippet", item.payload.prompt));
   }
 
   // Sent. A link to the session, gone on its own in a few seconds — the point
   // of the whole thing is not having to go anywhere.
-  function toast(sessionUrl) {
-    const node = el("div", "toast");
-    node.append(el("span", null, "Sent to Zimmer."));
-    if (sessionUrl) {
+  function renderSent(item, sessionUrl) {
+    item.node.className = "item toast";
+    item.node.replaceChildren(el("span", "label", "Sent to Zimmer."));
+    if (isWebUrl(sessionUrl)) {
       const link = el("a", null, "Open session ↗");
       link.href = sessionUrl;
       link.target = "_blank";
       link.rel = "noopener";
-      node.append(link);
+      item.node.append(link);
     }
-    const dismiss = el("button", null, "×");
-    dismiss.addEventListener("click", () => finish());
-    node.append(dismiss);
-    state.root.appendChild(node);
-    state.toastTimer = setTimeout(() => finish(), 8000);
+    const dismiss = el("button", "close", "×");
+    dismiss.title = "Dismiss";
+    dismiss.addEventListener("click", () => removeItem(item));
+    item.node.append(dismiss);
+    item.timer = setTimeout(() => removeItem(item), 8000);
   }
 
-  // The toast was the last thing showing, so its end is the end — unless the
-  // human started again in the meantime, in which case only the toast goes.
-  function finish() {
-    if (state.overlay || state.composer) {
-      clearToast();
-    } else {
-      unmount();
+  // Not sent. The card keeps the reason, the words, and a way to send them
+  // again, until the human dismisses it — it has no timer. Retry resends the
+  // payload as captured, page and pin included. Copy is for when the fix is
+  // not a resend. `signInUrl`, when the access proxy's sign-in is the fix: a
+  // link that opens it in a new tab, so the human does not have to copy a URL
+  // out of the text.
+  // `retry: false` when a retry could duplicate a send that is still being
+  // answered elsewhere; Copy stays.
+  function renderFailed(item, { error, signInUrl, retry = true }) {
+    clearTimeout(item.timer);
+    item.node.className = "item failed";
+
+    const top = el("div", "top");
+    const reason = el("div", "error", `Not sent. ${error || "Zimmer did not accept the message."}`);
+    if (isWebUrl(signInUrl)) {
+      const link = el("a", null, "Sign in ↗");
+      link.href = signInUrl;
+      link.target = "_blank";
+      link.rel = "noopener";
+      reason.append(" ", link);
+    }
+    const dismiss = el("button", "close", "×");
+    dismiss.title = "Discard this message";
+    dismiss.addEventListener("click", () => removeItem(item));
+    top.append(reason, dismiss);
+    item.node.replaceChildren(top);
+
+    // Sent from another page — the worker kept it after that page went away.
+    if (item.payload.page_url && item.payload.page_url !== location.href) {
+      item.node.append(el("div", "origin", `From ${item.payload.page_title || item.payload.page_url}`));
+    }
+
+    const message = el("div", "message", item.payload.prompt);
+    item.node.append(message);
+
+    const buttons = el("div", "buttons");
+    const copy = el("button", "copy", "Copy");
+    copy.addEventListener("click", () => copyText(message, copy));
+    buttons.append(copy);
+    if (retry) {
+      const retryButton = el("button", "retry", "Retry");
+      retryButton.addEventListener("click", () => submit(item));
+      buttons.append(retryButton);
+    }
+    item.node.append(buttons);
+  }
+
+  // The clipboard API needs a secure page and focus; where it is refused, the
+  // text is selected instead, so ⌘/Ctrl+C is one keystroke away.
+  async function copyText(node, button) {
+    try {
+      await navigator.clipboard.writeText(node.textContent);
+      button.textContent = "Copied";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "Selected — copy it";
     }
   }
 
   // Esc. The draft survives: Esc is also how the page's own dialogs close, and
   // a paragraph of feedback is not something to lose to a reflex. Starting
   // again brings it back; sending clears it.
+  // The cards stay: a message in flight is still going, and a failed one is
+  // still waiting to be retried or copied.
   function cancel() {
-    unmount();
+    disarm();
+    state.composer?.remove();
+    state.composer = null;
+    state.pinEl?.remove();
+    state.pinEl = null;
+    state.pin = null;
+    unmountIfIdle();
   }
 
+  // Only while there is a crosshair or a composer to back out of. With only
+  // cards showing, Esc and Enter belong to the page.
   function onKeydown(event) {
+    if (!state.overlay && !state.composer) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       cancel();
       return;
     }
-    if (event.key === "Enter" && state.overlay && !state.composer) {
+    // Enter on a card's own button presses that button.
+    if (event.key === "Enter" && state.overlay && !state.composer && !event.composedPath().includes(state.tray)) {
       event.preventDefault();
       event.stopPropagation();
       state.pin = null;
@@ -602,6 +797,12 @@
       startPin();
     } else {
       startComposer();
+    }
+    // Sends that failed after the page they were typed on had gone: the worker
+    // kept them, and hands them to the next page on the same site the extension
+    // opens on.
+    for (const failure of message.undelivered || []) {
+      renderFailed(addItem(failure.payload), failure);
     }
   });
 

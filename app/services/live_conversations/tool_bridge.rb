@@ -60,8 +60,8 @@ module LiveConversations
   #    writes is this conversation's and no other. A write mid-call hands a
   #    voice client a `session.update`, so the call's instructions carry it.
   # 8. **Merging** — `authorize_merge`, the Merge button by voice: Zimmer names
-  #    the PR in one short question, and only a fresh, signed-in yes to it
-  #    sends the same authorization the button sends. Always present. See
+  #    the PR, and one fresh, signed-in yes to merging it sends the same
+  #    authorization the button sends. Always present. See
   #    LiveConversations::AuthorizeMerge.
   #
   # Every call is recorded as a `tool` turn on the conversation.
@@ -89,7 +89,7 @@ module LiveConversations
     # Attaching servers to itself is the person's to allow, for the same reason:
     # it is the setting that bounds the model.
     LIVE_MODEL_EXCLUDED = %i[voice_telemetry voice_max_output_tokens voice_engine_conversation_cap_usd voice_engine_daily_cap_usd
-                             direct_servers_enabled].freeze
+                             voice_standby_daily_cap_usd direct_servers_enabled].freeze
     SETTINGS_CHANGED = "Changed:"
     SETTINGS_SAVED_NO_EFFECT = "Saved, but this changes nothing on a call:"
     SAY_NO_EFFECT = "\nTell the person this out loud. Do not say the setting was changed or that it will help."
@@ -101,6 +101,10 @@ module LiveConversations
     SUMMARY_LIMIT = 160
     FUNCTION_NAME_LIMIT = 64
     LOGGED_ERROR_LIMIT = 300
+    # The most of a session's transcript a Live call reads in one go: what is
+    # left of MODEL_OUTPUT_LIMIT after get_session's Basic Information, Queued
+    # Messages and the slice's own navigation lines.
+    LIVE_TRANSCRIPT_MAX_CHARS = 6_000
 
     # Said to the model when it calls a server function with them off. It has
     # no list to read, so the answer is the way round.
@@ -386,6 +390,8 @@ module LiveConversations
       arguments = {} if arguments.nil?
       raise ToolFailure, "\"arguments\" must be an object." unless arguments.is_a?(Hash)
 
+      arguments = capped_transcript_read(tool, arguments)
+
       # Through a real MCP server's `tools/call`, the path POST /mcp takes, so a
       # model's arguments meet the same required-argument and schema checks an
       # agent's do before any tool runs.
@@ -404,6 +410,22 @@ module LiveConversations
         text = "#{text}\n\n#{NOT_RECORDED_AS_THEIRS}\n#{declines.map { |line| "- #{line}" }.join("\n")}"
       end
       [ text, result[:isError] ? true : false ]
+    end
+
+    # A `get_session` transcript slice, capped so all of it lands inside the
+    # LiveConversationTurn::MODEL_OUTPUT_LIMIT characters the model is shown.
+    # A slice prints oldest first, so under the tool's own 40,000 default a long
+    # reply pushes the newest message — the one the call came for — past the
+    # cut. A capped tail spends its budget from the newest end, so the newest
+    # message is the one kept.
+    def capped_transcript_read(tool, arguments)
+      return arguments unless tool.tool_name == Mcp::Tools::GetSession.tool_name
+      return arguments unless Mcp::Tools::GetSession::TRANSCRIPT_SLICE_PARAMS.any? { |key| !arguments[key].nil? } ||
+                              arguments["include_transcript"] || arguments["transcript_conversation_only"]
+
+      requested = arguments["transcript_max_chars"]
+      cap = requested.is_a?(Numeric) ? [ requested, LIVE_TRANSCRIPT_MAX_CHARS ].min : LIVE_TRANSCRIPT_MAX_CHARS
+      arguments.merge("transcript_max_chars" => cap)
     end
 
     def mcp_server

@@ -121,7 +121,8 @@ module OauthServer
         refresh_token: pair.refresh_token,
         # The scope the grant holds NOW, which is the human's choice rather than
         # the client's request (RFC 6749 §5.1 requires saying so when they differ).
-        scope: grant.scope.presence || OauthServer::SCOPE
+        scope: [ grant.scope.presence || OauthServer::SCOPE,
+                 (OauthServer::QUICK_ROUTER_ONLY_SCOPE if grant.client.quick_router_only?) ].compact.join(" ")
       }
     end
 

@@ -2,7 +2,7 @@ import { Controller } from "@hotwired/stimulus"
 import { isPendingRemoval } from "lib/optimistic_actions"
 import { Departures, admitsUnseen, cardFilterValues, readCardDelivery, stillAdmitted } from "lib/card_delivery"
 
-// The dashboard's card grid (the Last Touched and Created views), kept true to
+// The dashboard's card grid (the Last Changed, Last Touched and Created views), kept true to
 // the filters it was rendered with while sessions change underneath it.
 //
 // The server broadcasts every card update on one stream, to every open

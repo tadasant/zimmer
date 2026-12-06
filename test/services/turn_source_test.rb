@@ -147,6 +147,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/controllers/api/base_controller.rb
     app/controllers/api/v1/enqueued_messages_controller.rb
     app/controllers/api/v1/live_conversations_controller.rb
+    app/controllers/api/v1/browser_sessions_controller.rb
     app/controllers/api/v1/quick_router_controller.rb
     app/controllers/api/v1/sessions_controller.rb
     app/controllers/application_controller.rb
@@ -164,9 +165,11 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/models/session.rb
     app/models/trigger.rb
     app/services/auth_outage_park_service.rb
+    app/services/browser_interactive/start_session.rb
     app/services/turn_source.rb
     app/services/enqueued_message_processor_service.rb
     app/services/live_conversations/actions.rb
+    app/services/live_conversations/standby.rb
     app/services/live_conversations/start.rb
     app/services/live_conversations/switch.rb
     app/services/live_conversations/system_prompt.rb

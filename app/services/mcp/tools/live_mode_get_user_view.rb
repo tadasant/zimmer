@@ -22,6 +22,11 @@ module Mcp
         to drop the rows that need a screen. The answer then says how many it left out and what kind ("9 laptop-only
         (4 a credential, …)"): say that, because a filtered read is not the whole board. `order: "board"` is the
         dashboard's own order, for when the person asks for it.
+
+        Not every row is a request. A row marked "Needs from the person: nothing", or "Answered elsewhere since this
+        status was written" (it sends them to a session they have spoken in since), is a finished hand-back kept to
+        read. Say that up front ("4 of these are finished; nothing needed from you") rather than
+        listing them as things to do, and archive one only when the person asks.
       DESC
 
       input_schema({
@@ -42,7 +47,7 @@ module Mcp
           order: {
             type: "string",
             enum: ORDERS,
-            description: '"last_touched" (default): what the person was last on, first. "board": the dashboard\'s own order.'
+            description: '"last_touched" (default): what the person was last on, first. "last_changed": what the agent or Zimmer changed most recently, first. "board": the dashboard\'s own order.'
           },
           page: { type: "number", minimum: 1, description: "Page number. Default: 1" },
           per_page: {

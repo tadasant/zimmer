@@ -48,7 +48,8 @@ to manage. What it shares with sessions is what it delegates to them.
 
 Its lifecycle is short: `preparing` while Zimmer reads its agent root's AGENTS.md, then `active`,
 then `ended`. It goes to `failed` when the instructions cannot be read, and the reason is shown on
-the page. `ended` is not final: going back reopens the same row, so its id, its thread and the
+the page. One more, `standby`, is kept ready for the next New and is nobody's until then
+([Standby](#standby)). `ended` is not final: going back reopens the same row, so its id, its thread and the
 sessions it touched are all still there. `failed` is final.
 
 A new conversation skips `preparing` when an earlier one on the same root was prepared. It starts
@@ -228,7 +229,7 @@ narrowed variants of the full tool, with the same name and the same action bodie
 | Tool | On `live_mode` |
 | --- | --- |
 | `quick_router` | `LiveModeQuickRouter`. Takes `prompt` and nothing else: no scheduling class, context, sync wait or idempotency key. It is the only way to start work, since there is no `start_session`. |
-| `get_user_view` | `LiveModeGetUserView`. `order` defaults to `last_touched`. It takes `status`, `carplay_fit`, `order`, `page` and `per_page`. `order: "board"` reads [Your board](/sessions/board-v2/)'s order, as the full tool's default does. |
+| `get_user_view` | `LiveModeGetUserView`. `order` defaults to `last_touched`. It takes `status`, `carplay_fit`, `order`, `page` and `per_page`. `order: "board"` reads [Your board](/sessions/board-v2/)'s order, as the full tool's default does; `order: "last_changed"` reads the Last Changed view. |
 | `quick_search_sessions` | `LiveModeSearchSessions`. Searches titles and metadata only, always includes archived sessions, always `match: "all_words"`, and returns short rows. There is no `search_contents`. |
 | `get_session` | As it is. |
 | `action_session` | `LiveModeActionSession`. `follow_up` (with `force_immediate`, and no goal or sync), `archive` (never forced), `unarchive` and `set_carplay_fit`. |
@@ -240,8 +241,8 @@ shares one API key. For what the live model does on its own, it is a real one. I
 what an agent the model starts through `quick_router` can do: see
 [limitations](/limitations/#live-modes-narrow-surface-waits-on-a-catalog-change).
 
-**Merging is never a follow-up.** `authorize_merge` is the only route, and needs a fresh yes to one short
-question naming the PR. `action_session` `follow_up` and `quick_router` both refuse a prompt carrying the
+**Merging is never a follow-up.** `authorize_merge` is the only route, and needs one fresh yes to merging
+a PR Zimmer named. `action_session` `follow_up` and `quick_router` both refuse a prompt carrying the
 `[HUMAN-AUTHORIZED MERGE]` marker, in any spelling inside brackets, and say to use `authorize_merge`.
 Both descriptions say so in their first sentence.
 
@@ -269,6 +270,53 @@ conversation's mode when the tool runs, and names the client that last drove the
 (`live_conversations.client_surface`: web, ios, carplay or mcp). The background agent can then keep
 what it reports back short enough for the live model to say aloud.
 
+### Work coming back by itself
+
+What a conversation starts comes back to it without being asked after. Starting a session
+(`quick_router`) or messaging one (`follow_up`) subscribes the conversation to that session's [MCP
+events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events), for three days from the last time it
+was started or messaged there (`LiveConversations::BackgroundResults`). Only that session's: Live Mode
+deals with one boundary, the way a parent session does. What the sessions under it do is theirs to report
+up, and Live Mode hears it when the session it started reports.
+
+| What the session Live Mode started or messaged does | Brought up |
+| --- | --- |
+| Reports with `message_parent` | Yes, in its own words |
+| Fails | Yes |
+| Rests in `needs_input` | Yes, if it is still there when the conversation is next answered |
+| Is archived | Yes |
+
+A router usually archives once it has started a worker, so "finished" from a router can mean "routed".
+Its report is the answer. A session that reported `done` or `question` does not come back a second time
+for stopping, until somebody messages it again; it does for failing. A session's newer state replaces its
+older one not yet said.
+
+**A new conversation severs the ties.** Results come back only to the conversation that started or
+messaged the session, and only while it is open. Nothing carries over to the next conversation, and an
+ended one hears nothing more.
+
+**It is said on your next turn, never in the middle of a silence.** A typed reply and a GPT-Live
+delegation put what is waiting on the thread before the model is asked. During a call the client learns
+that something is waiting from the poll it already makes every five seconds, claims it (`POST
+/live_conversations/:id/background_results`) while nothing is being said, heard or run, and hands it to the
+voice model as context that asks for no speech: `session.thinking.append` on GPT-Live, a `system`
+conversation item on Realtime. The web dock and the iOS app, phone and CarPlay, do this; an iOS build from
+before it hears a result on the next thing it delegates, or the next typed turn.
+
+**Once.** A claim gives a result to one answer or one call, and repeating a claim gives the same answer. A
+typed or delegated result counts as said when that answer is given, and one that failed gives it back. On a
+call, the client reports that its model has the result, and it counts as said when the assistant answers you
+after you have spoken since; a call that dropped before then leaves it for the next one. Claude is told which
+results the call's voice already has. Only a line a signed-in person wrote uses a result up. A result is dropped if its session has moved on, or you asked about that session here, before
+it was offered, and if a day passes.
+
+What the model is given is a headline and at most 700 characters: the session's own report, its current
+status summary, or its last message. It is on the thread as a `background_results` tool turn, which the
+page shows as **Came back**. It is agent-written text and is treated as a tool result: never a `user` turn,
+so it is nobody's words, records no human message, does not make the conversation agent-written, and cannot
+answer a merge question. Every line of it is quoted, and the model is told not to raise it in an answer that
+asks whether to merge. `/supervisor/live_background_results` lists every one with what became of it.
+
 ### Answering a session counts as yours
 
 When you answer a session through Live Mode, typed or spoken, the session's
@@ -285,8 +333,9 @@ A delivery more than five minutes after your last line records nothing either. A
 had a typed line before this was recorded stays barred, so start a new one; old spoken lines do not
 bar it. When a delivery is not recorded as yours, the live model is told why and says so.
 
-To merge, the live model uses `authorize_merge`, the iOS app's Merge by voice: the model asks you once,
-naming the PR by its number, and only your yes to that question sends the merge. See
+To merge, the live model uses `authorize_merge`, the iOS app's Merge by voice: Zimmer names the PR, and
+one clear yes from you sends the merge, whether you give it to the assistant's own "want to merge it?"
+or to the one question Zimmer composes. See
 [Merging by voice](/sessions/hierarchy-and-human-messages/#merging-by-voice-live_modeauthorize_merge).
 When the PR is held by a session on another Zimmer that a session here drives, the model passes the
 PR's URL as `pr_url`: the question and the yes are the same, and Zimmer sends that deployment a signed
@@ -305,6 +354,15 @@ So the live model says the message is sent, then checks back with `get_session` 
 follow_up_resleep` means the session has answered. It does not reach for `start_now`, `restart` or
 `force_start` to deliver anything. Those refuse a sleeping session, and their refusals say to
 send a follow-up instead, and whether the last one was already answered.
+
+The model sees at most the first 12,000 characters of any tool result
+(`LiveConversationTurn::MODEL_OUTPUT_LIMIT`); the full output stays on the turn for you. A cut
+result ends with a note giving the shown and total sizes and telling the model to ask for less rather
+than repeat the call. `get_session` puts a requested transcript slice near the top, and on this path
+Zimmer caps the slice at 6,000 characters (`ToolBridge::LIVE_TRANSCRIPT_MAX_CHARS`, the smaller of
+that and any `transcript_max_chars` the model passed). A capped read keeps the newest messages, so the
+session's latest message falls inside the first 12,000 even when its goal, hierarchy and message
+record are large, or its last messages are long.
 
 ### Finding an earlier session
 
@@ -521,9 +579,18 @@ loses nothing, and calling again is one tap.
   an event did not come. A move to another conversation is not followed while a hang-up is pending,
   and a `switch_live_conversation` in the same reply is answered but not acted on: the hang-up wins. A client that does not say `hangs_up`, an iOS build from before it for instance, gets
   `hang_up` refused, and the model tells the person to tap End.
-- **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating:
-  Claude calls `hang_up`, the delegation answers `end_call`, and the client ends the call once the
-  goodbye after it has been said. GPT-Live is told that a goodbye of its own ends nothing and that a
+- **On GPT-Live** (`gpt_live_claude`) the voice model has no tools, so it hangs up by delegating.
+  OpenAI's GPT-Live session takes no function tools: a tool runs only on a backend model, so a
+  `hang_up` of GPT-Live's own is not possible. A delegated line that is only a request to hang up
+  ("hang up", "Zimmer, hang up", "okay, end the call, thanks", "that's all, bye", but not "pause";
+  `LiveConversations::HangUpRequest`) does not start Claude. Zimmer runs the same `hang_up` Claude
+  would have called, with the same tool turn and `tool_call` row under the delegation's id, and the
+  delegation answers "Okay, hanging up." with `end_call` straight away, ahead of the spend cap and of
+  other delegations still running. Any other line goes to Claude, which calls `hang_up` when the
+  line asks for it, and the delegation answers `end_call` once the run is over. That is the slow
+  path, about twenty seconds. Either way the client ends the call once the goodbye after it has been
+  said. The line checked is the one the client sent with the delegation, or, when it sent none, the
+  person's last line if it was recorded in the last 15 seconds. GPT-Live is told that a goodbye of its own ends nothing and that a
   hang-up is always delegated, but it can still answer one itself ("Okay, hanging up. Bye!"). So
   both clients (`GptLiveCall` on the web, `GptLiveConductor` on the phone and in the car) also end
   the call when the person's line asked to hang up ("hang up", "end the call", "stop listening",
@@ -575,6 +642,7 @@ phone and in the browser until somebody picks Always.
 | Claude model | engine | `claude-sonnet-5-5` | `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-haiku-5-5` | next delegation |
 | Per-conversation cap (USD) | engine | 2.00 | 0.10–100 (a person's to change, not the live model's) | next call or delegation |
 | Daily cap per engine (USD) | engine | 10.00 | 0.50–500 (likewise) | next call or delegation |
+| Paid standby cap per day (USD) | engine | 0.00 (off) | 0–50; above 0, GPT-Live [standby](#standby) is held, and billed with no call up (a person's to change, not the live model's) | the app's next hold |
 | Attach MCP servers | tools | `off` | `off`, `on` ([Self-enabling](#self-enabling-a-catalog-server); a person's to change, not the live model's) | next call or typed turn |
 
 The list is what each path can actually use. The typed path calls Chat Completions with function
@@ -761,39 +829,63 @@ the gear on the session board, without entering Live Mode: the waveform button l
 call, so that is the way to look first. A save there sends an open phone call a
 fresh `session.update`.
 
-### CarPlay pre-warm
+### Standby
 
-The car keeps one Realtime connection ready while it is connected and no call is up. **Continue** then starts on it, which skips the client
-secret, the TLS and WebSocket handshakes and OpenAI's session setup. Those are most of the two to
-three seconds a cold call takes before the *connected* notes. The design and its numbers are in
+With standby, a tap on **New** or **Continue** starts a call with almost nothing left to wait for. While the
+car is connected, or Live is open on the phone on a conversation with voice on, the iOS app holds a
+connection ready for each of them. The tap makes the connection the call's and opens the microphone, and
+Zimmer is told at the same time. For New a conversation is kept ready too.
+
+**No connection that bills is held unless somebody opts in.** On Realtime an idle connection costs nothing,
+so the bounds below are all that stop it. On GPT-Live it bills, so by default none is, and a call is first billed for at the tap
+that starts it. GPT-Live taps then start from cold: 4 to 11 s in the five taps on New measured in November
+2026, on the call screen from the tap. The design, the measurements behind it and every number are in
 [`ios/CARPLAY_PREWARM_DESIGN.md`](https://github.com/tadasant/zimmer/blob/main/ios/CARPLAY_PREWARM_DESIGN.md).
 
-- **Nothing goes up a warm connection before the tap.** The app opens the socket and pings it,
-  and has no way to send it an event. No microphone, no audio, no message, no `response.create`.
-  OpenAI bills Realtime by tokens, and an idle session makes none.
-- **The prewarm mint changes nothing** (`POST …/client_secret` with `prewarm=1`). No client is
-  noted, the conversation is not flagged as a car call, no model is written, and voice need not
-  be on. The tap turns voice on and sends a fresh `session.update`, both before any audio goes
-  up. The warm-up's instructions are as old as the warm-up, and this brings them to the
-  conversation as it is now.
-- **Bounded.** One connection at most. It is pinged every 20 s and replaced after 5 minutes.
-  After a failure it waits 5 s, then 15, 60 and 120. It stops after 15 mints per car connection.
-  Nothing is warmed on Low Power Mode, a serious thermal state, Low Data Mode or no network.
-- **Everything else is the cold path, unchanged.** New (which skips `preparing`, see
-  [One conversation](#one-conversation)), a tap while a connection is still
-  warming, and a connection not heard from for 45 s all start cold. So does the call that comes
-  back from the gear, which must be minted from the row the panel wrote. A warm start whose
-  voice-on or `session.update` fails falls back to a cold mint on the same microphone, with no
-  second tap.
-- **There is no switch to turn it off.** It is always on in the car. What stops it is one of the
-  holds above, a call being up, or the per-drive budget. Turning it off takes a code change. A
-  server deploy that refuses prewarm mints stops the warm connections, and the car falls back to
-  the cold path. A new app build stops the keeper entirely.
+- **The conversation kept ready** has the status `standby`. It is not open, so it is never the current
+  conversation, takes no message or turn and ends nothing, and it is on no list. A unique index keeps it to one:
+  asking again (`POST /live_conversations/standby`) answers with the same row, brought up to the
+  instructions and tool lists a new conversation would start on. The tap takes it
+  (`POST /live_conversations` with `standby_id`): the open conversation ends and this one becomes
+  current, dated from the tap. If it is gone, a new one is started instead and the answer says which.
+- **Nothing anybody said goes up before the tap.** No microphone is opened and no audio session
+  touched. A Realtime connection is pinged and has no way to be sent an event. A GPT-Live one is a WebRTC
+  session, so it carries ICE checks and silence the app makes itself on a track that is muted until
+  the call's microphone is open; no event is sent on it.
+- **Holding one changes nothing** (`client_secret` with `prewarm=1`, `gpt_live_session` with
+  `standby=1`). No client is noted, the conversation is not flagged as a car call, no model or engine is
+  written, and voice need not be on. The tap's own requests write those.
+- **On GPT-Live it costs money, so it is off until the Live setting Paid standby cap per day is above 0.**
+  OpenAI bills a session whose inference is paused at $0.02 a minute, against $0.05 for a call, from when it
+  is created. Opted in, one is held for 20 minutes after the last sign a call may be near (the car
+  connecting, Zimmer coming to the front, a call starting or ending), not past the cap by the seconds the app
+  has reported, and closed if it wakes before the tap. On Realtime, which bills by tokens, an idle connection
+  makes none.
+- **A refusal is asked once.** With it off, or at its cap, Zimmer refuses the hold (409) before anything is
+  asked of OpenAI. The app takes that as the answer for that conversation until the car next connects, Zimmer next
+  comes to the front, the settings change on the phone, or another conversation has been asked about. A build that does not know a refusal from a failure
+  (`warm.failed` rather than `warm.refused` in the call log) tries up to 15 times for each tap over about 25
+  minutes, and then stops. No try costs anything.
+- **Bounded.** One connection for each tap at most. A Realtime one is replaced after 5 minutes and a
+  GPT-Live one after 20. After a failure the app waits 5 s, then 15, 60 and 120, and stops after 15
+  tries in about an hour. Nothing is held on Low Power Mode, a serious thermal state, Low Data Mode or no network. A
+  settings change made on the phone or the car's panel starts them again.
+- **Everything else starts from cold**, on the same call screen and with no second tap: a tap with nothing
+  held, or with one not heard from for 45 s or held through a suspend, and one whose connection fails
+  before the call is up. So does the call that comes back from the gear, which must be minted from the row
+  the panel wrote.
 
-Every call logs `call.startup` with `path` (`warm`, `cold` or `fallback`) and `tap_to_ready_ms`,
-from the tap to the *connected* notes. It also logs `call.first_audio` with `since_tap_ms`. The
-warm connection logs `warm.*`: `claimed` and `missed` (with a reason) on each tap, plus `ready`,
-`closed`, `failed`, `held` and `fallback`. See [the iOS app's call log](/operate/observability/#the-ios-apps-call-log).
+The call exists from the tap in every case, cold ones included, so the screen is the call's from the
+start, with one *Connecting…*. On a call from standby, what it would write (its lines, its
+delegations, its ledger rows) waits for Zimmer to answer the tap, and it follows no other conversation until
+then. If Zimmer never answers, the call ends and says so.
+
+Every call logs `call.startup` with `tap` (`new` or `continue`), `path` (`warm`; `warming`, taken on its way
+up; `cold`; or `fallback`), `engine` and `tap_to_ready_ms`, from the tap to the *connected* notes. A call
+from standby also logs `call.microphone_open` and `call.settled`, which is Zimmer's answer behind it. The
+held connections log `warm.*` with their `slot` (`new` or `open`): `claimed` and `missed` (with a reason) on
+each tap, plus `ready`, `closed`, `failed`, `refused`, `held` and `fallback`. See
+[the iOS app's call log](/operate/observability/#the-ios-apps-call-log).
 
 ### Call telemetry
 
@@ -827,7 +919,7 @@ until somebody picks one.
 | Engine | What runs the call | Where |
 | --- | --- | --- |
 | `openai_realtime` | OpenAI Realtime, as described under [Voice](#voice): one model is the voice and the reasoning, at the voice model and reasoning effort the settings name. The default, and a full mode in its own right, measured the same way as the other two | web, phone, car |
-| `gpt_live_claude` | OpenAI's GPT-Live (`gpt-live-1`) as the full-duplex voice, with Claude doing the work | web, phone, car |
+| `gpt_live_claude` | OpenAI's GPT-Live (`gpt-live-1.1`) as the full-duplex voice, with Claude doing the work | web, phone, car |
 | `livekit_claude` | A LiveKit Agents cascade: speech-to-text, then Claude, then text-to-speech | not built; always falls back |
 
 **`gpt_live_claude`.** GPT-Live has no tools of its own. Its instructions are the root's AGENTS.md,
@@ -841,6 +933,12 @@ the GPT-Live session with the browser's WebRTC offer, so the OpenAI key and the 
 on the server, and the audio goes between the browser and OpenAI as it does on the default engine.
 Claude reads the thread and the request as text; no audio goes to Anthropic.
 
+GPT-Live and Claude do not share a script: Claude makes the tool calls, GPT-Live says its own words
+between them, and a line of either side ends wherever the other starts, sometimes mid-sentence. Each
+finished line is posted to `turns` in the order it was said, one at a time (a line waits at most two
+seconds for the one before it), so the recorded thread keeps the spoken order across a slow network. A
+line can still land after a tool call that answers it.
+
 **On the phone and in the car** the call is the same, with the iOS app in the dock's place. GPT-Live
 takes a WebSocket only from a server holding the OpenAI key, so the app makes a WebRTC offer too
 (Google's libwebrtc, the `stasel/WebRTC` package) and posts it to the same `gpt_live_session`
@@ -852,9 +950,8 @@ the phone's call as on Realtime: the cues (read off GPT-Live's transcripts and d
 since it reports no speech boundaries), hang-up by voice, the hand-over between phone and car, and
 following Live Mode to another conversation. A GPT-Live call that cannot start (OpenAI refusing the session, WebRTC
 failing before `session.started`) starts again on Realtime once, saying why, so the engine never
-leaves the phone or the car without a voice. The car does not [pre-warm](#carplay-pre-warm) a
-GPT-Live call: Zimmer refuses a pre-warm while the settings pick it, because the session starts from
-the tap's own offer. The engine is a row on the phone's Live settings and on the car's voice
+leaves the phone or the car without a voice. The app holds a GPT-Live session ready for a tap with
+[standby](#standby). The engine is a row on the phone's Live settings and on the car's voice
 settings panel, where Reset to defaults leaves it as it is.
 
 **Claude runs on Zimmer's Claude Code subscription, through Claude Code.** Nobody supplies an
@@ -875,7 +972,8 @@ once the conversation has ended or left `gpt_live_claude`. The CLI reaches it at
 (`AppUrl`), the way agent sessions reach `/mcp`. The token, the request and the instructions go to the
 CLI in mode-0600 files and on stdin, never on its command line. Each tool call is recorded as a tool
 turn and a `tool_call` row under the delegation's id, which is also how Zimmer learns that Claude hung
-up.
+up. A plain "hang up" never gets this far: it is answered without a run
+([Hanging up by voice](#hanging-up-by-voice)).
 
 A failure is loud. It is logged at WARN as `[live.claude] delegation failed kind=… exit=… model=…
 message=…`, and it goes on the ledger with its kind and whatever the run spent. The voice says what
@@ -953,6 +1051,7 @@ Every billable or measured step of a voice call is a row in the voice-engine led
 | `voice_tokens` | `openai_realtime` | the dock, from each `response.done`: text and audio tokens, cached separately |
 | `transcription` | `openai_realtime` | the dock, from each transcription's usage |
 | `voice_session` | `gpt_live_claude` | the dock or the iOS app, every minute and when the call ends (or the tab closes): GPT-Live's billed seconds, totalled from `session.closed` when it comes, else the seconds the client saw. Client-reported, and accepted only for a conversation whose call runs on GPT-Live |
+| `voice_standby` | `gpt_live_claude` | the iOS app, every minute and when it ends: the seconds a session was held ready for a tap ([Standby](#standby)), at OpenAI's standby rate. A session that became a call is priced from the tap by the call's own seconds. Counts toward the daily cap and the standby cap, not a conversation's |
 | `delegation` | `gpt_live_claude` | Zimmer, for each Claude call: model, input, output, cache read and cache write tokens, round-trip time |
 | `tool_call` | `gpt_live_claude` | Zimmer, for each tool Claude runs: its time and whether it failed (no cost) |
 | `turn_latency` | any | the dock (no cost). On Realtime, from `speech_stopped` to the first audio of the answer; on GPT-Live, which reports no speech boundaries, from the last fragment of the person's transcript to the first fragment of the answer's. Close, not identical |
@@ -960,7 +1059,7 @@ Every billable or measured step of a voice call is a row in the voice-engine led
 | `call` | any | the dock, when a call ends (and its minutes so far when the tab closes): its length, which cost per minute is reckoned against. Filed only under the engine the call ran on (no cost) |
 
 Every row also carries its **mode**: the engine with the models it ran on, such as
-`gpt-realtime-2.1 · effort high`, `gpt-realtime-2.1-mini`, or `gpt-live-1 + claude-sonnet-5-5`. So
+`gpt-realtime-2.1 · effort high`, `gpt-realtime-2.1-mini`, or `gpt-live-1.1 + claude-sonnet-5-5`. So
 two Realtime models, or the same model at two efforts, are compared as separate modes rather than
 averaged into one engine. A call's mode is settled when it starts, from what the call was actually
 started with, which is not the settings when OpenAI refused them, and the call's usage is filed

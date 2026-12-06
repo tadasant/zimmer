@@ -102,7 +102,7 @@ public struct LiveCallGrant: Decodable, Sendable, Equatable {
         let name = try c.decodeIfPresent(String.self, forKey: .engine) ?? LiveVoiceEngine.realtime
         if name == LiveVoiceEngine.gptLive {
             engine = .gptLive
-            model = try c.decodeIfPresent(String.self, forKey: .model) ?? "gpt-live-1"
+            model = try c.decodeIfPresent(String.self, forKey: .model) ?? "gpt-live-1.1"
         } else {
             let secret = try LiveClientSecret(from: decoder)
             engine = .realtime(secret)

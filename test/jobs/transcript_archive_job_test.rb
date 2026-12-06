@@ -130,10 +130,26 @@ class TranscriptArchiveJobTest < ActiveJob::TestCase
     end
   end
 
+  test "a purged session keeps the entry it had and is never rebuilt from an empty transcript" do
+    session = create_session(prompt: "purged")
+    session.update!(transcript: "{\"type\":\"user\"}\n")
+    TranscriptArchiveJob.perform_now
+    read = -> { Zip::File.open(@archive_path) { |zip| JSON.parse(zip.read("sessions/#{session.id}.json"))["transcript"] } }
+    assert_equal "{\"type\":\"user\"}\n", read.call
+
+    SessionTranscriptChunk.where(session_id: session.id).delete_all
+    session.update_columns(transcript_purged_at: Time.current, updated_at: 1.minute.from_now)
+    SubagentTranscript.create!(session: session, agent_id: "late", transcript: "x\n", status: "completed")
+    TranscriptArchiveJob.perform_now
+
+    assert_equal "{\"type\":\"user\"}\n", read.call
+  end
+
   test "change detection scans transcript markers without loading transcript payloads" do
     relation = TranscriptArchiveJob.new.send(:transcript_session_markers)
 
-    assert_equal [ "id", "updated_at" ], relation.select_values.map(&:to_s)
+    # The purge marker is a timestamp, there so a purged session is never rebuilt.
+    assert_equal [ "id", "updated_at", "transcript_purged_at" ], relation.select_values.map(&:to_s)
     # Both storages: the chunk-set summary for everything written since #110, the
     # legacy column for rows BackfillSessionTranscriptChunks has not reached yet.
     assert_match(/sessions\.transcript_byte_size > 0/, relation.to_sql)

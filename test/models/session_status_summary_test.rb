@@ -97,4 +97,50 @@ class SessionStatusSummaryTest < ActiveSupport::TestCase
     assert_not record.valid?
     assert_includes record.errors[:state], "is not included in the list"
   end
+
+  # ---- Archived sessions a summary names -------------------------------------
+
+  def other_session(**attrs)
+    Session.create!({ prompt: "p", agent_runtime: "claude_code", git_root: "https://github.com/test/repo.git" }.merge(attrs))
+  end
+
+  test "mentioned_session_ids reads links and session numbers, and leaves out the summary's own session" do
+    record = summary(summary: "Trash [session #12](https://z.example/sessions/12), see Session #34, ignore 2 sessions " \
+                              "5 days old, and [this](https://z.example/sessions/#{@session.id}#message-3).")
+
+    assert_equal [ 12, 34 ], record.mentioned_session_ids
+  end
+
+  # Not only the ones archived after it was written: the fork that regenerates
+  # a summary knows only its own conversation, and can repeat the stale advice.
+  test "archived_mentions names every archived session the summary names, and nothing else" do
+    archived_after = other_session(status: :archived, archived_at: 1.hour.ago)
+    archived_before = other_session(status: :archived, archived_at: 3.hours.ago)
+    still_open = other_session(status: :needs_input)
+    record = summary(generated_at: 2.hours.ago,
+                     summary: "Trash session ##{archived_after.id}. Session ##{archived_before.id} finished. " \
+                              "Answer session ##{still_open.id}.")
+
+    result = SessionStatusSummary.archived_mentions([ record, nil ])
+
+    assert_equal [ archived_after.id, archived_before.id ], result.fetch(record.id)
+  end
+
+  test "archived_mentions is empty when nothing named is archived" do
+    record = summary(summary: "Nothing needed.", generated_at: 1.hour.ago)
+
+    assert_equal({}, SessionStatusSummary.archived_mentions([ record ]))
+  end
+
+  # A parent's "child #X finished; merge its PR" still stands after #X archives
+  # itself, so the line settles only an archive or a trash.
+  test "archived_mentions_line settles an archive or trash and leaves anything else standing" do
+    one = SessionStatusSummary.archived_mentions_line([ 25_061 ])
+    two = SessionStatusSummary.archived_mentions_line([ 1, 2 ])
+
+    assert_equal "Session #25061, named in this summary, is archived now. If the summary asks to archive or trash it, " \
+                 "that is already done: do not raise it as pending or try again. Anything else it asks still stands.", one
+    assert_match(/\ASessions #1 and #2, named in this summary, are archived now\. If the summary asks to archive or trash them/, two)
+    assert_nil SessionStatusSummary.archived_mentions_line([])
+  end
 end

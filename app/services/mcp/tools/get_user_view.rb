@@ -6,7 +6,7 @@ module Mcp
     #
     # Mirrors SessionsController#index on Your board (`view=board_v2`): the same
     # filters, the same grouping and order (Sessions::BoardV2 — Uncategorized,
-    # then each category on the board, most recently touched first in each), and
+    # then each category on the board, most recently changed first in each), and
     # the per-row facts a decision turns on — title, status, category, agent
     # root, the generated status blurb, and the PR with its lifecycle state and
     # CI colour. Live Mode reads it to tell the person what needs them.
@@ -35,30 +35,37 @@ module Mcp
       DROPPED_KINDS_SAMPLE = 500
 
       # `board` is the order Your board is drawn in (Sessions::BoardV2).
-      # `last_touched` is the dashboard's "Sort By Last Touched" flat view —
+      # `last_changed` and `last_touched` are the dashboard's Last Changed and
+      # Last Touched flat views — Session::LAST_CHANGED_ORDER and
       # Session::LAST_TOUCHED_ORDER, the same SQL the web and
-      # `GET /api/v1/sessions?view=last_touched` use, with the API's `id desc`
-      # tie-break.
+      # `GET /api/v1/sessions?view=…` use, with the API's `id desc` tie-break.
       ORDER_BOARD = "board"
+      ORDER_LAST_CHANGED = SessionsController::VIEW_MODE_LAST_CHANGED
       ORDER_LAST_TOUCHED = SessionsController::VIEW_MODE_LAST_TOUCHED
-      ORDERS = [ ORDER_BOARD, ORDER_LAST_TOUCHED ].freeze
+      FLAT_ORDERS = {
+        ORDER_LAST_CHANGED => Session::LAST_CHANGED_ORDER,
+        ORDER_LAST_TOUCHED => Session::LAST_TOUCHED_ORDER
+      }.freeze
+      ORDERS = [ ORDER_BOARD, ORDER_LAST_CHANGED, ORDER_LAST_TOUCHED ].freeze
 
       tool_name "get_user_view"
 
       description <<~DESC
         Read the Zimmer dashboard's **Your board** — the human's decision board — in the order it is drawn.
 
-        **The order is the board's order:** the person files sessions into categories they make (`manage_board_categories`). The board is drawn as **Uncategorized** first (where every new session lands), then each category in the person's order, and inside each group the session most recently touched comes first. Every row names its category. A category the person has snoozed or backlogged is off the board with its sessions: those rows are not listed, and the answer says how many there are.
+        **The order is the board's order:** the person files sessions into categories they make (`manage_board_categories`). The board is drawn as **Uncategorized** first (where every new session lands), then each category in the person's order, and inside each group the session that most recently changed comes first — "changed" meaning the agent or Zimmer changed it (new transcript output or tool calls, a turn starting or ending, a failure); a person opening, reading or messaging a session does not move it. Every row names its category. A category the person has snoozed or backlogged is off the board with its sessions: those rows are not listed, and the answer says how many there are.
 
-        **Or most recently touched first:** pass `order: "last_touched"` for the dashboard's "Sort By Last Touched" view — the session a person last opened, messaged or acted on comes first, and a session nobody has touched counts from when it was created. Same filters, same rows, one flat list. Every row says when it was last touched either way.
+        **Or one flat list:** pass `order: "last_changed"` for the dashboard's "Last Changed" view — the board's own inner order without the categories — or `order: "last_touched"` for its "Last Touched" view, where the session a person last opened, messaged or acted on comes first. Either falls back to when a session was created. Same filters, same rows. Every row says when it last changed and when it was last touched, whichever the order.
 
         **For Live Mode, and above all from CarPlay,** the view to reach for when the person asks for their board, or what needs them, is `order: "last_touched"` with `carplay_fit: "not_laptop_only"`: what they were last on, minus what needs a screen.
 
-        **Per row:** title, status, category, when it was last touched, scheduling class, precedence, agent root, board visibility, CarPlay fit (whether what the row needs from the human can be done by voice from a car — `carplay_ok`, `laptop_only` or untagged, with who judged it and whether that judgement is still current), the generated status summary (Zimmer's own cached "where this stands" blurb, with how many messages have landed since it was written), and the session's most recent pull request with its state (`open`/`merged`/`closed`) and CI verdict (`pass`/`fail`/`pending`). A row marked **Mergeable: yes** is one whose Merge button the user is being offered right now — open, and CI green; one marked **Merge already authorized** is one they have already pressed it on.
+        **Per row:** title, status, category, when it last changed, when it was last touched, scheduling class, precedence, agent root, board visibility, CarPlay fit (whether what the row needs from the human can be done by voice from a car — `carplay_ok`, `laptop_only` or untagged, with who judged it and whether that judgement is still current), the generated status summary (Zimmer's own cached "where this stands" blurb, with how many messages have landed since it was written), and the session's most recent pull request with its state (`open`/`merged`/`closed`) and CI verdict (`pass`/`fail`/`pending`). A row marked **Mergeable: yes** is one whose Merge button the user is being offered right now — open, and CI green; one marked **Merge already authorized** is one they have already pressed it on.
 
         **There is no tool for pressing that button, deliberately.** The Merge button is the one sanctioned route to an agent merging its own work, and it is sanctioned precisely because a human pressed it. What proves a human did is the `HumanMessage` written for the press — not the `[HUMAN-AUTHORIZED MERGE]` text in the message, which any caller can type. Report the row; do not try to action it, and never send that marker yourself.
 
         **Filters default to the board's own defaults**: status `needs_input`, on-board only. That is the population the view exists for — sessions parked waiting on a human. Widen deliberately.
+
+        **Not every `needs_input` row is a request.** A session a person asked a question comes to rest there holding its answer. Two lines mark those, and a line under the header counts them: **Needs from the person: nothing** (the session's own current status says so), and **Answered elsewhere since this status was written** (its status sends the person to another session, and they have spoken there since — so what it asks may already be done). Present those rows as finished hand-backs kept to read, not as things waiting on the person, and leave archiving them to the person.
 
         **Triaging for a driver:** pass `carplay_fit: "not_laptop_only"` to drop the rows that need a screen or a keyboard; the result says how many it dropped, so say that number rather than reading them out. A row that comes back `untagged` is one nobody has judged — read its summary and mark it with `action_session` → `set_carplay_fit`. A session the driver started, followed up or acted on from CarPlay is marked `carplay_ok` with source `carplay` automatically and stays in this view, without going stale, until a later judgement clearly finds a laptop-only step.
 
@@ -94,7 +101,7 @@ module Mcp
           order: {
             type: "string",
             enum: ORDERS,
-            description: '"board" (default) is Your board as drawn: Uncategorized, then each category on the board, most recently touched first inside each; rows in a snoozed or backlogged category are counted, not listed. "last_touched" is the dashboard\'s Sort By Last Touched view: the session a person last opened, messaged or acted on first, falling back to when it was created. With carplay_fit "not_laptop_only" it is the Live Mode default.'
+            description: '"board" (default) is Your board as drawn: Uncategorized, then each category on the board, most recently changed first inside each; rows in a snoozed or backlogged category are counted, not listed. "last_changed" is the dashboard\'s Last Changed view: the session the agent or Zimmer most recently changed first, one flat list. "last_touched" is the dashboard\'s Sort By Last Touched view: the session a person last opened, messaged or acted on first, falling back to when it was created. With carplay_fit "not_laptop_only" it is the Live Mode default.'
           },
           carplay_fit: {
             type: "string",
@@ -145,6 +152,8 @@ module Mcp
         summary_chars = summary_chars(args)
         overrides = AppSetting.current.genesis_class_overrides || {}
         categories = BoardCategory.where(id: window.filter_map(&:board_category_id).uniq).index_by(&:id)
+        archived_mentions = summary_chars.positive? ? SessionStatusSummary.archived_mentions(window.map(&:status_summary)) : {}
+        answered_since = summary_chars.positive? ? Sessions::SummaryPointers.for(window) : {}
 
         lines = [
           "## Your board (the dashboard's decision board)",
@@ -153,12 +162,14 @@ module Mcp
           order_line(order),
           tucked_line(tucked),
           carplay_hidden_line(args),
+          hand_back_line(window, answered_since),
           ""
         ].compact
 
         window.each_with_index do |session, index|
           lines << format_row(session, position: (page - 1) * per_page + index + 1,
-                                       summary_chars: summary_chars, overrides: overrides, categories: categories)
+                                       summary_chars: summary_chars, overrides: overrides, categories: categories,
+                                       archived_mentions: archived_mentions, answered_since: answered_since[session.id])
           lines << ""
         end
 
@@ -183,11 +194,11 @@ module Mcp
       #   the rows in order, whether the cap cut any off, and — for the board
       #   order — the snoozed and backlogged categories whose rows are not listed
       def ordered_rows(scope, order)
-        if order == ORDER_LAST_TOUCHED
+        if (flat_order = FLAT_ORDERS[order])
           # One more than the cap, so "capped" is only claimed when a row was
           # actually cut off. id desc breaks ties the way
-          # GET /api/v1/sessions?view=last_touched does.
-          fetched = scope.reorder(Session::LAST_TOUCHED_ORDER).order(id: :desc).limit(MAX_ROWS + 1).to_a
+          # GET /api/v1/sessions?view=last_changed / last_touched does.
+          fetched = scope.reorder(flat_order).order(id: :desc).limit(MAX_ROWS + 1).to_a
           return [ fetched.first(MAX_ROWS), fetched.size > MAX_ROWS, [] ]
         end
 
@@ -201,7 +212,7 @@ module Mcp
 
       # The last line of a read that reached the end of its rows.
       def footer(order)
-        if order == ORDER_LAST_TOUCHED
+        if FLAT_ORDERS.key?(order)
           "*That is every matching row. This is not the board's order, which groups the rows by category.*"
         else
           "*That is the whole board.*"
@@ -278,10 +289,13 @@ module Mcp
       end
 
       def order_line(order)
-        if order == ORDER_LAST_TOUCHED
+        case order
+        when ORDER_LAST_TOUCHED
           "Ordered by last touched, most recent first — the dashboard's Sort By Last Touched view, not the board's order."
+        when ORDER_LAST_CHANGED
+          "Ordered by last changed, most recent first — the dashboard's Last Changed view, not the board's order."
         else
-          "Ordered top to bottom exactly as the human sees it: Uncategorized, then each category in the person's order, most recently touched first inside each."
+          "Ordered top to bottom exactly as the human sees it: Uncategorized, then each category in the person's order, most recently changed first inside each."
         end
       end
 
@@ -331,7 +345,45 @@ module Mcp
         args["summary_chars"].to_i.clamp(0, MAX_SUMMARY_CHARS)
       end
 
-      def format_row(session, position:, summary_chars:, overrides:, categories:)
+      # So a row that is a finished hand-back cannot pass for a request. A router
+      # a person asked a question comes to rest in `needs_input` holding its
+      # answer, and the board's default (`needs_input`) is described as "waiting
+      # on a human"; without this line a reader presents every such row as
+      # something the person has to do. Counts distinct rows on this page, then
+      # what marked them. Nil when none.
+      def hand_back_line(window, answered_since)
+        nothing = window.select { |session| nothing_needed?(session) }.map(&:id)
+        answered = answered_since.keys
+        total = (nothing | answered).size
+        return nil if total.zero?
+
+        why = []
+        why << "#{nothing.size} #{nothing.size == 1 ? 'says' : 'say'} nothing is needed from the person" if nothing.any?
+        why << "#{answered.size} #{answered.size == 1 ? 'sends' : 'send'} the person to a session they have spoken in since the status was written" if answered.any?
+        "Not every row here is a request: #{total} of the rows on this page #{total == 1 ? 'is a finished hand-back' : 'are finished hand-backs'} " \
+          "(#{why.join('; ')}; each is marked on its row). Present those as finished and kept for the person to read, " \
+          "not as waiting on them; whether to archive one is the person's call."
+      end
+
+      # The session's own judgement that nothing is needed from a human, written
+      # against its latest transcript line. Counted by line even for a CarPlay
+      # mark, which otherwise never goes stale and copies the reason it replaced:
+      # a finished router followed up from the car is working on a new ask.
+      def nothing_needed?(session)
+        session.carplay_fit_reason == SessionCarplayFit::REASON_NOTHING_NEEDED &&
+          !session.carplay_fit_line_count.nil? &&
+          session.carplay_fit_line_count >= session.transcript_line_count.to_i
+      end
+
+      # "#31506 (at 2026-12-04T01:48:01Z)"
+      def answered_since_line(targets)
+        facts = targets.map { |target| "##{target.session_id} (at #{target.replied_at.utc.iso8601})" }
+        "- **Answered elsewhere since this status was written:** it sends the person to #{facts.join(', ')}, " \
+          "and they have spoken there since. What it asks of them may already be done: read that session " \
+          "before presenting this row as waiting on them."
+      end
+
+      def format_row(session, position:, summary_chars:, overrides:, categories:, archived_mentions: {}, answered_since: nil)
         pr = Sessions::PrSummary.for(session)
 
         lines = [
@@ -339,6 +391,7 @@ module Mcp
           "",
           "- **Status:** #{session.status}",
           "- **Category:** #{categories[session.board_category_id]&.name || 'Uncategorized'}",
+          "- **Last changed:** #{last_changed(session)}",
           "- **Last touched:** #{last_touched(session)}",
           "- **Class:** #{session.priority_class(overrides)} (genesis: #{session.genesis_key}), precedence #{session.precedence}",
           "- **Agent root:** #{session.agent_root_key.presence || '(none)'}"
@@ -349,6 +402,10 @@ module Mcp
         end
 
         lines << "- **CarPlay fit:** #{session.carplay_fit_summary || 'untagged'}"
+        if nothing_needed?(session)
+          lines << "- **Needs from the person:** nothing — Zimmer's own current read of this session. " \
+                   "It is a finished hand-back kept for them to read, not a request."
+        end
 
         if pr.any?
           detail = [ "state #{pr.status || 'unknown'}" ]
@@ -374,10 +431,16 @@ module Mcp
             behind = summary.messages_since(session.transcript_line_count)
             freshness = behind.zero? ? "current" : "#{behind} message(s) since it was written"
             lines << "- **Generated status** (#{freshness}): #{truncate(summary.summary, summary_chars)}"
+            # Freshness counts only this session's own transcript; a session the
+            # blurb asks about can end without this one moving at all.
+            if (ended = SessionStatusSummary.archived_mentions_line(archived_mentions[summary.id]))
+              lines << "- **Named sessions archived:** #{ended}"
+            end
           else
             lines << "- **Generated status:** none yet"
           end
         end
+        lines << answered_since_line(answered_since) if answered_since.present?
 
         lines.join("\n")
       end
@@ -390,6 +453,12 @@ module Mcp
         # The accessor falls back to created_at when nothing usable was recorded.
         touched = at == session.created_at ? " (never touched — this is when it was created)" : ""
         "#{at.utc.iso8601} (#{ActionController::Base.helpers.time_ago_in_words(at)} ago)#{touched}"
+      end
+
+      # When the agent or Zimmer last changed the session (Session#last_changed_at).
+      def last_changed(session)
+        at = session.last_changed_at
+        "#{at.utc.iso8601} (#{ActionController::Base.helpers.time_ago_in_words(at)} ago)"
       end
 
       def truncate(text, limit)

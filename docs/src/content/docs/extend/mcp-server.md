@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 59 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 63 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -62,6 +62,11 @@ the log names the key behind each call. See [the REST API's auth](/auth/overview
 MCP clients that only know how to send a bearer token can send the same key as
 `Authorization: Bearer <key>` instead. There is one credential either way.
 
+Links in tool output (session URLs, `/outcomes`, `/costs`, the transcript download) are built on the
+configured base URL (`ZIMMER_PROD_BASE_URL`, or `ZIMMER_STAGING_BASE_URL` / `ZIMMER_LOCAL_BASE_URL`), not on the host the request came in on, so a client
+that reaches `/mcp` through a second hostname still gets links to the web UI. Only an instance with
+no base URL configured falls back to the request's host.
+
 :::caution[Scoping is an affordance, not a trust boundary]
 A key has a name but no scope — the same caveat as [the REST API](/extend/rest-api/). The scoping below (`tool_groups`, `allowed_agent_roots`) lives in
 the URL, so a caller that holds a key can always widen it by asking for a different URL — or skip MCP
@@ -93,12 +98,13 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=live_conversations` | [Live Mode](/sessions/live/): read conversations, start one, go back to one, type into it, turn voice on or off, end it; read and change the Live settings and guidance |
 | `/mcp?tool_groups=operating_costs` | [Operating costs](/operate/operating-costs/): what running the deployment costs in real money, by functionality, vendor and root, and the one write that records bills, subscriptions and credits |
 | `/mcp?tool_groups=merge_attestations` | [Merge approvals across deployments](/auth/merge-attestations/): which session here holds a PR, and the one write that accepts another Zimmer's signed human approval for it |
+| `/mcp?tool_groups=browser_page` | The page in the calling session's browser tab, through the [browser extension's interactive mode](/extend/browser-extension/#interactive-mode): `list_page_tools` (the WebMCP tools the page offers), `call_page_tool` (run one in the tab), `read_page` (the page as text, with references) and `act_on_page` (click, type or navigate through the DOM). Zimmer writes it into a session's runtime config as `zimmer-browser-page`, and only for a session that has a browser link |
 | `/mcp?tool_groups=live_mode` | [The Live Mode assistant's surface](/sessions/live/#the-live_mode-surface): `quick_router` (prompt only), `get_user_view`, `quick_search_sessions` (no transcript scan), `get_session`, a four-action `action_session` and `send_push_notification` |
 | `/mcp?tool_groups=triggers_readonly,health_readonly` | Any combination; `_readonly` drops the write tools |
 | `/mcp?tool_groups=self_session&session_id=42` | Names the calling session, so self-management tools can default to it |
 
 The base groups are `sessions`, `notifications`, `triggers` and `health`; `gate_decisions`,
-`work_backlog`, `outcome_analyses`, `settings`, `external_apps`, `root_data`, `live_conversations`, `operating_costs` and `merge_attestations` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
+`work_backlog`, `outcome_analyses`, `settings`, `external_apps`, `root_data`, `live_conversations`, `operating_costs`, `merge_attestations` and `browser_page` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
 `_readonly` variant. Omitting `tool_groups` enables the four base groups and nothing else — an
 opt-in group is valid and addressable but never handed out by default, so `/mcp` on its own does
 not carry `record_gate_decision`. An unknown group is dropped with a warning rather than failing
@@ -202,6 +208,7 @@ pointed at the instance that is running the session:
 | --- | --- | --- |
 | `zimmer-self-session` | Every session, unless something already covers the surface | `<instance>/mcp?tool_groups=self_session` |
 | `zimmer` | Roots that declare `default_subagent_roots` | `<instance>/mcp?allowed_agent_roots=<those roots>` |
+| `zimmer-browser-page` | A session that has a browser link, which is one the [browser extension's interactive mode](/extend/browser-extension/#interactive-mode) started | `<instance>/mcp?tool_groups=browser_page` |
 
 The `zimmer` entry is full-surface, which is why it *does* cover the self-session surface — a parent
 root gets one server, not two. A catalog entry you select yourself (`zimmer`, `zimmer-sessions`,
@@ -220,7 +227,7 @@ production.
 
 ## The tool surface
 
-59 tools, thirteen domains — 31 of them on the unscoped surface.
+63 tools, fourteen domains — 31 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
@@ -236,6 +243,7 @@ production.
 | `root_data` (opt-in) | `list_root_collections`, `search_root_records`, `get_root_record`, `put_root_record`, `append_root_record`, `delete_root_record` — the calling root's [persistent data](/sessions/root-data/) |
 | `live_conversations` (opt-in) | `get_live_conversations`, `action_live_conversation`, `get_live_settings`, `action_live_settings`, `get_live_costs` — [Live Mode](/sessions/live/) |
 | `operating_costs` (opt-in) | `get_operating_costs`, `search_operating_cost_records`, `action_operating_costs` — the [Costs](/operate/operating-costs/) page's figures and writes |
+| `browser_page` (opt-in) | `list_page_tools`, `call_page_tool`, `read_page`, `act_on_page` — the page in the calling session's browser tab, through the [browser extension's interactive mode](/extend/browser-extension/#what-the-session-can-do-on-a-page): its WebMCP tools, the page as text with a reference on everything that can be clicked or typed into, and one action through the DOM. None takes a session or a tab: the link is resolved from the connection's `session_id`, and the connection must also carry that link's token in an `X-Zimmer-Browser-Link` header, which Zimmer writes into that one session's runtime config. This is the one group here that is authorized and not only scoped: a connection naming the session without the token is refused. `call_page_tool`, `read_page` and `act_on_page` each hold the request until the page answers (5 to 82 seconds, 50 by default; a read waits 30; a call the panel has claimed gets up to 8 more), with one wait per process. `browser_page_readonly` is `list_page_tools` and `read_page` |
 | `merge_attestations` (opt-in) | `get_merge_attestation_target`, `submit_merge_attestation` — the receiving side of [merge approvals across deployments](/auth/merge-attestations/). The write's authority is the token's signature, not the caller; nothing here mints one |
 
 `get_live_conversations` and `action_live_conversation` read and drive [Live Mode](/sessions/live/)
@@ -265,14 +273,36 @@ all; see [the REST API](/extend/rest-api/#live-conversations).
 
 `get_user_view` reads the dashboard's [Your board](/sessions/board-v2/), the human's decision
 board, in the order it is drawn: Uncategorized first, then each category on the board in the
-person's order, most recently touched first inside each. Every row has a `**Category:**` line and
+person's order, most recently changed first inside each (the agent's or Zimmer's last change; a person
+opening a session does not move it). Every row has a `**Category:**` line and
 the three facts a decision turns on that a session listing does not carry: the agent root, the
 cached status-summary blurb, and the session's most recent PR with its lifecycle state and CI
-verdict. Every row also says when a person last touched it. Rows filed in a snoozed or backlogged
+verdict. Every row also says when it last changed and when a person last touched it. Rows filed in a snoozed or backlogged
 category are off the board, so they are not listed. One line says how many there are, per category.
-`order: "last_touched"` returns the same filtered rows as the dashboard's **Sort By Last Touched**
-view instead (`Session::LAST_TOUCHED_ORDER`, the same SQL as
-`GET /api/v1/sessions?view=last_touched`), as one flat list.
+`order: "last_changed"` and `order: "last_touched"` return the same filtered rows as the dashboard's
+**Last Changed** and **Last Touched** views instead (`Session::LAST_CHANGED_ORDER` and
+`Session::LAST_TOUCHED_ORDER`, the same SQL as `GET /api/v1/sessions?view=last_changed` and
+`?view=last_touched`), as one flat list.
+
+Not every `needs_input` row is a request. A router that a person asked a question comes to rest
+there holding its answer, and its status often sends the person somewhere else ("say yes in
+session #31506"). Two row lines mark these finished hand-backs, and a line under the header counts
+them on the page:
+
+- **`Needs from the person: nothing`** appears when the session's
+  [CarPlay fit](/sessions/carplay-fit/) reason is `nothing_needed` and was written against its
+  latest transcript line. That is usually the status-summary fork's own read when the session came
+  to rest. A CarPlay mark counts by line here too, because it otherwise never goes stale.
+- **`Answered elsewhere since this status was written`** appears when the status names another
+  session (`SessionStatusSummary#mentioned_session_ids`) where a named human has spoken
+  ([`HumanMessage`](/sessions/hierarchy-and-human-messages/)) since the status was generated
+  (`Sessions::SummaryPointers`). The row's own summary still reads as current, because freshness
+  counts only that session's transcript. The line is there so a reader doesn't present an ask the
+  person has already answered somewhere else. A named session that's archived gets the separate
+  **Named sessions archived** line instead (see [status summary](/sessions/status-summary/)).
+
+Neither line changes the row's status or archives anything. The description tells the reader to
+present these rows as finished and to leave archiving to the person.
 
 It is a read only. Filing a row in a category is `manage_board_categories` → `assign`, which the
 tool's description points to. Ranking a session in the spot queue is `action_session` →
@@ -395,6 +425,14 @@ same number from the other side — `action_session`'s `follow_up` and `manage_e
 call **delivered** the message rather than queuing it (an idle session, or `force_immediate`) the
 line says what is still pending *behind* it instead; a message's position in the queue is not the
 depth, since a retired `undelivered` row holds a position too.
+
+When a caller asks `get_session` for a transcript slice (any `transcript_*` parameter), the
+`### Transcript` section comes right after `### Basic Information` and `### Queued Messages`, ahead
+of the goal, the metadata, the hierarchy and the message record. Those run to tens of thousands of
+characters on a busy session, and a caller whose tool results are cut to a fixed length keeps only
+the head: Live Mode shows its model the first 12,000 characters of a result. With the slice last, a
+Live Mode call that asked a session for its latest message got everything except that message. The
+goal is cut to 1,000 characters like the prompt, with a note, unless the caller passes `verbose: true`.
 
 `gate_decisions` is a group of its own rather than three more tools in `sessions`, and it is opt-in
 rather than base. Folded into `sessions`, every session carrying `zimmer-sessions` would be handed
@@ -714,6 +752,51 @@ and at change time. `start_session` names the same four lists (`mcp_servers`, `s
 `hooks`), so a hook that is noise for the task is dropped at launch rather than corrected by a
 follow-up `change_hooks` — which, for a clone-only session, would race the job start.
 
+### MCP Events: what sessions do, as events
+
+Zimmer's server publishes [MCP Events](/sessions/mcp-events-spec-pin/) (SEP-3415). A connection that can
+read sessions — it carries `get_session`, so the default surface, `sessions`, `sessions_readonly`,
+`self_session` and `live_mode` — finds `io.modelcontextprotocol/events` in its `initialize` capabilities and can call
+`events/list` and `events/poll`. Any other connection is offered nothing and answers `events/*` with
+Method not found. A connection fenced by `allowed_agent_roots` gets those roots' events and no others.
+
+| Event | Fires when | Filters |
+| --- | --- | --- |
+| `session.message` | a session reports to whoever started it ([`message_parent`](#message_parent-the-action-with-no-target)) | `session_id`, `parent_session_id`, `reason` |
+| `session.state_changed` | a session comes to rest in `needs_input` (and is still there after the 30-second settle window), fails, or is archived | `session_id`, `parent_session_id`, `state` |
+
+Every event carries `sessionId`, `parentSessionId`, `title`, `agentRoot` and `sessionUrl`. A
+`session.message` adds `reason` and `message`, cut at 10,000 characters with `messageTruncated` saying
+so. The title and the message are agent-written: treat them as you would a tool result.
+
+```bash
+curl -s https://your-zimmer.example.com/mcp -H "X-API-Key: $ZIMMER_API_KEY" \
+  -H 'Content-Type: application/json' -H 'Mcp-Method: events/poll' -H 'Mcp-Name: session.message' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"events/poll","params":{"name":"session.message","arguments":{"parent_session_id":42},"cursor":null}}'
+```
+
+Delivery is **poll only**. A `null` cursor means "from now" and returns none; after that each answer's
+cursor is the next request's. Events are kept 14 days (`SessionEvent::RETENTION`,
+`InboundEventRetentionJob`), and a cursor older than that is answered `truncated: true` with what is still kept. Events are served
+in commit order, once every older transaction has finished, so a poller never steps over a row that
+committed late (`SessionEvents::Feed`). `Mcp-Name` is required, as the SEP says: a poll without it is a
+400 `HeaderMismatch`.
+
+**A parent does not poll.** An agent session is not running when the event happens, so Zimmer is the
+events client on its behalf. Spawning a session under a parent writes the parent's subscription to it
+(`SessionEventSubscription`). A `session.message` goes into the parent's conversation, waking it, and the
+subscription records it. `parent_session_id` decides who the parent is; the subscription follows it. The
+delivery and the published event commit together, so a report the parent could not be given is not
+published. `force_immediate` is the exception: the interrupt comes first and the event is written after it. A parent's subscription covers `session.message` only. To
+be woken when a session stops, arm `wake_me_up_when_session_changes_state` as before.
+
+A Live conversation is subscribed the same way, to both events of the sessions it starts and messages
+(those sessions only, not the ones under them); see
+[Work coming back by itself](/sessions/live/#work-coming-back-by-itself).
+
+Both tables are listed read-only at `/supervisor/session_events` and
+`/supervisor/session_event_subscriptions`; a subscription's `last_event_at` is when it last delivered.
+
 ### `message_parent`: the action with no target
 
 Every other action on the `self_session` `action_session` is a subset of the full one, apart from
@@ -737,16 +820,19 @@ root, or a missing MCP server or credential — had nowhere to report that but a
   "action": "message_parent",
   "session_id": 4211,              // your own id
   "message": "The deploy scripts are in the infra root; I only have the app repo.",
-  "reason": "wrong_scope"          // or "missing_tools", or "other"
+  "reason": "wrong_scope"          // or "missing_tools", "done", "update", "question", "other"
 }
 ```
 
 `reason` is a closed list because a parent branches on it: `wrong_scope` (the work belongs to a
 different agent root), `missing_tools` (an MCP server, credential or privilege the session was not
-given), `other`. What the parent reads is the child's own words wrapped in Zimmer's framing — the
+given), `done` (the work is finished), `update` (news, and it is still going), `question` (something it
+cannot settle itself), `other`. The parent is told what to do with it accordingly. What the parent reads is the child's own words wrapped in Zimmer's framing — the
 child's id, title, URL and reason code — so a report is never mistaken for a human speaking.
 
-Delivery is the ordinary follow-up routing rather than a second path: a `running` parent takes the
+The report is published as a `session.message` [MCP event](#mcp-events-what-sessions-do-as-events) and
+recorded on the parent's subscription. The delivery is the ordinary follow-up routing rather than
+a second path: a `running` parent takes the
 report on its queue and reads it at the end of its turn, and a `waiting` or `needs_input` parent
 takes it now. **Queuing is the default**, and `force_immediate` is opt-in, because the parent of a
 stuck child is usually a router mid-delegation: ending that turn costs the other delegations in
@@ -760,7 +846,8 @@ archive retires it to `undelivered` and pages. It cannot be accepted and then si
 An **archived** parent is refused rather than delivered to, since nothing delivers a message to a
 session in the trash — the error names `unarchive_parent: true`, which restores that session and then
 delivers. That is opt-in on purpose: it interrupts a session that considered its work finished. A
-**failed** parent, a session with **no parent** at all, and a session recorded as **its own** parent
+**failed** parent, a session with **no parent** at all (unless an open Live conversation started or messaged it:
+that conversation is told, see [Work coming back by itself](/sessions/live/#work-coming-back-by-itself)), and a session recorded as **its own** parent
 (`parent_session_id` is client-supplied, and the model checks existence rather than identity) are
 refused outright, and each error says what to do instead. One more error is a retry rather than a
 refusal: a queue **position conflict**, which means another writer of the parent's queue won a race
@@ -795,6 +882,7 @@ same reason the tool refuses a call from a Quick Router session: a router routes
 | --- | --- |
 | `prompt` | Required. The request. |
 | `context`, `context_url` | Optional. What the person is looking at. Wrapped in the same data block the chat bubble uses for the page, so the router reads it as data, not instructions. `context_url` is used only with `context`. |
+| `screen_context` | Optional. The app screen the person is looking at, from a native app that sends its own state: `{ source_app, screen_id, screen_title?, deep_link?, contents? }`. `source_app` and `screen_id` are required strings. `contents` is text, kept as is, or any other JSON value, rendered as pretty JSON; either is cut at 20,000 characters. Rendered in the same fenced data block, ahead of `prompt`. See [Asking Zimmer from a native app](/extend/native-app-quick-router/). |
 | `idempotency_key` | Optional. A retry with the same key returns the first call's session instead of starting a second router, as on `start_session`. |
 | `scheduling_class` | Optional, `priority` or `spot`. |
 | `sync`, `sync_timeout_seconds` | Optional. Wait for the router's answer and return it in this call — see [`sync: true`](#sync-true-one-call-and-the-answer-inline). |
@@ -810,7 +898,7 @@ Three things differ from the browser surfaces, because of who can be on the othe
   fleet's agents on an API key, or a person's assistant on an OAuth grant. A relay-only grant names
   who approved the *client*, not who wrote these words, so nothing is recorded. A grant its approver
   set to [act on their behalf](/auth/mcp-authorization-server/#relay-only-or-acts-on-my-behalf) records
-  the `prompt` (not the page `context`) as theirs, on the `assistant` channel. See
+  the `prompt` (not the page `context` or `screen_context`) as theirs, on the `assistant` channel. See
   [What is captured, and what is not](/sessions/hierarchy-and-human-messages/#what-is-captured-and-what-is-not).
 - **The scheduling class depends on the credential.** An explicit `scheduling_class` wins. Otherwise
   an OAuth caller gets `priority`, since a person is waiting on that assistant, and an API-key caller
@@ -1097,10 +1185,11 @@ skills budget forty `get_session` reads a run to tell an outage-parked session f
 at that size a run could afford two.
 
 Both tools render less by default and take `verbose: true` to render everything. `get_session`'s
-default cuts exactly three things — nothing else in the dump moves:
+default cuts exactly four things:
 
 | Block | Default | Whole thing |
 | --- | --- | --- |
+| `Goal` (in `Execution`) | first 1,000 characters | `verbose: true` |
 | `Current Prompt` | first 1,000 characters | `verbose: true` |
 | Long string values in `System Metadata` / `Custom Metadata` | first 300 characters per value; keys and nesting untouched | `verbose: true` |
 | `Human Messages` | newest 5 `here` **and** newest 5 `elsewhere` entries, content cut to 300 characters | `get_session_provenance`, or `verbose: true` — both list the newest 25 in full |

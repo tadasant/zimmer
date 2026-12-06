@@ -4,6 +4,11 @@
     <% if @client.first_party? %>
       It will be able to use Zimmer as you, through its API and every tool on its MCP endpoint:
       read and start sessions, send them messages, archive them, and manage triggers.
+    <% elsif @client.quick_router_only? %>
+      It will be able to start Quick Router sessions as you, with what you say and what its screen shows,
+      and read the router's reply to each one. It cannot list, read, message or archive sessions itself,
+      and it cannot use Zimmer's API. The router it starts can still do anything a router can, so
+      whoever holds this connection can ask for anything.
     <% else %>
       It will be able to call every tool on Zimmer's MCP endpoint as you: read and start sessions,
       send them messages, archive them, and manage triggers.
@@ -19,6 +24,8 @@
         <%= @client.client_name.presence || "(no name given)" %>
         <% if @client.first_party? %>
           <span class="text-gray-500">— Zimmer's own app, built in</span>
+        <% elsif @client.quick_router_only? %>
+          <span class="text-gray-500">— built in to Zimmer, Quick Router only</span>
         <% elsif @client_metadata_host %>
           <span class="text-gray-500">— published by <code class="rounded bg-gray-100 px-1"><%= @client_metadata_host %></code></span>
         <% else %>

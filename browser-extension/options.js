@@ -1,5 +1,6 @@
-// The options page: the Zimmer URL and the Quick Router key, and the one
-// host-permission request that lets the service worker reach that URL.
+// The options page: the Zimmer URL and the key, the one host-permission request
+// that lets the extension reach that URL, and when interactive mode asks before
+// running a page tool.
 // settings.js shares this global scope, so its functions are reached through the
 // namespace it publishes rather than re-declared here.
 const Settings = globalThis.ZimmerSettings;
@@ -10,6 +11,12 @@ const apiKeyInput = document.getElementById("apiKey");
 const keysLink = document.getElementById("keysLink");
 const status = document.getElementById("status");
 const reveal = document.getElementById("reveal");
+const confirmSelect = document.getElementById("confirm");
+
+// Read by the side panel, which also hears it change (sidepanel.js).
+const CONFIRM_KEY = "confirmPageCalls";
+chrome.storage.local.get(CONFIRM_KEY).then((stored) => { confirmSelect.value = stored[CONFIRM_KEY] || "writes"; });
+confirmSelect.addEventListener("change", () => chrome.storage.local.set({ [CONFIRM_KEY]: confirmSelect.value }));
 
 function setStatus(text, ok) {
   status.textContent = text;
@@ -53,7 +60,7 @@ form.addEventListener("submit", async (event) => {
     return;
   }
   if (!apiKey) {
-    setStatus("Paste the Quick Router key.", false);
+    setStatus("Paste the key.", false);
     return;
   }
 

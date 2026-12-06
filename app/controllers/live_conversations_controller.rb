@@ -51,6 +51,11 @@ class LiveConversationsController < ApplicationController
       format.html { redirect_to live_conversation_path(@conversation), notice: "Conversation ended." }
       format.json { render json: @conversation.as_api_json }
     end
+  rescue LiveConversations::Actions::Refused => e
+    respond_to do |format|
+      format.json { render json: { error: e.message }, status: e.status }
+      format.any { redirect_to live_conversation_path(@conversation), alert: e.message }
+    end
   end
 
   def messages
@@ -70,6 +75,13 @@ class LiveConversationsController < ApplicationController
 
   def client_secret
     render json: actions.client_secret
+  rescue LiveConversations::Actions::Refused => e
+    render json: { error: e.message }, status: e.status
+  end
+
+  # Voice: what came back from the background, for the call to hand its model.
+  def background_results
+    render json: actions.background_results(claim: params[:claim], delivered: params[:delivered])
   rescue LiveConversations::Actions::Refused => e
     render json: { error: e.message }, status: e.status
   end

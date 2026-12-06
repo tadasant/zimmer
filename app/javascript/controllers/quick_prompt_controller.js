@@ -43,6 +43,21 @@ import { showToast, showAlert, updateToast } from "lib/toast"
 // moved onto files[]. The routing happens client-side so an unroutable photo never
 // reaches the server to be refused — on the fetch path that would cost the start,
 // and on the native fallback the typed prompt with it, into a redirect.
+//
+// Files dragged onto the box, or pasted into either textarea, are appended to the
+// same hidden inputs the pickers fill, through a DataTransfer, so the submit and
+// the badge have no second path. They add to what is already attached; a re-pick
+// through a picker still replaces that picker's own selection, which is the native
+// input's behavior. The size and count guards are the pickers' own — a drop that
+// pushes a kind over its count is the selection dropped, and what was attached
+// before it stays.
+//
+// The drop surface is this controller's element, and the drag events stop there.
+// With the session drawer open, its backdrop covers the board, so every file drop
+// lands on the drawer's follow-up composer (composer-drop) instead. With it closed,
+// a file dropped off the box is still claimed (preventDefault, nothing attached)
+// so the browser does not navigate away to the file and take the typed prompt
+// with it.
 export default class extends Controller {
   static targets = [
     "textarea",            // desktop textarea
@@ -60,7 +75,8 @@ export default class extends Controller {
     "mobileFileInput",     // mobile file picker
     "mobileBadge",         // mobile "N attached" hint
     "mobileAdvanced",      // mobile <details> holding the harness, model + spot controls
-    "desktopAdvanced"      // desktop <details> holding the same controls
+    "desktopAdvanced",     // desktop <details> holding the same controls
+    "dropOverlay"          // drag-over highlight on the desktop box
   ]
 
   static values = {
@@ -72,7 +88,21 @@ export default class extends Controller {
 
   connect() {
     this.submitting = false
+    this.dragDepth = 0
     this.restoreDraft()
+
+    // Off the box, a file drag is claimed and refused: no drop effect, nothing
+    // attached, and — the point — no navigation to the file.
+    // While the drawer's composer is on the page it owns document-level file drops,
+    // and its dropEffect must not depend on which listener was registered last.
+    this.documentFileGuard = (event) => {
+      if (!carriesFiles(event)) return
+      if (document.querySelector("[data-controller~='composer-drop']")) return
+      event.preventDefault()
+      if (event.type === "dragover") event.dataTransfer.dropEffect = "none"
+    }
+    document.addEventListener("dragover", this.documentFileGuard)
+    document.addEventListener("drop", this.documentFileGuard)
   }
 
   // The words a refused start handed back from the chat bubble's starting page's Edit. Not on
@@ -126,6 +156,103 @@ export default class extends Controller {
 
   disconnect() {
     document.body.style.overflow = ""
+    document.removeEventListener("dragover", this.documentFileGuard)
+    document.removeEventListener("drop", this.documentFileGuard)
+    this.hideDropOverlay()
+  }
+
+  // ---- Drag and drop, paste ----
+
+  // dragenter/dragleave fire once per element the pointer crosses, so the highlight
+  // is a count of the pairs rather than a boolean: moving from the box onto the
+  // textarea inside it must not clear it.
+  dragEnter(event) {
+    if (!carriesFiles(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    this.dragDepth += 1
+    this.showDropOverlay()
+  }
+
+  dragOver(event) {
+    if (!carriesFiles(event)) return
+    // Chrome only allows a drop where dragover's default was prevented.
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = this._dropScope() ? "copy" : "none"
+    this.showDropOverlay()
+  }
+
+  dragLeave(event) {
+    if (!carriesFiles(event)) return
+    event.stopPropagation()
+    this.dragDepth = Math.max(0, this.dragDepth - 1)
+    if (this.dragDepth === 0) this.hideDropOverlay()
+  }
+
+  drop(event) {
+    if (!carriesFiles(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    this.hideDropOverlay()
+    // A start in flight has already read the form, and clears the inputs when it
+    // lands, so a file dropped now would vanish without being sent.
+    if (this.submitting) return
+
+    const scope = this._dropScope()
+    if (!scope) return
+
+    const { files, folders } = droppedFiles(event.dataTransfer)
+    if (folders > 0) {
+      window.alert(`${folders === 1 ? "A folder" : "Folders"} cannot be attached here. Drop the files inside ${folders === 1 ? "it" : "them"} instead.`)
+    }
+    this.attachFiles(scope, files)
+  }
+
+  // A screenshot on the clipboard pasted into either textarea attaches like a
+  // drop. Text that rides along with it (an image copied out of a document) is
+  // still pasted as text.
+  paste(event) {
+    // A folder copied in a file manager pastes as an empty, typeless entry.
+    const files = Array.from(event.clipboardData?.files || []).filter(f => f.size > 0 || f.type)
+    if (files.length === 0 || this.submitting) return
+    if (!Array.from(event.clipboardData.types || []).includes("text/plain")) event.preventDefault()
+    const mobile = this.hasMobileTextareaTarget && event.currentTarget === this.mobileTextareaTarget
+    this.attachFiles(mobile ? "mobile" : "desktop", files)
+  }
+
+  // Append files to a scope's hidden inputs — images[] or files[] by the rule the
+  // photo picker uses — then run the pickers' own guards and badge. The selection
+  // each input had before is what a count overflow falls back to.
+  attachFiles(scope, files) {
+    if (files.length === 0) return
+    const { images, files: others } = partitionMedia(files)
+    const previous = new Map()
+    const changed = []
+
+    for (const [ input, added ] of [ [ this._mediaInput(scope), images ], [ this._fileInput(scope), others ] ]) {
+      if (!input || added.length === 0) continue
+      const before = Array.from(input.files || [])
+      // No constructible DataTransfer: _setInputFiles has already said so.
+      if (!this._setInputFiles(input, [ ...before, ...added ])) return
+      previous.set(input, before)
+      changed.push(input)
+    }
+
+    this._validateScope(scope, changed, previous)
+    this._updateBadge(scope)
+  }
+
+  // Not while a start is in flight, which refuses the drop, nor where there is no
+  // visible form to take it.
+  showDropOverlay() {
+    if (this.submitting || !this._dropScope()) return
+    if (this.hasDropOverlayTarget) this.dropOverlayTarget.classList.remove("hidden")
+  }
+
+  hideDropOverlay() {
+    this.dragDepth = 0
+    if (this.hasDropOverlayTarget) this.dropOverlayTarget.classList.add("hidden")
   }
 
   // ---- Desktop ----
@@ -178,8 +305,8 @@ export default class extends Controller {
 
   updateDesktopBadge(event) {
     if (event) {
-      this._routeMedia("desktop")
-      this._validateScope("desktop", event.target)
+      const previous = this._routeMedia("desktop")
+      this._validateScope("desktop", [ event.target, ...previous.keys() ], previous)
     }
     this._updateBadge("desktop")
   }
@@ -248,10 +375,20 @@ export default class extends Controller {
 
   updateMobileBadge(event) {
     if (event) {
-      this._routeMedia("mobile")
-      this._validateScope("mobile", event.target)
+      const previous = this._routeMedia("mobile")
+      this._validateScope("mobile", [ event.target, ...previous.keys() ], previous)
     }
     this._updateBadge("mobile")
+  }
+
+  // The form a drop goes to is the one on screen: the phone editor when it is open
+  // and rendered, else the desktop row when the viewport is wide enough to show
+  // it. At phone width with the editor closed neither is visible, and a drop
+  // there would fill inputs nobody can see, so there is no scope.
+  _dropScope() {
+    if (this.hasMobileOverlayTarget && isRendered(this.mobileOverlayTarget)) return "mobile"
+    if (this.hasDesktopFormTarget && isRendered(this.desktopFormTarget)) return "desktop"
+    return null
   }
 
   // ---- Internal ----
@@ -261,9 +398,14 @@ export default class extends Controller {
   // offered by the picker on purpose, and both are rejected by
   // ImageStorageService. As files[] they are stored verbatim and the agent is
   // handed a path — see app/javascript/lib/media_kinds.js.
+  //
+  // Returns the file input's selection from before anything was moved onto it, for
+  // the count guard to fall back to.
   _routeMedia(scope) {
+    const previous = new Map()
     const file = this._fileInput(scope)
-    if (!file) return
+    if (!file) return previous
+    const before = Array.from(file.files || [])
 
     // Both the library picker and the camera input post under `images[]`, so both
     // have to be drained: an Android camera storing HEIF hands back a capture the
@@ -276,14 +418,21 @@ export default class extends Controller {
 
       this._setInputFiles(source, images)
       this._setInputFiles(file, [ ...Array.from(file.files || []), ...files ])
+      previous.set(file, before)
     }
+    return previous
   }
 
   // Drop anything over the per-kind size limit, then clear the kind entirely if
   // it is over the count limit. Oversize entries are removed individually rather
   // than rejecting the whole selection: a phone multi-select is one tap over a
   // grid, and one long video in it should not discard the photos beside it.
-  _validateScope(scope, changedInput) {
+  //
+  // `changedInputs` are the inputs the user just added to; `previous` maps any of
+  // them to the selection it held before, which an over-count falls back to. A
+  // picker replaces its own input's selection outright, so that input has no
+  // entry and falls back to empty.
+  _validateScope(scope, changedInputs, previous = new Map()) {
     for (const group of this._scopeGroups(scope)) {
       const { inputs, maxSize, maxCount, kind } = group
       const sizeMb = Math.round(maxSize / (1024 * 1024))
@@ -303,8 +452,8 @@ export default class extends Controller {
       // twenty-first, which is the one thing the user did not ask for.
       const total = inputs.reduce((n, input) => n + (input.files?.length || 0), 0)
       if (total > maxCount) {
-        const offender = inputs.includes(changedInput) ? changedInput : inputs[inputs.length - 1]
-        this._setInputFiles(offender, [])
+        const offender = inputs.find(input => changedInputs.includes(input)) || inputs[inputs.length - 1]
+        this._setInputFiles(offender, previous.get(offender) || [])
         window.alert(`Maximum ${maxCount} ${kind}${maxCount === 1 ? "" : "s"} allowed.`)
       }
     }
@@ -388,6 +537,40 @@ export default class extends Controller {
       this.desktopBadgeTarget.textContent = text
     }
   }
+}
+
+// ---- Drag helpers ----
+
+// Laid out and not display:none, itself or through an ancestor. offsetParent is
+// null for a `fixed` element, which the phone editor is, so this asks for boxes.
+function isRendered(element) {
+  return element.getClientRects().length > 0
+}
+
+// True only for a drag carrying files from outside the page; text selections and
+// links are left to the browser.
+function carriesFiles(event) {
+  const types = event.dataTransfer?.types
+  return types ? Array.from(types).includes("Files") : false
+}
+
+// The plain files in a drop, and how many folders were in it. A dropped folder
+// shows up in `files` as a typeless, empty File that would post as a zero-byte
+// attachment, so it is counted and left out. The entries are read here, while the
+// DataTransfer is still readable.
+function droppedFiles(dataTransfer) {
+  const all = Array.from(dataTransfer?.files || [])
+  const items = Array.from(dataTransfer?.items || []).filter(item => item.kind === "file")
+  if (items.length !== all.length || typeof items[0]?.webkitGetAsEntry !== "function") {
+    return { files: all, folders: 0 }
+  }
+  const files = []
+  let folders = 0
+  items.forEach((item, index) => {
+    if (item.webkitGetAsEntry()?.isDirectory) folders += 1
+    else files.push(all[index])
+  })
+  return { files, folders }
 }
 
 // ---- The start and the toast that follows it ----

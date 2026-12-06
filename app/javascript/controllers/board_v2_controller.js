@@ -22,7 +22,7 @@ const CARD_IN_USE_RETRY_MS = 1000
 //
 //   * a row dragged into another group — writes the session's category
 //     (PATCH /sessions/:id/board_category). Within a group a drag does nothing:
-//     the order there is most recently touched first, and the row settles back.
+//     the order there is most recently changed first, and the row settles back.
 //     While a row is in hand the drop bar (`tray`) is shown, pinned to the
 //     bottom of the screen with one target (`dropZone`) per group, so a
 //     category three screens away is still one short drag away. Snoozed and
@@ -37,9 +37,9 @@ const CARD_IN_USE_RETRY_MS = 1000
 //   * a category's chevron — collapses or expands it, and stores that on the
 //     category so it survives a reload (PATCH /board_categories/:id).
 //
-// Each row is a Last Touched card with a drag handle beside it
+// Each row is the flat views' card with a drag handle beside it
 // (sessions/_board_v2_row). Trash, Snooze and View are the card's own controls,
-// exactly as on Last Touched. A row that leaves (Trash, Snooze) or arrives (Undo) is seen
+// exactly as on the flat views. A row that leaves (Trash, Snooze) or arrives (Undo) is seen
 // by each list's MutationObserver, which keeps the counts and the order true.
 //
 // Following sessions: every session change is broadcast to every dashboard as a
@@ -48,7 +48,7 @@ const CARD_IN_USE_RETRY_MS = 1000
 //
 //   * no longer admitted            -> the whole row leaves, handle included
 //   * admitted, its group is shown  -> the card is redrawn (or inserted), in its
-//     own group, where last touched puts it
+//     own group, where last changed puts it
 //   * admitted, its category is tucked away -> the row leaves, and the tucked
 //     category's count includes it
 //   * its category is one this page has never drawn -> the board is fetched again
@@ -69,7 +69,7 @@ export default class extends Controller {
   ]
   static values = {
     ...cardFilterValues,
-    // The most rows the board draws, least recently touched dropped first.
+    // The most rows the board draws, least recently changed dropped first.
     limit: Number,
     assignUrlTemplate: String,
     reorderUrl: String,
@@ -137,7 +137,7 @@ export default class extends Controller {
 
     list.sortableInstance = Sortable.create(list, {
       group: "board-v2-sessions",
-      // Order inside a group is the server's (last touched); only moving
+      // Order inside a group is the server's (last changed); only moving
       // between groups means anything.
       sort: false,
       animation: 150,
@@ -421,7 +421,7 @@ export default class extends Controller {
       row.querySelector(":scope > [data-board-v2-card-slot] > turbo-frame")?.replaceWith(delivery.card)
       this.cardReadAt.set(delivery.id, delivery.cardReadAt)
     }
-    row.dataset.lastTouched = String(delivery.lastTouched)
+    row.dataset.lastChanged = String(delivery.lastChanged)
     this.place(row, list)
   }
 
@@ -455,7 +455,7 @@ export default class extends Controller {
     const row = document.importNode(this.rowTemplateTarget.content.firstElementChild, true)
     row.id = `board_v2_row_${delivery.id}`
     row.dataset.sessionId = delivery.id
-    row.dataset.lastTouched = String(delivery.lastTouched)
+    row.dataset.lastChanged = String(delivery.lastChanged)
     if (!this.makeRoomFor(row)) return
 
     row.querySelector("[data-board-v2-card-slot]").appendChild(delivery.card)
@@ -464,9 +464,9 @@ export default class extends Controller {
     this.place(row, list)
   }
 
-  // The server draws the `limit` most recently touched rows and says so when that
+  // The server draws the `limit` most recently changed rows and says so when that
   // is not all of them; an arrival on a full board pushes out the least recently
-  // touched, or is the one left out.
+  // changed, or is the one left out.
   makeRoomFor(row) {
     const rows = this.listTargets.flatMap((list) => Array.from(list.children))
     if (!this.limitValue || rows.length < this.limitValue) return true
@@ -478,7 +478,7 @@ export default class extends Controller {
     return true
   }
 
-  // Into the list at the position last touched gives it, without touching a row
+  // Into the list at the position last changed gives it, without touching a row
   // that is already there.
   place(row, list) {
     const follower = Array.from(list.children).find((other) => other !== row && this.compareRows(row, other) < 0) || null
@@ -700,8 +700,8 @@ export default class extends Controller {
 
   // ---- Order and counts ----------------------------------------------------
 
-  // Most recently touched first, newest id breaking ties — the server's
-  // LAST_TOUCHED_ORDER, id desc.
+  // Most recently changed first, newest id breaking ties — the server's
+  // LAST_CHANGED_ORDER, id desc.
   sortList(list) {
     this.reconciling = true
     // A list already in order is not touched: moving a row disconnects and
@@ -715,7 +715,7 @@ export default class extends Controller {
   }
 
   compareRows(a, b) {
-    const delta = Number(b.dataset.lastTouched) - Number(a.dataset.lastTouched)
+    const delta = Number(b.dataset.lastChanged) - Number(a.dataset.lastChanged)
     if (delta !== 0) return delta
     return Number(b.dataset.sessionId) - Number(a.dataset.sessionId)
   }

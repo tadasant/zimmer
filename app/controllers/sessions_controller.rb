@@ -26,13 +26,17 @@ class SessionsController < ApplicationController
   #
   # Your board (`board_v2` in the URL) is the dashboard's centre of gravity: the
   # sessions the filters match, grouped into categories the operator makes and
-  # drags sessions into by hand, most recently touched first inside each. See
+  # drags sessions into by hand, most recently changed first inside each. See
   # Sessions::BoardV2 and BoardCategory. The URL value keeps its `board_v2`
   # spelling because the iOS app and `GET /api/v1/sessions?view=board_v2` already
   # speak it; the older values that named a board are LEGACY_VIEW_MODES below.
-  # The two flat modes flatten the presentation into a single list sorted solely
-  # by one factor — no grouping, no custom ordering, no pinned float.
+  # The flat modes flatten the presentation into a single list sorted solely by
+  # one factor — no grouping, no custom ordering, no pinned float. Last Touched
+  # is when a person last engaged with the session (Session::LAST_TOUCHED_ORDER);
+  # Last Changed is when the agent or Zimmer last changed it, which a person
+  # opening or reading it does not move (Session::LAST_CHANGED_ORDER).
   VIEW_MODE_LAST_TOUCHED = "last_touched".freeze
+  VIEW_MODE_LAST_CHANGED = "last_changed".freeze
   VIEW_MODE_CREATED_DESC = "created_desc".freeze
   # The spot queue, in the order it will be worked. Not a sort of the same grid:
   # it is a two-section list (priority above, spot below, ranked) whose rows are
@@ -40,8 +44,17 @@ class SessionsController < ApplicationController
   VIEW_MODE_RANKED = "ranked".freeze
   VIEW_MODE_BOARD_V2 = "board_v2".freeze
   VALID_VIEW_MODES = [
-    VIEW_MODE_BOARD_V2, VIEW_MODE_LAST_TOUCHED, VIEW_MODE_CREATED_DESC, VIEW_MODE_RANKED
+    VIEW_MODE_BOARD_V2, VIEW_MODE_LAST_CHANGED, VIEW_MODE_LAST_TOUCHED, VIEW_MODE_CREATED_DESC, VIEW_MODE_RANKED
   ].freeze
+
+  # The flat card views: the ORDER BY each sorts on, the card data attribute
+  # `session-grid` places a live arrival by (see _session_card_frame), and the
+  # heading over the list.
+  FLAT_VIEW_MODES = {
+    VIEW_MODE_LAST_CHANGED => { order: Session::LAST_CHANGED_ORDER, sort_key: "lastChangedAt", title: "Sorted by last changed" },
+    VIEW_MODE_LAST_TOUCHED => { order: Session::LAST_TOUCHED_ORDER, sort_key: "lastTouchedAt", title: "Sorted by last touched" },
+    VIEW_MODE_CREATED_DESC => { order: { created_at: :desc }, sort_key: "createdAt", title: "Sorted by created (newest first)" }
+  }.freeze
 
   # Values a previous release wrote — in a ?view= link or in the view cookie —
   # that no longer name a view: "categories" was the card grid and "user" the
@@ -926,6 +939,18 @@ class SessionsController < ApplicationController
 
   # `flash_stream` and `respond_with_flash` — used by the actions below and by
   # UncleLinksController — live in TurboFlash, included above.
+
+  # Brings a purged transcript back from object storage, in the background.
+  def restore_transcript
+    @session = find_session
+    unless @session.transcript_purged?
+      redirect_to @session, notice: "This transcript is already in Zimmer."
+      return
+    end
+
+    TranscriptRestoreJob.perform_later(@session.id)
+    redirect_to @session, notice: "Restoring the transcript from object storage. Reload in a minute."
+  end
 
   def unarchive
     @session = find_session
@@ -2688,21 +2713,16 @@ class SessionsController < ApplicationController
     # solely by the chosen factor, honoring the same filters/visibility but
     # ignoring any grouping. They apply whether or not a search is active (search just
     # narrows the eligible set first).
-    if @view_mode == VIEW_MODE_LAST_TOUCHED || @view_mode == VIEW_MODE_CREATED_DESC
-      flat_sorted =
-        if @view_mode == VIEW_MODE_LAST_TOUCHED
-          sessions.order(Session::LAST_TOUCHED_ORDER)
-        else
-          sessions.order(created_at: :desc)
-        end
-      @flat_sessions = flat_sorted.page(scalar_page_param).per(SESSIONS_PER_PAGE)
-      @flat_view_title = @view_mode == VIEW_MODE_LAST_TOUCHED ? "Sorted by last touched" : "Sorted by created (newest first)"
+    if (flat_view = FLAT_VIEW_MODES[@view_mode])
+      @flat_sessions = sessions.order(flat_view[:order]).page(scalar_page_param).per(SESSIONS_PER_PAGE)
+      @flat_view_title = flat_view[:title]
+      @flat_sort_key = flat_view[:sort_key]
       @any_sessions = @flat_sessions.any?
       return
     end
 
     # Your board: the filtered `sessions`, grouped by the operator's categories;
-    # Sessions::BoardV2 owns the grouping, the last-touched order and the cap.
+    # Sessions::BoardV2 owns the grouping, the last-changed order and the cap.
     if @view_mode == VIEW_MODE_BOARD_V2
       @board_v2 = Sessions::BoardV2.build(scope: sessions, limit: BOARD_LIMIT)
       @board_limit = BOARD_LIMIT
@@ -2718,8 +2738,8 @@ class SessionsController < ApplicationController
 
   # Resolve the dashboard view mode for #index, in precedence order:
   #   1. An explicit, valid ?view= param (or a LEGACY_VIEW_MODES name, remapped) —
-  #      honored and persisted to a cookie so the choice survives subsequent
-  #      navigation back to the dashboard.
+  #      honored, and persisted to a cookie when somebody loads the dashboard, so the
+  #      choice survives subsequent navigation back to it.
   #   2. A previously-persisted valid cookie value (the user's last explicit pick),
   #      or a LEGACY_VIEW_MODES name remapped to the view that replaced it.
   #   3. The default: "last_touched" on mobile, Your board on desktop. The default
@@ -2727,10 +2747,10 @@ class SessionsController < ApplicationController
   def resolve_view_mode
     requested = params[:view].to_s
     # A bookmarked ?view=categories lands on the view that replaced it, the same as
-    # a stale cookie does — and is persisted under its new name.
+    # a stale cookie does.
     requested = LEGACY_VIEW_MODES.fetch(requested, requested)
     if VALID_VIEW_MODES.include?(requested)
-      cookies[VIEW_MODE_COOKIE] = { value: requested, expires: 1.year }
+      cookies[VIEW_MODE_COOKIE] = { value: requested, expires: 1.year } if remember_dashboard_choice?
       return requested
     end
 
@@ -2757,6 +2777,35 @@ class SessionsController < ApplicationController
     true
   end
 
+  # Whether this request may write the cookies that remember the view and filters.
+  #
+  # Loading the shell may. What an open page fetches to keep itself current may
+  # not: the board, which `board-v2` fetches again when the categories change, and
+  # the copy of the page the reconnect backfill asks for. Both carry the filters the
+  # page was opened with. If they wrote the cookies, a dashboard left open on "All"
+  # would put "All" back after "Reset filters" in another tab, and the next visit to
+  # "/" would show hidden and backlogged rows to someone who had asked not to see
+  # them.
+  #
+  # A hover prefetch is not excluded here: Turbo answers the click that follows from
+  # it, so the choice would go unremembered. Links that choose a view or filters opt
+  # out of prefetching instead.
+  def remember_dashboard_choice?
+    action_name == "index" && request.headers["X-Zimmer-Backfill"].blank?
+  end
+
+  def remember_filters
+    cookies[FILTERS_COOKIE] = {
+      value: {
+        "status" => @status_filter,
+        "priority_class" => @priority_class_filter,
+        "visibility" => @visibility_filter,
+        "carplay_fit" => @carplay_fit_filter
+      }.to_json,
+      expires: 1.year
+    }
+  end
+
   # "Reset filters" is a GET that drops the persisted Filters choice and redirects to
   # a bare dashboard. Writing a display preference on a GET is the same thing
   # resolve_view_mode already does — this is a preference, not data.
@@ -2773,7 +2822,7 @@ class SessionsController < ApplicationController
   # Resolve the Filters section — the status multi-select and the spot/priority
   # narrowing — from three sources, in order:
   #
-  #   1. A submitted Filters form. Wins, and is persisted to FILTERS_COOKIE.
+  #   1. A submitted Filters form. Wins, and the shell persists it to FILTERS_COOKIE.
   #   2. The persisted choice from a previous submit. This is what makes a selection
   #      survive a reload and a bare visit to "/".
   #   3. The defaults.
@@ -2792,15 +2841,7 @@ class SessionsController < ApplicationController
       @priority_class_filter = sanitized_priority_class(params[:priority_class])
       @visibility_filter = sanitized_visibility_filter(params[:visibility])
       @carplay_fit_filter = sanitized_carplay_fit_filter(params[:carplay_fit])
-      cookies[FILTERS_COOKIE] = {
-        value: {
-          "status" => @status_filter,
-          "priority_class" => @priority_class_filter,
-          "visibility" => @visibility_filter,
-          "carplay_fit" => @carplay_fit_filter
-        }.to_json,
-        expires: 1.year
-      }
+      remember_filters if remember_dashboard_choice?
       return
     end
 

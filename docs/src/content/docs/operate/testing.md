@@ -101,7 +101,7 @@ container entrypoint — not something to do inside a CI change.
 ## What CI does not run
 
 The Playwright scripts under `test/e2e/*.js` (`account_rotation`, `browser_extension`,
-`chat_bubble`, `joystick_menu`, `skills_catalog`) are **not** run in CI — the AO parent never ran
+`browser_extension_interactive`, `chat_bubble`, `joystick_menu`, `skills_catalog`) are **not** run in CI — the AO parent never ran
 them either. They are standalone runners that need a Playwright browser the runner is not
 provisioned for, and `account_rotation_test.js` drives the real Claude Code binary against a mock
 Anthropic server. The `test-system` job covers the overlapping UI through the Ruby browser suite.
@@ -119,6 +119,46 @@ and it needs no server or key: `node test/e2e/browser_extension_access_edge_test
 edge refuses requests that carry no sign-in cookie with Access's own HTML 401 (or a redirect to its
 login page). The test proves three things. A signed-in browser gets through. A signed-out one is told
 to sign in rather than that its key is wrong. Zimmer's own JSON 401 still points at the key.
+
+`browser_extension_optimistic_send_test.js` covers the optimistic send, also with no server or key:
+`node test/e2e/browser_extension_optimistic_send_test.js`. A stand-in Zimmer holds each answer until
+the test releases it, which is how it checks that a second composer opens and takes typing while
+the first message is in flight, that several sends each get their own card, that a refused send
+keeps its text with Retry and Copy, and that a send which fails after its page navigated away comes
+back on the next page of the same site the extension opens on, and never on another site.
+
+`browser_extension_interactive_test.js` is the proof of the extension's
+[interactive mode](/extend/browser-extension/#interactive-mode), from the composer's toggle to a
+page changing. It needs a running server and two keys:
+`BASE_URL=http://localhost:3000 INTERACTIVE_KEY=zmr_… API_KEY=… node test/e2e/browser_extension_interactive_test.js`.
+Run it from the repo root, in the server's environment (`RAILS_ENV` and the database variables): it
+asks the app for the link's token with `bin/rails runner`, since that token is served nowhere.
+`INTERACTIVE_KEY` is a Browser interactive key and `API_KEY` a full-API key. `QUICK_ROUTER_KEY`,
+when set, adds the check that a Quick Router key is refused with a message naming the key to mint.
+`SCREENSHOT_DIR` gets a PNG of each step.
+
+It launches Chromium with `--enable-features=WebMCP,WebMCPTesting`, so the fixture page registers
+its tools on native `document.modelContext` and no polyfill is involved. Verified on Chromium 159.
+No agent runs. The session's side of the relay is four MCP tools, and the test makes those
+`tools/call` requests to `/mcp?tool_groups=browser_page&session_id=<id>` itself, with `API_KEY` and
+the link's token in `X-Zimmer-Browser-Link`, as an agent's MCP client would. It also makes one
+without the token and checks it is refused. Everything from that request to the page changing is the real path.
+
+It presses Send once for real and asserts that Chrome opened a side panel for the tab, which it
+does in headless Chromium too. Playwright cannot attach to a side panel's document, so after that
+the worker's `openPanel` is replaced with a no-op and the same page, with the same `?tabId=`, is
+opened as a tab. It then checks that a read-only tool runs without a question, that a tool that
+changes the page waits for **Allow once** and the page changes after it, that a declined call does
+not run, that the tools are withheld when the tab moves to another origin until that origin is
+approved, and that closing the panel leaves the session told the browser is not connected.
+
+The fixture also has controls no tool covers, for the DOM path. `read_page` returns the page with a
+reference on a button, a text field and a password field, and without the field's contents, a
+hidden block, or the text typed in an editable region. A click waits for the human and then empties the cart. With actions allowed on the
+site, `type` with `submit` fills and submits a form with no question. Typing into the password field
+and acting on a reference the page does not have are refused. A `navigate` to another origin is
+asked and, declined, leaves the tab where it is; one the human allows takes the tab there and tells
+the session where it ended up. A full run, with `QUICK_ROUTER_KEY` set, reports 52 assertions.
 
 ## The migrations are replayed, in their own job
 
@@ -749,6 +789,34 @@ each of its own tests.
 
 The rule: **a test is not isolated until the browser's caches are, too.** A response the app tells
 the browser it may keep is state that one test hands to the next, unless something clears it.
+
+### The last test's filters: a response that lands after the reset
+
+[Run 45603621299](https://github.com/tadasant/zimmer/actions/runs/45603621299) failed
+`BoardVisibilityTest` because a hidden session was drawn on what should have been the default board.
+The failure screenshot had the answer: the Filters panel read **All**. The row belonged on the board
+that was open. The test had inherited the previous test's filters.
+
+The previous test visits `/?filters=1&visibility=all`, and its last act makes the page visit that
+address again. The row it asserts on arrives over the live stream first, so the test can end with
+that second request still in flight. Capybara's reset then navigates to `about:blank`, clears the
+cookies, and waits for the server's pending requests, in that order. Chrome's back/forward cache
+parks the page instead of destroying it and lets its fetches finish, so the `sessions_filters` cookie
+is set after the clear. A response that took 300ms or longer left the cookie behind every time.
+
+The All-board test waits for that visit to finish. Two things in `ApplicationSystemTestCase`
+prevent it for every other test. Chrome runs with `BackForwardCache` off,
+so leaving a page ends its requests. And each test's `setup` clears the cookies again, after the
+reset has waited for the server. `BrowserIsolationTest` holds a response open across a reset and
+checks that no cookie comes out of it.
+
+Capybara's reset clears cookies and storage with one CDP call for the origin `*`. Chrome 158 refuses
+that origin, and every system test errored in teardown with `invalid argument: * is not a valid URL`.
+`test/support/chrome_wildcard_storage_clear.rb` sends what the wildcard meant: every cookie, then
+storage for the origins the suite serves. Remove it once a Capybara release stops sending `*`.
+
+The rule: **when a row is on a board it should not be on, read the Filters panel in the screenshot
+before looking for how the row got there.**
 
 ## The catalog coupling — read this before you debug
 

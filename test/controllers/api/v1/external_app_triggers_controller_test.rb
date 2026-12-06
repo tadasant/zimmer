@@ -51,7 +51,8 @@ class Api::V1::ExternalAppTriggersControllerTest < ActionDispatch::IntegrationTe
     assert_equal true, json["fired"]
     assert_equal({ "id" => @trigger.id, "name" => @trigger.name }, json["trigger"])
     assert_equal session.id, json["session"]["id"]
-    assert_equal "http://www.example.com/sessions/#{session.id}", json["session"]["url"]
+    # The configured base URL when one is set (agent containers set one), else the request's host.
+    assert_equal "#{AppUrl.link_base_url("http://www.example.com")}/sessions/#{session.id}", json["session"]["url"]
 
     assert_equal "Vet the listing listing-42", session.prompt
     assert_equal SessionGenesis::API, session.genesis

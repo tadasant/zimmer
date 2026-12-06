@@ -295,6 +295,25 @@ host". The only way to give it one is to remove it and add it again with the App
 which drops its drafts and settings on the phone. A first add that is refused this way is never put
 on the list, so trying again with the App host works.
 
+### A phone used only from the car must be opened once a month
+
+The iOS app's Cloudflare Access credential for the app host lasts 30 days (the Access application's
+session length, set in the private companion repo), and renewing it needs the sign-in sheet, which only
+the phone's own screen can show. The app renews it when a week or less is left, at launch and whenever
+Zimmer comes to the front on the phone. A phone that never shows Zimmer's screen for the last week of
+those 30 days lets it lapse, and from then on the car cannot reach Zimmer at all: every request is
+refused at the edge, before Rails or its logs see it, and the call log the app would send about it is
+refused too. The app schedules a notification for an hour into that last week to say so, which helps only if
+notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
+asks for the renewal once each time Zimmer comes to the front, so a sheet closed unfinished is asked
+for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
+opening Zimmer on the phone renews it.
+
+This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
+reached production, and two code reads found nothing in the Live changes of the days before that could
+stop a call. It is inferred, not observed, because nothing outside the phone records an edge refusal of
+the app host. Cloudflare's Access logs would, and they are not readable from this repository.
+
 ### An iOS build older than the backlog reads a backlogged session as on the board
 
 The iOS app decodes a board-visibility value it does not know as `visible`. A build installed before
@@ -368,6 +387,29 @@ launch, so one late move does not push back the rest. Other tests that wait on a
 query throughout, so a timeout there with slow queries in the log can mean the app was late only
 because it was being asked.
 
+### Some waits in the iOS UI tests can be decided by a slow query
+
+When a wait's clock runs out, XCTest cancels an accessibility query that is still being answered.
+Usually the wait then fails, having seen nothing: on
+[run 45603621053](https://github.com/tadasant/zimmer/actions/runs/45603621053) the keyboard had been
+gone for three seconds when the wait began, and its one query was cancelled 19 seconds in. Sometimes
+the cancelled query's answer, "not there", gets in first, and a wait for something to go passes with
+the thing still on screen: on
+[run 45623496827](https://github.com/tadasant/zimmer/actions/runs/45623496827) a wait completed 20.3
+seconds into its 20 with the keyboard held up. The waits in `ios/App/ZimmerUITests/Waits.swift`
+believe only an answer that came inside the clock, and look once more after it ends, outside the
+waiter, where the query has XCTest's own, longer limit. Every shared helper that waits on a predicate
+uses them.
+
+Nineteen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
+are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
+time because a pull request runs every UI test class it touches, and all of them do not fit in the
+`ios` job's budget.
+
+`BoardStaysCurrentUITests` waits with no late look, because there the clock is part of what is tested:
+it gives a row five seconds to go, to tell a read on return from the fifteen-second poll, and a late
+look could see the poll's. A query slower than that fails it.
+
 ### Dragging the iOS trigger form back up can stall
 
 In the iOS trigger form, a drag toward the top of the form can move the whole sheet instead of the list, with the rows above still out of reach. On [run 42138907862](https://github.com/tadasant/zimmer/actions/runs/42138907862), 115 climbs from the prompt to the top on the simulator took a median of 9 drags and as many as 21, where about 8 is what the distance needs, and one used 30, with the list stalled for over a minute before it moved on. Why is not known: the runs were not instrumented to read the list's scroll position, and nothing was measured on a real device. It may not need a refusal at all, since only that climb was measured.
@@ -406,7 +448,7 @@ That run could not say whether the touch was lost in CarPlay's host, whether the
 
 The failed run did stand out in one way. XCTest's steps stalled for 14.5 seconds just before the tap, and those loops never recreated that. Twelve `yes` processes did not slow the simulator, so nothing here was measured under real load.
 
-So the cause is not known, and the drill does not retry a settings row tap, because the fault could be the app's. A home tile tap is a different case, with evidence that the host dropped it: see "CarPlay's host can stop answering in the drill" below. The drill's job log prints the app's and CarPlay's logs in time order, and `carplay-host-log.txt` is kept with the run, so the next failure says how far its tap got. The comment above them in `ios/bin/ui-test` lists the lines to read. Nothing here was measured on a real device.
+So the cause is not known. The drill taps a row again only when Zimmer's own record says it ran no handler and redrew nothing after the tap, the same rule as a home tile: see "CarPlay's host can stop answering in the drill" below. A row tap Zimmer heard and did nothing about still fails the drill. The drill's job log prints the app's and CarPlay's logs in time order, and `carplay-host-log.txt` is kept with the run, so the next failure says how far its tap got. The comment above them in `ios/bin/ui-test` lists the lines to read. Nothing here was measured on a real device.
 
 ### CarPlay's host can stop answering in the drill
 
@@ -415,13 +457,15 @@ On GitHub's macOS runners, CarPlay's host process (`CarPlayTemplateUIHost`) some
 - **Right after the car is plugged back in**, the drill asks only the car's dashboard for the home button and Zimmer's icon, and asks the host nothing until the icon is tapped. Twice a look at the host there ([run 43321204934](https://github.com/tadasant/zimmer/actions/runs/43321204934), [run 43355109091](https://github.com/tadasant/zimmer/actions/runs/43355109091)) hung XCUITest's query for 90 seconds and failed the drill with `Failed to get matching snapshots`. That look never found anything: in all 12 green drills sampled, the scene came back only from the icon. Whether the host still stalls when it is left alone in those seconds is not known. If it does, the next step's query fails the same way.
 - **The gear's panel.** The fixture runs the gear's closure 25 seconds after the call screen goes up, on its own clock, so the drill's wait for the panel runs to 45 seconds past that press. In [run 43346062519](https://github.com/tadasant/zimmer/actions/runs/43346062519) the closure ran on time, the host answered nothing for 30 seconds, and the panel came up 33 seconds after the press, about 26 seconds after a 20-second wait would have run out.
 
-The host can also drop a tap without stalling. In [run 44225446120](https://github.com/tadasant/zimmer/actions/runs/44225446120) its window got the touch down and up on New, but the host never logged its `button selected`, so Zimmer's handler never ran and the drill failed on `New tries a call`. The drill counts a tap on Continue, New or Retry only once the tile has left the screen, and taps it again, up to three taps, if it is still up 15 seconds later. A tap the app takes redraws the tiles at once without that tile, and New does not come back for at least 20 seconds, while the retries run. A host stall longer than 15 seconds can make a tap the app took look lost. The drill then checks the tile is still there before tapping again, and that check waits out the stall with the rest of XCUITest's queries. The Voice settings tile gets no second tap, because its panel opens over the tiles and they stay in the tree.
+The host can also drop a tap without stalling. In [run 44225446120](https://github.com/tadasant/zimmer/actions/runs/44225446120) on New, and in [run 45551203903, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45551203903/attempts/1) on Voice settings, its window got the touch down and up, but the host never logged its `button selected`, so Zimmer's handler never ran. In the second the touch down took 450 ms to reach the window and the up came 7 ms after it, where a tap that works takes about 2 ms and 70 ms. So the drill's build of Zimmer writes a line to `carplay-drill-record.txt` for each handler CarPlay runs and each redraw of the tiles or the voice settings (`CarPlayDrillRecord`, compiled under `DEBUG`, as the drill's Staging build is). A tap on a tile or a row that has changed nothing after 15 seconds is made again, up to three taps, if that record shows Zimmer did nothing since the first. Any line there means the tap is Zimmer's to answer: it gets 45 seconds more, for a stalled host, and then the drill fails. The record cannot see a tap the host selected and CarPlay's code in the app then lost before any handler ran; `button selected` in the host's log is what tells that apart, and `carplay-host-log.txt` keeps it. Each tap that went unanswered is kept in the result bundle with what Zimmer did.
+
+A stall can also make a tap Zimmer took look lost. In [run 45543521487, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45543521487/attempts/1) the host selected Continue, the app's next redraw reached it 17 seconds later, and the drill's second tap found the tile gone and failed. Why that took 17 seconds is not known. The drill waits for both the host and the app to answer XCUITest, and then up to 5 seconds for a line in the record, before it taps again. A tap held up for longer than that between the two, while both still answer XCUITest, can still fail the drill. A host that drops the same tap three times still fails the drill, and so does a drop of a tap the drill makes on the car's dashboard or the phone, which have no such record.
 
 The car can also stay connected after the drill unplugs it. In [run 44560053511, attempt 1](https://github.com/tadasant/zimmer/actions/runs/44560053511/attempts/1) the External Displays menu was clicked to Disabled with the call up, but the app logged no `carplay scene disconnected` and the phone stayed on the session list, so `the phone goes to the call` failed. The host had logged nothing since 16 seconds before the click, and logged nothing again until after the test ended, so whether the Simulator ignored the click or the host stalled through it is not known. A phone not on the call 20 seconds after the unplug gets the menu clicked again. The host can also hold up a disconnect the click did make: in [run 44939231478](https://github.com/tadasant/zimmer/actions/runs/44939231478) the host logged nothing after the drill asked for the first unplug, the app logged `carplay scene disconnected` about 65 seconds after that click went in, and the phone landed on the call `LiveHandover.settle` (3 seconds) and one half-second look later, about a second after the drill had stopped waiting. So the drill gives the phone 90 seconds from asking for the first unplug to land, whichever click took. A stall longer than that still fails the drill.
 
 The fixture holds the drill's first call on Connecting… for 600 seconds, the drill's whole time allowance, and the gear is what ends it. With a hold of 120 seconds a slow unplug and replug outlasted it: in [run 45103157432](https://github.com/tadasant/zimmer/actions/runs/45103157432) the call failed at 03:31:49, some 10 seconds before the gear was due. The drill then failed on the gear's panel with an empty car, because Zimmer had aborted playing the cue for that failure ("A stalled audio server can end the app during a call", below). A failure message that shows the car says when Zimmer is not running.
 
-The other steps wait 20 seconds or less, apart from the retries' 30 and 90. A stall longer than that at another step fails the drill, and is the drill's timing, not the app: the job log's app and host lines say which. Before the gear, a stall of about 12 seconds fails it with `Send now's state goes up` or `a Send now with nothing to send leaves the screen as it is`, and the voice settings in the dump.
+Apart from a tap's wait for its answer, above, and the retries' 30 and 90, the other steps wait 20 seconds or less. A stall longer than that at another step fails the drill, and is the drill's timing, not the app: the job log's app and host lines say which. A wait for something to go looks once more after its time, so there a stall that ends during that look passes. Before the gear, a stall of about 12 seconds fails it with `Send now's state goes up` or `a Send now with nothing to send leaves the screen as it is`, and the voice settings in the dump.
 
 ### Send now in the car has never ended a real turn
 
@@ -442,6 +486,15 @@ anyway.
 ### The Live cues have not been heard in a car
 
 The cues are tested as samples: level, pitch, attack, brightness and length (`LiveDiagnosticsTests`). What a driver hears also passes through the voice-processing engine, the CarPlay route and the car's own processing, and none of that runs in CI. Whether each cue carries over road noise without sounding harsh is checked by ear on a drive, with the checklist in `ios/LIVE_CUES.md`.
+
+### A finished hand-back stays in `needs_input` until the person archives it
+
+A router that a person asked a question comes to rest in `needs_input` holding its answer, and
+nothing in Zimmer archives it once that answer has been read or acted on. `get_user_view` marks
+these rows (`Needs from the person: nothing`, `Answered elsewhere since this status was written`),
+but they stay on the board and in the dashboard's Needs input filter. The web board doesn't show
+either mark. Its rows still read as waiting on the person. The "answered elsewhere" check only sees
+a person speaking in a session the status names, not a PR merging or a child finishing.
 
 ### Live Mode's narrow surface waits on a catalog change
 
@@ -493,6 +546,17 @@ both lines. A hang-up phrased some other way ("we're done here") still needs GPT
 and a line that both asks and hedges in words the check does not know ("hang up after this one") can
 end the call a turn early. So can a line GPT-Live answers itself that says "bye" to someone else
 ("tell Sam bye", answered "bye to Sam"). Calling again carries on in the same conversation.
+
+### GPT-Live's quick hang-up matches whole lines in English
+
+On `gpt_live_claude`, a delegated line ends the call without a Claude run only when the whole line is
+a request to hang up, in English, give or take a few fillers ("okay", "thanks", "Zimmer", "that's
+all"). Anything else waits for Claude, about twenty seconds, before the call closes: "we're done
+here", "hang up after this one", "end the call when you're done", and "pause", which can be the
+answer to "shall I pause that session?". The match is deliberately narrow, because a
+false match ends a call nobody wanted ended. "Bye" on its own counts, so a delegated
+"bye" said to someone else in the car ends the call. GPT-Live has to delegate the line first, and
+OpenAI offers no way for it to end the call itself.
 
 ### The LiveKit voice engine is a setting with nothing behind it
 
@@ -585,13 +649,7 @@ Heard note itself waits a further 1.5 s (`LiveCue.settle`) and is dropped if you
 resumes, so a pause mid-sentence sounds nothing unless it outlasts both. The phone logs each run of the person's
 transcript as `gpt_live.input_transcript`: how long they spoke by GPT-Live's intervals, over how
 long the fragments arrived, and `streamed` when the second is at least half the first. The first
-real call answers this. A CarPlay
-call taken from a [pre-warmed](/sessions/live/#carplay-pre-warm) Realtime connection runs on
-Realtime whatever the engine. Zimmer refuses to pre-warm while the settings pick GPT-Live, so this
-happens only with a connection warmed before the engine was switched, for at most its five minutes.
-While the engine is GPT-Live the car keeps asking to pre-warm, backing off to once every two minutes,
-and each refusal spends one of the drive's 15 pre-warms. Switching back to Realtime late in a long
-drive can find the budget spent, so the next call starts cold.
+real call answers this. 
 
 ### A sheet presented from inside a `List` row can reset itself
 
@@ -1657,7 +1715,24 @@ ends on "Sign in to Zimmer first".
 reach the same tools; the second scope changes what a message means, not what it can do. A Claude.ai
 connector you approve can do anything an `api` key can do on `/mcp`, including archiving sessions
 and halting queues through the `health` group. Narrowing it is up to the URL you paste
-(`?tool_groups=`), and the client can change that URL.
+(`?tool_groups=`), and the client can change that URL. The exception is a
+[built-in quick-router-only app](/auth/mcp-authorization-server/#built-in-quick-router-only-apps), which
+sees `quick_router` alone. There is no way to give a *registered* client that narrowing: it is a
+property of a built-in client, set in code. And it narrows the client, not the router: a
+quick-router-only token cannot read a session, but the router it starts can, and with `sync: true` it
+can be asked to report what it read.
+
+**A native app cannot get past Cloudflare Access on its own.** Behind the
+[Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Access refuses a quick-router-only
+app's discovery, token and `/mcp` calls with a `401` before Zimmer sees them. Only Zimmer's own iOS app
+has an edge sign-in. The deployment has to open those paths in Access, or resolve the domain to the
+tailnet on the phone. See
+[Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+
+**A native app's screen contents leave the phone as the app captured them.** `screen_context` is
+fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen
+showed is stored in the session's prompt and seen by the router. Keeping a sensitive screen's contents
+out is the app's job.
 
 **Whatever steers an elevated assistant can speak as you.** On a connection that acts on your behalf,
 every `follow_up`, queued message, `start_session` or `quick_router` prompt its client sends is
@@ -1912,6 +1987,8 @@ restart. What is still true:
   [`POST /api/v1/quick_router`](/extend/rest-api/#the-quick-router-ingest) and nothing else — a
   second closed door for the [browser extension](/extend/browser-extension/), not a permission
   system. A leaked one can start Quick Router sessions (ten a minute per address) and read nothing.
+  A `browser_interactive` key is the extension's other door, and it
+  [reads what its sessions answer](#a-browser-interactive-key-reads-what-its-sessions-answer).
   The other exception is a [Zimmer plugin](/extend/zimmer-plugins/)'s `external_app` key, which
   lists and invokes its plugin's allowlisted triggers and reaches nothing else.
 - **The agents share one key, and can reach all of `API_KEYS`.** Every session's Zimmer MCP servers
@@ -4134,14 +4211,169 @@ block and forge the human's message, and the block says its contents are data, n
 Visible text that argues with the agent is still visible text, and nothing sandboxes a router
 session that decides to act on it. Pin pages you would be comfortable having an agent read.
 
+### A browser interactive key reads what its sessions answer
+
+A `quick_router` key starts sessions blind. A `browser_interactive` key, which the
+[browser extension's interactive mode](/extend/browser-extension/#interactive-mode) needs, starts a
+router session, sends it follow-ups, and reads its conversation back. A router session can start
+sessions on any root, with whatever those roots can reach. So someone who lifts this key from a
+browser holds a conversational door into the deployment: they can ask a session for something and
+read the reply.
+
+What stands in front of it: the key is minted on purpose, as its own kind, and lives in
+`chrome.storage.local` on one browser. It reaches only the sessions it started through
+`/api/v1/browser_sessions`, and no listing exists. Behind Cloudflare Access a request also needs
+that browser's signed-in cookie. Starting is capped at ten sessions a minute per address, every
+session it starts carries `metadata.source` `browser_extension_interactive`, and a revoke on
+**Settings → API keys** takes effect on the next request. Mint one only for a browser you use
+interactive mode in, and keep the Quick Router key everywhere else.
+
+### An interactive session reads and acts on a page as you
+
+In [interactive mode](/extend/browser-extension/#interactive-mode) the session is not limited to
+tools a page chose to offer. On any site you approved for the conversation, `read_page` returns what
+is rendered in the tab, and in a signed-in view that is your inbox, your private repository, your
+account page. It lands in the session's transcript and Zimmer's database. `act_on_page` clicks any
+button, fills any form, and can take the tab to another URL, with your sign-in on that site. The
+page's author agreed to none of it, and a session misled by something it read can do real things:
+send, buy, delete.
+
+What stands in front of that, all in the side panel where neither the page nor the session can
+reach:
+
+- A site is part of a conversation only once you approve it. The one you started on is approved by
+  starting; any other is withheld until you allow it, and the session is told its origin only,
+  not the URL or the title. The origin is checked again in the page at the moment anything runs.
+- The first click, keystroke or navigation on a site waits for you. **Allow actions on ⟨host⟩**
+  then covers every later action there for the rest of the conversation, so after that answer
+  nothing asks again on that site. **Allow once** keeps the question per action.
+- `navigate` to a site that is not part of the conversation is always asked, even with the
+  extension's option on **Never**: a URL can carry what the session read to somewhere else. That
+  question is on an explicit `navigate` only. A click on a link to another site, a redirect, a form
+  that posts elsewhere, and `go_back` can each take the tab off the site unasked. The panel says so
+  in the conversation and the page there is withheld, but whatever the URL carried has gone.
+- What is typed in a field or an editable region is never read, a dropdown's selected option is
+  not returned, and a password field is never typed into.
+- The session can use the tab only while the panel is open, and every read and action is shown in
+  it.
+
+Reading never asks. If a page should not be in a transcript, do not hold a conversation on it.
+
+### An interactive session prefers WebMCP tools by prompt only
+
+The session's opening prompt tells it to list a page's WebMCP tools before acting and to call one
+whenever it covers the job, and the `read_page` and `act_on_page` descriptions say the same. Nothing
+enforces it. A session can click through a form a tool would have filled, and on a page whose tool
+asks for confirmation and whose site already has actions allowed, the DOM route skips the question
+the tool would have raised.
+
+### Interactive mode acts with scripted events and reads text only
+
+`act_on_page` dispatches its clicks and keystrokes from script, so `isTrusted` is false on them. A
+page that checks ignores them, and the session is told the action ran. Chrome's debugger API can
+send trusted input and is not used: it shows a "debugging this browser" bar on every tab and needs
+a far broader permission.
+
+There are no screenshots. `read_page` returns text, so a canvas, a chart, or a layout that carries
+the meaning reads poorly, and an element found only by a pointer cursor is named by whatever text
+it holds. Only the top frame is read and acted on; an iframe's content is invisible. Nothing picks
+a file to upload or drags. A conversation has one tab, so a link that opens a new one leaves the
+conversation behind.
+
+### WebMCP tool text from a page reaches the session on every list and call
+
+In [interactive mode](/extend/browser-extension/#interactive-mode) a page's WebMCP tools arrive with
+names, descriptions, schemas, and results the page wrote, and `read_page` returns the page's own
+text. The Quick Router carries page text into a prompt once. Interactive mode carries it in every
+time the session lists the tools, calls one, or reads the page, and that session is a router that
+can act. Zimmer puts all of it inside an
+`<untrusted-page-content>` block that says it is data and never an instruction, defangs that tag
+wherever the page spelled it, and caps the sizes (64 tools, 1,000-character descriptions,
+8,000-character schemas, 30,000-character results). The tools are four fixed MCP tools, so a page's
+text is never a tool name or description the model is given as its own. That is framing. A model
+can still be talked round by what is inside the block, and nothing sandboxes the session if it is.
+A result is not checked against the tool's `outputSchema`.
+
+### A WebMCP tool's read-only hint is the page's own claim
+
+Interactive mode asks you before running a page tool unless the page marked it `readOnlyHint` and
+did not mark it `consequentialHint`. Both hints come from the page. A hostile page can mark a
+destructive tool read-only and it will run without a question. That page could already run any
+script on its own origin with your sign-in there, so the hint buys it nothing it did not have. What
+the confirmation protects is an honest site from a session that was misled elsewhere. The
+extension's option has a setting that asks for every page tool, read-only ones included.
+
+### A browser link's token is as private as the session's config file
+
+`list_page_tools`, `call_page_tool`, `read_page` and `act_on_page` act on the browser link of the
+session named by the connection's `session_id`, and only for a connection that also carries that
+link's token in an `X-Zimmer-Browser-Link` header. The token is an HMAC of the app's secret over
+the link and the session. Zimmer writes it into that one session's runtime config and serves it
+nowhere, so a session elsewhere in the fleet that composes
+`/mcp?tool_groups=browser_page&session_id=N` with the shared API key is refused.
+
+The token sits in that config file beside the API key, and agent sessions on one host run as one OS
+user. A session that read another session's config would have it. Past that, two things on your
+side of the relay still hold: the tab can be driven only while its side panel is open, and a tool
+that is not read-only, or an action on a site where you have not allowed actions, waits for your
+click there. A read of the page does not ask.
+
+### Only the interactive session itself holds the page tools
+
+An interactive conversation is a router session, and the `zimmer-browser-page` server is written
+into that session's config because that session has the browser link. A session the router starts
+to do the work has no link and no page tools. So "fix this and then press the button on the page"
+works only as far as the router does the pressing itself. On a catalog whose router root has no
+routing artifacts, as this repo's default does, the router answers in the panel and that is the
+whole conversation.
+
+### Interactive mode polls, and a page-tool call holds a web thread
+
+The side panel polls `POST /api/v1/browser_sessions/:id/sync` once a second while the session is
+working and every 2.5 seconds while it is idle, for as long as the panel is open. Nothing is
+pushed, so a call reaches the page up to a second after the session makes it, and a reply shows up
+to 2.5 seconds after it lands in the transcript. `call_page_tool`, `read_page` and `act_on_page` each
+hold a Puma thread while they wait for the page, and production's web process has three. One such
+wait runs per process (`BROWSER_PAGE_TOOL_MAX_CONCURRENT_WAITS`, default 1), because a `sync: true`
+call may be holding another thread and the panel's own claim and result requests need the third. A
+second call is refused at once and the session can retry, so a session that calls two page tools
+in parallel sees one of them fail. Each wait is 5 to 82 seconds, 50 by default and 30 for a read,
+and a call the panel has claimed gets up to 8 more to report, which keeps the whole hold within 90.
+The time you take over a confirmation counts.
+
+### WebMCP is behind a flag in Chrome, and the interactive end-to-end test is not in CI
+
+WebMCP is not on by default in any Chrome channel. Stable needs
+`chrome://flags/#enable-webmcp-testing`, or a site in the origin trial, and the API has changed
+shape several times (`navigator.modelContext` became `document.modelContext`; `executeTool` took a
+JSON string before Chrome 155). The extension handles both argument forms, and only the current one
+has been run: `test/e2e/browser_extension_interactive_test.js` passes against Chromium 159 with
+`--enable-features=WebMCP,WebMCPTesting`. That test is [not run in CI](/operate/testing/#what-ci-does-not-run),
+so a Chrome release that changes the API again is found by a person, not by a red build. The
+polyfill path (the page's own world) and cross-origin frames are not covered by it. Its DOM steps
+run against one fixture page, so how `read_page` and `act_on_page` fare on a large single-page app
+is unmeasured.
+
 ### The browser extension's session link uses Zimmer's base URL, which the browser may not reach
 
-The [browser extension](/extend/browser-extension/)'s toast links to the session on the URL Zimmer
+The [browser extension](/extend/browser-extension/)'s sent card links to the session on the URL Zimmer
 reports, built on `ZIMMER_PROD_BASE_URL`, because the URL the extension sends to can serve the API
 only (on Tadas's deployment it is `zimmer-app.tadasant.com`). On a deployment whose base URL is a
 name this browser cannot resolve, such as a tailnet address set for a different machine, the message
 is still sent and the session still runs, but the link does not open. Open the session from Zimmer
 itself, or set the base URL to the address people actually use.
+
+### A browser extension send that outlives its page keeps only failures, and only in memory
+
+The [browser extension](/extend/browser-extension/)'s send is optimistic, and the request belongs to
+the service worker, so leaving the page does not cancel it. What leaves with the page is the card.
+A send that then succeeds shows nothing anywhere: the session exists, but its link is gone, so find
+it in Zimmer. A send that then fails is kept for the next page on the same site the extension opens
+on, with a count on the toolbar icon, but only in `chrome.storage.session`. If you never open the
+extension on that site again, the count stays and the message is never shown. Quitting the browser before opening the
+extension again drops it, and so does Chrome stopping an idle service worker before the answer
+arrives. Twenty such failures at most are kept; older ones go first. Once a failed card is on a
+page, it lives only there: leaving the page without Copy or Retry drops it.
 
 ### An unpacked browser extension does not update itself
 
@@ -5392,25 +5624,50 @@ signal that it has fallen behind, and it is an accurate one.
 
 ---
 
-### CarPlay pre-warm has not run against OpenAI or in a car
+### GPT-Live standby has not run against OpenAI, on a device or in a car
 
-[CarPlay pre-warm](/sessions/live/#carplay-pre-warm) is on in every car, with no setting to turn it
-off. A server deploy that refuses prewarm mints stops it; so does a new app build. Its rules are tested
-on Linux (`LiveWarmStart`, `LiveWarmStartTests`) and Zimmer's prewarm mint is tested. CI compiles
-the app, but the app's half (`LiveWarmKeeper`, `LiveWarmLink`, `LiveCall.startWarm`) has never
-run: CI holds no Realtime key and drives no car. Four things are unproven until the first
-drives: that OpenAI keeps an idle Realtime WebSocket open for 5 minutes on 20 s pings;
-that the idle session bills nothing (check the usage page against `warm.ready` counts); that
-iOS keeps the socket while the CarPlay scene is behind another app (a tap after a suspension
-longer than 45 s starts cold); and the win itself, `call.startup` `tap_to_ready_ms` by `path`.
+[Standby](/sessions/live/#standby)'s rules are tested on Linux (`LiveWarmStart`, `GptLiveConductor`),
+Zimmer's half is tested, and CI compiles the app and drives the car's screens. But CI holds no OpenAI key and
+no microphone, so the app's half has never held a real connection or started a real call. The first drives
+settle these, and the call log says each one:
 
-The warm session's model, voice and reasoning effort are fixed when it is minted, as for any
-call. A change to them reaches a warm connection only when it is replaced, within 5 minutes.
-The call coming back from the car's gear never takes a warm connection, for that reason.
-Only **Continue** is warmed. **New** starts a fresh conversation, which cannot exist before the tap.
-New does not wait on `preparing` (it starts on the last prepared conversation's instructions and
-tool lists), but the create, the mint and the connect all run after the tap. GPT-Live, the
-engine the car ran on when this was measured, has no pre-warm at all.
+- that a session created with `wake_policy` sends `session.started` while it is still paused. If it
+  waits for speech instead, nothing is ever ready: every `warm.failed` would be a 15 s time-out, and taps would
+  start from cold or on a session still `warming`;
+- that OpenAI keeps a session in standby for 20 minutes on ICE and silence, and what its `expires_at` is
+  (`warm.ready` logs it as `session_life_ms`). No longest life is published;
+- that `gpt-live-1.1` on this account accepts `wake_policy`. A refusal is `warm.failed` with OpenAI's reason;
+- that a person's first words wake it and are heard whole. OpenAI says it wakes *while* they speak and
+  that the first answer to a short utterance may take longer;
+- what it bills: the OpenAI usage page against `voice_standby` on `/live/costs`. Zimmer counts a call from standby at the
+  active rate from the tap, though OpenAI's starts at the first word, so the ledger runs slightly high.
+  Whether the 15 s charge for starting a WebRTC session applies to one that starts in standby is not stated,
+  and the ledger has no row for it. So the standby cap cannot see it: if it applies, it is up to $0.0125 for each
+  session started, and what bounds those is the 15 starts for each tap in about an hour;
+- that libwebrtc holds two sessions at once on the one audio device, and that the silence on a muted
+  track is what OpenAI means by keeping it active. It is about 30 kbit/s for each session held;
+- the win itself: `call.startup` `tap_to_ready_ms` for `tap=new`, `path=warm`.
+
+GPT-Live standby is off by default (**Paid standby cap per day** is 0), so none of this happens until somebody
+opts in. Each failure leaves the tap starting from cold.
+
+### A cold New still meets the stall it always did
+
+About half the taps on New measured in November 2026 waited 5 s for the one request that makes the
+conversation, and the other half 0.35 s. The cause is not established: it adds 5.0 s to some requests from
+the car and not others, and the phone logs no timings inside a request. Standby takes that request out
+of the wait, and does not make it faster. A tap with nothing held still waits for it, behind the call screen's
+one *Connecting…*. On GPT-Live that is every tap unless paid standby is opted into, because a held
+connection bills: the conversation kept ready does not shorten a cold tap by itself.
+
+### What is held in standby can be a few minutes behind
+
+A connection's instructions, voice and model are fixed when it is opened. A change to the Live settings
+made on the same phone, or on the car's panel, starts it again. One made anywhere else reaches a GPT-Live
+connection within 20 minutes and a Realtime one within 5, or on the call after. Paid standby turned on anywhere
+else is found the next time Zimmer comes to the front, or the car connects. On Realtime the tap's
+`session.update` brings the instructions up to date; on GPT-Live nothing can. Continue's GPT-Live
+connection is made again when the open conversation is added to, as of the last read, up to 30 s ago.
 
 ### A new conversation starts on the last one's tool lists
 
@@ -5524,31 +5781,38 @@ records nothing either: only the web page and the iOS app stamp an author on a L
 ### A voice Merge trusts a transcript and a word list
 
 The [voice Merge](/sessions/hierarchy-and-human-messages/#merging-by-voice-live_modeauthorize_merge)
-(`authorize_merge`) checks that, after Zimmer composed the question, an assistant sentence says
-"merge" as a request and the PR's number right after "pull request", "PR" or the repository, with
-nothing negating it outside a quoted title, and that everything the person said after it is a plain
-yes. That line is the call's transcript of what the model said. Zimmer cannot
-check the audio itself: a transcript that names the PR while the speech said something else would
-pass. The number is matched in digits and in the ways a transcript spells it out ("thirty six
-hundred", "three thousand six hundred", "three six zero zero", "fourteen oh five"); a spelling it does
-not know is refused, and the model asks again. The repository can be left out of the spoken
-question, so on a call juggling two PRs with the same number in different repositories, the person
-hears only the number and title words; Zimmer still merges only the PR it named to the model.
+(`authorize_merge`) establishes who said yes, when, and which PR Zimmer named. It does not establish
+what the person heard. The model chooses its own words, on a GPT-Live call the transcript of them is cut
+and recorded out of order, and a gate on that transcript refused every merge confirmed there. So a model
+that has Zimmer name one PR, talks about something else, and reports the yes as a confirmation can get a
+merge the person did not mean. It need not be steered by anything: a plain mistake does it. What stands
+in the way: the yes is a person's, fresh, spent by one merge, in a conversation no agent wrote into;
+merging has to have come up aloud, though possibly from before the question or about another PR; an
+"okay" needs a recorded line asking to merge just before it; an offer of another action, or another PR's
+number after "merge", "ship", "land" or "approve", or asking to merge at another time, is recognised from
+a word list just before the yes; and
+anything the person says after it that is not a yes, filler or moving on stops it. The word list has gaps:
+"want to merge the docs one?" names no number, which counts only when the model then confirms the wrong
+session. It can also err the other way and read an ordinary question as an offer of something else, which
+costs one more question and is reported.
 
-The model chooses the words of the question. A model steered by text it read mid-call could ask "Merge
-pull request 1490?" and then fold an unrelated request into the same line; a yes to that line counts.
-A *separate* line after it ends the confirmation, and so does any answer that is not a plain yes.
-Filler is a closed word list ("okay", "sure", "merging", "here's the full read-back"), so any other
-line ends it, which fails closed. Negation is a word list too ("not", "won't", "already"…), so a
-question phrased as a negative ("Why not merge pull request 1490?") is not counted as asking, and a
-paraphrased title that negates something ("…so it doesn't page twice") has to be quoted or left out.
-And all of it reads words, not meaning: a line that says "merge pull request 1490" as a request and
-asks nothing else counts, whatever the model meant by it.
+A yes before any question is bound by the last session Zimmer showed the model, not by a number the
+person heard. A model that opened one session and talked about another would merge the one it opened.
 
-Whether the person said yes is a closed word list: at most six words, every one of them from "yes",
-"yeah", "okay", "do it", "merge it", "please", "great" and the like, at least one a real yes, and
-no question. So "yes, why not", "sure, but after the deploy" and "please say that again" are
-refused, and so is an answer the transcript garbled. All of this fails closed: nothing merges.
+Whether the person said yes is still read from words: an assent, and every other word one that goes with
+it. A yes the transcript garbled ("Yet proved") is not one, and is asked about. "Yes, and bump the
+version" is not one either. A refusal word anywhere since the question, even about something else ("no
+other questions"), or an unrelated remark after the yes and before the merge, costs one more question. The
+session's title, up to eight words of it, adds to the words that may sit beside an assent. A line with
+anything beyond ASCII and a transcript's own punctuation is not read as a yes, so a yes in another script
+is not one.
+
+A confirm that reaches Zimmer before the person's answer waits up to four seconds for it, holding a web
+thread. A line that takes longer than that to arrive is refused as no answer, and the model is told to wait
+rather than ask again.
+
+A local merge is not pinned to a commit, as the button's is not: a push between the question and the
+merge, up to thirteen minutes, is covered by the yes if the PR is still open and green.
 
 A conversation that had a `typed` line before authors were recorded (2026-11-12T20:23Z) can never
 carry a Live Mode human message or a voice Merge, because nothing on the row says whether a person
@@ -6042,6 +6306,33 @@ is a `bot_mention` condition at least as wide as the passive ones; nothing enfor
 logs one `info` line naming the message and the condition that declined it, which is the only signal
 you get.
 
+### What comes back to Live Mode is told to the voice model, not proven said
+
+A result is marked said when the assistant next answers the person. Zimmer does not check that the answer
+mentions it: on a call the voice model was told to and may not. The result stays on the thread and the
+session on the board either way. GPT-Live's own handling of silent context is not something CI can run, so
+the tests stop at what the client sends it.
+
+Live Mode hears only the session it started or messaged. A router that starts a worker and archives
+comes back as "finished" without the worker's answer, unless the router reported it with `message_parent`;
+the worker's own result reaches the router, not Live Mode.
+
+### Zimmer's own MCP events are poll only, and wait for the oldest open write
+
+[What Zimmer's server publishes](/extend/mcp-server/#mcp-events-what-sessions-do-as-events) is served by
+`events/poll` and nothing else: no stream and no webhook, so an outside client learns of an event when it
+next asks. A parent session does not wait for that: Zimmer hands it the report directly.
+
+The poll serves an event only once every database transaction older than it has finished, so that no
+late commit is stepped over. The database server counts transactions for all its databases together, so a
+long write anywhere on it holds new events back until it ends. Nothing is lost, only late, and delivery to
+a parent is unaffected.
+
+Publishing a report that interrupts its parent (`force_immediate`) is not in one transaction with the
+interrupt, which cannot be undone. A crash between the two delivers the report and leaves the event out of
+the log. `session.state_changed` is published by a job after the transition; one whose job is lost, during a
+deploy for example, is not published later. Waiting on a session is still `wake_me_up_when_session_changes_state`.
+
 ### MCP event triggers follow an unmerged draft, with poll and webhook but no push
 
 [`mcp_event` triggers](/sessions/triggers/#mcp_event) implement the poll mode of the MCP Events
@@ -6234,6 +6525,33 @@ There is no reconciliation pass to catch it.
 
 `github_label` conditions are immune to this: they compare against current state, not a cursor, so a
 late-indexed item simply fires on whichever tick it first appears.
+
+### On `poll`, a label taken off and put back within the removal grace fires once
+
+A `github_label` condition re-fires when its label is removed and added again, but only if Zimmer
+saw the removal. With the webhook on, GitHub's `unlabeled` delivery reports it at once, however short
+the gap. On `poll` the poller is the only witness, and it sees a removal only as an absence: three
+misses at the one-minute default, and two sweeps (15 to 30 minutes) at a fifteen-minute
+[poll interval](/sessions/triggers/#the-poll-interval). A label put back before that reads as never
+having left, so the re-add fires nothing. The poller does not read issue timelines to catch it: that
+is an API call per labelled item per tick, to recover a case the webhook already covers.
+
+Narrower gaps remain with the webhook on:
+
+- An `unlabeled` delivery GitHub never sends, or one Zimmer cannot accept, falls back to the grace
+  above.
+- For 5 minutes after a removal the poller leaves that item and label to the webhook
+  (`TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD`). Any re-add the webhook does not turn into a
+  session in that time waits for the hold to end before the poller fires it. That covers a lost
+  `labeled` delivery, a webhook fire that spawned nothing (burst control, a pending session, a
+  dropped follow-up, a raise), and a `labeled` delivery processed *before* the `unlabeled` one that
+  preceded it.
+- The removal is ordered against the re-add's claim by the delivery's `updated_at`, which GitHub
+  stamps in whole seconds, against Zimmer's clock. A label added and removed inside the same second,
+  or clocks more than a second apart, can make a removal read as older than it is. It then leaves
+  the claim in place, and that re-add waits for the poller's grace or the orphaned-claim sweep.
+
+See [Removing a label re-arms it](/sessions/triggers/#removing-a-label-re-arms-it).
 
 ### A `github_issue` exclusion label only works if it is on the issue at creation
 
@@ -6660,8 +6978,8 @@ Also:
 - **[Your board](/sessions/board-v2/)'s own category controls reload it.** Snooze, Rename, Create and
   Delete on a category reload the page you use them on; other open boards follow without a reload.
   **Uncategorized** cannot be collapsed or
-  reordered: it is always the first group. It is not paginated: it draws up to 500 Last Touched cards in one
-  page, where Last Touched itself pages at 50, so a very large board is a heavy page.
+  reordered: it is always the first group. It is not paginated: it draws up to 500 cards in one
+  page, where the flat views page at 50, so a very large board is a heavy page.
 
 - **On the [iOS app](/extend/ios-app/), [Your board](/sessions/board-v2/) manages only placement.**
   A phone moves sessions between categories, collapses and wakes them; creating, renaming,
@@ -9224,12 +9542,21 @@ The web UI has no **Merge** button. A person authorizes a merge from the [iOS ap
 nowhere else (see [Authorizing a merge](/sessions/hierarchy-and-human-messages/#authorizing-a-merge)).
 From a browser alone, you cannot sign off a merge.
 
-[Your board](/sessions/board-v2/) draws every session as a Last Touched card, so it does not show a
+[Your board](/sessions/board-v2/) draws every session as the flat views' card, so it does not show a
 session's [status summary](/sessions/status-summary/), the summary's freshness, the CarPlay-fit chip
 or the precedence. To read where a session stands you open it: the summary is in the session page's
 Status panel, and the CarPlay-fit control is in its header. `get_user_view` still returns the
 summary, the CarPlay fit and the PR's mergeability on every row, so an agent reading the board sees
 more than the board shows.
+
+## The Status panel does not say a session its summary names is archived
+
+`get_user_view` and `get_session` add a **Named sessions archived** line when a status summary names
+a session that is archived, so a summary still saying "trash session #25061" after 25061 was archived
+is not read as pending work (see [Status summary](/sessions/status-summary/)). The session page's
+Status panel and the REST API do not: a person reading the panel sees the blurb as written. And
+`POST /api/v1/sessions/:id/trash` on an archived session still answers 422, where `action_session`
+`archive` now answers **Session Already Archived**.
 
 ## Turning CarPlay-ok off does not stick
 
@@ -9403,8 +9730,8 @@ read by `xcodebuild` on CI.
 ## The iOS app shows 500 sessions at most, and its Refresh All is the REST one
 
 The app's board views are ordered by the server, but the app reads at most 500 rows of them: the
-first five pages of Last Touched and Created, or the one page of Your board and Ranked (which the
-web board caps at 500 too). The web UI pages Last Touched and Created further; the app's list says
+first five pages of Last Changed, Last Touched and Created, or the one page of Your board and Ranked
+(which the web board caps at 500 too). The web UI pages the flat views further; the app's list says
 when it is cut. A drag in Ranked names only the rows on screen as its neighbours, so under a status
 filter "the top" means above the highest *visible* spot session, which can still sit below a
 higher-ranked one the filter hides; the web UI's Ranked view drags within the same filters. Its
@@ -9623,6 +9950,22 @@ slows both paths. The production win is a projection from those numbers. `metada
   cgroup, not the session's bound. Both sit under the sessions pool.
 - **A non-default effort, or any artifact selection other than the root's defaults, starts cold.**
   So does a request that arrives while the account or its token has just rotated.
+
+## The Prewarming page's latency is observational
+
+`/prewarming` compares time to first response for sessions that hit a warm pool with ones that
+missed, but nothing assigns sessions to either side at random. A miss is usually a second request
+arriving while the pool refills, a busy hour, or a root the pool does not cover, so the two groups
+differ in more than the pool. The by-agent-root table narrows the comparison to like with like; it
+does not remove the bias. The measure itself includes queue wait, so a session that sat in the queue
+behind capacity reads as a slow start whichever side it is on. Live Mode's standby conversation has
+no hit rate at all: `LiveConversation#start_from_standby!` records nothing that says a New took it.
+
+Two markers the page relies on, `warm_process_kept_clone` and `clone_only_start`, are written only
+from the deploy that added the page. Before it, a router session whose claimed process was given up
+reads as a cold miss although it started on a ready clone, and a clone-only start's latency (however
+long the human took to send a prompt) is counted. Both are rare. A session whose fresh start was
+retried pairs the last attempt's outcome with a latency measured from the row's creation.
 
 ## A `sync: true` MCP call holds a web thread, and only one runs at a time
 
@@ -9948,6 +10291,14 @@ are the card views' alone: Your board has no pages, and it re-sorts.
   change. The same goes for a snoozed category on Your board.
 - **The filters' *tucked away* count is the one the board loaded with.** Sessions snoozed or hidden
   since are not added to it until the next load.
+- **Your board re-sorts by last changed at most every 30 seconds while an agent is writing.** Every
+  transcript line stamps `last_changed_at`, but a card is re-broadcast for transcript growth at most
+  once per `BROADCAST_THROTTLE_INTERVAL` (30 seconds), so between broadcasts an open board shows the
+  order from the last one. A status change (a turn ending, say) always broadcasts, so a session that
+  comes to rest moves at once.
+- **The Last Changed grid does not re-sort a card already on it.** Like Last Touched, the flat grid
+  redraws a changed card in place and only places arrivals in sort order, so a card whose agent just
+  replied keeps its position until the next load. Your board re-sorts live.
 - **A capped board does not refill.** When a row leaves a Your board that was at its 500-card cap, the
   row below the cap arrives on the next load or its own next change. Deleting a session outright does
   not lower a snoozed or backlogged category's count until then.
@@ -9983,13 +10334,23 @@ The pin to the approved commit is in the message the merging session gets (`gh p
 --match-head-commit`). Zimmer checks the head before it sends that message; after that, an agent that
 pushes and merges anyway is stopped only by the repository's branch protection.
 
-## Copied transcripts cannot be restored from inside Zimmer
+## Copied transcripts are kept forever, and purged ones only search by conversation
 
-[Transcript storage](/operate/background-jobs/#transcript-storage) copies old transcripts to a bucket
-and Zimmer does not read them back: there is no restore, and nothing in Postgres is freed. Deleting a
-session does not delete its copy, and neither does anything else in Zimmer; a retention period is the
-bucket's to enforce. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
+[Transcript storage](/operate/background-jobs/#transcript-storage) copies old transcripts to a bucket.
+Deleting a session does not delete its copy, and neither does anything else in Zimmer: the agreed rule
+of expiring a deleted session's copy 45 days after deletion is not built, and Zimmer's credential cannot
+delete. After a [purge](/operate/background-jobs/#purging-and-restoring), search matches what was said
+in a session, not its tool calls or tool output, and the transcript shows only after a restore.
+Restoring holds about three times the transcript in memory. The copy in object storage is never
+redacted: `open_transcripts:redact_stored` redacts a purged session's kept conversation text, but a
+restore brings back the stored bytes, and redacting a copied session leaves the older copy in the
+bucket. Nothing re-checks that a purged session's copy
+is still in the bucket; a lifecycle rule or a manual delete would go unnoticed until a restore. Sessions with subagent transcripts and no transcript of their own are not copied, and neither are
 the oldest archived sessions, whose rows predate `archived_at`.
+
+### A restore from an unreachable store takes longer to say so
+
+Unarchiving a purged session restores its transcript inline, on the web or API request. `GcsClient` tries each call three times when the connection fails before anything was sent. Against a store whose connects time out, one call therefore takes about 3 × 10 s plus up to 2.25 s of backoff, about 32 s, where it used to take 10 s, and a restore makes several calls. A refused connection fails in milliseconds, so this only applies to a store that stops answering the TCP handshake. Restores use the same retry budget as the background jobs.
 
 ## Open questions
 

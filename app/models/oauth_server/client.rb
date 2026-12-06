@@ -12,13 +12,18 @@ module OauthServer
   #   row is a cache of that document, re-fetched once `metadata_expires_at`
   #   passes. See OauthServer::ClientMetadataDocument.
   #
-  # And one way that is not a registration at all: **`first_party`**, Zimmer's
-  # own iOS app, built in under a fixed `client_id`. See OauthServer::NativeApp.
+  # And two ways that are not a registration at all, both built in under a
+  # fixed `client_id`:
+  #
+  # - **`first_party`** — Zimmer's own iOS app. See OauthServer::NativeApp.
+  # - **`quick_router_app`** — a native app whose grant reaches `quick_router`
+  #   and nothing else. See OauthServer::QuickRouterApps.
   class Client < ApplicationRecord
     DCR = "dcr"
     CIMD = "cimd"
     FIRST_PARTY = "first_party"
-    REGISTRATION_TYPES = [ DCR, CIMD, FIRST_PARTY ].freeze
+    QUICK_ROUTER_APP = "quick_router_app"
+    REGISTRATION_TYPES = [ DCR, CIMD, FIRST_PARTY, QUICK_ROUTER_APP ].freeze
 
     DCR_CLIENT_ID_PREFIX = "zmc_"
 
@@ -47,6 +52,7 @@ module OauthServer
         client_id = client_id.to_s
         raise Error.new("invalid_client", "client_id is required") if client_id.blank?
         return NativeApp.client if NativeApp.client_id?(client_id)
+        return QuickRouterApps.client(client_id) if QuickRouterApps.client_id?(client_id)
         return ClientMetadataDocument.resolve!(client_id) if ClientMetadataDocument.url_client_id?(client_id)
 
         dcr.find_by(client_id: client_id) || raise(Error.new("invalid_client", "unknown client_id"))
@@ -84,6 +90,9 @@ module OauthServer
     def cimd? = registration_type == CIMD
 
     def first_party? = registration_type == FIRST_PARTY
+
+    # Whether this client's grants see `quick_router` and no other tool.
+    def quick_router_only? = registration_type == QUICK_ROUTER_APP
 
     def metadata_stale?(now = Time.current)
       metadata_expires_at.nil? || metadata_expires_at <= now

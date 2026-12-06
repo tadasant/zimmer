@@ -10,10 +10,13 @@ require "support/fake_gcs"
 class TranscriptCopyJobTest < ActiveJob::TestCase
   setup do
     @gcs = FakeGcs.start
+    # The client backs off between attempts; a test need not wait it out.
+    TranscriptStorage::GcsClient.any_instance.stubs(:pause)
     configure(TranscriptStorage::BUCKET => "zimmer-transcripts", TranscriptStorage::KEY_JSON => FakeGcs.key_json)
   end
 
   teardown do
+    FakeGcs::ConnectTimeouts.disarm
     @gcs.stop
     ENV.delete(TranscriptCopyJob::COPY_AFTER_DAYS_ENV)
   end
@@ -49,9 +52,88 @@ class TranscriptCopyJobTest < ActiveJob::TestCase
     Session.where(id: session.id).update_all([ "metadata = metadata - ?::text", TranscriptCopyJob::RETRY_AT_KEY ])
   end
 
+  def with_memory_cache
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    yield
+  ensure
+    Rails.cache = original
+  end
+
+  # Mints the access token, so the connects a test counts are the store's own.
+  def warm_token = TranscriptStorage.configuration.client.generation("warm-up")
+
   def gunzip(bytes) = Zlib::GzipReader.new(StringIO.new(bytes)).read.force_encoding("UTF-8")
 
   def object(name) = @gcs.objects.fetch(name)
+
+  test "a tick records what it resolved for the health report, off or on, and never the key" do
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    assert_nil TranscriptStorage.recorded_configuration
+
+    TranscriptCopyJob.perform_now
+    on = TranscriptStorage.recorded_configuration
+    assert on.configured?
+    assert_equal "zimmer-transcripts", on.bucket
+    assert_no_match(/PRIVATE KEY|private_key/, Rails.cache.read(TranscriptStorage::RECORDED_KEY).inspect)
+
+    configure({})
+    TranscriptCopyJob.perform_now
+    assert TranscriptStorage.recorded_configuration.off?
+
+    configure(TranscriptStorage::BUCKET => "zimmer-transcripts")
+    TranscriptCopyJob.perform_now
+    half = TranscriptStorage.recorded_configuration
+    assert_not half.off?
+    assert_includes half.problem, TranscriptStorage::KEY_JSON
+
+    travel TranscriptStorage::RECORDED_TTL + 1.minute
+    assert_nil TranscriptStorage.recorded_configuration, "a job that stopped recording is not still off"
+  ensure
+    Rails.cache = original
+  end
+
+  test "a tick that cannot reach the secret store keeps the last record, and its own problem if there is none" do
+    with_memory_cache do
+      unread = TranscriptStorage::Configuration.new(problem: "the secret store could not be read (X)", unread: true)
+      TranscriptStorage.stubs(:configuration).returns(unread)
+      TranscriptCopyJob.perform_now
+      assert_includes TranscriptStorage.recorded_configuration.problem, "could not be read"
+
+      configure(TranscriptStorage::BUCKET => "zimmer-transcripts", TranscriptStorage::KEY_JSON => FakeGcs.key_json)
+      TranscriptCopyJob.perform_now
+      TranscriptStorage.stubs(:configuration).returns(unread)
+      TranscriptCopyJob.perform_now
+      assert TranscriptStorage.recorded_configuration.configured?
+    end
+  end
+
+  test "a key pasted into the bucket's name is recorded nowhere" do
+    with_memory_cache do
+      configure(TranscriptStorage::BUCKET => FakeGcs.key_json)
+      TranscriptCopyJob.perform_now
+
+      assert_includes TranscriptStorage.recorded_configuration.problem, "is not a bucket name"
+      assert_nil TranscriptStorage.recorded_configuration.bucket
+      assert_no_match(/private_key/, Rails.cache.read(TranscriptStorage::RECORDED_KEY).inspect)
+    end
+  end
+
+  test "a record another version wrote is read for the fields this one knows" do
+    with_memory_cache do
+      Rails.cache.write(TranscriptStorage::RECORDED_KEY, { configured: true, bucket: "b", later: 1 })
+
+      assert_equal [ true, "b", nil ], TranscriptStorage.recorded_configuration.to_h.values
+    end
+  end
+
+  test "a cache that cannot be written does not stop the copy" do
+    Rails.cache.stubs(:write).raises(RuntimeError)
+    archived_session
+
+    assert_equal 1, TranscriptCopyJob.new.perform[:copied]
+  end
 
   test "copies a transcript and its subagents, readable without Zimmer, and records where" do
     content = jsonl(1_500)
@@ -176,6 +258,50 @@ class TranscriptCopyJobTest < ActiveJob::TestCase
     assert_equal 0, TranscriptCopy.count
   end
 
+  # One connect timing out is not a page: the client tries again, and nothing is ERROR.
+  test "a connect that times out once is tried again, and copies without an error" do
+    session = archived_session(content: jsonl(2))
+    warm_token
+    FakeGcs::ConnectTimeouts.arm([ 1 ])
+    Rails.logger.expects(:error).never
+
+    assert_equal 1, TranscriptCopyJob.perform_now[:copied]
+    assert TranscriptCopy.exists?(session_id: session.id)
+  end
+
+  # A store that stays unreachable still pages.
+  test "a connect that always times out is the store's failure, logged at ERROR" do
+    archived_session(content: jsonl(2))
+    warm_token
+    FakeGcs::ConnectTimeouts.arm(:all)
+    logged = []
+    Rails.logger.stubs(:error).with { |message| logged << message }
+
+    assert_equal 1, TranscriptCopyJob.perform_now[:store_failed]
+    assert_equal [ "failed after #{TranscriptStorage::GcsClient::MAX_ATTEMPTS} attempts: Net::OpenTimeout" ],
+      logged.map { |message| message[/failed after .*/] }
+    assert_equal 0, TranscriptCopy.count
+  end
+
+  test "a 503 once is tried again, and copies without an error" do
+    archived_session(content: jsonl(2))
+    @gcs.flakes.push([ "GET", 503 ], [ "POST", 503 ])
+    Rails.logger.expects(:error).never
+
+    assert_equal 1, TranscriptCopyJob.perform_now[:copied]
+  end
+
+  test "a 503 every time is the store's failure, logged at ERROR" do
+    archived_session(content: jsonl(2))
+    @gcs.refuse = 503
+    logged = []
+    Rails.logger.stubs(:error).with { |message| logged << message }
+
+    assert_equal 1, TranscriptCopyJob.perform_now[:store_failed]
+    assert logged.any? { |message| message.include?("HTTP 503") }
+    assert_equal TranscriptStorage::GcsClient::MAX_ATTEMPTS, @gcs.calls.count { |verb, path, *| verb == "GET" && path != "/token" }
+  end
+
   test "a store that cannot be reached is a failure, not an exception" do
     archived_session(content: jsonl(2))
     @gcs.stop
@@ -238,7 +364,7 @@ class TranscriptCopyJobTest < ActiveJob::TestCase
 
   test "an unrenderable line costs the measurement, not the copy" do
     archived_session(content: "not json\n" * 3)
-    SessionConversationText.any_instance.stubs(:line).raises("no")
+    SessionConversationTextRenderer.any_instance.stubs(:line).raises("no")
 
     assert_equal 1, TranscriptCopyJob.perform_now[:copied]
     assert_nil TranscriptCopy.last.conversation_byte_size
@@ -351,7 +477,7 @@ class TranscriptCopyJobTest < ActiveJob::TestCase
     session = archived_session(content: "my private words\n")
     Rails.logger.expects(:warn).never
 
-    assert_equal "", SessionConversationText.new(session).line("my private words\n", 0)
+    assert_equal "", SessionConversationTextRenderer.new(session).line("my private words\n", 0)
   end
 
   test "a connection dropped during the read-back is the store's failure, not the session's" do

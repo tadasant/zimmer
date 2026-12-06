@@ -29,6 +29,14 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     }
   end
 
+  def with_local_base_url(value)
+    original = ENV[AppUrl::LOCAL_BASE_URL_KEY]
+    value.nil? ? ENV.delete(AppUrl::LOCAL_BASE_URL_KEY) : ENV[AppUrl::LOCAL_BASE_URL_KEY] = value
+    yield
+  ensure
+    original.nil? ? ENV.delete(AppUrl::LOCAL_BASE_URL_KEY) : ENV[AppUrl::LOCAL_BASE_URL_KEY] = original
+  end
+
   def rpc(method, params = {}, id: 1, headers: @headers, path: "/mcp")
     post path, params: { jsonrpc: "2.0", id: id, method: method, params: params }.to_json, headers: headers
     response.body.presence && JSON.parse(response.body)
@@ -391,6 +399,34 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     Sessions::SyncReply.reset_semaphore!
   end
 
+  # A second public hostname (an edge that serves only /mcp, admitted by
+  # ZIMMER_ALLOWED_HOSTS) forwards its own name. The links a tool returns must
+  # still point at the configured host, which serves the pages they name.
+  test "tool links use the configured base URL, not the host the request arrived on" do
+    with_local_base_url("https://zimmer.example.org/") do
+      host! "zimmer-mcp.example.org"
+      body = rpc("tools/call", { "name" => "quick_router", "arguments" => { "prompt" => "a job" } },
+                 headers: @headers.merge("X-Forwarded-Host" => "zimmer-mcp.example.org", "X-Forwarded-Proto" => "https"))
+
+      session = Session.order(:id).last
+      text = body.dig("result", "content", 0, "text")
+      assert_includes text, "https://zimmer.example.org/sessions/#{session.id}"
+      refute_includes text, "zimmer-mcp.example.org"
+    end
+  end
+
+  # Without a configured base URL there is no canonical host to prefer, and the
+  # placeholder or localhost would be worse than the host the caller reached.
+  test "tool links fall back to the request's host when no base URL is configured" do
+    with_local_base_url(nil) do
+      host! "zimmer.self-hosted.example"
+      body = rpc("tools/call", { "name" => "quick_router", "arguments" => { "prompt" => "a job" } })
+
+      session = Session.order(:id).last
+      assert_includes body.dig("result", "content", 0, "text"), "http://zimmer.self-hosted.example/sessions/#{session.id}"
+    end
+  end
+
   test "tools/call runs a tool and returns text content" do
     body = rpc("tools/call", { "name" => "get_configs", "arguments" => {} })
 
@@ -462,5 +498,28 @@ class McpControllerTest < ActionDispatch::IntegrationTest
 
     assert_includes text, "`zimmer`"
     refute_includes text, "`general-agent`"
+  end
+
+  test "the browser link token arrives as a header, and the page tools refuse a connection without it" do
+    key, = ApiKey.mint!(name: "chrome", grant: ApiKey::BROWSER_INTERACTIVE_GRANT)
+    session = sessions(:waiting)
+    link = BrowserLink.create!(session: session, api_key: key, page_url: "https://shop.example/", page_origin: "https://shop.example", last_seen_at: Time.current)
+    call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_page_tools", arguments: {} } }
+    path = "/mcp?tool_groups=browser_page&session_id=#{session.id}"
+    api_key = ApiKey.env_keys.first
+
+    post path, params: call, headers: { "X-API-Key" => api_key }, as: :json
+    result = JSON.parse(response.body).fetch("result")
+    assert result["isError"], "the fleet's key and the session's id are not enough"
+    refute_includes result.dig("content", 0, "text"), "shop.example"
+
+    post path, params: call, headers: { "X-API-Key" => api_key, BrowserLink::MCP_TOKEN_HEADER => link.mcp_token }, as: :json
+    result = JSON.parse(response.body).fetch("result")
+    refute result["isError"]
+    assert_includes result.dig("content", 0, "text"), "https://shop.example/"
+
+    # A token in the query string or the body is not one.
+    post "#{path}&browser_link_token=#{link.mcp_token}", params: call.merge(browser_link_token: link.mcp_token), headers: { "X-API-Key" => api_key }, as: :json
+    assert JSON.parse(response.body).dig("result", "isError")
   end
 end

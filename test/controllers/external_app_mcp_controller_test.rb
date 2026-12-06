@@ -97,7 +97,8 @@ class ExternalAppMcpControllerTest < ActionDispatch::IntegrationTest
     session = Session.order(:id).last
     assert_equal "fired", json["outcome"]
     assert_equal session.id, json["session"]["id"]
-    assert_equal "http://www.example.com/sessions/#{session.id}", json["session"]["url"]
+    # The configured base URL when one is set (agent containers set one), else the request's host.
+    assert_equal "#{AppUrl.link_base_url("http://www.example.com")}/sessions/#{session.id}", json["session"]["url"]
     assert_equal "Vet the listing listing-7", session.prompt
     assert_equal @app.id, session.metadata["external_app_id"]
   end

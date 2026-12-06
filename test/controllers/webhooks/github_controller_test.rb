@@ -423,6 +423,20 @@ class Webhooks::GithubLabelDeliveryTest < ActionDispatch::IntegrationTest
     assert_empty @condition.reload.github_seen_items
   end
 
+  # #1692: the merge gate's "take the label off, rebase, put it back" — inside one poll interval —
+  # end to end through the endpoint.
+  test "a pull_request.unlabeled delivery re-arms the label, so putting it back fires again" do
+    assert_difference(-> { Session.count }, 1) { deliver_labeled(60) }
+    # A second on: GitHub stamps the removal in whole seconds, and the claim was taken this one.
+    travel(1.second) do
+      assert_no_difference(-> { Session.count }) { deliver_labeled(60, action: "unlabeled") }
+    end
+
+    assert_equal 0, TriggerEventClaim.count
+    assert_equal "pull_request.unlabeled", WebhookDelivery.order(:id).last.event_type
+    assert_difference(-> { Session.count }, 1) { deliver_labeled(60) }
+  end
+
   test "a pull request opened carrying the label fires; one opened without it does not" do
     assert_difference -> { Session.count }, 1 do
       deliver_labeled(50, action: "opened", label: nil, labels: [ LABEL ])

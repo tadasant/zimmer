@@ -95,6 +95,15 @@ Rails.application.routes.draw do
     # already answered.
     resources :trigger_event_claims, only: [ :index, :show ]
     resources :webhook_deliveries, only: [ :index, :show ]
+    # Read-only: what Zimmer's MCP server publishes as MCP Events, and who hears it (SessionEvents).
+    resources :session_events, only: [ :index, :show ]
+    resources :session_event_subscriptions, only: [ :index, :show ]
+    # Read-only: LiveConversations::BackgroundResults writes every row.
+    resources :live_background_results, only: [ :index, :show ]
+    # Read-only: the browser extension's interactive mode writes every row
+    # (Api::V1::BrowserSessionsController, BrowserInteractive::PageToolCall).
+    resources :browser_links, only: [ :index, :show ]
+    resources :browser_tool_calls, only: [ :index, :show ]
     # Read-only: Github::PrWebhookIngest writes every row from a verified delivery.
     resources :github_pr_signals, only: [ :index, :show ]
     # Read-only: McpEventSubscriptionsJob owns every row (see McpEventWebhookSubscriptionDashboard).
@@ -156,6 +165,9 @@ Rails.application.routes.draw do
     resources :session_transcript_chunks, only: [ :index, :show ]
     # Read-only: a row says verified bytes are in object storage, which an edit cannot make true.
     resources :transcript_copies, only: [ :index, :show ]
+    # Read-only, like the copies: what a purge kept, and how each restore drill went.
+    resources :session_conversation_texts, only: [ :index, :show ]
+    resources :transcript_restore_drills, only: [ :index, :show ]
     resources :trigger_conditions
     resources :triggers
     # The roster of named humans. Full CRUD: this is where a Slack user ID is
@@ -253,6 +265,18 @@ Rails.application.routes.draw do
       # page. Write-only by shape — one action, one response — and opened by an
       # ApiKey with the `quick_router` grant, which nothing else here accepts.
       post "quick_router", to: "quick_router#create"
+
+      # The browser extension's interactive mode: a conversation in the side
+      # panel, and the relay for the page's WebMCP tools. Authenticated by an
+      # ApiKey with the `browser_interactive` grant, for the sessions it started.
+      resources :browser_sessions, only: [ :create, :destroy ] do
+        member do
+          post :sync
+          post :messages
+          post "tool_calls/:call_id/claim", action: :claim_tool_call, as: :claim_tool_call
+          post "tool_calls/:call_id/result", action: :finish_tool_call, as: :finish_tool_call
+        end
+      end
       # Live Mode, for the iOS app; an API key may only read. The same verbs as
       # the web routes; see Api::V1::LiveConversationsController.
       get "live", to: "live_conversations#modes"
@@ -266,6 +290,7 @@ Rails.application.routes.draw do
       get "live/costs", to: "live_costs#show"
       get "live/usage_events", to: "live_costs#events"
       resources :live_conversations, only: [ :index, :show, :create ] do
+        post :standby, on: :collection
         post :switch, on: :collection
         member do
           get :sessions
@@ -279,6 +304,7 @@ Rails.application.routes.draw do
           post :tool_calls
           post :turns
           post :session_update
+          post :background_results
         end
         # Its scratchpad (LiveConversations::Scratchpad); every route takes the app's sign-in.
         resources :scratchpad_entries, only: %i[index create update destroy], controller: "live_scratchpad_entries" do
@@ -628,6 +654,8 @@ Rails.application.routes.draw do
   # Every form on the Costs page, one OperatingCosts::Actions action each.
   post "costs/actions", to: "operating_costs#perform", as: :operating_costs_actions
   get "inference", to: "inference#show", as: :inference
+  # How often a session start took something warm, and what it saved.
+  get "prewarming", to: "prewarming#show", as: :prewarming
   # The surface was called Quotas until it grew a Pi tab that has no quota in
   # it. The old address is kept — permanently, not as a deprecation window —
   # because it is in the wild: Slack messages, alert bodies, and the runbooks
@@ -687,6 +715,7 @@ Rails.application.routes.draw do
       post :tool_calls
       post :turns
       post :session_update
+      post :background_results
     end
     # The conversation's scratchpad (LiveConversations::Scratchpad): the index
     # is the page that edits it.
@@ -840,6 +869,7 @@ Rails.application.routes.draw do
     member do
       post :archive
       post :unarchive
+      post :restore_transcript
       post :undo_archive
       post :follow_up
       post :refresh

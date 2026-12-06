@@ -83,11 +83,18 @@ class SessionDashboard < Administrate::BaseDashboard
     memory_boost_expires_at: Field::DateTime,
     last_broadcast_to_index_at: Field::DateTime,
     last_timeline_entry_at: Field::DateTime,
+    # What the Last Changed view and Your board sort on (Session#stamp_last_changed_at).
+    last_changed_at: Field::DateTime,
     # Summaries of the chunk set in `session_transcript_chunks`, which is where the
     # conversation itself lives (#110). Rendered because they are the cheap answer
     # to "how big is this session" that the transcript itself is not.
     transcript_byte_size: Field::Number,
     transcript_line_count: Field::Number,
+    # Set when TranscriptPurger deleted the chunks; the copy it verified, and that a
+    # restore reads back, is transcript_purge_copy_id.
+    transcript_purged_at: Field::DateTime,
+    transcript_purge_copy_id: Field::Number,
+    transcript_restored_at: Field::DateTime,
     created_at: Field::DateTime,
     updated_at: Field::DateTime
   }.freeze

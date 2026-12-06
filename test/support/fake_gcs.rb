@@ -19,6 +19,39 @@ class FakeGcs
   attr_accessor :before_finish
   # What the upload's Location header is built from; a test points it elsewhere.
   attr_accessor :location_base
+  # [verb, status] pairs: the next request with the first pair's verb is answered with its
+  # status, and the pair is used up.
+  attr_reader :flakes
+
+  # Makes chosen Net::HTTP connects in this process time out, as a store that does not
+  # answer the TCP handshake would. Counted from #arm; inert until then.
+  module ConnectTimeouts
+    class << self
+      # +which+ is the 1-based connects to time out, or :all.
+      def arm(which)
+        @connects = 0
+        @which = which
+      end
+
+      def disarm = @which = nil
+
+      def times_out?
+        return false unless @which
+
+        @connects += 1
+        @which == :all || @which.include?(@connects)
+      end
+    end
+
+    private
+
+    def connect
+      raise Net::OpenTimeout, "execution expired" if ConnectTimeouts.times_out?
+
+      super
+    end
+  end
+  Net::HTTP.prepend(ConnectTimeouts)
 
   def self.start = new.tap(&:start)
 
@@ -26,6 +59,7 @@ class FakeGcs
     @objects = {}
     @uploads = {}
     @calls = []
+    @flakes = []
     @generation = 1_000
   end
 
@@ -78,6 +112,7 @@ class FakeGcs
   def answer(verb, path, query, headers, body)
     return [ 200, JSON.generate(access_token: "fake-token", expires_in: 3600) ] if path == "/token"
     return [ refuse, "denied" ] if refuse
+    return [ flakes.shift.last, "try again" ] if flakes.first&.first == verb
     return [ 401, "" ] unless verb == "PUT" || headers["authorization"] == "Bearer fake-token"
 
     case [ verb, path ]

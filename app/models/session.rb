@@ -83,6 +83,11 @@ class Session < ApplicationRecord
   # The Your board category a person dragged this session into, or nil for
   # Uncategorized. Presentation only. Written by BoardCategories::Assign alone.
   belongs_to :board_category, optional: true
+  # What this session has published as MCP Events, and who hears it (SessionEvents).
+  has_many :session_events, dependent: :delete_all
+  has_many :event_subscriptions, class_name: "SessionEventSubscription", dependent: :delete_all
+  has_many :live_background_results, dependent: :delete_all
+  has_many :event_subscriptions_held, as: :subscriber, class_name: "SessionEventSubscription", dependent: :delete_all
   has_many :child_sessions, class_name: "Session", foreign_key: :parent_session_id, dependent: :nullify
 
   # The second lineage edge: seniors that queued or interrupted this session
@@ -265,6 +270,9 @@ class Session < ApplicationRecord
   # the broadcast callback fires correctly even when status changes are followed by
   # other database operations in the same transaction.
   before_save :track_status_change_for_broadcast
+
+  # Session#last_changed_at — see #stamp_last_changed_at.
+  before_save :stamp_last_changed_at
   after_update_commit :broadcast_status_change, if: :status_changed_in_transaction?
 
   # Broadcast metadata changes to session detail page (e.g., clone_path, failure_reason, exit_status, exception_class)
@@ -746,6 +754,15 @@ class Session < ApplicationRecord
       "sessions.created_at) DESC"
   )
 
+  # SQL ordering for "last changed": the dashboard's Last Changed view, Your board
+  # inside each category (Sessions::BoardV2), `view=last_changed` on
+  # GET /api/v1/sessions and `get_user_view`. Session#last_changed_at is the Ruby
+  # twin, so a live card delivery sorts where this would have put it. A row whose
+  # column is still NULL (it predates the column and the backfill has not reached
+  # it, or an old container created it during a deploy) counts from when it was
+  # created.
+  LAST_CHANGED_ORDER = Arel.sql("COALESCE(sessions.last_changed_at, sessions.created_at) DESC")
+
   # Character limits for prompts and goals
   # These limits are set to allow for large prompts while staying well within
   # Claude's ~200k token context window (~800k-1M characters). The prompt limit
@@ -912,6 +929,7 @@ class Session < ApplicationRecord
   validate :parent_session_must_exist, if: :parent_session_id_changed?
 
   after_create :set_default_title
+  after_create :subscribe_parent_to_events, if: :parent_session_id?
   after_create_commit :enqueue_session_inference
   # A session started from CarPlay — the app's CarPlay screen, or a Live Mode
   # conversation on CarPlay delegating — starts in the driver's view.
@@ -1694,6 +1712,14 @@ class Session < ApplicationRecord
       return parsed if parsed
     end
     created_at
+  end
+
+  # When something other than a human last changed this session — the sort key of
+  # the Last Changed view and of Your board inside each category. Falls back to
+  # created_at for a row the backfill has not reached, like LAST_CHANGED_ORDER.
+  # What counts is #stamp_last_changed_at.
+  def last_changed_at
+    super || created_at
   end
 
   # Stamp the session with a fresh user-activity marker. Called from controller
@@ -3140,7 +3166,43 @@ class Session < ApplicationRecord
     end
   end
 
+
   private
+
+  # The write side of #last_changed_at. It moves when the session changes without a
+  # human doing it in that moment:
+  #
+  #   * the agent wrote to its transcript or called an MCP tool — the transcript
+  #     poller saves last_timeline_entry_at on each (TranscriptPollerService), and
+  #     a queued message returning a running turn to the queue saves it too;
+  #   * a turn started or ended — any status change into or out of `running`
+  #     (start, pause, an elicitation blocking or unblocking, a self-archive, a
+  #     turn handed back to the queue). A person stopping a running turn
+  #     (Interrupt) or trashing a running session counts too: the turn ended;
+  #   * the session failed (not restored from the trash into `failed`, which is a
+  #     person's Undo).
+  #
+  # It does NOT move for what a person does to a session between turns: opening or
+  # viewing it, marking it or its notifications read, sending or queueing a
+  # follow-up (that is `resume`, needs_input -> waiting; the turn it leads to
+  # counts once a worker starts it), archiving or unarchiving it from rest,
+  # snoozing, hiding, renaming, recategorizing or reranking it. None of
+  # those touch status-into-or-out-of-running or last_timeline_entry_at.
+  # touch_user_activity! / touch_user_view! write metadata only, and
+  # reset_elapsed_time_counter writes last_timeline_entry_at with update_column,
+  # which skips this callback.
+  def stamp_last_changed_at
+    if new_record?
+      self[:last_changed_at] ||= Time.current
+      return
+    end
+
+    automated =
+      will_save_change_to_last_timeline_entry_at? ||
+      (will_save_change_to_status? &&
+        (status_in_database == "running" || running? || (failed? && status_in_database != "archived")))
+    self[:last_changed_at] = Time.current if automated
+  end
 
   # Write the back-reference the replaced session was missing (#801).
   #
@@ -3390,6 +3452,12 @@ class Session < ApplicationRecord
 
   def record_carplay_engagement_at_creation
     Sessions::RecordCarplayEngagement.call(self)
+  end
+
+  # Zimmer is the MCP Events client for a parent session (SessionEventSubscription):
+  # spawning a session subscribes the one that spawned it.
+  def subscribe_parent_to_events
+    SessionEventSubscription.for_parent!(self)
   end
 
   def set_default_title

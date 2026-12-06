@@ -102,6 +102,62 @@ class SessionStatusSummary < ApplicationRecord
     summary.gsub(Regexp.new(format(SELF_LINK.source, id: session_id)), '#\k<fragment>')
   end
 
+  # How a summary names another session: a link to its page, or "session #123".
+  # The prose form needs the "#", so "2 sessions 3 days ago" names nothing.
+  MENTION_PATTERNS = [ %r{/sessions/(\d+)\b}, /\bsession\s+#(\d+)\b/i ].freeze
+
+  # The OTHER sessions this summary names, in the order it names them.
+  def mentioned_session_ids
+    text = summary.to_s
+    MENTION_PATTERNS.flat_map { |pattern| text.scan(pattern).flatten }.map(&:to_i).uniq - [ session_id ]
+  end
+
+  # A summary is only rewritten when its own session moves. A summary that asks
+  # the human to act on ANOTHER session ("optionally trash the orphan session
+  # #25061") keeps asking after that session is archived, and reads as
+  # "current" the whole time — which is how Live Mode kept offering to archive a
+  # session that was already archived. These are the sessions it names that are
+  # archived now, so a reader can say so instead.
+  #
+  # Not narrowed to sessions archived after the summary was written: the fork
+  # that writes a summary knows only its own session's conversation, so a
+  # summary regenerated after the archive can repeat the same stale advice.
+  #
+  # One query for every summary passed, so a board page costs one lookup.
+  #
+  # @param records [Array<SessionStatusSummary, nil>]
+  # @return [Hash{Integer => Array<Session>}] summary id => the archived
+  #   sessions it names, in the order it names them; summaries with none are absent
+  def self.archived_mentions(records)
+    records = Array(records).compact.select { |record| record.summary.present? }
+    mentions = records.to_h { |record| [ record, record.mentioned_session_ids ] }
+    ids = mentions.values.flatten.uniq
+    return {} if ids.empty?
+
+    archived = Session.where(id: ids, status: :archived).pluck(:id).to_set
+    mentions.each_with_object({}) do |(record, named), out|
+      ended = named.select { |id| archived.include?(id) }
+      out[record.id] = ended if ended.any?
+    end
+  end
+
+  # One line for a reader of the summary, or nil when it names no archived
+  # session. Aimed at the voice assistant above all: an archive or trash the
+  # summary asks for is done, not something to retry. It says only that — a
+  # parent's "child #X finished; merge its PR" still stands after #X archives
+  # itself, so the line must not call everything about #X settled.
+  #
+  # @param ids [Array<Integer>]
+  def self.archived_mentions_line(ids)
+    return nil if ids.blank?
+
+    one = ids.size == 1
+    it = one ? "it" : "them"
+    "#{one ? 'Session' : 'Sessions'} #{ids.map { |id| "##{id}" }.to_sentence}, named in this summary, " \
+      "#{one ? 'is' : 'are'} archived now. If the summary asks to archive or trash #{it}, that is already done: " \
+      "do not raise it as pending or try again. Anything else it asks still stands."
+  end
+
   private
 
   # Re-renders the Status panel on the session detail screen (full page and

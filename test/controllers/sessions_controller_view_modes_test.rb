@@ -2,12 +2,14 @@ require "test_helper"
 require "mocha/minitest"
 
 # Tests for the dashboard view modes on SessionsController#index. Besides
-# Your board (`board_v2`), the dashboard supports two flat sort modes selected via
+# Your board (`board_v2`), the dashboard supports three flat sort modes selected via
 # ?view=:
+#   - last_changed  → single list ordered by last_changed_at (the last automated
+#                     change, falling back to created_at), most-recent first
 #   - last_touched  → single list ordered by last_user_activity_at (metadata,
 #                     falling back to created_at), most-recent first
 #   - created_desc  → single list ordered purely by created_at desc
-# Both flatten the presentation into a paginated card grid sorted by one factor.
+# All flatten the presentation into a paginated card grid sorted by one factor.
 # Desktop defaults to Your board, mobile defaults to last_touched, and an
 # explicit choice persists via cookie.
 class SessionsControllerViewModesTest < ActionDispatch::IntegrationTest
@@ -103,7 +105,7 @@ class SessionsControllerViewModesTest < ActionDispatch::IntegrationTest
     get root_path(view: "board_v2"), headers: { "User-Agent" => DESKTOP_UA }
     assert_response :success
     assert_select "[aria-label='Dashboard view mode'] a[aria-pressed='true']", text: "Your board"
-    assert_select "[aria-label='Dashboard view mode'] a", count: 4
+    assert_select "[aria-label='Dashboard view mode'] a", count: 5
   end
 
   # ---- Explicit selection + persistence -------------------------------------
@@ -122,14 +124,29 @@ class SessionsControllerViewModesTest < ActionDispatch::IntegrationTest
     make_session
 
     # First, explicitly pick the flat view (sets the cookie).
-    get dashboard_board_path(view: "last_touched"), headers: { "User-Agent" => DESKTOP_UA }
-    assert_select "#flat_sessions", true
+    get root_path(view: "last_touched"), headers: { "User-Agent" => DESKTOP_UA }
+    assert_response :success
 
     # A subsequent visit with no param (still desktop) keeps the flat view.
     get dashboard_board_path, headers: { "User-Agent" => DESKTOP_UA }
     assert_response :success
     assert_select "#flat_sessions", true, "the persisted explicit choice should survive navigation"
     assert_select "#board_v2", false
+  end
+
+  # An open page fetches its board again by itself, and re-requests itself when its
+  # socket drops. Neither is somebody choosing a view.
+  test "a board fetch or a backfill does not change the remembered view" do
+    make_session
+    get root_path(view: "last_touched"), headers: { "User-Agent" => DESKTOP_UA }
+
+    get dashboard_board_path(view: "ranked"), headers: { "User-Agent" => DESKTOP_UA }
+    assert_response :success
+    assert_equal "last_touched", cookies[:sessions_view]
+
+    get root_path(view: "ranked"), headers: { "User-Agent" => DESKTOP_UA, "X-Zimmer-Backfill" => "1" }
+    assert_response :success
+    assert_equal "last_touched", cookies[:sessions_view]
   end
 
   test "an invalid view param falls back to the default" do
@@ -140,6 +157,36 @@ class SessionsControllerViewModesTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_select "#board_v2", true, "invalid view should fall back to desktop default"
     assert_select "#flat_sessions", false
+  end
+
+  # ---- last_changed ordering -------------------------------------------------
+
+  test "last changed view orders by the last automated change, and a person opening a session does not move it" do
+    agent_replied = make_session
+    agent_replied.update_columns(created_at: 3.hours.ago, last_changed_at: 10.minutes.ago)
+    opened = make_session
+    opened.update_columns(created_at: 2.hours.ago, last_changed_at: 1.hour.ago)
+    opened.touch_user_view!
+
+    get dashboard_board_path(view: "last_changed"), headers: { "User-Agent" => DESKTOP_UA }
+
+    assert_response :success
+    assert_equal [ "session_#{agent_replied.id}", "session_#{opened.id}" ], flat_card_ids
+    assert_select "#flat_sessions", text: /Sorted by last changed/
+    assert_select "[data-session-grid-sort-key-value='lastChangedAt']"
+    assert_select "#session_#{agent_replied.id}[data-last-changed-at='#{(agent_replied.reload.last_changed_at.to_f * 1000).to_i}']"
+
+    get dashboard_board_path(view: "last_touched"), headers: { "User-Agent" => DESKTOP_UA }
+    assert_equal [ "session_#{opened.id}", "session_#{agent_replied.id}" ], flat_card_ids,
+      "the same two sessions, by last touched, the other way round"
+  end
+
+  test "the view switcher offers Last Changed" do
+    make_session
+
+    get root_path, headers: { "User-Agent" => DESKTOP_UA }
+
+    assert_select "[aria-label='Dashboard view mode'] a", text: "Last Changed"
   end
 
   # ---- last_touched ordering -------------------------------------------------

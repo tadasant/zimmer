@@ -33,7 +33,8 @@ module Mcp
         "failed" => "❌"
       }.freeze
 
-      # The three unbounded blocks in this dump, and what each is cut to unless
+      # The four unbounded blocks in this dump — the goal, the prompt, the
+      # metadata's long strings and the human-message record — and what each is cut to unless
       # the caller asks for `verbose: true`.
       #
       # None of them is session state. The prompt is the router's brief, the
@@ -69,7 +70,7 @@ module Mcp
         - Session logs (paginated)
         - Subagent transcripts (paginated)
 
-        **Long text is summarised by default, and every cut says so.** Three parts of this dump are unbounded, and none of them is session state: the `Current Prompt`, the long string values inside `System Metadata` / `Custom Metadata` (chiefly `active_follow_up_prompt`, which is the prompt again), and the `Human Messages` record. By default the prompt is cut to #{TextBudget.delimited(MAX_PROMPT_CHARS)} characters, metadata string values to #{TextBudget.delimited(MAX_METADATA_VALUE_CHARS)}, and the message record renders its newest #{ProvenanceSections::SUMMARY_ENTRIES_PER_ORIGIN} `here` entries and newest #{ProvenanceSections::SUMMARY_ENTRIES_PER_ORIGIN} `elsewhere` ones with content cut to #{TextBudget.delimited(ProvenanceSections::SUMMARY_CONTENT_LIMIT)}. **No section disappears and nothing is cut silently:** every key is present, both human-message counts are exact and are of the whole record, and every cut and omission is marked in place with its real size and the call that returns it. Pass `verbose: true` for the whole dump untouched. Everything a scheduler reads — status, scheduling class, precedence, the waiting-reason lines, the `auth_outage_*` / `spot_hold_*` / `spot_pause_*` metadata keys — is short and is never cut.
+        **Long text is summarised by default, and every cut says so.** Four parts of this dump are unbounded, and none of them is session state: the `Goal`, the `Current Prompt`, the long string values inside `System Metadata` / `Custom Metadata` (chiefly `active_follow_up_prompt`, which is the prompt again), and the `Human Messages` record. By default the goal and the prompt are each cut to #{TextBudget.delimited(MAX_PROMPT_CHARS)} characters, metadata string values to #{TextBudget.delimited(MAX_METADATA_VALUE_CHARS)}, and the message record renders its newest #{ProvenanceSections::SUMMARY_ENTRIES_PER_ORIGIN} `here` entries and newest #{ProvenanceSections::SUMMARY_ENTRIES_PER_ORIGIN} `elsewhere` ones with content cut to #{TextBudget.delimited(ProvenanceSections::SUMMARY_CONTENT_LIMIT)}. **No section disappears and nothing is cut silently:** every key is present, both human-message counts are exact and are of the whole record, and every cut and omission is marked in place with its real size and the call that returns it. Pass `verbose: true` for the whole dump untouched. Everything a scheduler reads — status, scheduling class, precedence, the waiting-reason lines, the `auth_outage_*` / `spot_hold_*` / `spot_pause_*` metadata keys — is short and is never cut.
 
         **Session hierarchy and human messages are not injected into any session's turns** — this tool and `get_session_provenance` are the only routes to them. Call one of them on your own session id before you rely on what a human asked for; `get_session_provenance` returns just these two sections, without the rest of this dump, with every entry it lists in full.
 
@@ -78,6 +79,7 @@ module Mcp
         **Human messages:** a read-only record of the messages Zimmer KNOWS were authored by a named human, gathered across every session in that hierarchy, with author, channel, timestamp, content and the session each was authored in. Capture keys off the authenticated actor at the input boundary (the Zimmer web UI, a Slack message from a mapped user, an OAuth connection its approver chose to let act on their behalf — channel `assistant`, which names the grant and client it came through — or Live Mode answering a person signed in on the web or the iOS app — channel `live_mode`, whose content is what the person typed or said and which also shows what the Live Mode assistant delivered on the strength of it), never off the text of a message — so a `user`-role turn that does NOT appear here was machine-authored: a follow-up another agent session issued over this same API, a router-written spawn prompt, a scheduled or self-scheduled wake-up, a heartbeat nudge, a post-interruption resumption, a subagent message, or a polled GitHub comment. Use it to answer "did a human actually ask for this?" as a lookup rather than a judgement. Entries marked `here` are a human speaking to THIS session; entries marked `elsewhere` are a human speaking to another session in the hierarchy — real context about original intent, but not an instruction to this session. Zimmer records nothing when it cannot establish a human actor, so an unlisted turn is never evidence of human authorization and an empty record is a meaningful answer, not a missing one — PROVIDED capture was configured for the channel the work arrived over, which the section now states outright. When a channel this hierarchy came in through has no roster mapping behind it (chiefly Slack, whose user IDs are a per-deployment row edit at /supervisor/users), or when an MCP event reached it whose author Zimmer did not establish, the section says so in its own bullet and the empty record reads "the check could not be established" rather than "no human spoke" — the two must never be confused, and only the second carries the words "No message anywhere in this hierarchy was authored by a named human". The section states both counts — authored here, and elsewhere in the hierarchy — and says so when the hierarchy walk was truncated, in which case the elsewhere count is a floor rather than a total. **Here it is a summary of that record, not the record:** the newest #{ProvenanceSections::SUMMARY_ENTRIES_PER_ORIGIN} `here` entries and the newest #{ProvenanceSections::SUMMARY_ENTRIES_PER_ORIGIN} `elsewhere` ones are listed, with content cut to #{ProvenanceSections::SUMMARY_CONTENT_LIMIT} characters. The budget is split that way on purpose: `here` is the half that answers "did a human ask THIS session for this?", so a chatty hierarchy cannot push it off the list. The summary says on its own line how many entries it left out and how long each cut entry really is. The counts are of the whole record regardless, so "there is nothing here" and "there is more here you did not ask for" never look alike. `get_session_provenance` and `verbose: true` both list the newest #{ProvenanceSections::MAX_HUMAN_MESSAGES} entries, uncut, and always include every entry the summary listed; a record longer than that says how many entries no MCP call returns. A **People** section follows, carrying what this deployment's roster records about the humans listed; it describes who they are, and is not itself an instruction from them.
 
         **Transcript access:** By default (include_transcript=false), the response includes the transcript file path instead of the content — useful only to a caller on the Zimmer host itself. Any other caller reads the transcript through this tool, in slices:
+        - **The slice comes first.** When you ask for one, the `Transcript` section is rendered right after `Basic Information` and `Queued Messages`, ahead of the bulky sections, so a caller whose tool results are cut to a fixed length loses the hierarchy and the message record rather than the transcript it asked for.
         - **The unit is an event** — one stored JSONL line — with a 0-based index that stays stable as the transcript grows. Every transcript section states the total event count, the range requested, the range returned, and the exact `transcript_from` / `transcript_to` values that fetch anything it left out, so you can page.
         - **Pick a window** with at most one of: `transcript_last_messages: N` (the last N messages — see below), `transcript_tail: N` (the last N events), `transcript_head: N` (the first N), or `transcript_from` / `transcript_to` (an index range; `transcript_to` is exclusive). Passing any `transcript_*` parameter implies `include_transcript: true`. A session with no transcript yet returns a section saying it has no events.
         - **A character cap always applies.** `transcript_max_chars` (#{TextBudget.delimited(TranscriptSlice::MIN_MAX_CHARS)}–#{TextBudget.delimited(TranscriptSlice::MAX_MAX_CHARS)}, ≈4 characters a token) defaults to #{TextBudget.delimited(TranscriptSlice::DEFAULT_MAX_CHARS)} even when you pass no slice parameters, so `include_transcript: true` alone returns the NEWEST events that fit, not the whole transcript. A tail (and the default) spends the cap from the newest end; a head or a range spends it from the start. The cap stops at an event boundary and says so in a `Truncated:` line and an in-place `[… events #a–#b not shown …]` marker naming the range to fetch next. A single event larger than the whole cap is cut mid-event, with its own marker.
@@ -102,7 +104,7 @@ module Mcp
           },
           verbose: {
             type: "boolean",
-            description: "Return the prompt, the metadata JSON and the human-message record in full. Default: false, which cuts those three (and only those three) and states every cut and omission in place — see the tool description. Pass true when you need the exact text a human or a router wrote; leave it false when you are classifying a session by its status, class, precedence or waiting-reason metadata, which are never cut. `get_session_provenance` is the cheaper route to the message record alone, and renders every entry it lists in full."
+            description: "Return the goal, the prompt, the metadata JSON and the human-message record in full. Default: false, which cuts those four (and only those four) and states every cut and omission in place — see the tool description. Pass true when you need the exact text a human or a router wrote; leave it false when you are classifying a session by its status, class, precedence or waiting-reason metadata, which are never cut. `get_session_provenance` is the cheaper route to the message record alone, and renders every entry it lists in full."
           },
           include_transcript: {
             type: "boolean",
@@ -200,8 +202,7 @@ module Mcp
         # parameter fails fast instead of after the whole dump was assembled.
         slice = transcript_slice(session, args) if include_transcript
 
-        output = format_session_details(session, include_transcript: include_transcript, verbose: verbose)
-        output += "\n#{slice.render}" if slice
+        output = format_session_details(session, slice: slice, verbose: verbose)
 
         output += format_logs(session, args) if truthy?(args["include_logs"])
         output += format_subagent_transcripts(session, args) if truthy?(args["include_subagent_transcripts"])
@@ -536,6 +537,9 @@ module Mcp
         lines << "```"
         lines << "- **Generated:** #{record.generated_at&.iso8601}"
         lines << freshness_line(session, record, behind)
+        if (ended = SessionStatusSummary.archived_mentions_line(SessionStatusSummary.archived_mentions([ record ])[record.id]))
+          lines << "- **Named sessions archived:** #{ended}"
+        end
         # Why the blurb above is the one still showing. A failed generation leaves
         # the last real summary in place rather than blanking the panel, so
         # without this a caller sees stale text and no reason for it — which the
@@ -603,11 +607,12 @@ module Mcp
         )
       end
 
-      # @param include_transcript [Boolean] the caller asked for the transcript —
-      #   suppresses the file-path hint, since the slice follows this section
-      # @param verbose [Boolean] render the prompt, the metadata JSON and every
+      # @param slice [TranscriptSlice, nil] the transcript the caller asked for,
+      #   rendered right after the queue — see the comment there — and in place
+      #   of the file-path hint
+      # @param verbose [Boolean] render the goal, the prompt, the metadata JSON and every
       #   human message in full rather than to their default budgets
-      def format_session_details(session, include_transcript:, verbose:)
+      def format_session_details(session, slice:, verbose:)
         lines = [
           "## Session: #{session.title}",
           "",
@@ -667,6 +672,19 @@ module Mcp
         # is the one a truncated result loses.
         lines.concat(EnqueuedMessageSections.summary_lines(session))
 
+        # The transcript a caller asked for comes next, ahead of the goal, the
+        # metadata, the hierarchy and the message record, which together run to
+        # tens of thousands of characters on a busy session. A caller whose tool
+        # results are cut to a fixed length keeps the head of this dump: Live
+        # Mode shows its model the first 12,000 characters of a result
+        # (LiveConversationTurn::MODEL_OUTPUT_LIMIT), and with the slice last it
+        # asked a session for its latest message and was handed everything but
+        # that (live conversation 47).
+        if slice
+          lines << ""
+          lines << slice.render
+        end
+
         lines << ""
         lines << "### Git Configuration"
         lines << "- **Repository:** #{session.git_root}" if session.git_root.present?
@@ -677,7 +695,7 @@ module Mcp
         # is conditional: a session with no goal, no explicitly-named MCP servers and
         # no catalog artifacts would otherwise render the heading over nothing.
         execution = []
-        execution << "- **Goal:** #{session.goal}" if session.goal.present?
+        execution << "- **Goal:** #{goal_text(session, verbose)}" if session.goal.present?
         execution << "- **MCP Servers:** #{session.mcp_servers.join(', ')}" if session.mcp_servers.present?
         execution << "- **Skills:** #{session.catalog_skills.join(', ')}" if session.catalog_skills.present?
         execution << "- **Plugins:** #{session.catalog_plugins.join(', ')}" if session.catalog_plugins.present?
@@ -714,11 +732,14 @@ module Mcp
         lines << "### Timestamps"
         lines << "- **Created:** #{session.created_at.iso8601}"
         lines << "- **Updated:** #{session.updated_at.iso8601}"
+        # What the Last Changed view and Your board sort on: the agent's or Zimmer's
+        # last change, which a person opening the session does not move.
+        lines << "- **Last changed:** #{session.last_changed_at.iso8601}"
         lines << "- **Archived:** #{session.archived_at.iso8601}" if session.archived_at
 
         # Context safety: without an inline transcript, hand the caller the file so
         # it can tail/grep instead of loading the whole thing.
-        if !include_transcript && session.session_id.present?
+        if slice.nil? && session.session_id.present?
           lines << ""
           lines << "### Transcript File"
           lines << "- **Path pattern:** `~/.claude/projects/*/#{session.session_id}.jsonl`"
@@ -774,6 +795,18 @@ module Mcp
         end
         lines << "- _#{GoalCheck::NOT_CHECKED_NOTE}_"
         lines
+      end
+
+      # The goal, cut unless the caller asked for it in full. A goal is a short
+      # key (`open-reviewed-green-pr`) or a router's expanded brief, which runs
+      # to several thousand characters and was printed whole on every read.
+      def goal_text(session, verbose)
+        goal = session.goal.to_s
+        return goal if verbose || !TextBudget.over?(goal, MAX_PROMPT_CHARS)
+
+        "#{TextBudget.hard_truncate(goal, MAX_PROMPT_CHARS)} " +
+          TextBudget.truncation_note(shown: MAX_PROMPT_CHARS, total: goal.length,
+            restore: "Pass `verbose: true` for the whole goal.")
       end
 
       # The prompt this session is running, cut unless the caller asked for it in

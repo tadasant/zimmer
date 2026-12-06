@@ -296,7 +296,7 @@ class Api::V1::WorkBacklogItemsController < Api::BaseController
   def session_json(session)
     {
       id: session.id,
-      url: "#{request.base_url}/sessions/#{session.id}",
+      url: "#{AppUrl.link_base_url(request.base_url)}/sessions/#{session.id}",
       title: session.title,
       status: session.status,
       scheduling_class: session.scheduling_class,

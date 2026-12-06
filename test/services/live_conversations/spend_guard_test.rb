@@ -4,7 +4,7 @@ require "test_helper"
 
 class LiveConversations::SpendGuardTest < ActiveSupport::TestCase
   def spend(engine, seconds, conversation: nil, at: Time.current)
-    LiveUsageEvent.record!(engine: engine, operation: "voice_session", vendor: "openai_live", model: "gpt-live-1",
+    LiveUsageEvent.record!(engine: engine, operation: "voice_session", vendor: "openai_live", model: "gpt-live-1.1",
                            seconds: seconds, live_conversation: conversation, occurred_at: at)
   end
 
@@ -34,6 +34,45 @@ class LiveConversations::SpendGuardTest < ActiveSupport::TestCase
     check = LiveConversations::SpendGuard.check(engine: "gpt_live_claude", conversation: conversation)
     assert check.blocked?
     assert_match(/daily cap \(\$1\.00 of \$1\.00 today\)/, check.reason)
+  end
+
+  # It bills with no call up, so holding one is opted into: a deployment nobody
+  # has set holds none, whether or not it has a settings row.
+  test "paid standby is off until somebody sets a cap" do
+    assert_nil LiveSetting.first
+    assert_match(/off/, LiveConversations::SpendGuard.standby_refusal)
+
+    setting = LiveSetting.editable
+    assert_nil setting.voice_standby_daily_cap_usd
+    assert_match(/off/, LiveConversations::SpendGuard.standby_refusal)
+
+    setting.update!(voice_standby_daily_cap_usd: 0.5)
+    assert_nil LiveConversations::SpendGuard.standby_refusal
+  end
+
+  test "standby has its own daily cap, counts toward the engine's, and not toward a conversation's" do
+    conversation = create_live_conversation
+    standby = ->(minutes, at = Time.current) do
+      LiveUsageEvent.record!(engine: "gpt_live_claude", operation: "voice_standby", vendor: "openai_live_standby", model: "gpt-live-1.1",
+                             seconds: 60 * minutes, live_conversation: conversation, occurred_at: at)
+    end
+    LiveSetting.editable.update!(voice_standby_daily_cap_usd: 3.0)
+    standby.(500, 2.days.ago)
+    assert_nil LiveConversations::SpendGuard.standby_refusal
+
+    standby.(125) # $2.50
+    assert_nil LiveConversations::SpendGuard.standby_refusal
+    check = LiveConversations::SpendGuard.check(engine: "gpt_live_claude", conversation: conversation)
+    assert_equal 0.0, check.conversation_spend
+    assert_in_delta 2.5, check.daily_spend, 0.0001
+
+    standby.(25)
+    assert_match(/\$3\.00 of \$3\.00/, LiveConversations::SpendGuard.standby_refusal)
+
+    LiveSetting.editable.update!(voice_standby_daily_cap_usd: 5.0)
+    assert_nil LiveConversations::SpendGuard.standby_refusal
+    LiveSetting.editable.update!(voice_standby_daily_cap_usd: 0.0)
+    assert_match(/off/, LiveConversations::SpendGuard.standby_refusal)
   end
 
   def claude(basis, conversation:, input_tokens: 1_000_000)
