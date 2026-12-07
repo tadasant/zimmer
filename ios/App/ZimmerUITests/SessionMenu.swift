@@ -49,7 +49,9 @@ extension XCTestCase {
                     reached = false
                     break
                 }
-                dragIntoMenuView(app, items[index], path[index])
+                // Only the session menu itself runs past the drawn part. A submenu is a short list
+                // that does not scroll, where a drag would scrub to, and choose, the row under it.
+                if index == 0 { dragIntoMenuView(app, items[index], path[index]) }
                 items[index].tap()
             }
             if reached, shown.waitForExistence(timeout: last ? timeout : 5) { return }
@@ -58,8 +60,8 @@ extension XCTestCase {
         XCTFail("\(path.joined(separator: " > ")): \(missing) never came up after \(attempts) tries")
     }
 
-    /// Drags the open menu until `item` lies in the part of it drawn over the page, the top two
-    /// thirds of the screen, and records where it ended up. The frame is read from one snapshot,
+    /// Drags the open session menu until `item` lies in the part of it drawn over the page, the
+    /// top two thirds of the screen, and records where it ended up. The frame is read from one snapshot,
     /// and not from `isHittable`, which fails the test ("Activation point invalid") for a row
     /// that is in the tree but not laid out (see CarplayFitUITests.pickerFrame). The drag is
     /// TranscriptParityUITests.menuItem's, which runs on this same menu: it starts halfway down
@@ -68,7 +70,9 @@ extension XCTestCase {
     @MainActor
     private func dragIntoMenuView(_ app: XCUIApplication, _ item: XCUIElement, _ title: String) {
         let screen = app.frame
-        let bottom = screen.minY + screen.height * 2 / 3
+        // The drawn part of the menu ends near y=616 of 912 on the CI simulator.
+        let drawnMenuFraction: CGFloat = 2.0 / 3.0
+        let bottom = screen.minY + screen.height * drawnMenuFraction
         func frame() -> CGRect? {
             guard let frame = try? item.snapshot().frame, !frame.isEmpty else { return nil }
             return frame
@@ -81,11 +85,15 @@ extension XCTestCase {
             guard let listFrame = try? list.snapshot().frame, !listFrame.isEmpty else { break }
             let top = max(listFrame.minY, screen.minY)
             let span = screen.maxY - top
-            func point(_ fraction: CGFloat) -> XCUICoordinate {
-                app.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: current.midX, dy: top + span * fraction))
+            // The press starts inside the drawn part however low the list begins, and the drag
+            // covers at least 100 points or is not made.
+            let start = min(top + span * 0.5, bottom - 40)
+            let end = top + span * 0.1
+            guard start - end >= 100 else { break }
+            func point(_ y: CGFloat) -> XCUICoordinate {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: current.midX, dy: y))
             }
-            point(0.5).press(forDuration: 0.1, thenDragTo: point(0.1), withVelocity: .default, thenHoldForDuration: 0.3)
+            point(start).press(forDuration: 0.1, thenDragTo: point(end), withVelocity: .default, thenHoldForDuration: 0.3)
             drags += 1
         }
         XCTContext.runActivity(named: "\(title) at \(frame().map { "\($0)" } ?? "no frame") after \(drags) drag(s)") { _ in }
