@@ -2196,7 +2196,14 @@ So a session holding a watcher on a child *and* an unrelated 18:00 CI wake loses
 the watcher fires, unless the woken turn re-arms it.
 
 The woken prompt ends with a list of the wakes the fire will retire and the ones still armed, so
-the loss is not silent. But it depends on the agent reading the list. A turn that ignores it and
+the loss is not silent. That holds for a wake queued behind a turn already underway too: it is queued
+even when another message is pending ahead of it, and its list says the wakes it retires may already be
+gone by the time it is read.
+
+What a second wake of the same group does **not** get is its own prompt. If the deadline backstop fires
+first and the watcher's child then archives while that wake's turn is still underway, the watcher's
+fire is absorbed: the backstop's prompt already listed it as retired, so the turn knows to re-poll the
+child, but nothing tells it that the child's event actually happened. But it depends on the agent reading the list. A turn that ignores it and
 arms nothing comes to rest in `needs_input` rather than sleeping on nothing (#1172), which puts it
 in front of the operator. Recording which wakes belong to one wait at arm time is the fix this
 would need.
