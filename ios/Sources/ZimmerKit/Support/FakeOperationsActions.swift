@@ -5,11 +5,18 @@ import Foundation
 // Each changes the state the health report, the Costs coverage banner or the CLI status is
 // built from, so a screen that reads again after an action sees what the server's would.
 extension FakeZimmerAPI {
-    /// `HealthActionCooldown::COOLDOWN`: one cleanup, retry or trash per thirty seconds.
+    /// `HealthActionCooldown::COOLDOWN`: one cleanup, retry or trash per thirty seconds. The
+    /// refusal quotes it in the server's words.
     static let cooldownSeconds: TimeInterval = 30
+    /// How long the fixture holds the refusal: far past the server's thirty seconds, because a
+    /// UI test's second tap lands on the simulator's clock, not the test's. On a loaded hosted
+    /// Mac the app has gone a minute without idling and the second confirmation landed 165
+    /// seconds after the first, past a thirty-second window, so the fixture ran the action again
+    /// instead of refusing it (run 47758280816, attempt 2). No fixture test waits out a cooldown.
+    static let fixtureCooldownSeconds: TimeInterval = 15 * 60
 
     private func cooledDown(_ action: String) throws {
-        if let last = healthState.lastActions[action], Date().timeIntervalSince(last) < Self.cooldownSeconds {
+        if let last = healthState.lastActions[action], Date().timeIntervalSince(last) < Self.fixtureCooldownSeconds {
             throw ZimmerError.http(status: 429, message: "Please wait \(Int(Self.cooldownSeconds)) seconds between actions")
         }
         healthState.lastActions[action] = Date()
