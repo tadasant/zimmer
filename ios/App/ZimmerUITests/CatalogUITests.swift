@@ -35,6 +35,8 @@ final class CatalogUITests: XCTestCase {
         let app = launch(["-ZimmerFixtureOpenSession", "1038"])
         XCTAssertTrue(app.buttons["detail.actions"].waitForExistence(timeout: timeout))
 
+        // Model and the catalog submenu sit below the part of 1038's menu drawn over the page;
+        // chooseFromSessionMenu drags each into view before it taps it.
         let sonnet = app.buttons["model.sonnet"]
         chooseFromSessionMenu(app, ["Model: opus"], until: sonnet)
         sonnet.tap()
