@@ -1444,8 +1444,7 @@ class Trigger < ApplicationRecord
   # (SessionStateMachine#retire_held_wake_triggers), the end-of-turn handoff
   # straight to a queued message does not. So the queued wording says so, rather
   # than leaving the reader to assume the wakes it armed in that earlier turn are
-  # untouched — the reading session 29423 got wrong when its watcher's fire was
-  # absorbed and it never saw this notice at all.
+  # untouched.
   def wake_group_notice(queued: false)
     held, kept = partition_wake_siblings
     kept = kept.select { |sibling| sibling.status == "enabled" && sibling.trigger_conditions.any? { |c| c.last_triggered_at.nil? } }
@@ -1473,18 +1472,18 @@ class Trigger < ApplicationRecord
   # Whether this fire must queue its own prompt even though the requester already
   # holds a pending message.
   #
-  # For a wake the answer is yes unless that pending message is this wake's
-  # group's own: a sibling that fired first has already queued or delivered a wake
-  # prompt and stamped the group `wake_held_at`, and that prompt carries the
-  # notice naming this one. A second copy would be the same signal twice.
+  # For a wake the answer is yes unless this wake's group has already been held:
+  # a sibling fired first, queued or delivered a wake prompt, and stamped the
+  # group `wake_held_at` under the requester's lock. That prompt already tells the
+  # turn this wake is being retired with the wait it ended. What it does not say
+  # is that THIS wake's own event happened — that is a known gap, see
+  # limitations.md.
   #
   # Any OTHER pending message — a child's `message_parent` report, a human's
-  # queued follow-up — says nothing about this wake. Skipping on it is the defect
-  # behind session 29423: its watcher fired while a child's report was queued
-  # ahead of it, the fire was absorbed, the group was held anyway, and the turn
-  # that delivered the report retired the deadline backstop without the agent
-  # ever learning the watcher had fired — so it ended that turn promising a
-  # check-in from a wake that no longer existed.
+  # queued follow-up — says nothing about this wake. Skipping on it throws away
+  # the prompt and the notice while the group is still held and retired at the
+  # next pause, so the agent ends its turn counting on a backstop that is gone
+  # (session 29423).
   #
   # Read from the row, not this instance: a sibling's fire stamps it with
   # update_all.
@@ -2115,6 +2114,12 @@ class Trigger < ApplicationRecord
             status: "pending",
             source_context: fire_turn_source&.to_h
           )
+          # Hold the group here, under the requester's lock, rather than leaving
+          # it to the firing job: the job holds only after this transaction
+          # commits, and a sibling firing in between would read an unheld group
+          # and queue a second wake prompt (#wake_owed_its_own_message?). The
+          # job's own call afterwards re-stamps the same rows.
+          hold_wake_group! if one_time_reuse_trigger?
           @last_follow_up_status = :queued
         end
       elsif session.idle?

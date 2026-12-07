@@ -517,4 +517,44 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
     assert_equal :skipped_pending_exists, deadline.last_follow_up_status
     assert_equal 2, requester.reload.enqueued_messages.pending.count
   end
+
+  # The firing jobs hold the group only after #create_session! has committed. A
+  # sibling firing in that gap must still see the group as held, or it queues a
+  # second wake prompt behind the first.
+  test "a sibling firing before the job holds the group still finds it held" do
+    requester = requester_mid_turn
+    child = child_session
+    watcher = watcher_for(requester, child)
+    deadline = deadline_for(requester)
+    queue_child_report!(requester, child)
+
+    # The watcher's fire, without the job's hold_wake_group! that follows it.
+    watcher.reload.create_session!(prompt: "Child #{child.id} changed state — re-read the PR.")
+    assert_equal :queued, watcher.last_follow_up_status
+    assert_not_nil deadline.reload.wake_held_at, "the queue branch holds the group under the lock"
+
+    deadline.reload.create_session!(prompt: "Deadline reached — re-read the PR.")
+
+    assert_equal :skipped_pending_exists, deadline.last_follow_up_status
+    assert_equal 2, requester.reload.enqueued_messages.pending.count
+  end
+
+  # A sibling that woke an IDLE requester holds the group through the resume
+  # (SessionStateMachine#hold_pending_one_time_wakes). A second sibling firing
+  # into that woken turn, with something unrelated queued, adds nothing.
+  test "a sibling firing into the turn its group already woke does not queue" do
+    requester = requester_session
+    child = child_session
+    watcher_for(requester, child)
+    deadline = deadline_for(requester)
+
+    child_reaches_needs_input!(child)
+    requester.reload.start!
+    queue_child_report!(requester, child)
+
+    deadline.reload.create_session!(prompt: "Deadline reached — re-read the PR.")
+
+    assert_equal :skipped_pending_exists, deadline.last_follow_up_status
+    assert_equal 1, requester.reload.enqueued_messages.pending.count
+  end
 end
