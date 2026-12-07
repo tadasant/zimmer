@@ -19,25 +19,37 @@ extension XCTestCase {
     @MainActor
     func chooseFromSessionMenu(_ app: XCUIApplication, _ path: [String], until shown: XCUIElement,
                                timeout: TimeInterval = 20) {
+        precondition(!path.isEmpty, "a menu path names at least one item")
         let actions = app.buttons["detail.actions"]
         let items = path.map { app.buttons[$0].firstMatch }
         let attempts = 3
+        var missing = path[0]
         for attempt in 1...attempts {
             let last = attempt == attempts
-            if shown.exists { return }
-            var next = items.lastIndex(where: \.exists) ?? -1
+            // A sheet that was merely slow to land after the last try is the one asked for.
+            if shown.waitForExistence(timeout: attempt == 1 ? 0 : 2) { return }
+            // Resume from the deepest item on screen. Its child is given a moment first: tapping
+            // an open submenu's header again would close it.
+            var next = items.lastIndex(where: { $0.exists }) ?? -1
+            if next >= 0, next < items.count - 1, items[next + 1].waitForExistence(timeout: 2) { next += 1 }
             if next < 0 {
                 XCTAssertTrue(actions.waitForExistence(timeout: timeout), "the session menu's button")
                 actions.tap()
-                guard items[0].waitForExistence(timeout: last ? timeout : 10) else { continue }
                 next = 0
             }
-            for item in items[next...] {
-                XCTAssertTrue(item.waitForExistence(timeout: timeout), "the session menu offers \(item)")
-                item.tap()
+            // Every step is a soft wait, so a lost tap on a submenu is tried again like any other.
+            var reached = true
+            for index in next..<items.count {
+                guard items[index].waitForExistence(timeout: last ? timeout : (index == 0 ? 10 : 5)) else {
+                    missing = path[index]
+                    reached = false
+                    break
+                }
+                items[index].tap()
             }
-            if shown.waitForExistence(timeout: last ? timeout : 5) { return }
+            if reached, shown.waitForExistence(timeout: last ? timeout : 5) { return }
+            if reached { missing = "\(shown)" }
         }
-        XCTFail("\(path.joined(separator: " > ")) did not bring up \(shown) after \(attempts) tries")
+        XCTFail("\(path.joined(separator: " > ")): \(missing) never came up after \(attempts) tries")
     }
 }
