@@ -40,10 +40,14 @@ final class OperationsActionsUITests: XCTestCase {
         let result = app.staticTexts["health.action.archiveOld.result"]
         XCTAssertTrue(waitForLabel(result, "Trashed 0 sessions."), "nothing in the fixture is a week old, and the page says so")
 
-        // The second within thirty seconds: the server's refusal, under the same button.
+        // The second inside the cooldown: the server's refusal, under the same button. The
+        // fixture holds the cooldown far longer than the server's thirty seconds, so a simulator
+        // that stalls between the two taps still sees the refusal.
         XCTAssertTrue(scrollTo(app, trash))
         trash.tap()
-        app.sheets.buttons["Trash Sessions Older Than 7 Days"].firstMatch.tap()
+        let confirmAgain = app.sheets.buttons["Trash Sessions Older Than 7 Days"].firstMatch
+        XCTAssertTrue(confirmAgain.waitForExistence(timeout: timeout), "the web's confirmation again")
+        confirmAgain.tap()
         XCTAssertTrue(waitForLabel(result, "Please wait 30 seconds between actions"), "the cooldown is shown in place, not as a failure")
     }
 
