@@ -81,14 +81,14 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(element(app, "live.mode.voice").waitForExistence(timeout: timeout))
         back(app)
 
-        XCTAssertTrue(app.descendants(matching: .any)["live.mode"].waitForExistence(timeout: timeout), "Back leads to one Live Mode")
+        XCTAssertTrue(element(app, "live.mode").waitForExistence(timeout: timeout), "Back leads to one Live Mode")
         XCTAssertFalse(labelled(app, "Live Voice").exists, "no separate Live Voice")
-        XCTAssertTrue(app.descendants(matching: .any)["live.resume"].exists, "the open conversation can be resumed")
+        XCTAssertTrue(element(app, "live.resume").exists, "the open conversation can be resumed")
         attachScreenshot(app, named: "live-home")
 
-        let start = app.descendants(matching: .any)["live.start"].firstMatch
+        let start = element(app, "live.start")
         start.tap()
-        let composer = app.descendants(matching: .any)["live.composer"].firstMatch
+        let composer = element(app, "live.composer")
         XCTAssertTrue(composer.waitForExistence(timeout: timeout), "a new conversation opens typed, with its composer")
         XCTAssertTrue(app.buttons["live.voice.enable"].exists, "voice is turned on from inside the conversation")
         composer.tap()
@@ -108,7 +108,7 @@ final class LiveUITests: XCTestCase {
 
         app.buttons["live.conversation.menu"].tap()
         app.buttons["End conversation"].tap()
-        XCTAssertTrue(waitForGone(app.descendants(matching: .any)["live.composer"].firstMatch), "an ended conversation takes no more messages")
+        XCTAssertTrue(waitForGone(element(app, "live.composer")), "an ended conversation takes no more messages")
     }
 
     func test_a_thread_with_voice_on_shows_what_was_said_the_call_controls_and_type_instead() throws {
@@ -119,7 +119,7 @@ final class LiveUITests: XCTestCase {
         attachScreenshot(app, named: "live-voice-thread")
 
         tapWhenEnabled(app.buttons["live.voice.disable"])
-        let composer = app.descendants(matching: .any)["live.composer"].firstMatch
+        let composer = element(app, "live.composer")
         XCTAssertTrue(composer.waitForExistence(timeout: timeout), "Type instead turns the same thread back to typing")
         XCTAssertTrue(labelled(app, "Is the flaky poller test still failing on main?").exists, "the spoken turns stay in the thread")
         XCTAssertTrue(app.buttons["live.voice.enable"].exists)
@@ -132,19 +132,19 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(gear.waitForExistence(timeout: timeout), "the gear is on the conversation's toolbar")
         gear.tap()
 
-        XCTAssertTrue(app.descendants(matching: .any)["live-settings-view"].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(element(app, "live-settings-view").waitForExistence(timeout: timeout))
         XCTAssertTrue(labelled(app, "Speaking speed").waitForExistence(timeout: timeout), "each field is listed")
         attachScreenshot(app, named: "live-settings")
 
         // The voice engine: GPT-Live with Claude behind it is chosen here, as on the web.
-        let engine = app.descendants(matching: .any)["live-settings.field.voice_engine"].firstMatch
+        let engine = element(app, "live-settings.field.voice_engine")
         for _ in 0..<8 where !(engine.exists && engine.isHittable) { app.swipeUp() }
         XCTAssertTrue(engine.waitForExistence(timeout: timeout), "the Voice engine section lists the engine")
-        XCTAssertTrue(app.descendants(matching: .any)["live-settings.field.voice_claude_model"].firstMatch.exists, "and the Claude model")
+        XCTAssertTrue(element(app, "live-settings.field.voice_claude_model").exists, "and the Claude model")
         attachScreenshot(app, named: "live-settings-voice-engine")
 
         app.buttons["live-settings.done"].tap()
-        XCTAssertTrue(waitForGone(app.descendants(matching: .any)["live-settings-view"].firstMatch))
+        XCTAssertTrue(waitForGone(element(app, "live-settings-view")))
     }
 
     /// The Live settings without entering Live Mode: the board's gear, then Live settings. The
@@ -214,8 +214,16 @@ final class LiveUITests: XCTestCase {
         button.tap()
     }
 
+    /// The first element with this accessibility identifier, whatever kind of element SwiftUI made it.
+    ///
+    /// The comparison is against `identifier` alone. A subscript (`[identifier]`) asks for
+    /// `identifier IN identifiers`, which also reads each element's label and placeholder. Over
+    /// `.any` that is several accessibility round trips for every element on screen, and on a
+    /// loaded runner one evaluation outlasted XCUITest's 30 s limit three times in a row.
+    /// That failed the test with `Timed out while evaluating UI query` in run 47748087343, while
+    /// the app sat idle.
     private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier].firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
     }
 
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
