@@ -5,14 +5,18 @@ extension XCTestCase {
     /// then an item in it), and returns once `shown`, something the last tap brings up, is
     /// there. A tap that brings nothing up is tried again, up to three times.
     ///
-    /// Under load the tap on an item can be lost while the menu is still opening. On main's run
-    /// 47734148511 (board shard, attempt 1) XCUITest found "Model: opus" in the just-opened
-    /// menu, could not scroll it to visible, computed a hit point of {-1, -1}, and synthesised
-    /// the tap anyway. The menu closed with nothing chosen, and the accessibility hierarchy
-    /// captured 20 seconds later shows the session page with no sheet over it. A person taps
-    /// again, and so does this. On a retry, the tap starts from the deepest item in `path` that
-    /// is still on screen, so a menu or submenu that is already open is not closed by tapping
-    /// its parent again. The last try waits the whole `timeout` for something that is merely slow.
+    /// The session menu is taller than the part of it drawn over the page (on the CI simulator
+    /// that part ends near y=616 of 912), and "Model" and the catalog submenu sit below it: on
+    /// main's run 47725337636, "Model: opus" was laid out at y=821. A plain tap leaves it to
+    /// XCUITest's scroll-to-visible, which sometimes fails, and then XCUITest taps anyway at
+    /// hit point {-1, -1}. The menu closes with nothing chosen. That happened in both attempts
+    /// of main's run 47734148511 (board shard), and the hierarchy captured after the first
+    /// shows the session page with no sheet over it. So each item is dragged into the drawn
+    /// part of the menu before it is tapped (`dragIntoMenuView`), and a tap that still brings
+    /// nothing up is tried again. On a retry, the tap starts from the deepest item in `path`
+    /// that is still on screen, so a menu or submenu that is already open is not closed by
+    /// tapping its parent again. The last try waits the whole `timeout` for something that is
+    /// merely slow.
     ///
     /// Every item in `path` only opens something (a sheet or a submenu). Tapping one again does
     /// not change the session, so a tap that landed slowly costs no more than a second look.
@@ -45,11 +49,45 @@ extension XCTestCase {
                     reached = false
                     break
                 }
+                dragIntoMenuView(app, items[index], path[index])
                 items[index].tap()
             }
             if reached, shown.waitForExistence(timeout: last ? timeout : 5) { return }
             if reached { missing = "\(shown)" }
         }
         XCTFail("\(path.joined(separator: " > ")): \(missing) never came up after \(attempts) tries")
+    }
+
+    /// Drags the open menu until `item` lies in the part of it drawn over the page, the top two
+    /// thirds of the screen, and records where it ended up. The frame is read from one snapshot,
+    /// and not from `isHittable`, which fails the test ("Activation point invalid") for a row
+    /// that is in the tree but not laid out (see CarplayFitUITests.pickerFrame). The drag is
+    /// TranscriptParityUITests.menuItem's, which runs on this same menu: it starts halfway down
+    /// the drawn part and ends near its top, then holds, so it scrolls the list without a fling
+    /// and does not release over the page, which would close the menu.
+    @MainActor
+    private func dragIntoMenuView(_ app: XCUIApplication, _ item: XCUIElement, _ title: String) {
+        let screen = app.frame
+        let bottom = screen.minY + screen.height * 2 / 3
+        func frame() -> CGRect? {
+            guard let frame = try? item.snapshot().frame, !frame.isEmpty else { return nil }
+            return frame
+        }
+        var drags = 0
+        while drags < 4, let current = frame(), current.maxY > bottom {
+            let list = app.collectionViews.containing(NSPredicate(format: "label == %@", title)).firstMatch
+            // Without the menu's list there is nowhere known to be safe to drag: a press below
+            // the drawn menu lands on the page and closes it. XCUITest's own scroll is left to it.
+            guard let listFrame = try? list.snapshot().frame, !listFrame.isEmpty else { break }
+            let top = max(listFrame.minY, screen.minY)
+            let span = screen.maxY - top
+            func point(_ fraction: CGFloat) -> XCUICoordinate {
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: current.midX, dy: top + span * fraction))
+            }
+            point(0.5).press(forDuration: 0.1, thenDragTo: point(0.1), withVelocity: .default, thenHoldForDuration: 0.3)
+            drags += 1
+        }
+        XCTContext.runActivity(named: "\(title) at \(frame().map { "\($0)" } ?? "no frame") after \(drags) drag(s)") { _ in }
     }
 }
