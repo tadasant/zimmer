@@ -290,8 +290,9 @@ xcrun simctl bootstatus "$udid" -b
 #
 # A freshly booted simulator's `tccd` can hold that database for longer than one busy
 # timeout: in run 47748087343 the write gave up with `database is locked` 24 seconds after
-# `bootstatus` returned, and the shard failed before a test ran. So the write is retried, for
-# up to two minutes, rather than tried once. Any other error fails at once.
+# `bootstatus` returned, and the shard failed before a test ran. So while sqlite says the
+# database is locked or busy, the write is retried for about two minutes. Any other error
+# fails at once.
 # ---------------------------------------------------------------------------------------
 if [ -z "$carplay" ]; then
   tcc="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/TCC/TCC.db"
@@ -304,7 +305,7 @@ if [ -z "$carplay" ]; then
     case "$tcc_error" in *"database is locked"*|*"database is busy"*) ;; *) tcc_deadline=0 ;; esac
     [ "$SECONDS" -lt "$tcc_deadline" ] \
       || fail "could not set Paste from Other Apps to Allow for $BUNDLE_ID"
-    printf '    TCC database is locked; trying again\n'
+    printf '    TCC database is locked or busy; trying again\n'
     sleep 5
   done
 fi
