@@ -2705,8 +2705,17 @@ exactly this intent and runs when the session next takes a turn.
 
 **Only a purely recurring trigger is coalesced** — one where no condition is a one-time schedule or a
 session-scoped ao_event. A wake is a one-shot signal that has to survive the race between "the watched
-session transitioned" and "the requester's turn ended", so it keeps the narrower guard on the
-`running?` branch, which treats an existing pending message as already representing the event.
+session transitioned" and "the requester's turn ended". When it fires onto a requester with a turn
+underway it is queued even if something else is already pending, so its prompt and its list of the
+wakes it retires reach the agent. The one pending message that does stand in for it is one its own
+wake group put there: a sibling that fired first has already queued or delivered a wake prompt and
+stamped the group `wake_held_at`, and that prompt names this wake (`Trigger#wake_owed_its_own_message?`).
+
+Skipping on *any* pending message was the earlier rule, and it lost wakes. Router session 29423 had a
+child's `message_parent` report queued behind its running turn when the child archived. The watcher's
+fire was skipped as "already represented", but its group was held anyway. The pause that ended the
+report's turn then retired the deadline backstop, and the agent never saw the notice saying so. It
+promised a check-in from a wake that no longer existed and sat in `needs_input`.
 
 The test is `Trigger#purely_recurring?` rather than the negation of `#one_time_reuse_trigger?`, and
 the difference matters for a trigger that *mixes* the two. `#one_time_reuse_trigger?` demands that

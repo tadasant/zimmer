@@ -417,4 +417,104 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
     assert_equal "failed", parked.reload.status
     assert_nil parked.wake_held_at
   end
+
+  # === A wake that fires behind somebody else's queued message ===
+  #
+  # Session 29423, 2026-12-06. A router's turn was underway; during it, it armed a
+  # watcher on child #32072 plus a 00:20Z backstop. The child reported back with
+  # `message_parent`, which QUEUED behind that turn, and then archived — firing
+  # the watcher onto a requester that already held a pending message. The fire
+  # took `:skipped_pending_exists`: its prompt and its "what this wake did to your
+  # other wake-ups" notice were thrown away, yet the group was held anyway. The
+  # report took the next turn, the agent promised a check-in at 00:20Z, and the
+  # pause that ended that turn retired the backstop it was promising from. The
+  # follow-up re-sleep then had nothing to sleep on, and the session sat in the
+  # human action queue saying "nothing needed from you".
+
+  # A turn on a worker, the way the router's backstop turn was when it re-armed.
+  def requester_mid_turn
+    requester = requester_session
+    requester.resume!
+    requester.start!
+    assert requester.reload.running?, "precondition: the requester's turn is underway"
+    requester
+  end
+
+  # What Sessions::MessageParent writes when the parent has a turn underway.
+  def queue_child_report!(requester, child)
+    requester.enqueued_messages.create!(
+      content: "[MESSAGE FROM A CHILD SESSION] Session ##{child.id} is reporting back: done.",
+      position: Sessions::QueueTail.next_position!(requester),
+      status: "pending"
+    )
+  end
+
+  def child_archives!(child)
+    child.update!(status: :archived)
+    AoEventTriggerJob.perform_now("session_archived", child.id)
+  end
+
+  test "a wake that fires behind a queued child report is queued too, with its notice" do
+    requester = requester_mid_turn
+    child = child_session
+    watcher = watcher_for(requester, child)
+    deadline = deadline_for(requester)
+    report = queue_child_report!(requester, child)
+
+    child_archives!(child)
+
+    pending = requester.reload.enqueued_messages.pending.ordered.to_a
+    assert_equal 2, pending.size,
+      "the watcher's prompt must be queued behind the child's report, not absorbed into it"
+    assert_equal report.id, pending.first.id, "the report keeps its place at the head of the queue"
+
+    wake_message = pending.last.content
+    assert_includes wake_message, "Child #{child.id} changed state"
+    assert_includes wake_message, "Zimmer: what this wake did to your other wake-ups."
+    assert_includes wake_message, "queued behind that turn"
+    assert_includes wake_message, "trigger ##{deadline.id}",
+      "the notice must name the backstop this fire is retiring"
+    assert_not_nil deadline.reload.wake_held_at, "the backstop is held, as before"
+    assert_not_nil watcher.reload.wake_held_at
+  end
+
+  test "the turn that retires the backstop leaves the wake that retired it still owed delivery" do
+    requester = requester_mid_turn
+    child = child_session
+    watcher_for(requester, child)
+    deadline = deadline_for(requester)
+    queue_child_report!(requester, child)
+    child_archives!(child)
+
+    # The report takes the next turn and that turn comes to rest — the pause that
+    # retired 29423's 00:20Z backstop.
+    requester.enqueued_messages.pending.ordered.first.destroy!
+    requester.reload.pause!
+
+    assert_not Trigger.exists?(deadline.id), "the held backstop is retired at the pause, as designed"
+    assert requester.reload.needs_input?,
+      "with its backstop retired the session must not go back to sleep on nothing"
+    remaining = requester.enqueued_messages.pending.to_a
+    assert_equal 1, remaining.size, "the wake's prompt is still queued after the pause that retired its group"
+    assert_includes remaining.first.content, "trigger ##{deadline.id}"
+    assert_enqueued_with(job: EnqueuedMessageDrainJob, args: [ requester.id ])
+  end
+
+  # The dedupe the skip branch exists for still holds: a sibling of a wake that
+  # has already queued its prompt adds nothing the first prompt's notice did not
+  # already say.
+  test "a sibling firing after the group's own wake was queued does not queue a second copy" do
+    requester = requester_mid_turn
+    child = child_session
+    watcher_for(requester, child)
+    deadline = deadline_for(requester)
+    queue_child_report!(requester, child)
+    child_archives!(child)
+    assert_equal 2, requester.reload.enqueued_messages.pending.count
+
+    deadline.reload.create_session!(prompt: "Deadline reached — re-read the PR.")
+
+    assert_equal :skipped_pending_exists, deadline.last_follow_up_status
+    assert_equal 2, requester.reload.enqueued_messages.pending.count
+  end
 end

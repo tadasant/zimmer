@@ -1438,17 +1438,27 @@ class Trigger < ApplicationRecord
   # post-merge runs" about a wake that no longer existed. Listing the kept ones as
   # well stops a turn re-arming a wake it already holds.
   #
-  # Both lists are read at fire time. A wake queued onto a running requester is
-  # read later, and the held group may already be gone by then — the pause of the
-  # turn that was running retires it — so the wording says "by the end of this
-  # turn at the latest" and "when this wake fired" rather than promising either.
-  def wake_group_notice
+  # Both lists are read at fire time. A wake QUEUED behind a turn already underway
+  # (+queued: true+) is read later, and whether the held group still exists by
+  # then depends on how that turn ended: a pause retires it
+  # (SessionStateMachine#retire_held_wake_triggers), the end-of-turn handoff
+  # straight to a queued message does not. So the queued wording says so, rather
+  # than leaving the reader to assume the wakes it armed in that earlier turn are
+  # untouched — the reading session 29423 got wrong when its watcher's fire was
+  # absorbed and it never saw this notice at all.
+  def wake_group_notice(queued: false)
     held, kept = partition_wake_siblings
     kept = kept.select { |sibling| sibling.status == "enabled" && sibling.trigger_conditions.any? { |c| c.last_triggered_at.nil? } }
     return nil if held.empty? && kept.empty?
 
     lines = [ "---", "Zimmer: what this wake did to your other wake-ups." ]
-    if held.any?
+    if held.any? && queued
+      lines << "This wake fired while an earlier turn of yours was already underway, so it was queued " \
+        "behind that turn. These belonged to the wait this wake ended, including any you armed in that " \
+        "earlier turn: they may already be retired, and are retired by the end of this turn at the latest. " \
+        "Re-arm any you still need before you finish:"
+      held.each { |sibling| lines << "- #{sibling.wake_description}" }
+    elsif held.any?
       lines << "Retired by the end of this turn at the latest — they belonged to the wait this wake " \
         "ended. If one of them was for something else, re-arm it before you finish:"
       held.each { |sibling| lines << "- #{sibling.wake_description}" }
@@ -1458,6 +1468,30 @@ class Trigger < ApplicationRecord
       kept.each { |sibling| lines << "- #{sibling.wake_description}" }
     end
     lines.join("\n")
+  end
+
+  # Whether this fire must queue its own prompt even though the requester already
+  # holds a pending message.
+  #
+  # For a wake the answer is yes unless that pending message is this wake's
+  # group's own: a sibling that fired first has already queued or delivered a wake
+  # prompt and stamped the group `wake_held_at`, and that prompt carries the
+  # notice naming this one. A second copy would be the same signal twice.
+  #
+  # Any OTHER pending message — a child's `message_parent` report, a human's
+  # queued follow-up — says nothing about this wake. Skipping on it is the defect
+  # behind session 29423: its watcher fired while a child's report was queued
+  # ahead of it, the fire was absorbed, the group was held anyway, and the turn
+  # that delivered the report retired the deadline backstop without the agent
+  # ever learning the watcher had fired — so it ended that turn promising a
+  # check-in from a wake that no longer existed.
+  #
+  # Read from the row, not this instance: a sibling's fire stamps it with
+  # update_all.
+  def wake_owed_its_own_message?
+    return false unless one_time_reuse_trigger?
+
+    Trigger.where(id: id).pick(:wake_held_at).nil?
   end
 
   # One line naming a wake by what it waits for, for #wake_group_notice.
@@ -2000,10 +2034,13 @@ class Trigger < ApplicationRecord
     @last_follow_up_status = :dropped
 
     # A wake tells the turn it wakes what it did to the requester's other wakes —
-    # see #wake_group_notice.
-    if one_time_reuse_trigger?
-      notice = wake_group_notice
-      prompt = "#{prompt}\n\n#{notice}" if notice
+    # see #wake_group_notice. Which turn that is depends on the branch below, so
+    # the notice is built there: a wake delivered now is read by the turn it
+    # starts, a wake queued behind a turn already underway is read after that
+    # turn has retired the group.
+    with_notice = lambda do |queued:|
+      notice = one_time_reuse_trigger? ? wake_group_notice(queued: queued) : nil
+      notice ? "#{prompt}\n\n#{notice}" : prompt
     end
 
     # Use transaction with row-level locking to prevent race conditions.
@@ -2064,16 +2101,16 @@ class Trigger < ApplicationRecord
         if !should_enqueue
           Rails.logger.info "[Trigger#follow_up_session!] Skipping enqueue for trigger #{id} - enqueue_messages is disabled and session #{session.id} already has a turn underway"
           # :dropped (set above)
-        elsif session.enqueued_messages.pending.exists?
+        elsif session.enqueued_messages.pending.exists? && !wake_owed_its_own_message?
           Rails.logger.info "[Trigger#follow_up_session!] Skipping enqueue for trigger #{id} - session #{session.id} already has pending enqueued messages"
-          # Pending message already exists — the watched event is effectively
-          # represented by that pending message (or by an earlier wake that
-          # already queued one). Treat as a successful no-op so the caller can
-          # safely clean up siblings.
+          # A pending message already carries this intent: the previous fire of
+          # an enqueue_messages trigger, or — for a wake — the prompt an earlier
+          # wake of this same group queued or delivered (#wake_owed_its_own_message?).
+          # Treat as a successful no-op so the caller can safely hold siblings.
           @last_follow_up_status = :skipped_pending_exists
         else
           session.enqueued_messages.create!(
-            content: prompt,
+            content: with_notice.call(queued: true),
             position: Sessions::QueueTail.next_position!(session),
             status: "pending",
             source_context: fire_turn_source&.to_h
@@ -2090,7 +2127,7 @@ class Trigger < ApplicationRecord
         # See SessionStateMachine#hold_pending_one_time_wakes.
         session.waking_trigger = self if one_time_reuse_trigger?
         begin
-          session.deliver_follow_up!(prompt, clear_metadata_keys: Session::SIGTERM_RETRY_METADATA_KEYS, source: fire_turn_source)
+          session.deliver_follow_up!(with_notice.call(queued: false), clear_metadata_keys: Session::SIGTERM_RETRY_METADATA_KEYS, source: fire_turn_source)
         ensure
           session.waking_trigger = nil
         end
