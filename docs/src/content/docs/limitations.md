@@ -396,7 +396,7 @@ behind a press that succeeded means a re-run first.
 ### The iOS fixture holds a Health action's cooldown for fifteen minutes, not thirty seconds
 
 The server refuses a second cleanup, retry or trash within 30 seconds (`HealthActionCooldown`), and
-the iOS fixture quotes that refusal word for word. It does not enforce the same window. On
+the iOS fixture quotes the API's refusal word for word. It does not enforce the same window. On
 [run 47758280816](https://github.com/tadasant/zimmer/actions/runs/47758280816) (operations shard,
 attempt 2), the app went a minute without idling after `test_a_cooldown_refusal_is_shown_in_place`
 tapped Trash a second time, and the second confirmation landed 165 seconds after the first. By

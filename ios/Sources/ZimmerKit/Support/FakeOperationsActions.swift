@@ -9,10 +9,9 @@ extension FakeZimmerAPI {
     /// refusal quotes it in the server's words.
     static let cooldownSeconds: TimeInterval = 30
     /// How long the fixture holds the refusal: far past the server's thirty seconds, because a
-    /// UI test's second tap lands on the simulator's clock, not the test's. On a loaded hosted
-    /// Mac the app has gone a minute without idling and the second confirmation landed 165
-    /// seconds after the first, past a thirty-second window, so the fixture ran the action again
-    /// instead of refusing it (run 47758280816, attempt 2). No fixture test waits out a cooldown.
+    /// stalled simulator can push a UI test's second tap minutes past the first, and a refusal
+    /// that expired by then runs the action again. No fixture test waits out a cooldown. See
+    /// "The iOS fixture holds a Health action's cooldown" in `docs/.../limitations.md`.
     static let fixtureCooldownSeconds: TimeInterval = 15 * 60
 
     private func cooledDown(_ action: String) throws {
