@@ -49,9 +49,12 @@ case "$*" in
     serve "$(jq -n --arg a "${STUB_ACTOR:-a-human}" '{triggering_actor: {login: $a}}')" ;;
   *check-runs/*/annotations*)
     [ "${STUB_ANN_FAIL:-}" = 1 ] && exit 1
-    # STUB_ANN_PLAIN names the job ids that were cancelled some other way.
+    # STUB_ANN_PLAIN names the job ids that were cancelled some other way, STUB_ANN_DROPPED
+    # the ones whose runner GitHub lost mid-job.
     id="${args[1]#*check-runs/}"; id="${id%%/*}"
-    case " ${STUB_ANN_PLAIN:-} " in *" $id "*) message="The operation was canceled." ;; *) message="${STUB_ANN:-}" ;; esac
+    message="${STUB_ANN:-}"
+    case " ${STUB_ANN_PLAIN:-} " in *" $id "*) message="The operation was canceled." ;; esac
+    case " ${STUB_ANN_DROPPED:-} " in *" $id "*) message="$dropped_message" ;; esac
     serve "$(jq -n --arg m "$message" '[{message: $m}]')" ;;
   *compare/*)
     [ "${STUB_COMPARE:-}" = fail ] && exit 1
@@ -99,6 +102,8 @@ STUB
 chmod +x "$tmp/bin/gh"
 
 lost="The job was not acquired by Runner of type hosted even after multiple attempts"
+# Exported for the stub, which serves it for the ids in STUB_ANN_DROPPED.
+export dropped_message="The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error."
 this_run="7 abc completed failure push"
 failures=0
 
@@ -207,6 +212,31 @@ expect "superseded: an ordinary cancel beside it pages" true 0 "$ann" STUB_LATES
   STUB_UNFINISHED="$(printf '11 cancelled ios\n12 cancelled lint')"
 expect "superseded: dry run reports the wait" false 0 "$ios" "$ann" STUB_LATEST="$queued" DRY_RUN=1
 expect "superseded: dry run rules on a finished run" true 0 "$ios" "$ann" STUB_LATEST="20 def completed cancelled push" DRY_RUN=1
+
+# A runner GitHub lost mid-job: the job concludes `failure`, not `cancelled`, and gets one re-run.
+ops="STUB_UNFINISHED=11 failure ui-test (operations)"
+gone="STUB_ANN_DROPPED=11"
+expect "dropped: a failure with an ordinary annotation pages" true 0 "$ops" STUB_ANN="Process completed with exit code 1."
+expect "dropped: a re-run that passes is quiet" false 1 "$ops" "$gone" STUB_FINAL=success
+expect "dropped: a re-run that fails for real pages" true 1 "$ops" "$gone" STUB_FINAL=failure \
+  STUB_RERUN_JOBS="13 failure ui-test (operations)" STUB_ANN="Process completed with exit code 65."
+expect "dropped: a runner lost again on the re-run pages" true 1 "$ops" "$gone" STUB_FINAL=failure \
+  STUB_RERUN_JOBS="11 failure ui-test (operations)"
+expect "dropped: unacquired, then lost mid-job on the re-run, pages" true 1 "$ann" STUB_ANN_DROPPED=12 \
+  STUB_UNFINISHED="11 cancelled ios" STUB_FINAL=failure STUB_RERUN_JOBS="12 failure ios"
+expect "dropped: lost mid-job, then unacquired on the re-run, goes round" false 2 "$ann" "$gone" \
+  STUB_UNFINISHED="11 failure ios" STUB_FINAL="failure|success" STUB_RERUN_JOBS="12 cancelled ios"
+expect "dropped: beside an unacquired job, re-run passes" false 1 "$ann" STUB_ANN_DROPPED=12 \
+  STUB_UNFINISHED="$(printf '11 cancelled ios\n12 failure ui-test (operations)')" STUB_FINAL=success
+expect "dropped: a real failure beside it gets one re-run" true 1 "$gone" STUB_FINAL=failure \
+  STUB_UNFINISHED="$(printf '11 failure ui-test (operations)\n12 failure lint')" \
+  STUB_RERUN_JOBS="12 failure lint"
+expect "dropped: a gate job beside it is quiet on a pass" false 1 "$gone" STUB_FINAL=success \
+  STUB_UNFINISHED="$(printf '11 failure ios\n12 failure all-checks-pass')"
+expect "dropped: superseded, newest passed" false 0 "$ops" "$gone" STUB_LATEST="$passed" \
+  STUB_NEWEST_JOBS="5 success ui-test (operations)"
+expect "dropped: superseded, newest skipped the shard" true 0 "$ops" "$gone" STUB_LATEST="$passed" \
+  STUB_NEWEST_JOBS="5 skipped ui-test (operations)"
 
 # The re-run itself cancelled: only a newer run can answer for it.
 expect "re-run cancelled, newer run passed"   false 1 "$ios" "$ann" STUB_FINAL=cancelled \

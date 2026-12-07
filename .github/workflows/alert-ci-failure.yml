@@ -99,10 +99,11 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - name: Re-run a job GitHub never gave a runner, and wait for it
+      - name: Re-run a job GitHub never gave a runner, or lost the runner of, and wait for it
         # A hosted job no runner picks up ("not acquired by Runner of type hosted") fails the
         # run with no code at fault, which a macOS arm64 capacity shortage does to the iOS
-        # jobs and to TestFlight's upload. Automatic re-runs answer it, for as long as runners
+        # jobs and to TestFlight's upload. So does a runner GitHub loses mid-job ("lost
+        # communication with the server"), which gets one re-run. Automatic re-runs answer it, for as long as runners
         # are all that is missing and the budget lasts, or the newest run on main does when
         # this one is superseded; the script says what it found in `note`, and sets
         # `page=false` only once one of those has answered. A later attempt this listener
