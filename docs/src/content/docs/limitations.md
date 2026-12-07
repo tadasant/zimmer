@@ -1380,7 +1380,9 @@ one free retry and may never page.
 
 A runner GitHub loses mid-job ("The hosted runner lost communication with the server") takes the
 job's log and artifacts with it, so nothing says what the job was doing when it went. The listener
-re-runs it once; a second loss pages without saying why either.
+re-runs it once; a second loss pages without saying why either. GitHub's annotation reads the same
+whether its host failed or the job starved the runner of memory or CPU, so a change that makes a job
+starve its runner only some of the time gets the same free retry and may never page.
 
 ### An `xcode-27` image can lose its simulator runtime
 

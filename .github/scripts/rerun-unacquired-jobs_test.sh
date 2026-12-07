@@ -51,11 +51,15 @@ case "$*" in
     [ "${STUB_ANN_FAIL:-}" = 1 ] && exit 1
     # STUB_ANN_PLAIN names the job ids that were cancelled some other way, STUB_ANN_DROPPED
     # the ones whose runner GitHub lost mid-job.
-    id="${args[1]#*check-runs/}"; id="${id%%/*}"
+    id="$*"; id="${id#*check-runs/}"; id="${id%%/*}"
     message="${STUB_ANN:-}"
     case " ${STUB_ANN_PLAIN:-} " in *" $id "*) message="The operation was canceled." ;; esac
     case " ${STUB_ANN_DROPPED:-} " in *" $id "*) message="$dropped_message" ;; esac
-    serve "$(jq -n --arg m "$message" '[{message: $m}]')" ;;
+    # A warning sits alongside, as one does on most real jobs; STUB_ANN_EXTRA adds a second
+    # failure-level annotation.
+    serve "$(jq -n --arg m "$message" --arg x "${STUB_ANN_EXTRA:-}" '[{annotation_level: "failure", message: $m},
+      {annotation_level: "warning", message: "Node.js 20 actions are deprecated."}]
+      + (if $x == "" then [] else [{annotation_level: "failure", message: $x}] end)')" ;;
   *compare/*)
     [ "${STUB_COMPARE:-}" = fail ] && exit 1
     # Against the old commit: the script must ask how the newest run stands relative to it.
@@ -107,10 +111,11 @@ export dropped_message="The hosted runner lost communication with the server. An
 this_run="7 abc completed failure push"
 failures=0
 
-# expect <name> <page> <reruns> [VAR=value ...]
+# expect <name> <page> <reruns> [NOTE~=<substring>] [VAR=value ...]
 expect() {
-  local name="$1" want_page="$2" want_reruns="$3"
+  local name="$1" want_page="$2" want_reruns="$3" want_note=""
   shift 3
+  case "${1:-}" in NOTE~=*) want_note="${1#NOTE~=}"; shift ;; esac
   rm -f "$tmp/log" "$tmp/log.polls" "$tmp/log.latest" "$tmp/out"
   touch "$tmp/log"
   env PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" GITHUB_OUTPUT="$tmp/out" THIS_RUN="$this_run" \
@@ -121,10 +126,10 @@ expect() {
   page="$(sed -n 's/^page=//p' "$tmp/out")"
   note="$(sed -n 's/^note=//p' "$tmp/out")"
   reruns="$(grep -c rerun "$tmp/log")"
-  if [ "$page" = "$want_page" ] && [ "$reruns" = "$want_reruns" ]; then
+  if [ "$page" = "$want_page" ] && [ "$reruns" = "$want_reruns" ] && [[ "$note" == *"$want_note"* ]]; then
     echo "ok   ${name}: page=${page} reruns=${reruns} note=${note}"
   else
-    echo "FAIL ${name}: page=${page:-<unset>} reruns=${reruns}, wanted page=${want_page} reruns=${want_reruns}; note=${note}"
+    echo "FAIL ${name}: page=${page:-<unset>} reruns=${reruns}, wanted page=${want_page} reruns=${want_reruns}${want_note:+ note~=${want_note}}; note=${note}"
     failures=$((failures + 1))
   fi
 }
@@ -217,12 +222,21 @@ expect "superseded: dry run rules on a finished run" true 0 "$ios" "$ann" STUB_L
 ops="STUB_UNFINISHED=11 failure ui-test (operations)"
 gone="STUB_ANN_DROPPED=11"
 expect "dropped: a failure with an ordinary annotation pages" true 0 "$ops" STUB_ANN="Process completed with exit code 1."
+expect "dropped: a real failure before the runner went pages" true 0 "$ops" "$gone" \
+  STUB_ANN_EXTRA="Process completed with exit code 65."
+expect "dropped: a self-hosted runner's loss pages" true 0 "$ops" \
+  STUB_ANN="The self-hosted runner: mac-1 lost communication with the server."
 expect "dropped: a re-run that passes is quiet" false 1 "$ops" "$gone" STUB_FINAL=success
 expect "dropped: a re-run that fails for real pages" true 1 "$ops" "$gone" STUB_FINAL=failure \
   STUB_RERUN_JOBS="13 failure ui-test (operations)" STUB_ANN="Process completed with exit code 65."
-expect "dropped: a runner lost again on the re-run pages" true 1 "$ops" "$gone" STUB_FINAL=failure \
+expect "dropped: a runner lost again on the re-run pages" true 1 "NOTE~=lost the runner of ui-test (operations) mid-job, which" \
+  "$ops" "$gone" STUB_FINAL=failure \
   STUB_RERUN_JOBS="11 failure ui-test (operations)"
-expect "dropped: unacquired, then lost mid-job on the re-run, pages" true 1 "$ann" STUB_ANN_DROPPED=12 \
+expect "dropped: lost mid-job beside an unacquired job on the re-run pages" true 1 "NOTE~=mid-job, which" \
+  "$ann" "$ios" STUB_ANN_DROPPED=12 STUB_FINAL="failure|success" \
+  STUB_RERUN_JOBS="$(printf '11 cancelled ios\n12 failure ui-test (operations)')"
+expect "dropped: unacquired, then lost mid-job on the re-run, pages" true 1 "NOTE~=GitHub lost the runner of ios mid-job, which" \
+  "$ann" STUB_ANN_DROPPED=12 \
   STUB_UNFINISHED="11 cancelled ios" STUB_FINAL=failure STUB_RERUN_JOBS="12 failure ios"
 expect "dropped: lost mid-job, then unacquired on the re-run, goes round" false 2 "$ann" "$gone" \
   STUB_UNFINISHED="11 failure ios" STUB_FINAL="failure|success" STUB_RERUN_JOBS="12 cancelled ios"

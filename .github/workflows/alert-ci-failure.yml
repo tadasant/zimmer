@@ -102,13 +102,15 @@ jobs:
       - name: Re-run a job GitHub never gave a runner, or lost the runner of, and wait for it
         # A hosted job no runner picks up ("not acquired by Runner of type hosted") fails the
         # run with no code at fault, which a macOS arm64 capacity shortage does to the iOS
-        # jobs and to TestFlight's upload. So does a runner GitHub loses mid-job ("lost
-        # communication with the server"), which gets one re-run. Automatic re-runs answer it, for as long as runners
+        # jobs and to TestFlight's upload. Automatic re-runs answer it, for as long as runners
         # are all that is missing and the budget lasts, or the newest run on main does when
         # this one is superseded; the script says what it found in `note`, and sets
         # `page=false` only once one of those has answered. A later attempt this listener
         # re-ran is answered by the listener that re-ran it, a later attempt anyone else
         # re-ran pages, and a failure here falls through to the alert.
+        # A runner GitHub loses mid-job ("The hosted runner lost communication with the
+        # server", the job's only failure-level annotation) gets one re-run, from attempt 1
+        # only; one lost on any re-run pages.
         id: retry
         if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
         # A step timeout fails the step and lets the job carry on to the alert; a job
