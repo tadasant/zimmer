@@ -1378,13 +1378,20 @@ shows red, and for TestFlight no build ships. On a pull request nothing re-runs 
 `gh run rerun <id> --failed`. A flaky real failure that happens to sit beside a lost runner gets
 one free retry and may never page.
 
+A runner GitHub loses mid-job ("The hosted runner lost communication with the server") takes the
+job's log and artifacts with it, so nothing says what the job was doing when it went. The listener
+re-runs it once; a second loss pages without saying why either. GitHub's annotation reads the same
+whether its host failed or the job starved the runner of memory or CPU, so a change that makes a job
+starve its runner only some of the time gets the same free retry and may never page.
+
 ### An `xcode-27` image can lose its simulator runtime
 
 Image `20261112.0361` unmounted the iOS simulator runtime while a simulator booted
 ([runner-images#15334](https://github.com/actions/runner-images/issues/15334)); GitHub rolled it back
 on 2026-11-16. The same host OS is back in `20261119.0378`, which GitHub expects to be fixed. For an
 `ios` job or UI shard that dies at boot with a missing runtime, check the `Image:` version in its log
-first: `alert-ci-failure.yml` re-runs only jobs that never got a runner.
+first: `alert-ci-failure.yml` re-runs only jobs that never got a runner, or whose runner GitHub lost
+mid-job.
 
 ### The trigger-poll liveness alarm depends on Redis, and fails quiet
 

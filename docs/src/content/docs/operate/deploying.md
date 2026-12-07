@@ -1543,6 +1543,16 @@ re-run loses its runner again, and nothing else failed, it re-runs again, up to 
 stays quiet if a re-run passes. It pages, with a *Note:* line saying what happened, if a re-run gets
 a runner and fails, never finishes or could not be started, or if the shortage outlasts the budget.
 
+**A job whose runner GitHub lost mid-job gets one re-run too.** Such a job concludes `failure`
+with the annotation "The hosted runner lost communication with the server": no step finishes, and
+no log or artifact survives. It took the `operations` shard of `ios-ui-tests.yml` 62 minutes into
+[run 47758280816](https://github.com/tadasant/zimmer/actions/runs/47758280816), inside its
+75-minute timeout. It counts only when that annotation is the job's only failure-level one, so a
+step that failed for real before the runner went still pages. The same script re-runs it on the
+same terms as a job with no runner, but a runner lost mid-job is a reason to re-run only on
+attempt 1: one lost on any automatic re-run pages. The annotation also covers a job that starves
+its own runner of memory or CPU, and a second loss in a row points there.
+
 - It waits in the same job rather than letting each attempt report for itself. Whether a re-run
   requested with `GITHUB_TOKEN` fires a `workflow_run` event when it completes has varied: none
   did on 2026-10-29, and one did on 2026-11-17, which paged `#alerts` twice for one run. So the
