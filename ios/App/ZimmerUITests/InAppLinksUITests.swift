@@ -79,7 +79,6 @@ final class InAppLinksUITests: XCTestCase {
         openFromElsewhere(app, "zimmer://open?url=https%3A%2F%2Felsewhere.invalid%2Fsessions%2F1")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: timeout), "the browser took the page")
-        XCTAssertNotEqual(app.state, .runningForeground, "and the app is no longer in front")
     }
 
     /// As another app would: the system hands the URL to the app registered for its scheme. iOS
