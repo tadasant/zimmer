@@ -42,8 +42,8 @@ gh pr checks --watch --interval 60 --fail-fast
 ```
 
 - Blocks until all checks complete
-- Polls once a minute (`--interval 60`) instead of `gh`'s default of every few seconds: every watcher
-  running under the same GitHub login spends the same 5,000-calls-an-hour REST quota, and when it
+- Polls once a minute (`--interval 60`) instead of `gh`'s default of every 10 seconds: every watcher
+  running under the same GitHub login spends the same per-login GitHub API rate limit, and when it
   runs out every `gh` call under that login fails. Never drop the flag
 - Exits 0 if all checks pass
 - Exits non-zero and stops early (`--fail-fast`) if any check fails
@@ -91,7 +91,7 @@ Otherwise, before you end that turn:
    mcp__zimmer-self-session__wake_me_up_later(
      wake_at  = "<server time + 10 minutes, ISO 8601>",
      timezone = "UTC",
-     prompt   = "CI wake N of 6 on <PR URL>. Re-read the wait-for-ci skill, then run `gh pr checks <number> --repo <owner>/<repo>` ONCE in the FOREGROUND, without --watch. Green -> <the concrete next step, e.g. apply the `ready to merge` label per open-pr Terminal Step 1, then its Terminal Step 2>. Red -> read the failing logs, fix, push, and start a fresh cycle at 1 of 6. Still pending and N < 6 -> re-schedule this same prompt with N incremented. Still pending at N = 6 -> come to rest in needs_input naming the checks that never resolved."
+     prompt   = "CI wake N of 6 on <PR URL>. Re-read the wait-for-ci skill, then run `gh pr checks <number> --repo <owner>/<repo>` ONCE in the FOREGROUND, without --watch (exit 0 = green, exit 8 or 'no checks reported' = still pending, any other non-zero = red). Green -> <the concrete next step, e.g. apply the `ready to merge` label per open-pr Terminal Step 1, then its Terminal Step 2>. Red -> read the failing logs, fix, push, and start a fresh cycle at 1 of 6. Still pending and N < 6 -> re-schedule this same prompt with N incremented. Still pending at N = 6 -> come to rest in needs_input naming the checks that never resolved."
    )
    ```
 
@@ -111,7 +111,8 @@ Otherwise, before you end that turn:
      parking.
 
 2. **On wake, run one check in the foreground** — `gh pr checks <number> --repo <owner>/<repo>`,
-   with no `--watch` — and take exactly one outcome — green, red, or still pending. The wake already
+   with no `--watch` — and take exactly one outcome: exit 0 is green, exit 8 (or "no checks
+   reported") is still pending, any other non-zero exit is red. The wake already
    is the wait, so a second long watch on top of it only spends the shared GitHub quota. Increment
    the counter in the prompt before re-scheduling; re-sending it unchanged is what turns a bound
    into an unbounded loop.

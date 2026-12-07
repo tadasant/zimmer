@@ -48,7 +48,7 @@ A pushed commit is not a finished commit. After pushing, block on CI before tell
 gh pr checks --watch --interval 60 --fail-fast
 ```
 
-Keep `--interval 60`: `gh`'s default polls every few seconds, and every watcher under the same GitHub login shares one 5,000-calls-an-hour quota.
+Keep `--interval 60`: `gh`'s default polls every few seconds, and every watcher under the same GitHub login shares one per-login GitHub API rate limit.
 
 Or invoke the `wait-for-ci` skill. If CI fails, fix it and push again — never declare success and leave the red check for the user to find. See the [CI Fix Loop](#ci-fix-loop) section below for the iterate-until-green procedure.
 
