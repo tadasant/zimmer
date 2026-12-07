@@ -86,3 +86,18 @@ public struct ServerOrigins: Codable, Hashable, Sendable {
         return .success(ServerOrigins(web: web, api: api))
     }
 }
+
+extension ServerOrigins {
+    /// Whether `url` is an https page on either origin: same host, ignoring case, and same port,
+    /// an absent port being https's 443.
+    public func serves(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https"
+        else { return false }
+        return [web, api].contains { origin in
+            guard let host = components.host?.lowercased(), let originHost = origin.host?.lowercased(),
+                  host == originHost else { return false }
+            return (components.port ?? 443) == (origin.port ?? 443)
+        }
+    }
+}

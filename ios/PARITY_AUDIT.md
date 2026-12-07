@@ -69,7 +69,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 
 **Needs something outside this repo**
 
-27. Universal links: a tapped `https://<zimmer>/sessions/:id` never opens the app. Needs the Associated Domains entitlement enabled in the Apple developer portal, plus an `apple-app-site-association` served by Rails and `onOpenURL` in the app (E).
+27. Universal links: a tapped `https://<zimmer>/sessions/:id` never opens the app. Another app can open a page in it through the `zimmer` scheme (`zimmer://open?url=<https URL>`, or `zimmer://sessions/<id>` on the deployment in front): `CFBundleURLTypes` in `Info.plist`, `onOpenURL` in `ZimmerApp.swift`, routed through `Workspaces.openFromElsewhere` and `AppModel.openInApp`. Plain https links still need the Associated Domains entitlement enabled in the Apple developer portal, an `associated-domains` entitlement, and an `apple-app-site-association` served by Rails (E).
 
 ## Matrix
 
@@ -875,7 +875,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 
 | Web location | What it does | iOS equivalent | Status | Note |
 | --- | --- | --- | --- | --- |
-| (web → app) any `https://<zimmer>/sessions/:id` link: from a web push on another device, Slack, email, the transcript's `#message-N` links | Opening a Zimmer URL lands in the browser | App/Zimmer/Info.plist has no `CFBundleURLTypes` for content; no Associated Domains entitlement; the only scheme is `com.tadasant.zimmer:` for OAuth/Access callbacks (OAuthSignIn.swift:21-22) | missing | A tapped link on the phone never opens the app. needs: `/.well-known/apple-app-site-association` served by Rails, the `associated-domains` entitlement (Apple developer portal), and `onOpenURL` → `model.path` |
+| (web → app) any `https://<zimmer>/sessions/:id` link: from a web push on another device, Slack, email, the transcript's `#message-N` links | Opening a Zimmer URL lands in the browser | Another app can send `zimmer://open?url=<https URL>` (`CFBundleURLTypes` in App/Zimmer/Info.plist, `onOpenURL` in ZimmerApp.swift → `Workspaces.openFromElsewhere`); no Associated Domains entitlement, so a plain https link still opens the browser | partial | A plain https link tapped on the phone never opens the app. needs: `/.well-known/apple-app-site-association` served by Rails and the `associated-domains` entitlement (Apple developer portal) |
 | `GET /up`, `GET /up/deep` | Liveness/deep health probes | — | web-only | Infrastructure probes. |
 | `sessions/index.html.erb` (Live entry: one Live Mode button beside the board's controls, and in the menu) | Open Live Mode from the board | `SessionListView.swift` waveform button → `LiveViews.swift` (6556c1b3) | present | `GET /api/v1/live`: whether it can start |
 | `live/index.html.erb` (`GET /live`): the overview — "One continuous conversation with Zimmer, typed or spoken", the Live Mode card, the OpenAI key panel | Read whether Live Mode can start and set or delete the OpenAI key | `LiveViews.swift` (6556c1b3): Live Mode and why it cannot start | partial | the OpenAI key's set/delete is the page's (`live_openai_key`), no REST; the app says to set it on the web |
