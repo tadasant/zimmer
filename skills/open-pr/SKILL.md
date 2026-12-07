@@ -45,8 +45,10 @@ If the command fails (no PR for this branch) or returns `OPEN`, proceed normally
 A pushed commit is not a finished commit. After pushing, block on CI before telling the user the work is done:
 
 ```bash
-gh pr checks --watch --fail-fast
+gh pr checks --watch --interval 60 --fail-fast
 ```
+
+Keep `--interval 60`: `gh`'s default polls every few seconds, and every watcher under the same GitHub login shares one 5,000-calls-an-hour quota.
 
 Or invoke the `wait-for-ci` skill. If CI fails, fix it and push again — never declare success and leave the red check for the user to find. See the [CI Fix Loop](#ci-fix-loop) section below for the iterate-until-green procedure.
 
@@ -215,7 +217,7 @@ If no remote filesystem MCP server is available, note that screenshots were capt
 
 After completing the subagent review (and actioning any issues), ensure CI is green before handing back to the user.
 
-1. Run `gh pr checks --watch --fail-fast` to block until all checks complete — in the **foreground**, never backgrounded
+1. Run `gh pr checks --watch --interval 60 --fail-fast` to block until all checks complete — in the **foreground**, never backgrounded
 2. If no checks are reported, wait 30s and retry (up to 2 retries). If still no checks, diagnose: merge conflicts, no matching workflows, or GitHub outage (check https://www.githubstatus.com)
 3. If all checks pass, CI is green — done
 4. If any checks fail:
