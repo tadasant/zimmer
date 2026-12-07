@@ -205,9 +205,37 @@ final class AskZimmerTests: XCTestCase {
         XCTAssertEqual(AskZimmerFailure(ZimmerError.edgeNotRouted("/api/v1/quick_router")), .appOutOfDate)
     }
 
+    func testAStoppedRunSaysSoRatherThanBlamingTheNetwork() async {
+        XCTAssertEqual(AskZimmerFailure(CancellationError()), .cancelled)
+        let (api, _) = client([{ _ in throw URLError(.cancelled) }])
+        let task = Task { () -> AskZimmerFailure? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await AskZimmer.start("x", api: api, web: Fixtures.base)
+                return nil
+            } catch let failure as AskZimmerFailure {
+                return failure
+            } catch {
+                return nil
+            }
+        }
+        let stopped = await task.value
+        XCTAssertEqual(stopped, .cancelled)
+        XCTAssertEqual(stopped?.message,
+                       "The shortcut stopped before Zimmer answered. Check Zimmer for the session before running it again.")
+    }
+
+    func testASingleOriginRefusedByTheEdgeStillSaysSignIn() async {
+        let transport = ScriptedTransport([{ _ in Fixtures.accessRefusal }])
+        let auth = AuthSession(store: Fixtures.signedIn(), transport: transport)
+        let api = ZimmerHTTPClient(auth: auth, transport: transport)
+        let failure = await failure(api: api)
+        XCTAssertEqual(failure, .signInNeeded, "edgeNeedsAppHost: opening the app shows what to fix")
+    }
+
     func testShortcutsReadsTheSentenceAsTheErrorsDescription() {
         let cases: [AskZimmerFailure] = [.emptyPrompt, .signInNeeded, .rateLimited, .unreachable, .timedOut, .serverError,
-                                         .refused("nope"), .refused(nil), .appOutOfDate]
+                                         .refused("nope"), .refused(nil), .cancelled, .appOutOfDate]
         for failure in cases {
             XCTAssertEqual((failure as Error).localizedDescription, failure.message, "\(failure)")
             XCTAssertFalse(failure.message.isEmpty)

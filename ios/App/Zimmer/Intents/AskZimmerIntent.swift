@@ -6,8 +6,9 @@ import ZimmerKit
 /// the app — the Action Button's dictate-then-send. The rules (the blank check, the start, every
 /// failure's sentence) are `AskZimmer` in ZimmerKit; this is the wiring.
 ///
-/// It uses the app's own sign-in and edge credential, never prompting for either: when they have
-/// lapsed it fails with `AskZimmerFailure.signInMessage`, whose fix is to open the app and sign in.
+/// It uses the app's own sign-in and edge credential, and cannot renew the edge one without Zimmer
+/// on screen: when they have lapsed it fails with `AskZimmerFailure.signInMessage`, whose fix is to
+/// open the app and sign in.
 struct StartQuickRouterIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask Zimmer"
     static var description: IntentDescription {
@@ -15,9 +16,10 @@ struct StartQuickRouterIntent: AppIntent {
     }
     static let openAppWhenRun = false
 
-    @Parameter(title: "Request", inputOptions: String.IntentInputOptions(multiline: true),
-               requestValueDialog: "What should Zimmer do?")
-    var prompt: String
+    /// Optional, so an empty dictation reaches `perform` and fails with `.emptyPrompt` rather than
+    /// Shortcuts stopping to ask for a value in the middle of a background run.
+    @Parameter(title: "Request", inputOptions: String.IntentInputOptions(multiline: true))
+    var prompt: String?
 
     @Parameter(title: "Spoken", description: "The request was dictated, so the agent allows for transcription slips.",
                default: false)
@@ -66,20 +68,20 @@ struct StartedZimmerSession: TransientAppEntity {
     var sessionID: Int
 
     @Property(title: "URL")
-    var url: String
+    var url: URL?
 
     init() {
         sessionID = 0
-        url = ""
+        url = nil
     }
 
     init(_ started: QuickRouterStart) {
         sessionID = started.sessionID
-        url = started.sessionURL?.absoluteString ?? ""
+        url = started.sessionURL
     }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "Zimmer session #\(sessionID)", subtitle: "\(url)")
+        DisplayRepresentation(title: "Zimmer session #\(sessionID)", subtitle: "\(url?.absoluteString ?? "")")
     }
 }
 

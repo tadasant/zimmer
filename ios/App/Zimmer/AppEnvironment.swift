@@ -122,14 +122,17 @@ final class AppEnvironment {
         return true
     }
 
-    /// The deployment in front, for a caller with no screen to show: the *Ask Zimmer*
-    /// shortcut. Its own connection from the same Keychain items, never interactive, so a
-    /// refused edge credential fails the call rather than raising a sign-in sheet behind a
-    /// Shortcut. Nil when no deployment is signed in.
+    /// The deployment in front, for a caller with no screen of its own: the *Ask Zimmer*
+    /// shortcut. The connection the screens use, never a second one over the same Keychain
+    /// items: two `AuthSession`s each holding the refresh token in memory would replay a
+    /// rotated one, which the server answers by revoking the grant. Its edge sign-in sheet is
+    /// refused unless Zimmer is on the phone's screen (`WebAuthPresenter.phoneIsInFront`), so
+    /// behind a Shortcut a refused edge credential fails the call. Nil when no deployment is
+    /// signed in.
     func backgroundConnection() -> (api: ZimmerAPI, web: URL)? {
         _ = reloadIfEmpty()
-        guard let deployment = deployments.active else { return nil }
-        return (connectionFor(deployment, interactive: false).api, deployment.origins.web)
+        guard let deployment = connection.deployment else { return nil }
+        return (connection.api, deployment.origins.web)
     }
 
     // MARK: - Adding, renaming, ordering and removing

@@ -47,7 +47,7 @@ public enum AskZimmer {
             }
             return started
         } catch {
-            throw AskZimmerFailure(error)
+            throw Task.isCancelled ? .cancelled : AskZimmerFailure(error)
         }
     }
 }
@@ -72,6 +72,9 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
     case serverError
     /// Zimmer refused this request for a reason of its own, in its own words when it gave them.
     case refused(String?)
+    /// The run was stopped before Zimmer answered: the person stopped the shortcut, or the system
+    /// ended it. The session may or may not have started.
+    case cancelled
     /// An answer this build of the app cannot read, or a route the edge does not serve.
     case appOutOfDate
 
@@ -80,6 +83,7 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
 
     public init(_ error: Error) {
         if let failure = error as? AskZimmerFailure { self = failure; return }
+        if error is CancellationError { self = .cancelled; return }
         guard let zimmer = error as? ZimmerError else {
             self = error is URLError ? .unreachable : .refused(nil)
             return
@@ -87,8 +91,9 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
         switch zimmer {
         case .notConfigured, .unauthorized, .edgeRefused, .edgeNeedsAppHost, .signIn:
             self = .signInNeeded
-        // After a refresh, a 401 still means the app's token is not taken; a 403 means the
-        // sign-in does not reach this route. Signing in again is the fix either way.
+        // After a refresh, a 401 still means the app's token is not taken. A 403 is a sign-in
+        // that may not act as the person (`require_the_app_to_act_as_a_person` elsewhere in the
+        // API); quick_router does not refuse that way today, but signing in again is its fix.
         case .http(status: 401, _), .http(status: 403, _):
             self = .signInNeeded
         case .http(status: 429, _):
@@ -127,6 +132,8 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
             return "Zimmer didn't start a session: \(reason.prefix(200))"
         case .refused(nil):
             return "Zimmer didn't start a session. Open the Zimmer app to try it there."
+        case .cancelled:
+            return "The shortcut stopped before Zimmer answered. Check Zimmer for the session before running it again."
         case .appOutOfDate:
             return "Zimmer answered in a way this version of the app can't read. Update the Zimmer app, then run this shortcut again."
         }

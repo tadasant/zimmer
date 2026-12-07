@@ -295,6 +295,14 @@ host". The only way to give it one is to remove it and add it again with the App
 which drops its drafts and settings on the phone. A first add that is refused this way is never put
 on the list, so trying again with the App host works.
 
+### The Ask Zimmer shortcut has not run on a phone
+
+The iOS app's *Ask Zimmer* App Intent (`ios/App/Zimmer/Intents/AskZimmerIntent.swift`) is compiled
+by CI, and its start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux
+against scripted refusals. It has not been run from Shortcuts, the Action Button or Siri on a device,
+and no UI test can drive Shortcuts. How Shortcuts passes an empty text variable, and whether Siri
+matches "Ask Zimmer" ahead of its own handling, are unobserved.
+
 ### A phone used only from the car must be opened once a month
 
 The iOS app's Cloudflare Access credential for the app host lasts 30 days (the Access application's
