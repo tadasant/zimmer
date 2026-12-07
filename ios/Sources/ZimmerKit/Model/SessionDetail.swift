@@ -644,4 +644,6 @@ struct ArchiveResponse: Decodable {
 
 struct QuickRouterResponse: Decodable {
     let session_id: Int
+    /// Absent while the server's base URL is still its unconfigured placeholder.
+    let session_url: String?
 }

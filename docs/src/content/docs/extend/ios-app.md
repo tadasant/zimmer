@@ -790,6 +790,35 @@ does not end the connection either; see
 which happens before the phone's first unlock, is retried on the next request rather than treated as
 signed out.
 
+## Ask Zimmer from a Shortcut
+
+The app adds an **Ask Zimmer** action to Shortcuts and Siri (`StartQuickRouterIntent`, with
+`ZimmerShortcuts` offering it as "Ask Zimmer" with no setup). It takes the words as **Request** and
+starts a Quick Router session from them through `POST /api/v1/quick_router`, the same route the app's
+own Quick Router uses. It runs in the background and does not open the app. On a locked phone it
+asks for Face ID, Touch ID or the passcode first (`authenticationPolicy = .requiresAuthentication`):
+the app's tokens are readable while the phone is locked, and the server records the words as the
+owner's own message, so nobody else can start a session by speaking to a locked phone. It returns a **Zimmer
+Session** that has a *Session ID* and a *URL*, so the next action can show it in a notification or
+open it. Turn on **Spoken** when the words were dictated. The request then carries
+`X-Zimmer-Input-Modality: voice_dictation`, so the agent allows for transcription slips. The
+intended setup on the Action Button is: dictate (a dictation app's transcript, or *Dictate Text*),
+stop if that came back empty, *Ask Zimmer* with the transcript, then show a notification with the
+result.
+
+It uses the deployment in front, through the same connection the app's screens use: the same
+sign-in and app-host edge credential, with no second copy of either. A Shortcut has no screen for
+the edge's sign-in sheet, and the sheet is refused unless Zimmer is on the phone's screen, so a
+refusal is the answer. If the app has never signed in, or the edge refuses the stored Cloudflare Access credential
+(expired, missing, or redirected to the Access login), or the Zimmer sign-in has ended or is still
+refused after a refresh, Shortcuts shows the same sentence: *"Zimmer needs you to sign in again. Open
+the Zimmer app, sign in, then run this shortcut again."* Opening the app renews the edge credential as
+it does at every launch. Every other failure gets its own short sentence and never the raw HTTP
+answer: a blank or missing request (refused before anything is sent), the server's rate limit, no network, a
+timeout, a 5xx, a refusal in Zimmer's own words, a run stopped before Zimmer answered, and an
+answer this build cannot read. The mapping
+is `AskZimmerFailure` in ZimmerKit, tested in `AskZimmerTests`.
+
 ## Push notifications
 
 The app asks for permission after sign-in and registers the phone (`POST /api/v1/apns_devices`). It

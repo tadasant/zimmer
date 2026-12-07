@@ -304,6 +304,15 @@ host". The only way to give it one is to remove it and add it again with the App
 which drops its drafts and settings on the phone. A first add that is refused this way is never put
 on the list, so trying again with the App host works.
 
+### The Ask Zimmer shortcut has not run on a phone
+
+The iOS app's *Ask Zimmer* App Intent (`ios/App/Zimmer/Intents/AskZimmerIntent.swift`) is compiled
+by CI, and its start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux
+against scripted refusals. It has not been run from Shortcuts, the Action Button or Siri on a device,
+and no UI test can drive Shortcuts. How Shortcuts passes an empty text variable, whether Siri
+matches "Ask Zimmer" ahead of its own handling, and the unlock prompt it requires on a locked phone
+are unobserved.
+
 ### A phone used only from the car must be opened once a month
 
 The iOS app's Cloudflare Access credential for the app host lasts 30 days (the Access application's
@@ -316,7 +325,8 @@ refused too. The app schedules a notification for an hour into that last week to
 notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
 asks for the renewal once each time Zimmer comes to the front, so a sheet closed unfinished is asked
 for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
-opening Zimmer on the phone renews it.
+opening Zimmer on the phone renews it. The *Ask Zimmer* shortcut is refused the same way, and says to
+open the app and sign in.
 
 This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
 reached production, and two code reads found nothing in the Live changes of the days before that could
