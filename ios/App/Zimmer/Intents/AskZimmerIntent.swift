@@ -15,6 +15,11 @@ struct StartQuickRouterIntent: AppIntent {
         IntentDescription("Starts a Quick Router session in Zimmer with your request, and returns the new session.")
     }
     static let openAppWhenRun = false
+    /// Never from a locked phone without Face ID, Touch ID or the passcode. The app's tokens are
+    /// readable while it is locked (`AfterFirstUnlockThisDeviceOnly`), and the server records the
+    /// words as its owner's own message, so without this anyone speaking to a locked phone could
+    /// start a session as them. Unlocked, as on the Action Button in hand, nothing is asked.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     /// Optional, so an empty dictation reaches `perform` and fails with `.emptyPrompt` rather than
     /// Shortcuts stopping to ask for a value in the middle of a background run.

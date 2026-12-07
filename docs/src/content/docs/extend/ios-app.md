@@ -783,7 +783,10 @@ signed out.
 The app adds an **Ask Zimmer** action to Shortcuts and Siri (`StartQuickRouterIntent`, with
 `ZimmerShortcuts` offering it as "Ask Zimmer" with no setup). It takes the words as **Request** and
 starts a Quick Router session from them through `POST /api/v1/quick_router`, the same route the app's
-own Quick Router uses. It runs in the background and does not open the app. It returns a **Zimmer
+own Quick Router uses. It runs in the background and does not open the app. On a locked phone it
+asks for Face ID, Touch ID or the passcode first (`authenticationPolicy = .requiresAuthentication`):
+the app's tokens are readable while the phone is locked, and the server records the words as the
+owner's own message, so nobody else can start a session by speaking to a locked phone. It returns a **Zimmer
 Session** that has a *Session ID* and a *URL*, so the next action can show it in a notification or
 open it. Turn on **Spoken** when the words were dictated. The request then carries
 `X-Zimmer-Input-Modality: voice_dictation`, so the agent allows for transcription slips. The
