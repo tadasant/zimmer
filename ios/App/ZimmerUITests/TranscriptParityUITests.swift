@@ -164,57 +164,48 @@ final class TranscriptParityUITests: XCTestCase {
         XCTAssertTrue(waitForDisappearance(app.descendants(matching: .any)["slash.list"]), "a space after the command closes the list")
     }
 
-    /// The merge question (1038) is priority by its genesis, at precedence 5. Derive it is the
-    /// next test's: this one walks the session menu below its fold three times, and on a slow
-    /// runner both in one test do not fit XCTest's five minutes.
-    func test_the_precedence_is_set_and_kept_through_a_demotion_to_spot() throws {
-        let app = launch(["-ZimmerFixtureOpenSession", "1038"])
+    /// The Postgres question (1035) is spot by its genesis, at precedence 20. 1035, not 1038:
+    /// 1038's Merge section, View PR, Effort and Move to backlog rows push Precedence below the
+    /// session menu's fold, and `menuItem`'s drags to it, a slow look each, made a test that
+    /// passes in two minutes on a quiet runner run past XCTest's five on a loaded one.
+    func test_the_precedence_and_the_scheduling_class_are_set_from_the_session_menu() throws {
+        let app = launch(["-ZimmerFixtureOpenSession", "1035"])
         XCTAssertTrue(app.staticTexts["detail.title"].waitForExistence(timeout: timeout))
         // Each change is read back from the session menu, which says what is in force: the
         // toast that confirms it is gone before a slow runner looks for it.
 
-        // Precedence, in an alert that says what it does for a priority session.
-        openMenu(app, "Precedence: 5")
+        // Precedence, in an alert that says what it does for a spot session.
+        openMenu(app, "Precedence: 20")
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: timeout))
-        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Unused while this session is priority")).firstMatch.exists)
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Higher is worked first")).firstMatch.exists)
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "40")
         app.alerts.buttons["Set"].tap()
         XCTAssertTrue(waitForDisappearance(app.alerts.firstMatch))
         app.buttons["detail.actions"].tap()
         XCTAssertTrue(menuItem(app, "Precedence: 40").exists, "the menu says the precedence in force")
 
-        // Spot, as the web select sends it: the class alone, so the precedence just set is the
-        // rank it runs at in the spot queue.
-        tapMenuItem(app, "Scheduling class: priority")
-        tapMenuItem(app, "Spot")
-        XCTAssertTrue(waitForDisappearance(app.buttons["Spot"].firstMatch), "the menu closes on the choice")
+        // Priority, as the web select sends it: the class alone, so the precedence just set is
+        // kept for when the session is spot again.
+        tapMenuItem(app, "Scheduling class: spot")
+        tapMenuItem(app, "Priority")
+        XCTAssertTrue(waitForDisappearance(app.buttons["Priority"].firstMatch), "the menu closes on the choice")
         app.buttons["detail.actions"].tap()
-        XCTAssertTrue(menuItem(app, "Scheduling class: spot").exists, "the menu says the class in force")
+        XCTAssertTrue(menuItem(app, "Scheduling class: priority").exists, "the menu says the class in force")
         let precedence = menuItem(app, "Precedence: 40")
-        XCTAssertTrue(precedence.exists, "the demotion kept the precedence")
+        XCTAssertTrue(precedence.exists, "the promotion kept the precedence")
         precedence.tap()
-        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Higher is worked first")).firstMatch.waitForExistence(timeout: timeout),
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Unused while this session is priority")).firstMatch.waitForExistence(timeout: timeout),
                       "the note follows the class")
-        attachScreenshot(app, named: "precedence")
-    }
+        app.alerts.buttons["Cancel"].tap()
 
-    /// 1038 again, from its genesis's priority: Spot, then Derive it, which clears the class
-    /// chosen and brings the genesis's priority back. No row it needs is below the menu's fold.
-    func test_derive_it_clears_the_scheduling_class_chosen() throws {
-        let app = launch(["-ZimmerFixtureOpenSession", "1038"])
-        XCTAssertTrue(app.staticTexts["detail.title"].waitForExistence(timeout: timeout))
-
+        // Derive it: the class chosen is cleared, and the genesis's spot is back.
         openMenu(app, "Scheduling class: priority")
-        tapMenuItem(app, "Spot")
-        XCTAssertTrue(waitForDisappearance(app.buttons["Spot"].firstMatch), "the menu closes on the choice")
-
-        openMenu(app, "Scheduling class: spot")
         tapMenuItem(app, "Derive it")
         XCTAssertTrue(waitForDisappearance(app.buttons["Derive it"].firstMatch), "the menu closes on the choice")
 
-        openMenu(app, "Scheduling class: priority")
-        XCTAssertTrue(app.buttons["Derive it (priority)"].firstMatch.waitForExistence(timeout: timeout),
+        openMenu(app, "Scheduling class: spot")
+        XCTAssertTrue(app.buttons["Derive it (spot)"].firstMatch.waitForExistence(timeout: timeout),
                       "Derive it is the choice, and names the class the genesis gives")
         attachScreenshot(app, named: "scheduling-class")
     }
@@ -251,14 +242,9 @@ final class TranscriptParityUITests: XCTestCase {
     /// `item` in the open menu, scrolled to if it is below the fold. A session menu taller than
     /// the screen (1038's is) lays its rows out lazily: XCUITest finds only the rows near the
     /// visible part of it, so a row further down does not exist until the menu is dragged.
-    ///
-    /// Every look for the row goes through `appears`, never `waitForExistence`: a row below the
-    /// fold is expected to be missing, and each `waitForExistence` that times out makes XCTest
-    /// capture an element description and an accessibility snapshot for failure triage, which on
-    /// a slow runner costs about twenty seconds a miss, and a row below the fold is two misses.
     private func menuItem(_ app: XCUIApplication, _ item: String) -> XCUIElement {
         let button = app.buttons[item].firstMatch
-        if appears(button, within: 3) { return button }
+        if button.waitForExistence(timeout: 3) { return button }
         // The menu's list, by an item the session menu has and its submenus do not; this assumes
         // the menu is still at its top, as it is when it has just opened. Its frame is read once:
         // Edit Notes is near the top, so after a drag or two it is no longer laid out.
@@ -276,18 +262,11 @@ final class TranscriptParityUITests: XCTestCase {
         // bare `exists`: a menu still opening on a slow runner has the row a moment later. Held at
         // the end, so no fling.
         for _ in 0..<6 {
-            if appears(button, within: 2) { break }
+            if button.waitForExistence(timeout: 2) { break }
             point(0.5).press(forDuration: 0.1, thenDragTo: point(0.1), withVelocity: .default, thenHoldForDuration: 0.3)
         }
-        _ = appears(button, within: 2)
+        _ = button.waitForExistence(timeout: 2)
         return button
-    }
-
-    /// Whether `element` exists within `seconds`, without the failure-triage capture a timed-out
-    /// `waitForExistence` makes: for a look whose miss is expected, not for an assertion.
-    private func appears(_ element: XCUIElement, within seconds: TimeInterval) -> Bool {
-        let exists = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: element)
-        return XCTWaiter().wait(for: [exists], timeout: seconds) == .completed
     }
 
     private func waitForDisappearance(_ element: XCUIElement) -> Bool {
