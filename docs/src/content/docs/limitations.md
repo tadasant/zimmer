@@ -438,7 +438,7 @@ believe only an answer that came inside the clock, and look once more after it e
 waiter, where the query has XCTest's own, longer limit. Every shared helper that waits on a predicate
 uses them.
 
-Eighteen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
+Seventeen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
 are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
 time because a pull request runs every UI test class it touches, and all of them do not fit in the
 `ios` job's budget.

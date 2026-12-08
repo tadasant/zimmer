@@ -91,8 +91,7 @@ final class LiveHandoverUITests: XCTestCase {
         XCTAssertFalse(callState(app).exists, "with no call on it")
         letTheScriptPlay(through: 10)
         XCTAssertTrue(callState(app).waitForExistence(timeout: lookTimeout), "ended elsewhere, the screen goes to where Live Mode is now")
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: oldThread)
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed, "and leaves the old thread")
+        XCTAssertTrue(waitForDisappearance(oldThread, timeout: timeout), "and leaves the old thread")
     }
 
     func test_a_sheet_the_model_does_not_know_about_holds_it_too() {
@@ -117,14 +116,14 @@ final class LiveHandoverUITests: XCTestCase {
     /// Closes Live's sheet the way a person swipes it away, straight from the thread: Back would
     /// pass through Live's list, where a pending call lands. The drag starts on the sheet's
     /// navigation bar, which only the sheet answers. `app.swipeDown()` starts mid-screen, on the
-    /// thread's scroll view, which can take the drag, and on a loaded runner it left the sheet up. The board's button is on screen under the sheet the whole time, so the
-    /// wait is on the sheet's bar going, not on the board appearing.
+    /// thread's scroll view, which can take the drag, and on a loaded runner it left the sheet up.
+    /// The board's button is on screen under the sheet the whole time, so the wait is on the
+    /// sheet's bar going, not on the board appearing.
     private func swipeLiveAway(_ app: XCUIApplication, by bar: XCUIElement) {
         let grip = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         grip.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bar)
-        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed,
-                       "Live's sheet is still up after the swipe: it never closed, or Live came straight back; the phone showed:\n\(app.debugDescription)")
+        XCTAssertTrue(waitForDisappearance(bar, timeout: timeout),
+                      "Live's sheet is still up after the swipe: it never closed, or Live came straight back; the phone showed:\n\(app.debugDescription)")
     }
 
     private func assertStaysOnTheBoard(_ app: XCUIApplication, _ why: String) {

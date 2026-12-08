@@ -18,7 +18,7 @@ class IosUiTestWaitsTest < ActiveSupport::TestCase
   # A predicate that is true of an absent element (`hittable == false`) needs the element asserted too.
   STILL_TO_MOVE = {
     "AccountUITests.swift" => 2, "AttachmentsUITests.swift" => 1, "BoardReadParityUITests.swift" => 4,
-    "CarplayFitUITests.swift" => 2, "LiveHandoverUITests.swift" => 1,
+    "CarplayFitUITests.swift" => 2,
     "LiveUITests.swift" => 3, "LiveUpdatesUITests.swift" => 3, "OperationsUITests.swift" => 4,
     "OptimisticActionsUITests.swift" => 1, "SessionActionsUITests.swift" => 4,
     "SessionControlsUITests.swift" => 2, "SessionDetailPanelsUITests.swift" => 4,
