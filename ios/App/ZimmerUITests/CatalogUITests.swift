@@ -33,31 +33,24 @@ final class CatalogUITests: XCTestCase {
 
     func test_a_sessions_model_and_skills_change_from_its_menu() throws {
         let app = launch(["-ZimmerFixtureOpenSession", "1038"])
-        let actions = app.buttons["detail.actions"]
-        XCTAssertTrue(actions.waitForExistence(timeout: timeout))
+        XCTAssertTrue(app.buttons["detail.actions"].waitForExistence(timeout: timeout))
 
-        actions.tap()
-        app.buttons["Model: opus"].firstMatch.tap()
+        // Model and the catalog submenu sit below the part of 1038's menu drawn over the page;
+        // chooseFromSessionMenu drags each into view before it taps it.
         let sonnet = app.buttons["model.sonnet"]
-        XCTAssertTrue(sonnet.waitForExistence(timeout: timeout))
+        chooseFromSessionMenu(app, ["Model: opus"], until: sonnet)
         sonnet.tap()
         XCTAssertTrue(waitForLabelContaining(app.descendants(matching: .any)["detail.metadata"], "sonnet"))
 
         // From the session menu's submenu, an item a kind.
-        actions.tap()
-        app.buttons["Modify MCP Servers, Skills, Hooks, Plugins"].firstMatch.tap()
-        let skills = app.buttons["Modify Skills (0)"].firstMatch
-        XCTAssertTrue(skills.waitForExistence(timeout: timeout))
-        skills.tap()
+        let catalog = "Modify MCP Servers, Skills, Hooks, Plugins"
         let skill = app.buttons["catalog.item.open-pr"]
-        XCTAssertTrue(skill.waitForExistence(timeout: timeout))
+        chooseFromSessionMenu(app, [catalog, "Modify Skills (0)"], until: skill)
         skill.tap()
         app.buttons["catalog.save"].tap()
         XCTAssertTrue(waitForToast(app, saying: "Skills updated", on: "followup.notice"), "the change is confirmed")
 
-        actions.tap()
-        app.buttons["Modify MCP Servers, Skills, Hooks, Plugins"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Modify Skills (1)"].firstMatch.waitForExistence(timeout: timeout))
+        chooseFromSessionMenu(app, [catalog], until: app.buttons["Modify Skills (1)"].firstMatch)
     }
 
     private func launch(_ arguments: [String]) -> XCUIApplication {
@@ -65,10 +58,5 @@ final class CatalogUITests: XCTestCase {
         app.launchArguments = ["-ZimmerFixture"] + arguments
         app.launch()
         return app
-    }
-
-    private func waitForLabelContaining(_ element: XCUIElement, _ text: String) -> Bool {
-        let matches = expectation(for: NSPredicate(format: "label CONTAINS %@", text), evaluatedWith: element)
-        return XCTWaiter().wait(for: [matches], timeout: timeout) == .completed
     }
 }

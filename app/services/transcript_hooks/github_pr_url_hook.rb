@@ -80,10 +80,17 @@
 #
 # Every rule above is a bet against the opposite failure — a session that opened a
 # PR and has nothing recorded, which silently switches off every GitHub
-# integration for it (#89). `.warn_if_pr_goal_captured_no_url` is the backstop:
-# when a session with a PR-flavored goal comes to rest — finishing a turn,
-# failing, or being archived — with an empty list, it says so once in the
-# session timeline instead of failing quietly.
+# integration for it (#89). Two backstops stand behind them, because reading a
+# transcript can only find a URL that was printed into it:
+#
+#   - A create that ran, was not seen to fail, and printed no URL — `gh pr create
+#     ... 2>&1 | tail -2` since `gh` 2.106.0 appends a hint after the URL — is
+#     recorded under `github_pr_unresolved_creates` with the branch it names,
+#     and Github::SessionPrReconciler asks GitHub for the PR on that branch.
+#   - `.warn_if_pr_goal_captured_no_url`: when a session with a PR-flavored goal
+#     comes to rest — finishing a turn, failing, or being archived — with an
+#     empty list, it runs the same reconciler against the clone's branch, and
+#     says so once in the session timeline instead of failing quietly.
 #
 # Runtime support: both Claude Code and OpenAI Codex sessions are handled. The two
 # runtimes write very different transcript shapes, so locating the creating
@@ -217,6 +224,11 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
   # not name a PR at all.
   PR_ALREADY_EXISTS_PATTERN = /already exists/i
 
+  # The head branch a create names: `--head x` / `-H x` on `gh pr create`, and the
+  # `head=x` field of a REST create.
+  CREATE_HEAD_FLAG_PATTERN = /(?<![\w-])(?:--head|-H)[=\s]+["']?([^\s"';|&]+)/
+  REST_HEAD_FIELD_PATTERN = /(?<![\w-])(?:-f|-F|--field|--raw-field)[=\s]+["']?head=([^\s"';|&]+)/
+
   # A creation claim in the agent's own prose. Two shapes are accepted, both
   # requiring the claim to sit immediately before the URL with no sentence break
   # in between:
@@ -274,7 +286,9 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
   MISSING_PR_URL_WARNING = "[GitHub] This session's goal asks for a pull request, and no PR URL has been captured " \
                            "for it yet. Zimmer records only a PR it can see the session open (the result of a " \
                            "`gh pr create`, a REST create or an MCP `create_pull_request`, or the agent saying " \
-                           "it opened one), so GitHub comment and merge-conflict notifications are not running here."
+                           "it opened one), so GitHub comment and merge-conflict notifications are not running here. " \
+                           "Zimmer is also asking GitHub for a PR opened from this session's branch, and links it " \
+                           "if it finds one."
   MISSING_PR_URL_WARNING_MARKER = "[GitHub] This session's goal asks for a pull request"
 
   # Warn — once, in the session's own timeline — when a session whose goal is
@@ -373,6 +387,15 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     # into a silently skipped warning rather than a crash. No call path does
     # that today.
     return if session.before_first_agent_turn?
+
+    # Before saying so, ask GitHub. A PR whose URL never reached the transcript —
+    # a wrapper script, a subagent, a create piped through `tail` — is still a PR
+    # on a branch this session pushed, and Github::SessionPrReconciler links it
+    # when it finds one. Every rest, not once: the PR may be opened after the
+    # first one, and a session on its base branch costs the pass a `git
+    # symbolic-ref` and no GitHub call.
+    enqueue_pr_reconcile(session)
+
     return if session.logs.where(level: "warning").where("content LIKE ?", "#{MISSING_PR_URL_WARNING_MARKER}%").exists?
 
     Rails.logger.warn(
@@ -382,6 +405,12 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     session.logs.create!(level: "warning", content: MISSING_PR_URL_WARNING)
   rescue => e
     Rails.logger.error "[GithubPrUrlHook] Failed to warn about missing PR URL for session #{session.id}: #{e.message}"
+  end
+
+  def self.enqueue_pr_reconcile(session)
+    GithubSessionPrReconcileJob.perform_later(session.id)
+  rescue => e
+    Rails.logger.error "[GithubPrUrlHook] Failed to enqueue a PR reconcile for session #{session.id}: #{e.message}"
   end
 
   def call
@@ -416,9 +445,21 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     return if session.status_summary_fork?
 
     new_pr_urls = extract_pr_urls
+    hand_unresolved_creates_to_reconciler
     return if new_pr_urls.empty?
 
-    existing_urls = get_custom_metadata("github_pull_request_urls") || []
+    # Read and write under the row lock Github::SessionPrReconciler appends under,
+    # so a URL it links between this read and this write is not overwritten. The
+    # reload first is what this always did before reading the list, and it is
+    # also what `with_lock` demands of a row with unsaved in-memory changes.
+    session.reload
+    session.with_lock { record_urls(new_pr_urls) }
+  end
+
+  private
+
+  def record_urls(new_pr_urls)
+    existing_urls = session.custom_metadata&.dig("github_pull_request_urls") || []
     # Add new URLs to the end (most recent last), avoiding duplicates
     updated_urls = existing_urls + (new_pr_urls - existing_urls)
 
@@ -427,7 +468,7 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     # Track when each PR URL was first associated with this session
     # This timestamp is used to filter out historical comments that existed
     # before the session started tracking the PR
-    existing_timestamps = get_custom_metadata("github_pr_tracking_started_at") || {}
+    existing_timestamps = session.custom_metadata&.dig("github_pr_tracking_started_at") || {}
     updated_timestamps = existing_timestamps.dup
     current_time = Time.current.iso8601
 
@@ -443,7 +484,59 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
     Rails.logger.info "[GithubPrUrlHook] Found #{new_pr_urls.size} new PR URL(s) for session #{session.id}: #{new_pr_urls.join(', ')}"
   end
 
-  private
+  # Record each create that printed no PR URL — once, by tool-call id, with the
+  # branch it names — and ask Github::SessionPrReconciler to find its PR on
+  # GitHub. The record is what keeps a transcript rescanned on every broadcast
+  # from enqueuing the same lookup every time; the branch is what the lookup
+  # asks about.
+  #
+  # Never raises: the lookup is a backstop, and the hook's own recording above
+  # matters more than it.
+  def hand_unresolved_creates_to_reconciler
+    return if unresolved_creates.empty?
+
+    # Checked against the row already in memory first: once a session has an
+    # unresolved create, every rescan finds it again, and a reload of the whole
+    # row per broadcast to learn "already handed over" would be wasted.
+    key = Github::SessionPrReconciler::UNRESOLVED_CREATES_KEY
+    return if unresolved_creates.keys.all? { |id| session.custom_metadata&.dig(key)&.key?(id) }
+
+    known = get_custom_metadata(key) || {}
+    fresh = unresolved_creates.reject { |id, _| known.key?(id) }
+    return if fresh.empty?
+
+    now = Time.current.iso8601
+    additions = fresh.to_h { |id, command| [ id, { "head" => create_head_branch(command), "at" => now } ] }
+    update_custom_metadata(Github::SessionPrReconciler::UNRESOLVED_CREATES_KEY => known.merge(additions))
+    GithubSessionPrReconcileJob.perform_later(session.id)
+    Rails.logger.info "[GithubPrUrlHook] Session #{session.id}: #{fresh.size} PR create(s) printed no PR URL; asking GitHub by branch"
+  rescue => e
+    Rails.logger.error "[GithubPrUrlHook] Failed to hand unresolved creates to the reconciler for session #{session.id}: #{e.message}"
+  end
+
+  # The head branch a create names, or nil when it names none — a `gh pr create`
+  # with no `--head` opens the PR from the branch the clone has checked out, which
+  # the reconciler reads for itself. An `owner:branch` head is reduced to the
+  # branch, which is what GitHub's `--head` filter matches.
+  #
+  # Also nil for a create aimed at another repository: the reconciler only asks
+  # the session's own, and the same branch name there is somebody else's.
+  def create_head_branch(command)
+    segments_of(command).each do |segment|
+      head = if gh_pr_create?(segment)
+        named = segment.scan(REPO_FLAG_PATTERN).flatten.map { |repo| normalize_repo(repo) }
+        next if named.any? && !named.include?(target_owner_repo)
+
+        segment[CREATE_HEAD_FLAG_PATTERN, 1]
+      elsif rest_pr_create?(segment)
+        next unless rest_create_repos(segment).include?(target_owner_repo)
+
+        segment[REST_HEAD_FIELD_PATTERN, 1]
+      end
+      return head.split(":", 2).last if head.present?
+    end
+    nil
+  end
 
   # The PR URLs this transcript shows this session opening.
   # @return [Array<String>]
@@ -467,19 +560,41 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
   # derived from the shell's exit code (see TranscriptHooks::CodexToolCallParser).
   # Either way it is ONE flag for the whole script, which is why
   # #create_exit_status_observed? decides whether it is about the create at all.
+  #
+  # A create that ran and vouched for no URL at all is noted in
+  # #unresolved_creates on the way past: see there for what happens to it.
   def urls_from_pr_create_results
     return [] if pr_create_commands.empty?
 
     tool_results.flat_map do |result|
       command = pr_create_commands[result[:id]]
-      next [] if command.nil? || result[:text].blank?
+      next [] if command.nil?
 
-      if result[:is_error] && create_exit_status_observed?(command)
+      failed = result[:is_error] && create_exit_status_observed?(command)
+      urls = if result[:text].blank?
+        []
+      elsif failed
         urls_from_failed_create(result)
       else
         urls_from_successful_create(result, command, capped: result[:is_error])
       end
+
+      unresolved_creates[result[:id]] = command if urls.empty? && !failed
+      urls
     end
+  end
+
+  # Creates that ran, were not seen to fail, and printed no PR URL this hook could
+  # take — keyed by tool-call id, valued by the command.
+  #
+  # Session https://zimmer.tadasant.com/sessions/31733 is the shape: since `gh`
+  # 2.106.0 a create prints its URL and then a seven-line `gh event listen` hint
+  # on stderr, so `gh pr create ... 2>&1 | tail -2` returns two lines of hint and
+  # the URL is never in the transcript at all. Nothing here can read a URL that
+  # was not printed, so these are handed to Github::SessionPrReconciler, which
+  # asks GitHub for the PR on the create's `--head` branch.
+  def unresolved_creates
+    @unresolved_creates ||= {}
   end
 
   # The URLs a create's output vouches for when the create ran.

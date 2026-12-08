@@ -243,6 +243,10 @@ Rails.application.routes.draw do
   # private_key_jwt assertions verify against. 404 until configured.
   get "oauth-client/metadata.json", to: "oauth_client_identity#metadata", as: :oauth_client_metadata, format: false
   get "oauth-client/jwks.json", to: "oauth_client_identity#jwks", as: :oauth_client_jwks, format: false
+  # Universal links for the iOS app (IosAppLinks): Apple fetches this to learn
+  # which pages the app opens. A 404 until ZIMMER_IOS_APPLE_TEAM_ID is set.
+  get ".well-known/apple-app-site-association", to: "apple_app_site_associations#show",
+    as: :apple_app_site_association, format: false, defaults: { format: "json" }
   # The iOS app's edge sign-in: hands the app the Cloudflare Access assertion its
   # sign-in sheet earned on the app hostname. See NativeAccessHandoffsController.
   get "native/access-handoff", to: "native_access_handoffs#show", as: :native_access_handoff

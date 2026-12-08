@@ -49,6 +49,41 @@ public enum MarkdownBlock: Hashable, Sendable {
     }
 }
 
+extension MarkdownBlock {
+    /// The block as words to paste somewhere else, which is what its long-press Copy puts on
+    /// the pasteboard: code without its fences, a quote without its `>`s, a heading without its
+    /// `#`s, a list with the markers the screen draws, a table's cells a tab apart. `inline`
+    /// reads a run of inline markdown as the words it shows (the screen's renderer drops the
+    /// `**` and keeps a link's words); left out, the run is kept as typed. A rule has no words.
+    public func copyText(inline: (String) -> String = { $0 }, depth: Int = 0) -> String {
+        switch self {
+        case let .heading(_, text): return inline(text)
+        case let .paragraph(text): return inline(text)
+        case let .code(code, _): return code
+        case let .list(list): return list.copyText(inline: inline, depth: depth)
+        case let .quote(blocks): return blocks.copyText(inline: inline, depth: depth)
+        case let .table(table):
+            return ([table.header] + table.rows)
+                .map { $0.map(inline).joined(separator: "\t") }
+                .joined(separator: "\n")
+        case .rule: return ""
+        }
+    }
+
+    /// What the long-press menu calls the block: "Copy Quote", "Copy Code".
+    public var copyNoun: String {
+        switch self {
+        case .heading: return "Heading"
+        case .paragraph: return "Paragraph"
+        case .code: return "Code"
+        case .list: return "List"
+        case .quote: return "Quote"
+        case .table: return "Table"
+        case .rule: return "Rule"
+        }
+    }
+}
+
 public struct MarkdownList: Hashable, Sendable {
     public var ordered: Bool
     /// The first item's number, as typed: a list may start at 3.
@@ -60,6 +95,30 @@ public struct MarkdownList: Hashable, Sendable {
         self.ordered = ordered
         self.start = start
         self.items = items
+    }
+
+    /// Item `index` as words to paste, without its marker: its paragraph, and whatever is
+    /// nested under it, with the nested list's markers.
+    public func itemCopyText(at index: Int, inline: (String) -> String = { $0 }, depth: Int = 0) -> String {
+        guard items.indices.contains(index) else { return "" }
+        return items[index]
+            .map { $0.copyText(inline: inline, depth: depth + 1) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    /// The whole list as words to paste: each item after the marker the screen draws, its
+    /// wrapped and nested lines hung under its words.
+    public func copyText(inline: (String) -> String = { $0 }, depth: Int = 0) -> String {
+        items.indices.map { index in
+            let marker = marker(at: index, depth: depth) + " "
+            let hang = String(repeating: " ", count: marker.count)
+            let lines = itemCopyText(at: index, inline: inline, depth: depth).split(separator: "\n", omittingEmptySubsequences: false)
+            return lines.enumerated().map { offset, line in
+                if offset == 0 { return marker + line }
+                return line.isEmpty ? "" : hang + line
+            }.joined(separator: "\n")
+        }.joined(separator: "\n")
     }
 
     /// The marker before item `index`: "3." in an ordered list, a bullet otherwise.
@@ -114,6 +173,13 @@ extension [MarkdownBlock] {
 
     /// Whether any paragraph has a link, whose long-press menu has to be reachable.
     public var containsLink: Bool { contains(where: \.containsLink) }
+
+    /// Blocks as words to paste, a blank line apart, as they were written.
+    public func copyText(inline: (String) -> String = { $0 }, depth: Int = 0) -> String {
+        map { $0.copyText(inline: inline, depth: depth) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
 }
 
 /// Bare URLs in a run of prose, which the web's `autolink` makes links. As character offsets,

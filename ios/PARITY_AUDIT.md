@@ -69,7 +69,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 
 **Needs something outside this repo**
 
-27. Universal links: a tapped `https://<zimmer>/sessions/:id` never opens the app. Needs the Associated Domains entitlement enabled in the Apple developer portal, plus an `apple-app-site-association` served by Rails and `onOpenURL` in the app (E).
+27. Universal links: built, and off until a human turns them on. Rails serves `/.well-known/apple-app-site-association` once `ZIMMER_IOS_APPLE_TEAM_ID` is set (`IosAppLinks`), claiming the pages `ZimmerLink` has a screen for; `ios/bin/testflight` signs in `com.apple.developer.associated-domains` (`applinks:<web host>`) when `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED=1`; a tapped https link arrives at `onOpenURL` and `ExternalLink` reads it as `.page`, routed through `Workspaces.openFromElsewhere` and `AppModel.openInApp`. Another app can still open a page through the `zimmer` scheme (`zimmer://open?url=<https URL>`, or `zimmer://sessions/<id>`), and on an iPhone the web UI offers an "Open in app" bar that uses it. What only a human can do: tick Associated Domains on the App ID in the Apple developer portal (E).
 
 ## Matrix
 
@@ -389,7 +389,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 | `timeline_items/_mcp_log.html.erb` | MCP server log rows (server name) | — | missing | needs API: `conversation` has none; logs API does not expose the `mcp_log` type |
 | `_item.html.erb:103-110` `ot_image_count` | "N images attached" badge on a message | — | missing | needs API: `conversation` strips image blocks (web itself renders only "[Image attached: PNG]" text, `sessions_helper.rb:373-375`) |
 | `_item.html.erb:113-134` `fork-session` (POST `fork` with `message_index`) | Fork conversation from this message / runtime notice | `MessageBubble` context menu "Fork from Here" | present | in #1282; runtime notices are not forkable there (they are not sent) |
-| `_item.html.erb:135-150` `message-copy` | Copy a single message's markdown | context menu "Copy" | present | in #1282; `main` has only text selection |
+| `_item.html.erb:135-150` `message-copy` | Copy a single message's markdown | context menu "Copy Whole Message"; a block's own long press also copies the block alone (an iOS extra) | present | in #1282 |
 | `_item.html.erb:151-153` `timestamp-updater` | "N ago" per row, live-updated | SDV bubble age | present |  |
 | `_item.html.erb:57` `id="message-N"` anchors | Deep-linkable rows (`#message-N`) | — | missing | See status-panel row |
 | `shared/_enhanced_markdown.html.erb` + `application_helper.rb:134-260` (Commonmarker/GFM: fenced code, tables, strikethrough, autolink, footnotes, Rouge highlighting) | Markdown rendering | MT / `Markdown.swift:9-15` heading, paragraph, code, list, quote, table, rule, inline code, autolink | partial | No syntax highlighting, no strikethrough; link long-press menu is an iOS extra |
@@ -875,7 +875,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 
 | Web location | What it does | iOS equivalent | Status | Note |
 | --- | --- | --- | --- | --- |
-| (web → app) any `https://<zimmer>/sessions/:id` link: from a web push on another device, Slack, email, the transcript's `#message-N` links | Opening a Zimmer URL lands in the browser | App/Zimmer/Info.plist has no `CFBundleURLTypes` for content; no Associated Domains entitlement; the only scheme is `com.tadasant.zimmer:` for OAuth/Access callbacks (OAuthSignIn.swift:21-22) | missing | A tapped link on the phone never opens the app. needs: `/.well-known/apple-app-site-association` served by Rails, the `associated-domains` entitlement (Apple developer portal), and `onOpenURL` → `model.path` |
+| (web → app) any `https://<zimmer>/sessions/:id` link: from a web push on another device, Slack, email, the transcript's `#message-N` links | Opening a Zimmer URL lands in the browser | Universal links: the AASA file (`AppleAppSiteAssociationsController`, `IosAppLinks`) and the `associated-domains` entitlement (`ios/bin/testflight`, `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED`); `onOpenURL` → `ExternalLink.page` → `Workspaces.openFromElsewhere`. `zimmer://open?url=` still works, and the web UI's iPhone "Open in app" bar sends it | partial | Off until Associated Domains is ticked on the App ID and `ZIMMER_IOS_APPLE_TEAM_ID` is set on the server. A URL typed into Safari, or a link within the site, never triggers a universal link (iOS), which is what the "Open in app" bar is for |
 | `GET /up`, `GET /up/deep` | Liveness/deep health probes | — | web-only | Infrastructure probes. |
 | `sessions/index.html.erb` (Live entry: one Live Mode button beside the board's controls, and in the menu) | Open Live Mode from the board | `SessionListView.swift` waveform button → `LiveViews.swift` (6556c1b3) | present | `GET /api/v1/live`: whether it can start |
 | `live/index.html.erb` (`GET /live`): the overview — "One continuous conversation with Zimmer, typed or spoken", the Live Mode card, the OpenAI key panel | Read whether Live Mode can start and set or delete the OpenAI key | `LiveViews.swift` (6556c1b3): Live Mode and why it cannot start | partial | the OpenAI key's set/delete is the page's (`live_openai_key`), no REST; the app says to set it on the web |

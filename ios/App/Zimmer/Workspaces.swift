@@ -54,6 +54,35 @@ final class Workspaces: ObservableObject {
         rebuild()
     }
 
+    /// A `zimmer://` link another app opened the app with, or a universal link (`ExternalLink`): the page it names, on
+    /// the deployment it is on — switching to it when it is not the one in front. A page on no
+    /// deployment here opens in the browser; a link that is not one of ours does nothing.
+    func openFromElsewhere(_ url: URL) async {
+        guard let link = ExternalLink(url: url) else {
+            log.info("ignored a link that is neither a zimmer:// link nor an https page")
+            return
+        }
+        let page: URL
+        switch link {
+        case let .page(target): page = target
+        case let .path(path):
+            guard let web = active?.origins.web else {
+                log.info("ignored a zimmer://sessions link with no deployment on this phone")
+                return
+            }
+            page = ServerURL.join(web, path)
+        }
+        showingSwitcher = false
+        if let deployment = list.deployment(serving: page) {
+            // The new model has not read its sign-in yet, and opens the page once it has.
+            if deployment.id != list.activeID { await switchTo(deployment.id) }
+            model.openFromElsewhere(page)
+        } else {
+            log.info("opening a page of a deployment not on this phone in the browser")
+            _ = await UIApplication.shared.open(page)
+        }
+    }
+
     /// Add a deployment by its address: run its own sign-in — the edge's first when its machine
     /// calls go to a separate app host, then Zimmer's OAuth — and only once that has finished put
     /// it on the list, in front. An address already on the list switches to it instead. True when

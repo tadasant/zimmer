@@ -317,8 +317,8 @@ refused Host is logged at ERROR as `[ActionDispatch::HostAuthorization::DefaultR
 `assume_ssl` and `force_ssl` are unaffected. Host authorization runs before the SSL middleware, so a
 forged Host gets a `403`, not an https redirect to itself.
 
-The iOS app's host (`zimmer-app.tadasant.com`) needs no entry here. The edge rewrites its Host to the
-main domain before the request reaches Rails.
+The iOS app's host (`zimmer-app.tadasant.com`) and the native-app MCP host (`zimmer-mcp.tadasant.com`)
+need no entry here. The edge rewrites their Host to the main domain before the request reaches Rails.
 
 ### The iOS app's edge audience
 
@@ -328,6 +328,16 @@ names the native app's Access audience tag, the edge Terraform's `native_app_acc
 `kamal deploy` runs in, the way `ZIMMER_ALLOWED_HOSTS` is read. On staging, `Deploy staging` passes
 the `ZIMMER_NATIVE_ACCESS_AUD` repository variable through. The production deploy lives in the
 private companion repo and has to pass it the same way. It is not a secret.
+
+### The iOS app's universal links
+
+`GET /.well-known/apple-app-site-association` is a 404 until `ZIMMER_IOS_APPLE_TEAM_ID` names the
+Apple Team ID that signs the iOS app; `ZIMMER_IOS_BUNDLE_ID` overrides its bundle id for a fork. See
+[the iOS app](/extend/ios-app/#deployments). Both Kamal configs read them from the deploy's
+environment. On staging, `Deploy staging` passes the repository variables of the same names. The
+production deploy lives in the private companion repo and has to pass them the same way. Neither is a
+secret. Apple's CDN fetches the file anonymously, so an edge that gates the whole host needs an open
+bypass for that one path.
 
 ## Background jobs and durable state
 
@@ -1542,6 +1552,16 @@ re-run loses its runner again, and nothing else failed, it re-runs again, up to 
 [run 44137247444](https://github.com/tadasant/zimmer/actions/runs/44137247444) on 2026-11-17. It
 stays quiet if a re-run passes. It pages, with a *Note:* line saying what happened, if a re-run gets
 a runner and fails, never finishes or could not be started, or if the shortage outlasts the budget.
+
+**A job whose runner GitHub lost mid-job gets one re-run too.** Such a job concludes `failure`
+with the annotation "The hosted runner lost communication with the server": no step finishes, and
+no log or artifact survives. It took the `operations` shard of `ios-ui-tests.yml` 62 minutes into
+[run 47758280816](https://github.com/tadasant/zimmer/actions/runs/47758280816), inside its
+75-minute timeout. It counts only when that annotation is the job's only failure-level one, so a
+step that failed for real before the runner went still pages. The same script re-runs it on the
+same terms as a job with no runner, but a runner lost mid-job is a reason to re-run only on
+attempt 1: one lost on any automatic re-run pages. The annotation also covers a job that starves
+its own runner of memory or CPU, and a second loss in a row points there.
 
 - It waits in the same job rather than letting each attempt report for itself. Whether a re-run
   requested with `GITHUB_TOKEN` fires a `workflow_run` event when it completes has varied: none

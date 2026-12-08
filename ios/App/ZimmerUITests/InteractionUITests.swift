@@ -57,6 +57,8 @@ final class InteractionUITests: XCTestCase {
         transcript.tap()
         XCTAssertTrue(waitForSelected(transcript), "the transcript's chip is lit")
         XCTAssertTrue(waitForStill(message), "the jump to the transcript has landed")
+        // The press lands on the message's paragraph or its bubble: the paragraph's own menu
+        // (Copy Paragraph) carries Fork from Here too, as the message's does.
         let fork = app.buttons["Fork from Here"].firstMatch
         XCTAssertTrue(openMenu(app, on: message, showing: fork))
         fork.tap()

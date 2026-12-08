@@ -286,6 +286,22 @@ stop until it is opened again.
 A push also reaches the phone only from a deployment whose APNs key belongs to the team that signs
 the app. Every deployment the app adds must be configured with such a key, or it sends nothing.
 
+### Universal links have not opened the app on a real phone
+
+The server half (`/.well-known/apple-app-site-association`) and the build half (the
+`associated-domains` entitlement) are built and tested
+([Universal links](/extend/ios-app/#deployments)), and both are off until a human ticks
+Associated Domains on the App ID and sets `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` and
+`ZIMMER_IOS_APPLE_TEAM_ID`. Until then a plain `https://<zimmer>/sessions/<id>` link opens Safari.
+No device has fetched the file through Apple's CDN yet, and no CI job can: the CDN fetches only
+for a signed build on a phone. An edge such as Cloudflare Access that gates the whole host blocks
+that fetch unless `/.well-known/apple-app-site-association` is let through.
+
+When the app is handed a link it cannot open itself (its deployment is not on the phone, or is
+signed out), it gives the URL back to iOS for the browser. Apple's documented behaviour is that an
+app opening a link to its own associated domain goes to Safari, not back to the app, but that has
+not been watched on a device either.
+
 ### An iOS deployment's app host can't be added after the fact
 
 The iOS app matches a deployment by its server address alone. Adding a server that is already on the
@@ -294,6 +310,15 @@ host, whose web origin later goes behind Cloudflare Access, keeps showing "It li
 host". The only way to give it one is to remove it and add it again with the App host filled in,
 which drops its drafts and settings on the phone. A first add that is refused this way is never put
 on the list, so trying again with the App host works.
+
+### The Ask Zimmer shortcut has not run on a phone
+
+The iOS app's *Ask Zimmer* App Intent (`ios/App/Zimmer/Intents/AskZimmerIntent.swift`) is compiled
+by CI, and its start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux
+against scripted refusals. It has not been run from Shortcuts, the Action Button or Siri on a device,
+and no UI test can drive Shortcuts. How Shortcuts passes an empty text variable, whether Siri
+matches "Ask Zimmer" ahead of its own handling, and the unlock prompt it requires on a locked phone
+are unobserved.
 
 ### A phone used only from the car must be opened once a month
 
@@ -307,7 +332,8 @@ refused too. The app schedules a notification for an hour into that last week to
 notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
 asks for the renewal once each time Zimmer comes to the front, so a sheet closed unfinished is asked
 for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
-opening Zimmer on the phone renews it.
+opening Zimmer on the phone renews it. The *Ask Zimmer* shortcut is refused the same way, and says to
+open the app and sign in.
 
 This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
 reached production, and two code reads found nothing in the Live changes of the days before that could
@@ -374,6 +400,17 @@ the link-menu tests in `TranscriptParityUITests` and `InAppLinksUITests` use it.
 place still have one try, so the same loss there still fails its test, and a menu that never came
 behind a press that succeeded means a re-run first.
 
+### The iOS fixture holds a Health action's cooldown for fifteen minutes, not thirty seconds
+
+The server refuses a second cleanup, retry or trash within 30 seconds (`HealthActionCooldown`), and
+the iOS fixture quotes the API's refusal word for word. It does not enforce the same window. On
+[run 47758280816](https://github.com/tadasant/zimmer/actions/runs/47758280816) (operations shard,
+attempt 2), the app went a minute without idling after `test_a_cooldown_refusal_is_shown_in_place`
+tapped Trash a second time, and the second confirmation landed 165 seconds after the first. By
+then the 30-second window had expired, the fixture ran the trash again, and the test failed without
+seeing the refusal. So `FakeZimmerAPI.fixtureCooldownSeconds` holds the refusal for 15 minutes.
+A fixture test cannot see the cooldown expire and the action run again, and no test tries to.
+
 ### A wait in the iOS UI tests slows the app it waits on
 
 `waitForExistence` queries the app's accessibility tree again and again until it finds its element,
@@ -401,7 +438,7 @@ believe only an answer that came inside the clock, and look once more after it e
 waiter, where the query has XCTest's own, longer limit. Every shared helper that waits on a predicate
 uses them.
 
-Nineteen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
+Eighteen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
 are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
 time because a pull request runs every UI test class it touches, and all of them do not fit in the
 `ios` job's budget.
@@ -426,7 +463,7 @@ So no menu item in the app sets an identifier, and a UI test finds one by its la
 
 An iOS 27.0 simulator cannot show *Allow Paste*, the prompt iOS puts up when an app reads what another app copied. Its pasteboard daemon logs `Paste requires user authorization. Prompting...`, SpringBoard refuses the alert (`Entitlement "com.apple.springboard.CFUserNotification" is required to access this resource`), and the read comes back empty. *Paste Image* then says *Paste not allowed.*, as it does for a person who refuses. In [run 45136122476](https://github.com/tadasant/zimmer/actions/runs/45136122476) the paste test failed 2 of 2 without the permission, passed 3 of 3 with it, and failed 2 of 2 once it was taken away.
 
-So `ios/bin/ui-test` sets *Paste from Other Apps* to Allow for Zimmer, in the simulator's TCC database, before any test (not for the CarPlay drill, which pastes nothing). The test drives the paste itself, and no test drives the prompt, nor a refusal. Nothing here was measured on a real device: that an iOS 27 phone shows the prompt is inferred from the simulator trying to.
+So `ios/bin/ui-test` sets *Paste from Other Apps* to Allow for Zimmer, in the simulator's TCC database, before any test (not for the CarPlay drill, which pastes nothing). A just-booted simulator's `tccd` can hold that database locked for longer than one busy timeout, so the write is retried for about two minutes, and the shard fails only if it never lands. The test drives the paste itself, and no test drives the prompt, nor a refusal. Nothing here was measured on a real device: that an iOS 27 phone shows the prompt is inferred from the simulator trying to.
 
 ### A switch on iOS 26 can lose a very short touch
 
@@ -1359,13 +1396,20 @@ shows red, and for TestFlight no build ships. On a pull request nothing re-runs 
 `gh run rerun <id> --failed`. A flaky real failure that happens to sit beside a lost runner gets
 one free retry and may never page.
 
+A runner GitHub loses mid-job ("The hosted runner lost communication with the server") takes the
+job's log and artifacts with it, so nothing says what the job was doing when it went. The listener
+re-runs it once; a second loss pages without saying why either. GitHub's annotation reads the same
+whether its host failed or the job starved the runner of memory or CPU, so a change that makes a job
+starve its runner only some of the time gets the same free retry and may never page.
+
 ### An `xcode-27` image can lose its simulator runtime
 
 Image `20261112.0361` unmounted the iOS simulator runtime while a simulator booted
 ([runner-images#15334](https://github.com/actions/runner-images/issues/15334)); GitHub rolled it back
 on 2026-11-16. The same host OS is back in `20261119.0378`, which GitHub expects to be fixed. For an
 `ios` job or UI shard that dies at boot with a missing runtime, check the `Image:` version in its log
-first: `alert-ci-failure.yml` re-runs only jobs that never got a runner.
+first: `alert-ci-failure.yml` re-runs only jobs that never got a runner, or whose runner GitHub lost
+mid-job.
 
 ### The trigger-poll liveness alarm depends on Redis, and fails quiet
 
@@ -1725,9 +1769,16 @@ can be asked to report what it read.
 **A native app cannot get past Cloudflare Access on its own.** Behind the
 [Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Access refuses a quick-router-only
 app's discovery, token and `/mcp` calls with a `401` before Zimmer sees them. Only Zimmer's own iOS app
-has an edge sign-in. The deployment has to open those paths in Access, or resolve the domain to the
-tailnet on the phone. See
-[Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+has an edge sign-in. The deployment has to open a way through at the edge. Tadas's deployment opens the
+sign-in paths, and serves `/mcp` on a separate hostname that admits only a pinned device certificate.
+The alternatives are opening `/mcp` in Access too, or resolving the domain to the tailnet on the phone.
+See [Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+
+**A shortcut or script cannot use the native app's route.** The certificate's private key lives in the
+phone's Secure Enclave, and only the app that made it can use it. An iOS Shortcut's *Get Contents of
+URL* cannot present a client certificate, so the MCP hostname refuses it. To call Zimmer from a Shortcut
+through that route, the app that holds the certificate has to expose an App Intent and make the call
+itself.
 
 **A native app's screen contents leave the phone as the app captured them.** `screen_context` is
 fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen
@@ -1833,6 +1884,14 @@ gap is worth naming precisely:
   through. A base32 or alphanumeric key grouped with `_` (`JBSE_Y3DP_EHPK_3PXP`), hyphen-joined
   capital groups (`ABCD-EFGH-IJKL-MNOP`), upper-case hex (`DEAD_BEEF_CAFE_FACE`), and an upper-case
   run anywhere but the end still redact.
+- **A credential stored under a username-, login- or email-style name is not redacted by value.**
+  Tier 1 skips a single-token value (letters, digits, `.` `_` `+` `-` `@`) under a variable named, or
+  ending in `_` and, `USER`, `USERNAME`, `USER_NAME`, `USER_ID`, `LOGIN`, `LOGIN_NAME`, `EMAIL`,
+  `EMAIL_ADDRESS` or `ACCOUNT_ID`, because those name *who* signs in and redacting them cut a typed
+  username out of a message ([session 31960](https://zimmer.tadasant.com/sessions/31960)). A variable
+  misnamed that way that actually holds a short or lowercase secret passes through tier 1; the shape
+  patterns still apply to it. A credential-named variable is never exempt, and a `user:password` pair,
+  a URL, a base64 value, or a long mixed-case-and-digit value under an identifier name is still redacted.
 - **A password shaped like a placeholder is not redacted.** A value-capturing rule skips a value that
   is wholly a name in placeholder delimiters (`<…>`, `${VAR}`, a single-case `$VAR`, `{{var}}`,
   uppercase `%VAR%`) or one repeated character, because agents write those as fill-in-the-blanks for
@@ -2202,7 +2261,14 @@ So a session holding a watcher on a child *and* an unrelated 18:00 CI wake loses
 the watcher fires, unless the woken turn re-arms it.
 
 The woken prompt ends with a list of the wakes the fire will retire and the ones still armed, so
-the loss is not silent. But it depends on the agent reading the list. A turn that ignores it and
+the loss is not silent. That holds for a wake queued behind a turn already underway too: it is queued
+even when another message is pending ahead of it, and its list says the wakes it retires may already be
+gone by the time it is read.
+
+What a second wake of the same group does **not** get is its own prompt. If the deadline backstop fires
+first and the watcher's child then archives while that wake's turn is still underway, the watcher's
+fire is absorbed: the backstop's prompt already listed it as retired, so the turn knows to re-poll the
+child, but nothing tells it that the child's event actually happened. But it depends on the agent reading the list. A turn that ignores it and
 arms nothing comes to rest in `needs_input` rather than sleeping on nothing (#1172), which puts it
 in front of the operator. Recording which wakes belong to one wait at arm time is the fix this
 would need.
@@ -7346,7 +7412,15 @@ Heuristics have two failure directions and neither announces itself:
 - **Too tight** and a session's own PR is never recorded, so `Github::PrPollPass` and all three of
   its evaluators quietly do nothing for it. A PR
   opened through a path the hook can't see — the web UI, a wrapper script, an MCP tool whose name is
-  not `create_pull_request` — and never mentioned in the agent's prose lands here. The shapes are
+  not `create_pull_request` — and never mentioned in the agent's prose lands here, unless
+  `Github::SessionPrReconciler` finds it on GitHub by branch (see
+  [transcript hooks](/extend/transcript-hooks/)). That lookup runs when a recognised create printed no
+  URL, and at rest for a session whose goal asks for a PR. Some cases are still missed:
+  - a session that has neither;
+  - a session whose clone is already cleaned up (archive), or is on a different branch, by the time
+    the rest-time pass runs;
+  - a PR opened from a fork;
+  - a PR opened from a branch the session did not create from the base itself. The shapes are
   enumerated, so each new one costs a session before it is recognised: the REST fallback agents reach
   for when GitHub's GraphQL API is down took session
   [5679](https://zimmer.tadasant.com/sessions/5679) to discover, and the GitHub MCP route was
@@ -8389,8 +8463,11 @@ ways to not fire.
 `TranscriptHooks::GithubPrUrlHook` — a deliberately tight heuristic over the transcript. A PR
 opened through a wrapper script, a subagent whose tool calls do not reach the main transcript, an
 MCP tool on a Pi session (where every server is called through one proxy tool), or against a
-different repository than the session's own (the `same_repo?` gate) records nothing. `warn_if_pr_goal_captured_no_url` notices and writes a
-session-timeline warning, but nothing the agent reads. The prompt and the goal text both tell the
+different repository than the session's own (the `same_repo?` gate) records nothing from the
+transcript. `warn_if_pr_goal_captured_no_url` then asks GitHub for a PR on the session's branch and
+links it if one was opened after the session started (`Github::SessionPrReconciler`), so a PR on the
+session's own repo and branch is linked at the first rest. What it cannot find — another repository,
+a branch already switched away from — gets a session-timeline warning, but nothing the agent reads. The prompt and the goal text both tell the
 agent to check `get_session` and archive if no URL was recorded, which is an instruction, not a
 guarantee.
 

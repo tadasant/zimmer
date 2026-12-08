@@ -21,6 +21,8 @@ require "test_helper"
 #   any of the above, at/before a fork's point | no (the source did)    | no
 #   any of the above, after a fork's point     | as above               | as above
 class TranscriptHooks::GithubPrUrlHookTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     @session = sessions(:running)
     @session.update!(custom_metadata: {}, git_root: "https://github.com/owner/repo.git")
@@ -2196,6 +2198,125 @@ class TranscriptHooks::GithubPrUrlHookTest < ActiveSupport::TestCase
     @session.update!(goal: "Open a PR.")
     @session.stub(:logs, ->(*) { raise ActiveRecord::StatementInvalid, "boom" }) do
       assert_nothing_raised { TranscriptHooks::GithubPrUrlHook.warn_if_pr_goal_captured_no_url(@session) }
+    end
+  end
+
+  # === A create that printed no URL is handed to the reconciler ================
+  #
+  # Session https://zimmer.tadasant.com/sessions/31733, verbatim in shape: since
+  # `gh` 2.106.0 a create prints its URL and then a seven-line `gh event listen`
+  # hint on stderr, so `2>&1 | tail -2` returns the hint's last two lines and the
+  # URL never reaches the transcript. Nothing here can record it; what matters is
+  # that the create is not dropped on the floor.
+
+  GH_HINT_TAIL = "  - See `gh event listen --help` for other event types.\n" \
+                 "  - Event subscriptions are in preview and may not be enabled for your account."
+
+  SESSION_31733_CREATE = "python3 - <<'EOF'\nopen('body.md','w').write('x')\nEOF\n" \
+                         "gh pr create --repo owner/repo --base main --head feat/browser-extension-webmcp-interactive " \
+                         "--title \"Browser extension\" --body-file \"$AO_SESSION_SCRATCH_DIR/pr-body.md\" 2>&1 | tail -2"
+
+  def unresolved_creates
+    @session.reload.custom_metadata["github_pr_unresolved_creates"]
+  end
+
+  test "a create whose URL a pipe cut off records nothing and asks GitHub by its --head" do
+    assert_enqueued_with(job: GithubSessionPrReconcileJob, args: [ @session.id ]) do
+      run_hook claude_pr_create(GH_HINT_TAIL, id: "toolu_01U4E", command: SESSION_31733_CREATE)
+    end
+
+    assert_nil tracked_urls
+    assert_equal "feat/browser-extension-webmcp-interactive", unresolved_creates.dig("toolu_01U4E", "head")
+  end
+
+  test "an unresolved create is handed over once, not on every rescan" do
+    lines = claude_pr_create(GH_HINT_TAIL, id: "toolu_once", command: SESSION_31733_CREATE)
+    run_hook lines
+
+    assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) { run_hook lines }
+  end
+
+  test "a create that names no head is handed over with none; the reconciler reads the clone's branch" do
+    assert_enqueued_jobs(1, only: GithubSessionPrReconcileJob) do
+      run_hook claude_pr_create("Warning: 1 uncommitted change", id: "toolu_quiet", command: "gh pr create --fill | tail -1")
+    end
+
+    assert unresolved_creates.key?("toolu_quiet")
+    assert_nil unresolved_creates.dig("toolu_quiet", "head")
+  end
+
+  test "an owner:branch head is reduced to the branch, and a REST create's head field is read" do
+    run_hook claude_pr_create("Warning: 1 uncommitted change", id: "toolu_fork", command: "gh pr create --head someone:feat/x --fill | tail -1")
+    run_hook claude_pr_create("{}", id: "toolu_rest",
+                              command: "gh api repos/owner/repo/pulls -X POST -f title=T -f head=feat/rest -f base=main --jq .number")
+
+    assert_equal "feat/x", unresolved_creates.dig("toolu_fork", "head")
+    assert_equal "feat/rest", unresolved_creates.dig("toolu_rest", "head")
+  end
+
+  test "a create aimed at another repository records no head: the reconciler asks only this one" do
+    run_hook claude_pr_create("Warning: 1 uncommitted change", id: "toolu_other",
+                              command: "gh pr create --repo other/proj --head feat/x --fill | tail -1")
+
+    assert unresolved_creates.key?("toolu_other")
+    assert_nil unresolved_creates.dig("toolu_other", "head")
+  end
+
+  test "a URL the hook records is appended to one the reconciler linked meanwhile, not written over it" do
+    @session.update!(custom_metadata: { "github_pull_request_urls" => [ "https://github.com/owner/repo/pull/7" ] })
+    @session.custom_metadata = {} # what this hook instance read before the reconciler wrote
+
+    run_hook claude_pr_create("https://github.com/owner/repo/pull/123")
+
+    assert_equal [ "https://github.com/owner/repo/pull/7", "https://github.com/owner/repo/pull/123" ], tracked_urls
+  end
+
+  test "a create that recorded its URL is not handed to the reconciler" do
+    assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) do
+      run_hook claude_pr_create("https://github.com/owner/repo/pull/123")
+    end
+
+    assert_nil unresolved_creates
+  end
+
+  test "a create that failed is not handed to the reconciler: it opened nothing" do
+    assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) do
+      run_hook claude_pr_create("GraphQL: Head sha can't be blank", is_error: true)
+    end
+
+    assert_nil unresolved_creates
+  end
+
+  test "a command that only quotes gh pr create is not a create to hand over" do
+    assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) do
+      run_hook claude_pr_create("no matches", command: %(grep -rn "gh pr create" app))
+    end
+  end
+
+  test "a PR-goal session at rest with nothing recorded asks GitHub before warning" do
+    mark_ran
+    @session.update!(goal: "Open a PR and leave it unmerged for review.")
+
+    assert_enqueued_with(job: GithubSessionPrReconcileJob, args: [ @session.id ]) do
+      TranscriptHooks::GithubPrUrlHook.warn_if_pr_goal_captured_no_url(@session)
+    end
+  end
+
+  test "a session at rest with a PR recorded does not ask GitHub" do
+    mark_ran
+    @session.update!(goal: "Open a PR and leave it unmerged for review.",
+                     custom_metadata: { "github_pull_request_urls" => [ "https://github.com/owner/repo/pull/1" ] })
+
+    assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) do
+      TranscriptHooks::GithubPrUrlHook.warn_if_pr_goal_captured_no_url(@session)
+    end
+  end
+
+  test "a session that never ran does not ask GitHub" do
+    @session.update!(goal: "Open a PR and leave it unmerged for review.")
+
+    assert_no_enqueued_jobs(only: GithubSessionPrReconcileJob) do
+      TranscriptHooks::GithubPrUrlHook.warn_if_pr_goal_captured_no_url(@session)
     end
   end
 end

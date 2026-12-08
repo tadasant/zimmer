@@ -15,7 +15,7 @@ user-invocable: true
 ## Sequencing Checklist
 
 - [ ] Verify prerequisites (`gh auth status`, branch has an open PR)
-- [ ] Run `gh pr checks --watch --fail-fast` **in the foreground** — never `run_in_background`, `&`, `nohup` or `disown`
+- [ ] Run `gh pr checks --watch --interval 60 --fail-fast` **in the foreground** — never `run_in_background`, `&`, `nohup` or `disown`
 - [ ] If no checks reported, retry (up to 2 retries) — just re-run the check; any pause goes in a
       **separate** call, never chained with `&&`
 - [ ] If still no checks, diagnose (merge conflicts, no matching workflows, GitHub outage)
@@ -38,10 +38,13 @@ Block until all GitHub Actions CI checks pass or fail on the current PR. Use it 
 Run this single blocking command:
 
 ```bash
-gh pr checks --watch --fail-fast
+gh pr checks --watch --interval 60 --fail-fast
 ```
 
 - Blocks until all checks complete
+- Polls once a minute (`--interval 60`) instead of `gh`'s default of every 10 seconds: every watcher
+  running under the same GitHub login spends the same per-login GitHub API rate limit, and when it
+  runs out every `gh` call under that login fails. Never drop the flag
 - Exits 0 if all checks pass
 - Exits non-zero and stops early (`--fail-fast`) if any check fails
 
@@ -88,7 +91,7 @@ Otherwise, before you end that turn:
    mcp__zimmer-self-session__wake_me_up_later(
      wake_at  = "<server time + 10 minutes, ISO 8601>",
      timezone = "UTC",
-     prompt   = "CI wake N of 6 on <PR URL>. Re-read the wait-for-ci skill, then re-run `gh pr checks <number> --repo <owner>/<repo> --watch --fail-fast` in the FOREGROUND. Green -> <the concrete next step, e.g. apply the `ready to merge` label per open-pr Terminal Step 1, then its Terminal Step 2>. Red -> read the failing logs, fix, push, and start a fresh cycle at 1 of 6. Still pending and N < 6 -> re-schedule this same prompt with N incremented. Still pending at N = 6 -> come to rest in needs_input naming the checks that never resolved."
+     prompt   = "CI wake N of 6 on <PR URL>. Re-read the wait-for-ci skill, then run `gh pr checks <number> --repo <owner>/<repo>` ONCE in the FOREGROUND, without --watch (exit 0 = green, exit 8 or 'no checks reported' = still pending, any other non-zero = red). Green -> <the concrete next step, e.g. apply the `ready to merge` label per open-pr Terminal Step 1, then its Terminal Step 2>. Red -> read the failing logs, fix, push, and start a fresh cycle at 1 of 6. Still pending and N < 6 -> re-schedule this same prompt with N incremented. Still pending at N = 6 -> come to rest in needs_input naming the checks that never resolved."
    )
    ```
 
@@ -107,9 +110,12 @@ Otherwise, before you end that turn:
      could not be scheduled. Believing you are asleep when you are not is the one state worse than
      parking.
 
-2. **On wake, re-run the watch in the foreground** and take exactly one outcome — green, red, or
-   still pending. Increment the counter in the prompt before re-scheduling; re-sending it unchanged
-   is what turns a bound into an unbounded loop.
+2. **On wake, run one check in the foreground** — `gh pr checks <number> --repo <owner>/<repo>`,
+   with no `--watch` — and take exactly one outcome: exit 0 is green, exit 8 (or "no checks
+   reported") is still pending, any other non-zero exit is red. The wake already
+   is the wait, so a second long watch on top of it only spends the shared GitHub quota. Increment
+   the counter in the prompt before re-scheduling; re-sending it unchanged is what turns a bound
+   into an unbounded loop.
 
 3. **If something other than the wake resumes you early** — a nudge, a human comment, a Zimmer job
    restart — **your pending trigger is silently dropped.** This is not rare; the session in the
@@ -150,7 +156,7 @@ but **never** as `sleep 30 && gh pr checks …`:
    needed:
 
    ```bash
-   gh pr checks --watch --fail-fast
+   gh pr checks --watch --interval 60 --fail-fast
    ```
 
 2. **If you want a real pause first, use your harness's own wait**, never an in-process sleep. In
