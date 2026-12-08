@@ -389,7 +389,7 @@ Ranked within each group by how often a person on a phone runs into it. The area
 | `timeline_items/_mcp_log.html.erb` | MCP server log rows (server name) | — | missing | needs API: `conversation` has none; logs API does not expose the `mcp_log` type |
 | `_item.html.erb:103-110` `ot_image_count` | "N images attached" badge on a message | — | missing | needs API: `conversation` strips image blocks (web itself renders only "[Image attached: PNG]" text, `sessions_helper.rb:373-375`) |
 | `_item.html.erb:113-134` `fork-session` (POST `fork` with `message_index`) | Fork conversation from this message / runtime notice | `MessageBubble` context menu "Fork from Here" | present | in #1282; runtime notices are not forkable there (they are not sent) |
-| `_item.html.erb:135-150` `message-copy` | Copy a single message's markdown | context menu "Copy" | present | in #1282; `main` has only text selection |
+| `_item.html.erb:135-150` `message-copy` | Copy a single message's markdown | context menu "Copy Whole Message"; a block's own long press also copies the block alone (an iOS extra) | present | in #1282 |
 | `_item.html.erb:151-153` `timestamp-updater` | "N ago" per row, live-updated | SDV bubble age | present |  |
 | `_item.html.erb:57` `id="message-N"` anchors | Deep-linkable rows (`#message-N`) | — | missing | See status-panel row |
 | `shared/_enhanced_markdown.html.erb` + `application_helper.rb:134-260` (Commonmarker/GFM: fenced code, tables, strikethrough, autolink, footnotes, Rouge highlighting) | Markdown rendering | MT / `Markdown.swift:9-15` heading, paragraph, code, list, quote, table, rule, inline code, autolink | partial | No syntax highlighting, no strikethrough; link long-press menu is an iOS extra |

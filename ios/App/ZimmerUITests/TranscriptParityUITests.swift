@@ -88,6 +88,35 @@ final class TranscriptParityUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: timeout), .completed, "the pasteboard holds the whole URL")
     }
 
+    /// One block of a message copies alone: a long press on the review's quote — the kind of
+    /// block an agent drafts a reply in — offers Copy Quote beside Copy Whole Message, and what
+    /// it copies pastes as the quote's words, without the `>` or the rest of the message.
+    func test_a_long_press_on_one_block_copies_that_block_alone() throws {
+        UIPasteboard.general.string = ""
+        let app = launch(["-ZimmerFixtureOpenSession", "1048"])
+        let quote = app.descendants(matching: .any)["markdown.quote"].firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: timeout))
+        scrollSessionPageUntilHittable(app, quote)
+        let copy = pressForMenuInPlace(app, quote, offering: "Copy Quote", timeout: timeout)
+        XCTAssertTrue(copy.exists, "the long press offers the block's own Copy")
+        XCTAssertTrue(app.buttons["Copy Whole Message"].firstMatch.exists, "and still the whole message")
+        attachScreenshot(app, named: "copy-block")
+        copy.tap()
+
+        // 1048 is archived, so it has no composer: the copy is pasted into 1035's.
+        app.terminate()
+        let other = launch(["-ZimmerFixtureOpenSession", "1035"])
+        let field = other.descendants(matching: .any)["followup.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.press(forDuration: 1.2)
+        let paste = pasteCommand(other)
+        XCTAssertTrue(paste.waitForExistence(timeout: timeout), "the edit menu offers Paste")
+        paste.tap()
+        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Fix the overlay first; the nits can wait."), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: timeout), .completed, "the pasteboard holds the quote's words alone")
+    }
+
     /// The status summary is markdown the generator writes full of links. 1038's is drawn
     /// as the transcript draws it: the link reads as its words, not as the brackets and URL
     /// typed, and a long press on it offers Copy Link.

@@ -1553,12 +1553,17 @@ struct SessionDetailView: View {
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, message in
                 if index > 0 { Theme.rule.frame(height: 1).padding(.vertical, 8) }
+                // A press on one of its blocks opens that block's menu (`BlockCopyMenu`), which
+                // copies the block and carries these entries too; a press between blocks, or on
+                // a folded line, opens this one.
                 MessageBubble(message: message, folded: level.foldsToolTraffic)
+                    .environment(\.messageMenu, MessageMenu(content: message.content,
+                                                            fork: message.transcriptIndex == nil ? nil : { forking = message }))
                     .contextMenu {
                         Button {
                             UIPasteboard.general.string = message.content
                         } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
+                            Label("Copy Whole Message", systemImage: "doc.on.doc.fill")
                         }
                         if message.transcriptIndex != nil {
                             Button { forking = message } label: {
