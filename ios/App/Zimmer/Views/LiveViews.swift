@@ -74,6 +74,11 @@ struct LiveHomeView: View {
                 // and the fresh conversation shows the old one's turns from then on.
                 LiveConversationView(id: destination.id, api: model.api, startsVoice: destination.voice,
                                      known: destination.known) { replacement in
+                    // Only the thread on screen moves the screen. A thread that is no longer there
+                    // can still ask: its conversation ended elsewhere, and the read that found the
+                    // current one came back after Back had left it for the list. Moving then would
+                    // undo the Back.
+                    guard path.last?.id == destination.id else { return }
                     // Twice for one move (the button, and the call moving): the first has the screen.
                     if path.last?.id != replacement.id { path = [replacement] }
                 }

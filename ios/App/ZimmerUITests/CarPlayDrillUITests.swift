@@ -299,8 +299,10 @@ final class CarPlayDrillUITests: XCTestCase {
     /// End the open conversation from the phone's own Live screen, in this same process. The
     /// fixture lands there with voice on and starts no call.
     private func endTheConversationOnThePhone() {
-        // The phone is still on the thread it landed on when the car left, and that is the
-        // conversation New ended: back out, and in again to the one that is open.
+        // The phone is on a Live thread: the one it landed on when the car left, which New ended,
+        // or, once that thread has seen it end, the one New made. New ends the old conversation
+        // only when Zimmer answers it, at the end of the fixture's hold, so this Back can land just
+        // as the thread follows. Back out to the list, and in again to the one that is open.
         let thread = zimmer.navigationBars["Live Mode"]
         if thread.waitForExistence(timeout: 3) {
             thread.buttons.element(boundBy: 0).tap()
