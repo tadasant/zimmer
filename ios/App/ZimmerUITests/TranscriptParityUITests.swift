@@ -165,9 +165,9 @@ final class TranscriptParityUITests: XCTestCase {
     }
 
     /// The Postgres question (1035) is spot by its genesis, at precedence 20. 1035, not 1038:
-    /// 1038's Merge section, View PR, Effort and Move to backlog rows push Precedence below the
-    /// session menu's fold, and `menuItem`'s drags to it, a slow look each, made a test that
-    /// passes in two minutes on a quiet runner run past XCTest's five on a loaded one.
+    /// 1038's Merge section, View PR row and Effort row push Precedence below the session menu's
+    /// fold, and each `menuItem` drag to it is slow enough that the three this test needs overrun
+    /// XCTest's five minutes on a loaded runner. 1035 has none of those rows.
     func test_the_precedence_and_the_scheduling_class_are_set_from_the_session_menu() throws {
         let app = launch(["-ZimmerFixtureOpenSession", "1035"])
         XCTAssertTrue(app.staticTexts["detail.title"].waitForExistence(timeout: timeout))
@@ -240,7 +240,7 @@ final class TranscriptParityUITests: XCTestCase {
     }
 
     /// `item` in the open menu, scrolled to if it is below the fold. A session menu taller than
-    /// the screen (1038's is) lays its rows out lazily: XCUITest finds only the rows near the
+    /// the screen (1038's is; 1035's is not) lays its rows out lazily: XCUITest finds only the rows near the
     /// visible part of it, so a row further down does not exist until the menu is dragged.
     private func menuItem(_ app: XCUIApplication, _ item: String) -> XCUIElement {
         let button = app.buttons[item].firstMatch
