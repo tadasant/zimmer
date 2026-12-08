@@ -1567,8 +1567,7 @@ struct SessionDetailView: View {
 
     /// What a block's long-press menu offers for `message` beside the block's own copy.
     private func messageMenu(_ message: ConversationMessage) -> MessageMenu {
-        let forking = $forking
-        return MessageMenu(content: message.content, fork: message.transcriptIndex == nil ? nil : { forking.wrappedValue = message })
+        MessageMenu(message: message, forking: message.transcriptIndex == nil ? nil : $forking)
     }
 
     // MARK: - Composer

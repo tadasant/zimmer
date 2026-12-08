@@ -405,13 +405,14 @@ struct BlockCopy {
 /// The message a block is drawn in, set by the transcript, so a block's own long-press menu
 /// still offers what the message's menu does: the whole message, and Fork from Here.
 struct MessageMenu {
-    let content: String
-    /// Nil for a message the server gave no transcript index, which cannot be forked from.
-    let fork: (@MainActor () -> Void)?
+    let message: ConversationMessage
+    /// What Fork from Here sets, for the page's confirmation. Nil for a message the server gave
+    /// no transcript index, which cannot be forked from.
+    let forking: Binding<ConversationMessage?>?
 }
 
 private struct MessageMenuKey: EnvironmentKey {
-    // Computed: a stored static would have to be Sendable, and the fork closure is not.
+    // Computed: a stored static would have to be Sendable, and a Binding is not.
     static var defaultValue: MessageMenu? { nil }
 }
 
@@ -451,11 +452,13 @@ struct BlockCopyMenu: View {
         if let message {
             Section {
                 Button("Copy Whole Message", systemImage: "doc.on.doc.fill") {
-                    UIPasteboard.general.string = message.content
+                    UIPasteboard.general.string = message.message.content
                     Haptics.success()
                 }
-                if let fork = message.fork {
-                    Button("Fork from Here", systemImage: "arrow.triangle.branch") { fork() }
+                if let forking = message.forking {
+                    Button("Fork from Here", systemImage: "arrow.triangle.branch") {
+                        forking.wrappedValue = message.message
+                    }
                 }
             }
         }

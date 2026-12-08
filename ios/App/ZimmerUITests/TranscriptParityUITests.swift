@@ -113,8 +113,7 @@ final class TranscriptParityUITests: XCTestCase {
         let paste = pasteCommand(other)
         XCTAssertTrue(paste.waitForExistence(timeout: timeout), "the edit menu offers Paste")
         paste.tap()
-        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Fix the overlay first; the nits can wait."), object: field)
-        XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: timeout), .completed, "the pasteboard holds the quote's words alone")
+        XCTAssertTrue(waitForValue(field, "Fix the overlay first; the nits can wait.", timeout: timeout), "the pasteboard holds the quote's words alone")
     }
 
     /// The status summary is markdown the generator writes full of links. 1038's is drawn
