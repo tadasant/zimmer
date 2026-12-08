@@ -77,10 +77,10 @@ struct LiveHomeView: View {
                     // Only the thread on screen moves the screen. A thread that is no longer there
                     // can still ask: its conversation ended elsewhere, and the read that found the
                     // current one came back after Back had left it for the list. Moving then would
-                    // undo the Back.
-                    guard path.last?.id == destination.id else { return }
-                    // Twice for one move (the button, and the call moving): the first has the screen.
-                    if path.last?.id != replacement.id { path = [replacement] }
+                    // undo the Back. It also drops the second ask of one move (the button, and the
+                    // call moving): the first has already moved the screen.
+                    guard path.last?.id == destination.id, replacement.id != destination.id else { return }
+                    path = [replacement]
                 }
                     .id(destination.id)
             }
@@ -96,7 +96,12 @@ struct LiveHomeView: View {
                 }
             }
         }
-        .onChange(of: path, initial: true) { _, path in model.liveThreadOnScreen = path.last?.id }
+        .onChange(of: path, initial: true) { old, path in
+            model.liveThreadOnScreen = path.last?.id
+            // Back to the list: read it again, since the conversation it was left on may have
+            // ended and another become current while it was out of sight.
+            if path.isEmpty, !old.isEmpty { Task { await load() } }
+        }
         // Standby (`LiveWarmKeeper`): a connection held for New and one for Talk while Live is on
         // screen, on a conversation with voice on.
         .onAppear { LiveWarmKeeper.shared.phoneOpened() }
