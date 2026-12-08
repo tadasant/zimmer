@@ -8,6 +8,12 @@ import ZimmerKit
 /// message can widen the page. A link, written as one or bare, opens on a tap — on the app's
 /// own screen when it is a page of this Zimmer — and a long press on its paragraph offers Open
 /// Link, Copy Link and Share.
+///
+/// A long press on a block copies that block alone (`BlockCopyMenu`): a drafted reply in a quote
+/// or a code block goes to the pasteboard as its words, without the rest of the message. Inside
+/// a list the unit is the item; inside a quote, the quote. In a transcript the same menu also
+/// offers the whole message and Fork from Here (`MessageMenu`), which a press on a block would
+/// otherwise hide.
 struct MarkdownText: View {
     /// The text, already cut into blocks (`MarkdownBlock.blocks(of:)`).
     let blocks: [MarkdownBlock]
@@ -27,6 +33,18 @@ struct MarkdownStyle {
     var color: Color
     /// How many lists deep, for the bullet: •, ◦, ▪.
     var listDepth = 0
+    /// Whether each block here carries its own long-press menu. Only the message's own blocks
+    /// and a list's items do: a block inside a quote or an item is copied with it.
+    var blockMenus = true
+    /// The copies the block this one is inside offers ("Copy Item", "Copy List"), for a menu
+    /// that shadows its menu: a paragraph with links inside a list item.
+    var enclosing: [BlockCopy] = []
+
+    /// The style for the blocks inside a quote or a list item, whose menu is `copies`.
+    func inside(_ copies: [BlockCopy], color: Color? = nil, listDepth: Int? = nil) -> MarkdownStyle {
+        MarkdownStyle(monospaced: monospaced, color: color ?? self.color, listDepth: listDepth ?? self.listDepth,
+                      blockMenus: false, enclosing: copies)
+    }
 
     var font: Font { monospaced ? Theme.mono : .subheadline }
 }
@@ -40,6 +58,7 @@ private struct MarkdownBlocks: View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 MarkdownBlockView(block: block, style: style)
+                    .blockCopyMenu(style.blockMenus ? BlockCopy.of(block, depth: style.listDepth) : [])
             }
         }
     }
@@ -73,12 +92,13 @@ private struct MarkdownBlockView: View {
                     .font(style.font)
                     .foregroundStyle(style.color)
                     .textSelection(.disabled)
-                    .contextMenu { LinkMenu(links: links, text: String(attributed.characters)) }
+                    .contextMenu { LinkMenu(links: links, text: String(attributed.characters), enclosing: style.enclosing) }
                     .accessibilityIdentifier("markdown.links")
             } else {
                 Text(attributed)
                     .font(style.font)
                     .foregroundStyle(style.color)
+                    .blockCopyMenu(style.blockMenus ? [BlockCopy(noun: block.copyNoun) { String(attributed.characters) }] : [])
             }
         case let .code(code, _):
             CodeBlock(code: code)
@@ -86,7 +106,8 @@ private struct MarkdownBlockView: View {
             MarkdownListView(list: list, style: style)
         case let .quote(blocks):
             // The web's blockquote: a bar in the accent down the left, the words softened.
-            MarkdownBlocks(blocks: blocks, style: MarkdownStyle(monospaced: style.monospaced, color: Theme.inkSoft, listDepth: style.listDepth))
+            MarkdownBlocks(blocks: blocks, style: style.inside(style.blockMenus ? BlockCopy.of(block, depth: style.listDepth) : style.enclosing,
+                                                               color: Theme.inkSoft))
                 .padding(.leading, 12)
                 .padding(.vertical, 2)
                 .overlay(alignment: .leading) {
@@ -125,11 +146,24 @@ private struct MarkdownListView: View {
                         .font(style.font.monospacedDigit())
                         .foregroundStyle(Theme.inkSoft)
                         .frame(minWidth: list.ordered ? 18 : 10, alignment: .trailing)
-                    MarkdownBlocks(blocks: item, style: MarkdownStyle(monospaced: style.monospaced, color: style.color, listDepth: style.listDepth + 1), spacing: 4)
+                    MarkdownBlocks(blocks: item, style: style.inside(itemCopies(index), listDepth: style.listDepth + 1), spacing: 4)
                 }
+                // Only a list that is one of the message's own blocks gives its items a menu;
+                // a list nested in an item is copied with that item.
+                .blockCopyMenu(style.blockMenus ? itemCopies(index) : [])
             }
         }
         .accessibilityIdentifier("markdown.list")
+    }
+
+    /// What a long press on item `index` copies: the item, the list — or, for a list inside an
+    /// item, what that item's menu copies.
+    private func itemCopies(_ index: Int) -> [BlockCopy] {
+        guard style.blockMenus else { return style.enclosing }
+        return [
+            BlockCopy(noun: "Item") { [list, depth = style.listDepth] in list.itemCopyText(at: index, inline: BlockCopy.plain, depth: depth) },
+            BlockCopy(noun: "List") { [list, depth = style.listDepth] in list.copyText(inline: BlockCopy.plain, depth: depth) },
+        ]
     }
 }
 
@@ -260,10 +294,12 @@ extension MarkdownInline {
 }
 
 /// The long-press menu of a paragraph with links: each link's Open, Copy and Share — under its
-/// address when there is more than one — then the paragraph's words.
+/// address when there is more than one — then the paragraph's words, what the block it is in
+/// copies, and the message's own entries.
 private struct LinkMenu: View {
     let links: [URL]
     let text: String
+    var enclosing: [BlockCopy] = []
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -278,7 +314,9 @@ private struct LinkMenu: View {
         }
         Button("Copy Text", systemImage: "doc.on.doc") {
             UIPasteboard.general.string = text
+            Haptics.success()
         }
+        BlockCopyMenu(copies: enclosing)
     }
 
     @ViewBuilder
@@ -337,6 +375,92 @@ struct CodeBlock: View {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
             copied = false
+        }
+    }
+}
+
+/// One thing a block's long press copies: "Copy Quote", and the words it puts on the pasteboard,
+/// worked out at the tap rather than each time the message is drawn.
+struct BlockCopy {
+    let noun: String
+    let text: () -> String
+
+    /// A run of inline markdown as the words the screen shows: no `**`, a link's words.
+    static func plain(_ markdown: String) -> String {
+        String(MarkdownInline.transcript(markdown).characters)
+    }
+
+    /// What a long press on `block` copies: the block itself, or nothing for a rule. A list's
+    /// menu is on each item (`MarkdownListView`), so the list gives none of its own.
+    static func of(_ block: MarkdownBlock, depth: Int) -> [BlockCopy] {
+        switch block {
+        // A paragraph's menu is its own view's (`MarkdownBlockView`), which knows whether it
+        // has links, and so whether the links' menu, with its Copy Text, is the one to show.
+        case .rule, .list, .paragraph: return []
+        default: return [BlockCopy(noun: block.copyNoun) { block.copyText(inline: plain, depth: depth) }]
+        }
+    }
+}
+
+/// The message a block is drawn in, set by the transcript, so a block's own long-press menu
+/// still offers what the message's menu does: the whole message, and Fork from Here.
+struct MessageMenu {
+    let message: ConversationMessage
+    /// What Fork from Here sets, for the page's confirmation. Nil for a message the server gave
+    /// no transcript index, which cannot be forked from.
+    let forking: Binding<ConversationMessage?>?
+}
+
+private struct MessageMenuKey: EnvironmentKey {
+    // Computed: a stored static would have to be Sendable, and a Binding is not.
+    static var defaultValue: MessageMenu? { nil }
+}
+
+extension EnvironmentValues {
+    var messageMenu: MessageMenu? {
+        get { self[MessageMenuKey.self] }
+        set { self[MessageMenuKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// A long-press menu that copies `copies`, or no menu when there is nothing to copy, so the
+    /// press falls through to the message's own menu.
+    @ViewBuilder
+    func blockCopyMenu(_ copies: [BlockCopy]) -> some View {
+        if copies.isEmpty {
+            self
+        } else {
+            contextMenu { BlockCopyMenu(copies: copies) }
+        }
+    }
+}
+
+/// A block's long-press menu: Copy for the block (and the list it is in), then — in a
+/// transcript — Copy Whole Message and Fork from Here, as the message's own menu has them.
+struct BlockCopyMenu: View {
+    let copies: [BlockCopy]
+    @Environment(\.messageMenu) private var message
+
+    var body: some View {
+        ForEach(copies, id: \.noun) { copy in
+            Button("Copy \(copy.noun)", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = copy.text()
+                Haptics.success()
+            }
+        }
+        if let message {
+            Section {
+                Button("Copy Whole Message", systemImage: "doc.on.doc.fill") {
+                    UIPasteboard.general.string = message.message.content
+                    Haptics.success()
+                }
+                if let forking = message.forking {
+                    Button("Fork from Here", systemImage: "arrow.triangle.branch") {
+                        forking.wrappedValue = message.message
+                    }
+                }
+            }
         }
     }
 }

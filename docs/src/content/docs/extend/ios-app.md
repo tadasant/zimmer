@@ -170,7 +170,15 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   links opens a menu with *Open Link*, *Copy Link* and *Share…* for each of them, and *Copy Text*,
   so a long signed URL in an agent's message can be pasted elsewhere; a paragraph with links is
   copied through that menu rather than selected. A link in a heading or a table cell opens on a
-  tap and has no menu. It reads markdown as the web's GFM renderer does: `#1293` at
+  tap, and its block's menu has no link entries.
+  A long press on any one block of a message copies that block alone: *Copy Paragraph* (*Copy
+  Text* on a paragraph with links), *Copy Heading*, *Copy Code* (without its fences), *Copy Quote*
+  (without its `>`s), *Copy Table* (cells a tab apart), and on a list item, *Copy Item* and *Copy
+  List*. That is how a reply an agent drafted in a quote or a code block goes to the clipboard on
+  its own. The words are copied as they read, without the markdown around them, and a block
+  inside a quote or a list item is copied with it. In the conversation the same menu also has
+  *Copy Whole Message* and, on a message that can be forked, *Fork from Here*; the status summary
+  and a message still sending offer the block's copy alone. It reads markdown as the web's GFM renderer does: `#1293` at
   the start of a line stays text rather than becoming a heading, and a table or list may follow
   a paragraph's line without a blank line between. Fenced code is in the monospaced face, scrolling sideways rather than wrapping,
   with a *Copy* button in the block's corner that puts the code on the clipboard, as the web's
@@ -338,7 +346,7 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   nobody decided; the sheet closes and the card goes as the answer is given. Only a connection
   that acts on your behalf may answer. A relay-only one gets the server's refusal over the page,
   with the card back.
-- **Forks at a message.** Touch and hold a message for *Fork from Here* (and *Copy*). After a
+- **Forks at a message.** Touch and hold a message for *Fork from Here* (and *Copy Whole Message*). After a
   confirmation, the fork's page opens on top at once, on the message it forks from; the fork, a
   new session holding the conversation up to that message, fills it in once the server has made it.
 - **Merges.** On a session whose newest PR is open with CI green, *Merge* is a swipe right, a long-press item, and the first item in the session menu (*Merge #1261*). After a
