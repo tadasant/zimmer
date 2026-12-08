@@ -1553,28 +1553,22 @@ struct SessionDetailView: View {
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, message in
                 if index > 0 { Theme.rule.frame(height: 1).padding(.vertical, 8) }
-                // A press on one of its blocks opens that block's menu (`BlockCopyMenu`), which
-                // copies the block and carries these entries too; a press between blocks, or on
-                // a folded line, opens this one.
+                // Copy Whole Message and Fork from Here. A press on one of its blocks opens that
+                // block's menu, which copies the block and carries these too; a press between
+                // blocks, or on a folded line, opens the message's own.
                 MessageBubble(message: message, folded: level.foldsToolTraffic)
-                    .environment(\.messageMenu, MessageMenu(content: message.content,
-                                                            fork: message.transcriptIndex == nil ? nil : { forking = message }))
-                    .contextMenu {
-                        Button {
-                            UIPasteboard.general.string = message.content
-                        } label: {
-                            Label("Copy Whole Message", systemImage: "doc.on.doc.fill")
-                        }
-                        if message.transcriptIndex != nil {
-                            Button { forking = message } label: {
-                                Label("Fork from Here", systemImage: "arrow.triangle.branch")
-                            }
-                        }
-                    }
+                    .contextMenu { BlockCopyMenu(copies: []) }
+                    .environment(\.messageMenu, messageMenu(message))
                     .id(ReadingPosition.anchor(message.id))
                     .tracksReading(message.id, edge: edge, in: reading)
             }
         }
+    }
+
+    /// What a block's long-press menu offers for `message` beside the block's own copy.
+    private func messageMenu(_ message: ConversationMessage) -> MessageMenu {
+        let forking = $forking
+        return MessageMenu(content: message.content, fork: message.transcriptIndex == nil ? nil : { forking.wrappedValue = message })
     }
 
     // MARK: - Composer

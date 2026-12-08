@@ -98,6 +98,7 @@ private struct MarkdownBlockView: View {
                 Text(attributed)
                     .font(style.font)
                     .foregroundStyle(style.color)
+                    .blockCopyMenu(style.blockMenus ? [BlockCopy(noun: block.copyNoun) { String(attributed.characters) }] : [])
             }
         case let .code(code, _):
             CodeBlock(code: code)
@@ -393,9 +394,9 @@ struct BlockCopy {
     /// menu is on each item (`MarkdownListView`), so the list gives none of its own.
     static func of(_ block: MarkdownBlock, depth: Int) -> [BlockCopy] {
         switch block {
-        case .rule, .list: return []
-        // Its links' menu is the one a press opens, and it has the paragraph's Copy Text.
-        case let .paragraph(text) where !MarkdownInline.transcript(text).runs.allSatisfy({ $0.link == nil }): return []
+        // A paragraph's menu is its own view's (`MarkdownBlockView`), which knows whether it
+        // has links, and so whether the links' menu, with its Copy Text, is the one to show.
+        case .rule, .list, .paragraph: return []
         default: return [BlockCopy(noun: block.copyNoun) { block.copyText(inline: plain, depth: depth) }]
         }
     }
@@ -403,14 +404,15 @@ struct BlockCopy {
 
 /// The message a block is drawn in, set by the transcript, so a block's own long-press menu
 /// still offers what the message's menu does: the whole message, and Fork from Here.
-struct MessageMenu: Sendable {
+struct MessageMenu {
     let content: String
     /// Nil for a message the server gave no transcript index, which cannot be forked from.
-    let fork: (@MainActor @Sendable () -> Void)?
+    let fork: (@MainActor () -> Void)?
 }
 
 private struct MessageMenuKey: EnvironmentKey {
-    static let defaultValue: MessageMenu? = nil
+    // Computed: a stored static would have to be Sendable, and the fork closure is not.
+    static var defaultValue: MessageMenu? { nil }
 }
 
 extension EnvironmentValues {
