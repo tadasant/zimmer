@@ -48,7 +48,8 @@ class AppleAppSiteAssociationsControllerTest < ActionDispatch::IntegrationTest
     excluded = components.select { |c| c["exclude"] }.map { |c| c["/"] }
     assert_includes claimed, "/sessions/*"
     assert_includes claimed, "/"
-    assert_equal %w[/sessions/*/* /triggers/*/*], excluded
+    assert_equal IosAppLinks::EXCLUDED_PATHS, excluded
+    assert_includes excluded, "/triggers/new"
     assert_equal excluded, components.first(excluded.size).map { |c| c["/"] },
                  "exclusions come first: the first matching component wins"
   end

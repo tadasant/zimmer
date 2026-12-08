@@ -712,7 +712,7 @@ entitlement the App ID lacks fails the build to sign.
 The file claims the pages the app has a screen for: `/`, `/sessions`, `/sessions/<id or slug>`,
 `/sessions/new`, `/notifications`, `/triggers`, `/triggers/<id>`, `/token-spend`, `/health`,
 `/clis`, `/settings`, `/settings/api_keys` and `/live`. Everything else stays in the browser,
-including `/mcp`, `/api`, `/oauth`, sign-in and any deeper page such as `/sessions/123/edit`. The
+including `/mcp`, `/api`, `/oauth`, sign-in, `/triggers/new` and any deeper page such as `/sessions/123/edit`. The
 list is `IosAppLinks` in the Rails app, and it mirrors `ZimmerLink`. A claimed link arrives at the
 app as the https URL and opens the same way a `zimmer://open` link does.
 
@@ -1219,6 +1219,6 @@ create or reuse the Admin API key, and create the `testflight` environment with 
 set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag. For
 [universal links](#deployments), tick Associated Domains on the App ID, set the
 `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` variable to `1`, and set `ZIMMER_IOS_APPLE_TEAM_ID` on the
-server. Both Kamal configs read it from
-the deploy's environment: `deploy-staging.yml` forwards the `ZIMMER_NATIVE_ACCESS_AUD` repository
-variable, and production's deploy workflow has to forward it the same way.
+server. Both Kamal configs read `ZIMMER_NATIVE_ACCESS_AUD` and `ZIMMER_IOS_APPLE_TEAM_ID` from the
+deploy's environment: `deploy-staging.yml` forwards the repository variables of the same names, and
+production's deploy workflow has to forward them the same way.

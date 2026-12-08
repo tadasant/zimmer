@@ -54,12 +54,12 @@ final class Workspaces: ObservableObject {
         rebuild()
     }
 
-    /// A `zimmer://` link another app opened the app with (`ExternalLink`): the page it names, on
+    /// A `zimmer://` link another app opened the app with, or a universal link (`ExternalLink`): the page it names, on
     /// the deployment it is on — switching to it when it is not the one in front. A page on no
     /// deployment here opens in the browser; a link that is not one of ours does nothing.
     func openFromElsewhere(_ url: URL) async {
         guard let link = ExternalLink(url: url) else {
-            log.info("ignored a link that is not a zimmer:// page")
+            log.info("ignored a link that is neither a zimmer:// link nor an https page")
             return
         }
         let page: URL

@@ -4,7 +4,7 @@ require "test_helper"
 
 class IosAppLinksTest < ActiveSupport::TestCase
   test "claims the pages the app has a screen for" do
-    %w[/ /sessions /sessions/ /sessions/42 /sessions/fix-ios-links /sessions/new /notifications /triggers
+    %w[/ /sessions /sessions/42 /sessions/fix-ios-links /sessions/new /notifications /triggers
        /triggers/7 /token-spend /health /clis /settings /settings/api_keys /live].each do |path|
       assert IosAppLinks.claims?(path), "#{path} should be claimed"
     end
@@ -13,7 +13,8 @@ class IosAppLinksTest < ActiveSupport::TestCase
   test "leaves every machine, sign-in and deeper page to the browser" do
     %w[/mcp /api/v1/sessions /oauth/authorize /oauth/token /login /auth/google/callback
        /.well-known/apple-app-site-association /sessions/42/edit /triggers/7/edit /costs /settings/models
-       /native/access-handoff /live/delegation_mcp].each do |path|
+       /native/access-handoff /live/delegation_mcp
+       /triggers/new /triggers/abc /sessions/1.json /sessions/Fix_Links /sessions/42/].each do |path|
       assert_not IosAppLinks.claims?(path), "#{path} should not be claimed"
     end
   end
@@ -26,6 +27,7 @@ class IosAppLinksTest < ActiveSupport::TestCase
     IosAppLinks::EXCLUDED_PATHS.each do |pattern|
       assert_not IosAppLinks.claims?(pattern.gsub("*", "123")), pattern
     end
+    assert_not IosAppLinks.claims?("/triggers/new"), "excluded in the file, so not offered by the bar"
   end
 
   test "detects an iPhone and nothing else" do

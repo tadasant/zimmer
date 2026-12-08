@@ -111,6 +111,8 @@ if [ "$universal_links" = 1 ]; then
     fail "ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED=1 needs ZIMMER_IOS_WEB_BASE_URL: the entitlement names its host"
   link_host="${link_origin#https://}"
   link_host="${link_host%/}"
+  # Apple matches applinks by host alone outside developer mode, so a port cannot be named.
+  case "$link_host" in *:*) fail "ZIMMER_IOS_WEB_BASE_URL has a port; universal links need a bare https host" ;; esac
 fi
 
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/zimmer-testflight-$$"

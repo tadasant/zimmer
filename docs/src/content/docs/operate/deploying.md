@@ -329,6 +329,16 @@ names the native app's Access audience tag, the edge Terraform's `native_app_acc
 the `ZIMMER_NATIVE_ACCESS_AUD` repository variable through. The production deploy lives in the
 private companion repo and has to pass it the same way. It is not a secret.
 
+### The iOS app's universal links
+
+`GET /.well-known/apple-app-site-association` is a 404 until `ZIMMER_IOS_APPLE_TEAM_ID` names the
+Apple Team ID that signs the iOS app; `ZIMMER_IOS_BUNDLE_ID` overrides its bundle id for a fork. See
+[the iOS app](/extend/ios-app/#deployments). Both Kamal configs read them from the deploy's
+environment. On staging, `Deploy staging` passes the repository variables of the same names. The
+production deploy lives in the private companion repo and has to pass them the same way. Neither is a
+secret. Apple's CDN fetches the file anonymously, so an edge that gates the whole host needs an open
+bypass for that one path.
+
 ## Background jobs and durable state
 
 `config/environments/production.rb` sets `good_job.execution_mode = :external`, which requires a

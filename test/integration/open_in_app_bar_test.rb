@@ -39,6 +39,7 @@ class OpenInAppBarTest < ActionDispatch::IntegrationTest
 
   test "a page the app has no screen for is not offered" do
     get "/settings/models", headers: { "User-Agent" => IPHONE }
+    assert_response :success
     assert_select "[data-controller='open-in-app']", 0
   end
 end

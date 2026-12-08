@@ -27,8 +27,10 @@ module IosAppLinks
   BUNDLE_ID_FORMAT = /\A[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\z/
 
   # Excluded first: AASA matches in order, the first match wins, and `*` spans
-  # slashes, so `/sessions/*` alone would also claim `/sessions/1/edit`.
-  EXCLUDED_PATHS = %w[/sessions/*/* /triggers/*/*].freeze
+  # slashes, so `/sessions/*` alone would also claim `/sessions/1/edit`. A dot
+  # never appears in an id or a slug, so `*.*` drops `/sessions/1.json`; and
+  # `/triggers/new` is a form the app has no screen for.
+  EXCLUDED_PATHS = %w[/sessions/*/* /triggers/*/* /sessions/*.* /triggers/*.* /triggers/new].freeze
   CLAIMED_PATHS = %w[
     /
     /sessions
@@ -45,12 +47,13 @@ module IosAppLinks
   ].freeze
 
   # The same list as a matcher for request paths, for the "Open in the app" bar.
+  # Narrower than the AASA wildcards where Ruby can be (an id, a slug), which is
+  # what ZimmerLink accepts; AASA cannot say "digits only".
   CLAIMED_PATH_PATTERN = Regexp.union(
     %r{\A/\z},
-    %r{\A/sessions/?\z},
-    %r{\A/sessions/[^/]+/?\z},
-    %r{\A/triggers(/[^/]+)?/?\z},
-    %r{\A/(notifications|token-spend|health|clis|settings|settings/api_keys|live)/?\z}
+    %r{\A/sessions(/[a-z0-9-]+)?\z},
+    %r{\A/triggers(/\d+)?\z},
+    %r{\A/(notifications|token-spend|health|clis|settings|settings/api_keys|live)\z}
   )
 
   module_function
@@ -96,7 +99,9 @@ module IosAppLinks
 
   # Whether this page offers to open itself in the app.
   def offer_app?(request)
-    configured? && request.get? && iphone?(request.user_agent) && claims?(request.path)
+    # Cheapest first, and configured? last: it logs a malformed setting, which
+    # should happen once per iPhone page view at most, not on every request.
+    request.get? && iphone?(request.user_agent) && claims?(request.path) && configured?
   end
 
   # The app's own scheme, which works whether or not universal links are set up
