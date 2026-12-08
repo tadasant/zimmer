@@ -76,11 +76,11 @@ final class LiveHandoverUITests: XCTestCase {
 
     func test_closing_live_on_another_thread_does_not_bring_it_back_up() {
         let app = launch(["-ZimmerFixtureLiveConversation", "21", "-ZimmerFixtureCarScript", "other@0,left@8"])
-        XCTAssertTrue(app.navigationBars["Live Mode"].waitForExistence(timeout: timeout))
+        let thread = app.navigationBars["Live Mode"]
+        XCTAssertTrue(thread.waitForExistence(timeout: timeout))
         letTheScriptPlay(through: 8)
         XCTAssertFalse(callState(app).exists, "another thread is left alone")
-        app.swipeDown(velocity: .fast)
-        XCTAssertTrue(board(app).waitForExistence(timeout: timeout))
+        swipeLiveAway(app, by: thread)
         assertStaysOnTheBoard(app, "closing Live was a choice")
     }
 
@@ -112,6 +112,20 @@ final class LiveHandoverUITests: XCTestCase {
 
     private func board(_ app: XCUIApplication) -> XCUIElement {
         app.buttons["live.open"]
+    }
+
+    /// Closes Live's sheet the way a person swipes it away, straight from the thread: Back would
+    /// pass through Live's list, where a pending call lands. The drag starts on the sheet's
+    /// navigation bar, which only the sheet answers. `app.swipeDown()` starts mid-screen, on the
+    /// thread's scroll view, and on a loaded runner that swipe can bounce the thread and leave
+    /// the sheet up. The board's button is on screen under the sheet the whole time, so the
+    /// wait is on the sheet's bar going, not on the board appearing.
+    private func swipeLiveAway(_ app: XCUIApplication, by bar: XCUIElement) {
+        let grip = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bar)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: timeout), .completed,
+                       "the swipe closes Live; the phone showed:\n\(app.debugDescription)")
     }
 
     private func assertStaysOnTheBoard(_ app: XCUIApplication, _ why: String) {
