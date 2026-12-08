@@ -1,0 +1,18 @@
+<%# "Open in the Zimmer app" — on an iPhone, for a page the native app has a
+    screen for (IosAppLinks). A tapped link already opens in the app through
+    universal links; this covers the visit that never taps one: a URL typed
+    into Safari, a bookmark, a link within this site. It is a link the person
+    taps, never an automatic redirect, because a page cannot tell whether the
+    app is installed and the zimmer:// scheme without it is a Safari error.
+    Hidden until open-in-app reads that it has not been dismissed. %>
+<% if IosAppLinks.offer_app?(request) %>
+  <div data-controller="open-in-app"
+       class="hidden items-center gap-3 bg-slate-900 text-white text-sm px-4 py-2 shadow-md">
+    <span class="flex-1 min-w-0">Using the Zimmer iPhone app?</span>
+    <%= link_to "Open in app", IosAppLinks.open_in_app_url(request.original_url),
+          class: "shrink-0 rounded-md bg-white px-3 py-1 font-semibold text-slate-900",
+          data: { turbo: false } %>
+    <button type="button" data-action="open-in-app#dismiss" aria-label="Dismiss"
+            class="shrink-0 -mr-1 px-2 py-1 text-lg leading-none text-white/80 hover:text-white">&times;</button>
+  </div>
+<% end %>

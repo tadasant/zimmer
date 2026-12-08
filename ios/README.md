@@ -376,6 +376,13 @@ Each unblocks the next:
 6. On the server, set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag (Terraform's
    `native_app_access_aud`).
 7. After the first build processes, add internal testers in TestFlight.
+8. For universal links (a tapped `https://<zimmer>/…` link opening the app): tick Associated
+   Domains on the App ID, then set the `testflight` environment variable
+   `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` to `1`. That build signs in
+   `applinks:<host of ZIMMER_IOS_WEB_BASE_URL>`. On the server, set `ZIMMER_IOS_APPLE_TEAM_ID` to the
+   same Team ID as `APPLE_TEAM_ID`, so `/.well-known/apple-app-site-association` answers, and let that
+   path through any edge that gates the host. Check it on the phone: long-press a Zimmer link in
+   Notes or Messages and the menu says *Open in “Zimmer”*.
 
 ## What is not verified
 

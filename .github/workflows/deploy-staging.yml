@@ -598,6 +598,10 @@ jobs:
           # The iOS app's edge handoff refuses everything until this names the staging
           # native app's Access audience tag. A repository variable, not a secret.
           ZIMMER_NATIVE_ACCESS_AUD: ${{ vars.ZIMMER_NATIVE_ACCESS_AUD }}
+          # Universal links for the iOS app (IosAppLinks): the Apple Team ID that signs it,
+          # and a fork's bundle id. Unset, the association file is a 404. Not secrets.
+          ZIMMER_IOS_APPLE_TEAM_ID: ${{ vars.ZIMMER_IOS_APPLE_TEAM_ID }}
+          ZIMMER_IOS_BUNDLE_ID: ${{ vars.ZIMMER_IOS_BUNDLE_ID }}
           KAMAL_REGISTRY_USERNAME: ${{ github.actor }}
           KAMAL_REGISTRY_PASSWORD: ${{ secrets.GHCR_PULL_TOKEN }}
           STAGING_SECRET_BASE: ${{ secrets.STAGING_SECRET_BASE }}

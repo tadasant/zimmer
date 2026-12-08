@@ -286,14 +286,21 @@ stop until it is opened again.
 A push also reaches the phone only from a deployment whose APNs key belongs to the team that signs
 the app. Every deployment the app adds must be configured with such a key, or it sends nothing.
 
-### A Zimmer https link tapped in another app opens the browser
+### Universal links have not opened the app on a real phone
 
-The iOS app opens `zimmer://open?url=…` links, which an app has to write on purpose
-([Links from other apps](/extend/ios-app/#deployments)). A plain `https://<zimmer>/sessions/<id>`
-link tapped in Mail, Messages or Slack still opens Safari. Making those open the app takes
-universal links: the Associated Domains capability turned on for the App ID
-`com.tadasant.zimmer` in the Apple developer portal, an `associated-domains` entitlement, and an
-`apple-app-site-association` file served by each deployment. None of that is done yet.
+The server half (`/.well-known/apple-app-site-association`) and the build half (the
+`associated-domains` entitlement) are built and tested
+([Universal links](/extend/ios-app/#deployments)), and both are off until a human ticks
+Associated Domains on the App ID and sets `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` and
+`ZIMMER_IOS_APPLE_TEAM_ID`. Until then a plain `https://<zimmer>/sessions/<id>` link opens Safari.
+No device has fetched the file through Apple's CDN yet, and no CI job can: the CDN fetches only
+for a signed build on a phone. An edge such as Cloudflare Access that gates the whole host blocks
+that fetch unless `/.well-known/apple-app-site-association` is let through.
+
+When the app is handed a link it cannot open itself (its deployment is not on the phone, or is
+signed out), it gives the URL back to iOS for the browser. Apple's documented behaviour is that an
+app opening a link to its own associated domain goes to Safari, not back to the app, but that has
+not been watched on a device either.
 
 ### An iOS deployment's app host can't be added after the fact
 
