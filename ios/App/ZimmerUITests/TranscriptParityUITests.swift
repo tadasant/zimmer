@@ -240,8 +240,9 @@ final class TranscriptParityUITests: XCTestCase {
     }
 
     /// `item` in the open menu, scrolled to if it is below the fold. A session menu taller than
-    /// the screen (1038's is; 1035's is not) lays its rows out lazily: XCUITest finds only the rows near the
-    /// visible part of it, so a row further down does not exist until the menu is dragged.
+    /// the screen (1038's is; 1035's is not) lays its rows out lazily: XCUITest finds only the
+    /// rows near the visible part of it, so a row further down does not exist until the menu is
+    /// dragged.
     private func menuItem(_ app: XCUIApplication, _ item: String) -> XCUIElement {
         let button = app.buttons[item].firstMatch
         if button.waitForExistence(timeout: 3) { return button }
