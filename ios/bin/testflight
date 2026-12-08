@@ -31,6 +31,13 @@
 # With push on, the two are merged into one file under the work directory. The guard below
 # refuses any other file, and either file if it asks for a key beyond its own.
 #
+# ONE ENTITLEMENT IS WRITTEN HERE, NOT KEPT IN A FILE: com.apple.developer.associated-domains,
+# only when ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED=1 (set once Associated Domains is ticked on the
+# App ID). Its value is `applinks:<host of ZIMMER_IOS_WEB_BASE_URL>`, so it names the
+# deployment the build signs in to rather than one host baked into an open-source repo. It is
+# what lets a tapped https link to that host open the app; the host's half is
+# /.well-known/apple-app-site-association (IosAppLinks in the Rails app).
+#
 # THE ARCHIVE IS SIGNED AD HOC, so it carries those entitlements. Export re-signs the app
 # with the entitlements it finds in the archived binary, and an archive built with signing
 # off has none: the upload would succeed and CarPlay would silently never connect. An ad
@@ -43,6 +50,7 @@
 # and, in both modes:
 #   ZIMMER_BUILD_NUMBER            CFBundleVersion, default 1
 #   ZIMMER_IOS_PUSH_ENABLED        1 to sign in App/Zimmer/Push.entitlements too; anything else, CarPlay only
+#   ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED  1 to sign in applinks:<web host>; needs a web or API base URL
 #   ZIMMER_IOS_WEB_BASE_URL        where the build signs in (the OAuth issuer), https origin
 #   ZIMMER_IOS_API_BASE_URL        where its machine calls go (the app host), https origin
 #                                 Either alone means one origin for both; upload needs one.
@@ -79,6 +87,8 @@ build_number="${ZIMMER_BUILD_NUMBER:-1}"
 base_url="${ZIMMER_IOS_API_BASE_URL:-}"
 web_url="${ZIMMER_IOS_WEB_BASE_URL:-}"
 push_enabled="${ZIMMER_IOS_PUSH_ENABLED:-}"
+universal_links="${ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED:-}"
+readonly ASSOCIATED_DOMAINS_KEY="com.apple.developer.associated-domains"
 readonly PUSH_ENTITLEMENTS="Zimmer/Push.entitlements"
 readonly CARPLAY_ENTITLEMENTS="Zimmer/CarPlay.entitlements"
 readonly CARPLAY_KEY="com.apple.developer.carplay-voice-based-conversation"
@@ -92,6 +102,16 @@ signing="${ZIMMER_SIGNING:-export}"
 [ -z "$web_url" ] || [[ "$web_url" =~ ^https://[^/[:space:]]+/?$ ]] ||
   fail "ZIMMER_IOS_WEB_BASE_URL must be an https origin (it is refused by the app otherwise)"
 [[ "$signing" == export || "$signing" == archive ]] || fail "ZIMMER_SIGNING must be 'export' or 'archive'"
+# The universal-link host is the web origin's (the one people's links are written against),
+# or the one origin when only the API base URL is set. Both were checked as https origins.
+link_host=""
+if [ "$universal_links" = 1 ]; then
+  link_origin="${web_url:-$base_url}"
+  [ -n "$link_origin" ] ||
+    fail "ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED=1 needs ZIMMER_IOS_WEB_BASE_URL: the entitlement names its host"
+  link_host="${link_origin#https://}"
+  link_host="${link_host%/}"
+fi
 
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/zimmer-testflight-$$"
 mkdir -p "$work"
@@ -162,12 +182,27 @@ admit "$CARPLAY_ENTITLEMENTS" "$CARPLAY_KEY"
 # directory, because CODE_SIGN_ENTITLEMENTS names exactly one. Always an absolute path: a
 # setting on the command line reaches every target, the Swift package's included, and each
 # resolves a relative path against its own project directory (ios/, not ios/App/).
-if [ "$push_enabled" = 1 ]; then
+if [ "$push_enabled" = 1 ] || [ "$universal_links" = 1 ]; then
   signed_entitlements="$work/Zimmer.entitlements"
   cp "App/$CARPLAY_ENTITLEMENTS" "$signed_entitlements"
-  /usr/libexec/PlistBuddy -c "Merge App/$PUSH_ENTITLEMENTS" "$signed_entitlements" >/dev/null ||
-    fail "could not merge $PUSH_ENTITLEMENTS into $CARPLAY_ENTITLEMENTS"
-  signed_keys="$CARPLAY_KEY aps-environment"
+  signed_keys="$CARPLAY_KEY"
+  if [ "$push_enabled" = 1 ]; then
+    /usr/libexec/PlistBuddy -c "Merge App/$PUSH_ENTITLEMENTS" "$signed_entitlements" >/dev/null ||
+      fail "could not merge $PUSH_ENTITLEMENTS into $CARPLAY_ENTITLEMENTS"
+    signed_keys="$signed_keys aps-environment"
+  fi
+  if [ "$universal_links" = 1 ]; then
+    /usr/libexec/PlistBuddy \
+      -c "Add :$ASSOCIATED_DOMAINS_KEY array" \
+      -c "Add :$ASSOCIATED_DOMAINS_KEY:0 string applinks:$link_host" \
+      "$signed_entitlements" >/dev/null ||
+      fail "could not add $ASSOCIATED_DOMAINS_KEY to the signed entitlements"
+    signed_keys="$signed_keys $ASSOCIATED_DOMAINS_KEY"
+  fi
+  # The written file asks for exactly the keys this build means to sign in, and no others.
+  want="$(printf '%s\n' $signed_keys | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+  [ "$(plist_keys "$signed_entitlements")" = "$want" ] ||
+    fail "the signed entitlements ask for '$(plist_keys "$signed_entitlements")' — expected $want"
 else
   signed_entitlements="$PWD/App/$CARPLAY_ENTITLEMENTS"
   signed_keys="$CARPLAY_KEY"
@@ -319,6 +354,11 @@ for key in $signed_keys; do
     *) fail "the archived app's signature has no $key (it has:$archived_keys)" ;;
   esac
 done
+if [ -n "$link_host" ]; then
+  grep -qF "<string>applinks:$link_host</string>" "$signed_plist" ||
+    fail "the archived app's $ASSOCIATED_DOMAINS_KEY does not name applinks:$link_host"
+  printf '    ok  %-44s applinks:%s\n' "$ASSOCIATED_DOMAINS_KEY" "$link_host"
+fi
 
 version="$(value CFBundleShortVersionString)"
 

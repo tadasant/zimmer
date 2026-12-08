@@ -665,11 +665,15 @@ jobs:
         # which needs the Apple key and a human to notice it failed.
         run: ios/bin/testflight check
 
-      - name: Archive it again with push on, and check both entitlements are signed in
-        # The merged Push + CarPlay entitlements path, which no TestFlight run takes until
-        # `ZIMMER_IOS_PUSH_ENABLED` is set. Proven here first, so setting it is not the test.
+      - name: Archive it again with push and universal links on, and check every entitlement is signed in
+        # The merged Push + CarPlay entitlements path, plus the associated-domains entitlement
+        # written for the web host, which no TestFlight run takes until
+        # `ZIMMER_IOS_PUSH_ENABLED` / `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` are set. Proven here
+        # first, so setting them is not the test.
         env:
           ZIMMER_IOS_PUSH_ENABLED: "1"
+          ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED: "1"
+          ZIMMER_IOS_WEB_BASE_URL: https://zimmer.example.com
         run: ios/bin/testflight check
 
       - name: Run the ZimmerKit tests against Apple's toolchain

@@ -32,6 +32,16 @@ final class ExternalLinkTests: XCTestCase {
         XCTAssertNil(link("zimmer://open/extra?url=https%3A%2F%2Fzimmer.example.com%2F"))
     }
 
+    func testAUniversalLinkIsThePageItself() {
+        XCTAssertEqual(link("https://zimmer.example.com/sessions/123"),
+                       .page(URL(string: "https://zimmer.example.com/sessions/123")!))
+        XCTAssertEqual(link("HTTPS://zimmer.example.com/sessions/123?tab=notes#message-4"),
+                       .page(URL(string: "HTTPS://zimmer.example.com/sessions/123?tab=notes#message-4")!),
+                       "the page keeps its query and fragment")
+        XCTAssertNil(link("http://zimmer.example.com/sessions/1"), "plain http is never a universal link")
+        XCTAssertNil(link("https:///sessions/1"), "no host")
+    }
+
     func testTheBareFormIsASessionOnTheDeploymentInFront() {
         XCTAssertEqual(link("zimmer://sessions/123"), .path("/sessions/123"))
         XCTAssertEqual(link("zimmer://sessions/123/"), .path("/sessions/123"))
@@ -44,7 +54,6 @@ final class ExternalLinkTests: XCTestCase {
 
     func testOtherSchemesAndHostsAreNotOurs() {
         XCTAssertNil(link("com.tadasant.zimmer:/oauth/callback?code=x&state=y"), "the OAuth callback is not a link to open")
-        XCTAssertNil(link("https://zimmer.example.com/sessions/1"))
         XCTAssertNil(link("zimmer://settings"))
         XCTAssertNil(link("zimmer:open?url=https%3A%2F%2Fzimmer.example.com%2F"))
     }

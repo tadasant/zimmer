@@ -1,14 +1,14 @@
 import Foundation
 
-/// A `zimmer://` link another app opened Zimmer with.
+/// A link another app, or iOS itself, opened Zimmer with.
 ///
-/// Another app on the phone — Strad's composer, after it starts a session — cannot send a plain
-/// https link to the app: without universal links iOS gives those to Safari. So it wraps the
-/// web URL in the app's own scheme, and the app opens the page it names on its own screen.
-///
-/// Two shapes:
+/// Three shapes:
+/// - `https://<deployment>/<page>` — a universal link: a tapped link to a page the deployment's
+///   `apple-app-site-association` claims, on a host the build's associated-domains entitlement
+///   names. iOS hands the app only those, so any https URL that arrives is taken as a page.
 /// - `zimmer://open?url=<percent-encoded https URL>` — any page of any deployment, the one
-///   other apps send. The web URL says which deployment it is on.
+///   other apps send (Strad's composer, the web UI's "Open in app" bar). The web URL says which
+///   deployment it is on. It works whether or not universal links are set up.
 /// - `zimmer://sessions/<id or slug>` — a session on whichever deployment is in front.
 ///
 /// Anything else, or a `url` that is not https, is not an `ExternalLink` and is ignored.
@@ -24,9 +24,13 @@ public enum ExternalLink: Hashable, Sendable {
     public static let scheme = "zimmer"
 
     public init?(url: URL) {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == Self.scheme
-        else { return nil }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        if components.scheme?.lowercased() == "https" {
+            guard let host = components.host, !host.isEmpty else { return nil }
+            self = .page(url)
+            return
+        }
+        guard components.scheme?.lowercased() == Self.scheme else { return nil }
         let segments = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         switch components.host?.lowercased() {
         case "open":

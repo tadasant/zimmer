@@ -696,8 +696,32 @@ front, the app switches to it first. A page on a deployment that is not on this 
 app has no screen for, opens in the browser, and so does a page whose deployment is signed out.
 `zimmer://sessions/<id or slug>` opens a session on the deployment in front, and does nothing with
 no deployment on the phone. A `url` must be percent-encoded. One that is not
-https, or a link in any other shape, does nothing. A plain https link tapped in another app still
-[opens the browser](/limitations/#a-zimmer-https-link-tapped-in-another-app-opens-the-browser).
+https, or a link in any other shape, does nothing.
+
+**Universal links.** A plain `https://<zimmer>/sessions/123` link tapped in Messages, Mail, Notes
+or Slack opens the app, once two things are switched on. The server publishes
+`/.well-known/apple-app-site-association` when `ZIMMER_IOS_APPLE_TEAM_ID` is set to the Team ID
+that signs the app (`ZIMMER_IOS_BUNDLE_ID` overrides the bundle id, `com.tadasant.zimmer` by
+default). Until then it answers 404 and claims nothing. The file is served outside the sign-in gate
+with no redirect, as Apple requires, so an edge in front of the whole host has to let that one path
+through. The build signs in `com.apple.developer.associated-domains` with `applinks:<host of
+ZIMMER_IOS_WEB_BASE_URL>` when the `testflight` environment's `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED`
+variable is `1`. Set it only after Associated Domains is ticked on the App ID, because an
+entitlement the App ID lacks fails the build to sign.
+
+The file claims the pages the app has a screen for: `/`, `/sessions`, `/sessions/<id or slug>`,
+`/sessions/new`, `/notifications`, `/triggers`, `/triggers/<id>`, `/token-spend`, `/health`,
+`/clis`, `/settings`, `/settings/api_keys` and `/live`. Everything else stays in the browser,
+including `/mcp`, `/api`, `/oauth`, sign-in and any deeper page such as `/sessions/123/edit`. The
+list is `IosAppLinks` in the Rails app, and it mirrors `ZimmerLink`. A claimed link arrives at the
+app as the https URL and opens the same way a `zimmer://open` link does.
+
+iOS does not use a universal link when the URL is typed into Safari, opened from a bookmark, or
+reached from a link on the same site. For those, the web UI shows a slim **Open in app** bar on an
+iPhone, on a claimed page, once `ZIMMER_IOS_APPLE_TEAM_ID` is set. It links to
+`zimmer://open?url=<this page>`. It is a link you tap, never an automatic redirect: a web page
+cannot tell whether the app is installed, and without the app Safari answers that link with an
+error. Its &times; hides it on that browser for good.
 
 **Updating from a single-deployment version** turns the deployment you were signed in to into the
 first entry on the list, named by its host. Its sign-in, edge login, drafts and settings stay
@@ -1192,6 +1216,9 @@ first attempt and alerts as before. So does a transient error still there after 
 has the full list: register the App ID `com.tadasant.zimmer`, create the App Store Connect record,
 create or reuse the Admin API key, and create the `testflight` environment with its secrets and the
 `APPLE_TEAM_ID`, `ZIMMER_IOS_WEB_BASE_URL` and `ZIMMER_IOS_API_BASE_URL` variables. On the server,
-set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag. Both Kamal configs read it from
+set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag. For
+[universal links](#deployments), tick Associated Domains on the App ID, set the
+`ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` variable to `1`, and set `ZIMMER_IOS_APPLE_TEAM_ID` on the
+server. Both Kamal configs read it from
 the deploy's environment: `deploy-staging.yml` forwards the `ZIMMER_NATIVE_ACCESS_AUD` repository
 variable, and production's deploy workflow has to forward it the same way.
