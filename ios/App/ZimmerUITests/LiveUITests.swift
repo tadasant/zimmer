@@ -63,8 +63,7 @@ final class LiveUITests: XCTestCase {
         openLive(app)
         let spoken = labelled(app, "Is the flaky poller test still failing on main?")
         XCTAssertTrue(spoken.waitForExistence(timeout: timeout))
-        app.buttons["live.conversation.menu"].tap()
-        app.buttons["End conversation"].tap()
+        endConversation(app)
         XCTAssertTrue(waitForGone(app.buttons["live.voice.disable"]), "an ended conversation has no call controls")
         closeLive(app)
 
@@ -106,8 +105,7 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(labelled(app, "Started a session on that").waitForExistence(timeout: timeout))
         attachScreenshot(app, named: "live-mode-thread")
 
-        app.buttons["live.conversation.menu"].tap()
-        app.buttons["End conversation"].tap()
+        endConversation(app)
         XCTAssertTrue(waitForGone(element(app, "live.composer")), "an ended conversation takes no more messages")
     }
 
@@ -243,9 +241,33 @@ final class LiveUITests: XCTestCase {
         return XCTWaiter().wait(for: [holds], timeout: timeout) == .completed
     }
 
-    private func waitForGone(_ element: XCUIElement) -> Bool {
+    private func waitForGone(_ element: XCUIElement, timeout: TimeInterval? = nil) -> Bool {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
-        return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
+        return XCTWaiter().wait(for: [gone], timeout: timeout ?? self.timeout) == .completed
+    }
+
+    /// The conversation menu's *End conversation*, tapped again while the menu is still up.
+    ///
+    /// A tap that lands while the menu is still opening can be lost. In
+    /// [run 48213183236, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48213183236/attempts/2)
+    /// XCUITest tapped the item about a second after it appeared, and the screen recording shows
+    /// the menu still open, with the item in it, for the 20 seconds until the test failed. The app
+    /// log shows Live's path unchanged over that time, so nothing in the app took the tap away.
+    /// The item is there only while the menu is open, and a chosen item closes the menu, so a
+    /// further tap is made only on a menu whose first tap did nothing: it cannot end a second
+    /// conversation. A menu that closes without ending the conversation still fails at the
+    /// caller, which checks the conversation, not the menu.
+    private func endConversation(_ app: XCUIApplication) {
+        let menu = app.buttons["live.conversation.menu"]
+        let end = app.buttons["End conversation"]
+        XCTAssertTrue(menu.waitForExistence(timeout: timeout), "the conversation has its menu")
+        menu.tap()
+        XCTAssertTrue(end.waitForExistence(timeout: timeout), "the menu offers End conversation")
+        for attempt in 1...3 {
+            end.tap()
+            if waitForGone(end, timeout: 5) { return }
+            XCTContext.runActivity(named: "End conversation is still in the open menu after tap \(attempt)") { _ in }
+        }
     }
 
     private func attachScreenshot(_ app: XCUIApplication, named name: String) {
