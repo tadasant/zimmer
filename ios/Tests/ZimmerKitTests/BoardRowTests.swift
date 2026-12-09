@@ -88,6 +88,35 @@ final class BoardRowTests: XCTestCase {
         XCTAssertEqual(neighbours.below, 4)
     }
 
+    func testADropNamesTheRowItMovedAndWhereItLanded() throws {
+        // S1 S2 S3 S4, with S4 dragged up into second place.
+        let rows = [1, 2, 3, 4].map { row($0, priority: false) }
+        let drop = try XCTUnwrap(BoardView.drop(rows, from: [3], to: 1))
+        XCTAssertEqual(drop.moved.map(\.id), [1, 4, 2, 3])
+        XCTAssertEqual(drop.id, 4)
+        XCTAssertEqual(drop.above, 1)
+        XCTAssertEqual(drop.below, 2)
+    }
+
+    func testADropDownTheListNamesTheRowsItLandedBetween() throws {
+        // S1 S2 S3 S4, with S1 dragged down to before S4.
+        let rows = [1, 2, 3, 4].map { row($0, priority: false) }
+        let drop = try XCTUnwrap(BoardView.drop(rows, from: [0], to: 3))
+        XCTAssertEqual(drop.moved.map(\.id), [2, 3, 1, 4])
+        XCTAssertEqual(drop.id, 1)
+        XCTAssertEqual(drop.above, 3)
+        XCTAssertEqual(drop.below, 4)
+    }
+
+    func testADropBackInItsOwnPlaceAsksForNothing() {
+        // `onMove` reports a row let go where it started as a move to its own offset or the one
+        // after it; neither changes the order, so neither is a reorder.
+        let rows = [1, 2, 3, 4].map { row($0, priority: false) }
+        XCTAssertNil(BoardView.drop(rows, from: [3], to: 3))
+        XCTAssertNil(BoardView.drop(rows, from: [3], to: 4))
+        XCTAssertNil(BoardView.drop(rows, from: [1], to: 2))
+    }
+
     func testOnlyRankedIsReordered() {
         XCTAssertEqual(BoardView.allCases.filter(\.isReorderable), [.ranked])
     }
