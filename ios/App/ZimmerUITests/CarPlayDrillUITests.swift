@@ -38,6 +38,9 @@ final class CarPlayDrillUITests: XCTestCase {
     /// app answers a tap it takes within a fraction of a second, though the host can stall longer
     /// before it draws the answer (`hostStall`).
     private static let lostTap: TimeInterval = 15
+    /// How long Zimmer's icon on the CarPlay home screen stays up before the drill taps it: a grid
+    /// on its way out can still be in the tree when the icon is found (`openInTheCar`).
+    private static let iconSettles: TimeInterval = 3
     /// How long the phone may take to land on the call, counted from when the drill asks for the
     /// first unplug. The host can stall the disconnect itself for over a minute: in
     /// [run 44939231478](https://github.com/tadasant/zimmer/actions/runs/44939231478) the app
@@ -264,21 +267,52 @@ final class CarPlayDrillUITests: XCTestCase {
 
     // MARK: - Getting there
 
-    /// Zimmer's CarPlay scene, from the CarPlay home screen: home first, in case the car is on
-    /// another app, then Zimmer's icon. `callIsUp`: the scene opens on the call, not the tiles.
+    /// Zimmer's CarPlay scene, from the CarPlay home screen: its icon, with Home pressed only while
+    /// the icon is not up. `callIsUp`: the scene opens on the call, not the tiles.
     ///
     /// Nothing asks CarPlay's host (`car`) before the icon is tapped: only the dashboard. Just after
     /// the car is plugged back in, the host can stop answering XCUITest, and a query there fails
     /// the drill with `Failed to get matching snapshots` once its three 30-second tries run out.
     /// A look there first would find nothing anyway: the scene comes up from the icon, at launch
     /// and after the plug.
+    ///
+    /// The icon is tapped only once it has stayed up for `iconSettles`: found is not the same as
+    /// still there. In
+    /// [run 48184539800, attempt 1](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/1),
+    /// at launch, the press's tap waited 7.7 seconds for the dashboard to idle and a single look
+    /// took 3.8 seconds to find the icon. Half a second later the tap's own three tries found
+    /// nothing: the grid had left the tree and its windows were empty, with no label in them.
+    /// An icon that leaves in its settling time is photographed and its replacement recorded,
+    /// and the drill looks again. Home is pressed only while the icon is not up, because it does
+    /// not only go home: it switches between the app grid and the Dashboard (its label is
+    /// `CarStatusBarDashboardHomeButton`), so a press over the grid can take the icon away.
     private func openInTheCar(callIsUp: Bool = false) {
         let home = dashboard.descendants(matching: .any)["CARStatusBarHomeButton"]
-        if home.waitForExistence(timeout: 5) {
-            home.tap()
-        }
         let icon = dashboard.descendants(matching: .any).matching(NSPredicate(format: "label == 'Zimmer'")).firstMatch
-        XCTAssertTrue(icon.waitForExistence(timeout: timeout), "Zimmer is on the CarPlay home screen; it showed:\n\(dashboard.debugDescription)")
+        var looks = 0
+        var presses = 0
+        var settled = false
+        // Two presses of Home show both the grid and the Dashboard, from wherever the car was; a
+        // third covers one the host dropped.
+        while !settled, looks < 6 {
+            looks += 1
+            // The first look is short: the car may be on the Dashboard or in another app, where
+            // Home is the way to the icon. After a press, or a grid that left, the full timeout.
+            if icon.waitForExistence(timeout: looks == 1 ? 5 : timeout) {
+                settled = !waitForDisappearance(icon, timeout: Self.iconSettles)
+                if !settled {
+                    photograph("carplay-dashboard-icon-left-\(looks)")
+                    record("the dashboard after Zimmer's icon left (look \(looks))", dashboard.debugDescription)
+                }
+                continue
+            }
+            guard presses < 3 else { break }
+            if home.waitForExistence(timeout: 5) {
+                home.tap()
+                presses += 1
+            }
+        }
+        XCTAssertTrue(settled, "Zimmer's icon stays up on the CarPlay home screen (\(looks) looks, Home pressed \(presses)x); it showed:\n\(dashboard.debugDescription)")
         icon.tap()
         guard !callIsUp else { return }
         XCTAssertTrue(waitFor(anyOf: Self.newTitles, seconds: Int(timeout)), "Zimmer's CarPlay scene connected; \(whatTheCarShowed)")
