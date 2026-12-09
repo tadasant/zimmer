@@ -364,6 +364,7 @@ final class RankedUITests: XCTestCase {
         let last = app.descendants(matching: .any)["session.row.1027"]
         let first = app.descendants(matching: .any)["session.row.1031"]
         let second = app.descendants(matching: .any)["session.row.1042"]
+        let third = app.descendants(matching: .any)["session.row.1035"]
         XCTAssertTrue(last.waitForExistence(timeout: timeout))
         // Both rows on screen, or the drag has no frame to start from or land on.
         // Read from the frame: `isHittable` throws, rather than answering no, for an element
@@ -448,12 +449,18 @@ final class RankedUITests: XCTestCase {
         // On a loaded runner the list can carry the lifted row up without ever opening a gap
         // for it, so it is let go in its own place. That drop changes nothing — the app asks
         // the server for nothing (`BoardView.drop`) — and the rows show it at once, the dropped
-        // order being local. Only then is the drag made again, once: a drop that lands anywhere
-        // else, or a move the app mishandles, still fails below.
+        // order being local. Only then — every row still where it started, the deploy key under
+        // the Postgres row — is the drag made again, once: a drop that lands anywhere else, or
+        // a move the app mishandles, still fails below. The handle is the same element still,
+        // the order being unchanged.
         let settled = Date().addingTimeInterval(3)
         while Date() < settled && !above(last, second) { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
-        if !above(last, second) && above(second, last) && above(first, second) {
-            XCTContext.runActivity(named: "The drop changed nothing; drag again") { _ in drag() }
+        if !above(last, second) && above(first, second) && above(second, third) && above(third, last) {
+            XCTContext.runActivity(named: "The drop changed nothing; drag again") { _ in
+                let said = app.staticTexts["toast.log"].value as? String ?? ""
+                XCTAssertFalse(said.contains("Moved in the spot queue"), "a drop in its own place reports no move")
+                drag()
+            }
         }
         XCTAssertTrue(eventually { above(last, second) }, "the dropped session now sits second")
         XCTAssertTrue(eventually { above(first, last) }, "the sweep still heads the spot queue")

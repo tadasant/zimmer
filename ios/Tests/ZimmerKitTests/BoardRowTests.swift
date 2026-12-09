@@ -98,6 +98,16 @@ final class BoardRowTests: XCTestCase {
         XCTAssertEqual(drop.below, 2)
     }
 
+    func testADropDownTheListNamesTheRowsItLandedBetween() throws {
+        // S1 S2 S3 S4, with S1 dragged down to before S4.
+        let rows = [1, 2, 3, 4].map { row($0, priority: false) }
+        let drop = try XCTUnwrap(BoardView.drop(rows, from: [0], to: 3))
+        XCTAssertEqual(drop.moved.map(\.id), [2, 3, 1, 4])
+        XCTAssertEqual(drop.id, 1)
+        XCTAssertEqual(drop.above, 3)
+        XCTAssertEqual(drop.below, 4)
+    }
+
     func testADropBackInItsOwnPlaceAsksForNothing() {
         // `onMove` reports a row let go where it started as a move to its own offset or the one
         // after it; neither changes the order, so neither is a reorder.
