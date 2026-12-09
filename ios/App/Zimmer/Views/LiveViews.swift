@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import ZimmerKit
 
@@ -80,7 +81,14 @@ struct LiveHomeView: View {
                     // undo the Back. It also drops the second ask of one move (the button, and the
                     // call moving): the first has already moved the screen.
                     guard path.last?.id == destination.id, replacement.id != destination.id else { return }
-                    path = [replacement]
+                    // In place, with no push: UIKit's Back does nothing while a push is still
+                    // finishing, and a thread that follows its call is followed by whoever is
+                    // already reaching for Back (the CarPlay drill's Back, in
+                    // [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2),
+                    // landed on the thread that had just replaced it and never left it).
+                    var instantly = Transaction()
+                    instantly.disablesAnimations = true
+                    withTransaction(instantly) { path = [replacement] }
                 }
                     .id(destination.id)
             }
@@ -98,6 +106,7 @@ struct LiveHomeView: View {
         }
         .onChange(of: path, initial: true) { old, path in
             model.liveThreadOnScreen = path.last?.id
+            Self.notePath(from: old, to: path)
             // Back to the list: read it again, since the conversation it was left on may have
             // ended and another become current while it was out of sight.
             if path.isEmpty, !old.isEmpty { Task { await load() } }
@@ -119,6 +128,20 @@ struct LiveHomeView: View {
             instantly.disablesAnimations = true
             withTransaction(instantly) { path = [LiveDestination(id: conversation)] }
         }
+    }
+
+    private static let log = Logger(subsystem: "com.tadasant.zimmer", category: "live")
+
+    /// Every move of Live's screen, in the app log and the CarPlay drill's record: which thread
+    /// is up, or the list. A Back that never reached the path and a thread pushed back over the
+    /// list look the same on screen, and only this tells them apart.
+    private static func notePath(from old: [LiveDestination], to new: [LiveDestination]) {
+        func ids(_ path: [LiveDestination]) -> String { "[" + path.map { String($0.id) }.joined(separator: ",") + "]" }
+        let line = "live path \(ids(old)) -> \(ids(new))"
+        log.notice("\(line, privacy: .public)")
+        #if DEBUG
+        CarPlayDrillRecord.note(line)
+        #endif
     }
 
     @ViewBuilder

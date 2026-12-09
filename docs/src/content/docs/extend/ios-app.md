@@ -1128,7 +1128,12 @@ When a tap in the drill changes nothing, the job log says how far it got: `ios/b
 app's and CarPlay's logs in time order, and keeps CarPlay's as `carplay-host-log.txt` with the run.
 The drill taps again, up to three times, only when Zimmer's own record of the car
 (`carplay-drill-record.txt`, written by `CarPlayDrillRecord`, compiled under `DEBUG`) shows it ran no handler and
-redrew nothing after the tap. A tap Zimmer heard and did nothing about fails.
+redrew nothing after the tap. A tap Zimmer heard and did nothing about fails. The phone's Live screen
+writes each move of its path to the same record (`live path [old] -> [new]`, and to the app log under
+the `live` category), so the drill's Back on the phone is made again only when Live never went to its
+list, and a list covered again by a thread fails with the moves as evidence. A thread that follows its
+call, or its conversation ending, replaces itself in place, with no push: UIKit drops a Back made
+while a push is finishing.
 
 Zimmer must still be running after every step, and any crash report fails the job. The rules under
 it are in ZimmerKit and tested on Linux and macOS (`CarPlayTests`, `LiveCallScreenTests`):
