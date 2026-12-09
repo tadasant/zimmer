@@ -41,7 +41,8 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   Ranked; when more match, the list says so. In Ranked, *Reorder Spot Queue* (view menu) puts drag
   handles on the spot queue. A drop tells the server the nearest spot rows it landed between, as the web UI's drag-and-drop does, and the list is read again: a row
   dropped among the priority rows settles back into the spot block, since precedence cannot lift
-  it out. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
+  it out. A row let go in its own place asks the server for nothing, so its precedence stays as it
+  was. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
   priority row would lose its precedence. *Start Now*
   (press and hold a waiting session, or its session menu) takes its next turn now.
 - **[Your board](/sessions/board-v2/)** (`?view=board_v2`) draws the flat views' compact rows under your own
