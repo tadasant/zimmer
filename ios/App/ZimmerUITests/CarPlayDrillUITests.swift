@@ -133,12 +133,12 @@ final class CarPlayDrillUITests: XCTestCase {
         // a tap Zimmer heard gets `hostStall` past `lostTap` for it: in
         // [run 48126264435, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48126264435/attempts/2)
         // the host selected Continue at once, Zimmer heard it, and the host then went silent for
-        // 35 seconds and drew the gear 52 seconds after the tap, past the 20 the gear used to get.
+        // 35 seconds and drew the gear 52 seconds after the tap, past a 20-second wait for the gear alone.
         let gear = car.buttons["gearshape.fill"]
+        // A tap that fails keeps the car's tree from `tap`'s own record of each unanswered tap.
         tapTile(Self.continueTitles[0], or: Self.continueTitles[1], until: gear)
         photograph("carplay-call-screen-gear")
         record("the call screen", car.debugDescription)
-        XCTAssertTrue(gear.exists, "no gear on the call screen; \(whatTheCarShowed)")
         XCTAssertTrue(text("Connecting…").waitForExistence(timeout: timeout), "the call is held on Connecting…; \(whatTheCarShowed)")
 
         // The car goes away with the call up, by the Simulator's own menu: the scene really
@@ -368,13 +368,18 @@ final class CarPlayDrillUITests: XCTestCase {
     /// the thread followed New's conversation about two seconds before the Back, and the Back left
     /// no mark: the screen recording shows no pop from the tap to the failure 22 seconds later,
     /// and the tree XCUITest read for the tap was still the thread that had been replaced. The app
-    /// replaces a thread in place now, with no push for a Back to land in; this is for a Back the
-    /// app still never hears. A Back that did reach the list and was covered again is the app's
+    /// replaces a thread in place, with no push for a Back to land in; this is for a Back the
+    /// app never hears. A Back that did reach the list and was covered again is the app's
     /// bug, and fails with the path's moves as the evidence.
     private func backToTheList(from thread: XCUIElement) {
         let done = zimmer.buttons["live.done"]
         let before = whatLiveDid().count
         for number in 1...3 {
+            // A Back that worked before the app wrote its line has no bar left to tap.
+            guard number == 1 || thread.exists else {
+                XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list; the phone showed:\n\(zimmer.debugDescription)")
+                return
+            }
             thread.buttons["BackButton"].tap()
             if done.waitForExistence(timeout: Self.lostTap) { return }
             let moves = Array(whatLiveDid().dropFirst(before))

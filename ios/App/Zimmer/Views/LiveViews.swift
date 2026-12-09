@@ -81,9 +81,10 @@ struct LiveHomeView: View {
                     // undo the Back. It also drops the second ask of one move (the button, and the
                     // call moving): the first has already moved the screen.
                     guard path.last?.id == destination.id, replacement.id != destination.id else { return }
-                    // In place, with no push: UIKit's Back does nothing while a push is still
-                    // finishing, and a thread that follows its call is followed by whoever is
-                    // already reaching for Back (the CarPlay drill's Back, in
+                    // In place, with no push: a Back made while a push is still finishing can be
+                    // dropped (limitations.md, "CarPlay's host can stop answering in the drill"),
+                    // and a thread that follows its call is followed by whoever is already
+                    // reaching for Back (the CarPlay drill's Back, in
                     // [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2),
                     // landed on the thread that had just replaced it and never left it).
                     var instantly = Transaction()
@@ -136,6 +137,7 @@ struct LiveHomeView: View {
     /// is up, or the list. A Back that never reached the path and a thread pushed back over the
     /// list look the same on screen, and only this tells them apart.
     private static func notePath(from old: [LiveDestination], to new: [LiveDestination]) {
+        guard old != new else { return }
         func ids(_ path: [LiveDestination]) -> String { "[" + path.map { String($0.id) }.joined(separator: ",") + "]" }
         let line = "live path \(ids(old)) -> \(ids(new))"
         log.notice("\(line, privacy: .public)")
@@ -231,7 +233,8 @@ struct LiveConversationView: View {
     var startsVoice = false
     /// The conversation as its screen opens, when the one opening it had it already.
     var known: LiveConversation?
-    /// "New conversation" replaced this one with that one.
+    /// Another conversation takes this one's place: New conversation, the call moving, or this
+    /// one ending with another current.
     var replaced: (LiveDestination) -> Void = { _ in }
 
     @ObservedObject private var call = LiveCall.shared
