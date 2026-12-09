@@ -127,15 +127,18 @@ final class CarPlayDrillUITests: XCTestCase {
         assertAlive("after the voice settings from the home")
 
         // Continue: one tap to the call screen, where the gear is, on a call held on Connecting….
-        tapTile(Self.continueTitles[0], or: Self.continueTitles[1])
         // The gear says the call screen is up, and the words cannot: the tile says Connecting…
-        // while the tap finds its conversation, and on a stalled run that outlasts one look.
-        // The screen also comes up wearing CarPlay's own Cancel, so the gear takes a wait of its
-        // own. The photo and the tree come before the assertion, to be kept if it fails.
-        let gearIsUp = car.buttons["gearshape.fill"].waitForExistence(timeout: timeout)
+        // while the tap finds its conversation, and on a stalled run that outlasts one look. The
+        // screen also comes up wearing CarPlay's own Cancel. So the gear is the tap's answer, and
+        // a tap Zimmer heard gets `hostStall` past `lostTap` for it: in
+        // [run 48126264435, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48126264435/attempts/2)
+        // the host selected Continue at once, Zimmer heard it, and the host then went silent for
+        // 35 seconds and drew the gear 52 seconds after the tap, past a 20-second wait for the gear alone.
+        let gear = car.buttons["gearshape.fill"]
+        // A tap that fails keeps the car's tree from `tap`'s own record of each unanswered tap.
+        tapTile(Self.continueTitles[0], or: Self.continueTitles[1], until: gear)
         photograph("carplay-call-screen-gear")
         record("the call screen", car.debugDescription)
-        XCTAssertTrue(gearIsUp, "no gear on the call screen; \(whatTheCarShowed)")
         XCTAssertTrue(text("Connecting…").waitForExistence(timeout: timeout), "the call is held on Connecting…; \(whatTheCarShowed)")
 
         // The car goes away with the call up, by the Simulator's own menu: the scene really
@@ -343,10 +346,8 @@ final class CarPlayDrillUITests: XCTestCase {
         // as the thread follows. Back out to the list, and in again to the one that is open.
         let thread = zimmer.navigationBars["Live Mode"]
         if thread.waitForExistence(timeout: 3) {
-            thread.buttons.element(boundBy: 0).tap()
-            let done = zimmer.buttons["live.done"]
-            XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list; the phone showed:\n\(zimmer.debugDescription)")
-            done.tap()
+            backToTheList(from: thread)
+            zimmer.buttons["live.done"].tap()
         }
         let open = zimmer.buttons["live.open"]
         XCTAssertTrue(open.waitForExistence(timeout: timeout), "the waveform button is on the phone's session list")
@@ -358,6 +359,38 @@ final class CarPlayDrillUITests: XCTestCase {
         XCTAssertTrue(end.waitForExistence(timeout: timeout), "the menu offers End conversation")
         end.tap()
         XCTAssertTrue(waitForDisappearance(menu), "the conversation ended on the phone")
+    }
+
+    /// Back from a Live thread to Live's list, made again only when Zimmer's record says Live's
+    /// screen never went to the list since the first Back (`live path … -> []`).
+    ///
+    /// In [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2)
+    /// the thread followed New's conversation about two seconds before the Back, and the Back left
+    /// no mark: the screen recording shows no pop from the tap to the failure 22 seconds later,
+    /// and the tree XCUITest read for the tap was still the thread that had been replaced. The app
+    /// replaces a thread in place, with no push for a Back to land in; this is for a Back the
+    /// app never hears. A Back that did reach the list and was covered again is the app's
+    /// bug, and fails with the path's moves as the evidence.
+    private func backToTheList(from thread: XCUIElement) {
+        let done = zimmer.buttons["live.done"]
+        let before = whatLiveDid().count
+        for number in 1...3 {
+            // A Back that worked before the app wrote its line has no bar left to tap.
+            guard number == 1 || thread.exists else {
+                XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list; the phone showed:\n\(zimmer.debugDescription)")
+                return
+            }
+            thread.buttons["BackButton"].tap()
+            if done.waitForExistence(timeout: Self.lostTap) { return }
+            let moves = Array(whatLiveDid().dropFirst(before))
+            record("Back \(number): no list in \(Int(Self.lostTap)) seconds",
+                   (moves.isEmpty ? "Live's screen did not move" : moves.joined(separator: "\n")) + "\n\n" + zimmer.debugDescription)
+            guard !moves.contains(where: { $0.hasSuffix("-> []") }) else {
+                XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list, and stays there (\(moves.joined(separator: ", "))); the phone showed:\n\(zimmer.debugDescription)")
+                return
+            }
+        }
+        XCTFail("three Backs never took Live's screen to the list (\(Array(whatLiveDid().dropFirst(before)).joined(separator: ", "))); the phone showed:\n\(zimmer.debugDescription)")
     }
 
     /// The tile's words, longest first: CarPlay chooses among them by the width it has.
@@ -456,7 +489,20 @@ final class CarPlayDrillUITests: XCTestCase {
 
     /// What Zimmer has done in the car so far, oldest first. A record that cannot be read fails the
     /// drill, because it would read as a Zimmer that heard nothing.
+    /// The phone's Live screen moving (`live path …`) is not the car's, and is left out.
     private func whatZimmerDid() -> [String] {
+        theRecord().filter { !$0.hasPrefix(Self.livePath) }
+    }
+
+    /// Every move of the phone's Live screen so far, oldest first: `live path [old] -> [new]`, by
+    /// conversation id, `[]` for the list.
+    private func whatLiveDid() -> [String] {
+        theRecord().filter { $0.hasPrefix(Self.livePath) }
+    }
+
+    private static let livePath = "live path "
+
+    private func theRecord() -> [String] {
         guard let text = try? String(contentsOf: zimmerRecord, encoding: .utf8) else {
             XCTFail("Zimmer keeps no record for the drill at \(zimmerRecord.path)")
             return []
