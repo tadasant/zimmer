@@ -402,6 +402,14 @@ one more pass over a session's transcript, so an all-words scan can cover fewer 
 than a phrase scan of the same query. `quick_search_sessions` takes the same `match` parameter, and
 the response echoes `match`.
 
+**A title and metadata search is indexed.** Three `pg_trgm` GIN indexes on `sessions` (the title, and
+`metadata` and `custom_metadata` as text) serve the substring match, so a lookup by an issue URL, a PR
+URL or a message timestamp does not read the whole table. A query shorter than three characters has no
+trigram to look up and still scans. On a large install the indexes are built after the deploy rather
+than during it, by `db/post_deploy/20261211160100_build_session_metadata_search_indexes.rb`; `/health`
+shows when each finished and its size. They cost a little on every write to `metadata`, about 3ms an
+update on a synthetic table of 31,000 sessions. Transcript search does not use them.
+
 **The JSON columns are matched in Postgres's canonical spelling, and both spellings of a query
 work.** `metadata` is a `jsonb` column, so Postgres stores one normalised form of the document and
 renders it back the same way, however the writer spelled it. It was `json` until

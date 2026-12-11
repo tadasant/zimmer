@@ -197,9 +197,12 @@ module Mcp
 
         scope = apply_query(scope, query, match) if query.present?
 
-        total_count = scope.count
+        offset = (page - 1) * per_page
+        sessions = scope.limit(per_page).offset(offset).to_a
+        # A search predicate can cost a scan of the whole table, and a page that came back short
+        # already says how many rows there are. Count only when it does not.
+        total_count = page_settles_total?(sessions, offset, per_page) ? offset + sessions.size : scope.count
         total_pages = (total_count.to_f / per_page).ceil
-        sessions = scope.limit(per_page).offset((page - 1) * per_page)
         notes = query.present? ? narrowing_notes(args, query, match, total_count) : []
 
         if sessions.empty?
@@ -234,6 +237,11 @@ module Mcp
       end
 
       private
+
+      # An empty page past the first may lie beyond the end, so it settles nothing.
+      def page_settles_total?(sessions, offset, per_page)
+        sessions.size < per_page && (sessions.any? || offset.zero?)
+      end
 
       # The transcript-searching half. Ordered newest-first and reported with its own
       # scan footer rather than a page count, because a bounded scan cannot honestly
