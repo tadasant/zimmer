@@ -48,12 +48,12 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
 
   # == Configuration
 
-  test "one process by default, clamped to two, and zero turns the pool off" do
-    assert_equal 1, WarmProcessPool.size
-    ENV["WARM_ROUTER_PROCESSES"] = "9"
+  test "two processes by default, clamped to three, and zero turns the pool off" do
     assert_equal 2, WarmProcessPool.size
+    ENV["WARM_ROUTER_PROCESSES"] = "9"
+    assert_equal 3, WarmProcessPool.size
     ENV["WARM_ROUTER_PROCESSES"] = "lots"
-    assert_equal 1, WarmProcessPool.size
+    assert_equal 2, WarmProcessPool.size
     ENV["WARM_ROUTER_PROCESSES"] = "0"
     assert_not WarmProcessPool.enabled?
   end
@@ -355,6 +355,49 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     assert_not File.exist?(old.clone_path)
   end
 
+  test "the pool keeps a process for the configuration routers start with most, and one for the root's defaults" do
+    3.times { create_router_session(skills: [ "open-pr" ]) }
+    4.times { create_router_session(skills: [ "open-pr", "wait-for-ci" ]) }
+
+    skills = WarmProcessPool.wanted_templates.values.map { |template| template.catalog_skills.sort }
+
+    assert_equal [ [ "open-pr", "wait-for-ci" ], WarmProcessPool.template_session.catalog_skills.sort ], skills
+  end
+
+  test "a learned template matches the sessions it was learned from" do
+    sessions = 3.times.map { create_router_session(skills: [ "open-pr" ]) }
+
+    assert_includes WarmProcessPool.wanted_templates.keys, WarmProcessPool.config_signature(sessions.last)
+  end
+
+  test "a configuration that is rare, old, not the router's, or set to an effort is not learned" do
+    2.times { create_router_session(skills: [ "open-pr" ]) }
+    3.times { create_router_session(skills: [ "wait-for-ci" ], created_at: 2.days.ago) }
+    3.times { create_router_session(skills: [ "wait-for-ci" ], root: "zimmer") }
+    3.times { create_router_session(skills: [ "wait-for-ci" ], config: { "model" => "opus", "effort" => "high" }) }
+
+    assert_equal [ WarmProcessPool.config_signature(WarmProcessPool.template_session) ], WarmProcessPool.wanted_templates.keys
+  end
+
+  test "one configuration that cannot be built does not keep the other from being built" do
+    3.times { create_router_session(skills: [ "open-pr" ]) }
+    built = []
+    WarmProcessPool.stubs(:environment_key).returns("env")
+    WarmProcessPool.stubs(:build!).with do |template|
+      built << template.catalog_skills
+      raise "no clone" if template.catalog_skills == [ "open-pr" ]
+      true
+    end
+
+    result = WarmProcessPool.replenish!
+
+    assert_equal 2, built.size
+    assert_equal 1, result[:built]
+    assert_equal "no clone", result[:error]
+  ensure
+    WarmProcessPool.instance_variable_set(:@build_failed_at, nil)
+  end
+
   test "turning the setting off recycles every process and builds none" do
     entry = WarmProcessPool.register(start_entry)
     AppSetting.editable.update!(warm_router_process_enabled: false)
@@ -468,6 +511,14 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
   end
 
   private
+
+  def create_router_session(skills:, root: ROUTER, config: nil, created_at: Time.current)
+    template = WarmProcessPool.template_session
+    Session.create!(prompt: "routed", status: :archived, created_at: created_at, agent_runtime: "claude_code",
+      git_root: template.git_root, branch: template.branch, subdirectory: template.subdirectory,
+      mcp_servers: template.mcp_servers, catalog_skills: skills, config: config || template.config,
+      auto_compact_window: template.auto_compact_window, metadata: { "agent_root_key" => root })
+  end
 
   def router_session(root: ROUTER, config: nil)
     Session.create!(

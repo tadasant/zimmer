@@ -9905,9 +9905,12 @@ transcript. The development server's MCP endpoint is slower to connect than prod
 slows both paths. The production win is a projection from those numbers. `metadata["warm_process"]` on every router session, and the Warm Router Process card on
 `/health`, are how it gets measured once it is on. The edges it ships with, all deliberate for now:
 
-- **One request at a time.** With one process, the second of two requests a few seconds apart
-  spawns cold, while the refill boots a replacement. `WARM_ROUTER_PROCESSES=2` buys a second at about
-  250 MB of RAM.
+- **One request at a time per configuration.** The second of two requests for the same configuration a
+  few seconds apart spawns cold, while the refill boots a replacement. `WARM_ROUTER_PROCESSES` adds
+  configurations, not spares.
+- **A changed trigger starts cold for a while.** The pool learns a configuration from the sessions that
+  used it, so after a trigger's servers or skills change, its sessions spawn cold until the new
+  configuration is among the busiest of the last 24 hours.
 - **It lives in one worker's memory.** The worker holds each process's stdin, so only that worker's
   agent jobs can claim it, and a deploy or worker restart ends it. A request in the minute after a
   deploy spawns cold.

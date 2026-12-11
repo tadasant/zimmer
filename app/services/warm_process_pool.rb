@@ -26,9 +26,13 @@ require "fileutils"
 #
 # == What a claim patches, and what forces a cold start
 #
-# The process is booted from a template of the router root's defaults
-# (Sessions::ResolveSpawnDefaults), in a clone at an ordinary clone path that
-# the session adopts as its own. A claim, from AgentSessionJob's fresh start:
+# Each process is booted from a template, in a clone at an ordinary clone path
+# that the session adopts as its own. There is one process per template, up to
+# `size`: the configurations router sessions started with most over the last day,
+# and the router root's defaults (Sessions::ResolveSpawnDefaults), which is what
+# the Quick Router asks for. A trigger names its own servers and skills, so its
+# sessions match only a template learned from them. A claim, from
+# AgentSessionJob's fresh start:
 #
 # * takes the clone, fetches it to the branch tip, and refuses the process if
 #   that moved a file the CLI read at boot (CLAUDE.md and friends — it does not
@@ -96,6 +100,15 @@ module WarmProcessPool
   # The refill republishes every minute.
   STALE_STATE_AFTER = 3.minutes
 
+  # One for the Slack triggers' configuration and one for the Quick Router's.
+  DEFAULT_SIZE = 2
+
+  # A configuration seen fewer times than this in DEMAND_WINDOW is not worth a process.
+  MIN_DEMAND = 3
+  DEMAND_WINDOW = 24.hours
+  TEMPLATE_COLUMNS = %i[agent_runtime git_root branch subdirectory mcp_servers catalog_skills catalog_hooks
+    catalog_plugins config auto_compact_window].freeze
+
   STATE_CACHE_KEY = "warm_process_pool/state"
   OUTCOME_WINDOW = 24.hours
 
@@ -104,15 +117,16 @@ module WarmProcessPool
   @known_ids = Set.new
 
   class << self
-    # Processes to keep. WARM_ROUTER_PROCESSES overrides the default of 1; it is
-    # clamped to 0–2, and 0 turns the pool off whatever the setting says.
+    # The most processes to keep, each for a different configuration.
+    # WARM_ROUTER_PROCESSES overrides the default; it is clamped to 0–3, and 0
+    # turns the pool off whatever the setting says.
     def size
       configured = ENV["WARM_ROUTER_PROCESSES"].presence
-      return 1 if configured.nil?
+      return DEFAULT_SIZE if configured.nil?
 
-      Integer(configured, 10).clamp(0, 2)
+      Integer(configured, 10).clamp(0, 3)
     rescue ArgumentError
-      1
+      DEFAULT_SIZE
     end
 
     def enabled?
@@ -254,16 +268,15 @@ module WarmProcessPool
       result = { built: 0, recycled: 0, recycled_reasons: [], error: nil }
       sweep_orphans!
 
-      wanted = enabled? ? size : 0
+      templates = enabled? ? wanted_templates : {}
+      wanted = templates.size
       current_env = wanted.positive? ? environment_key : nil
-      template = wanted.positive? ? template_session : nil
-      signature = template && config_signature(template)
-      catalog = template && catalog_digest(template)
+      catalogs = templates.transform_values { |template| catalog_digest(template) }
 
       # One entry at a time, so a failure on one can never strand the others
       # outside the registry, where nothing would ever stop them.
       take_all_ready.each do |entry|
-        reason = recycle_reason(entry, wanted: wanted, environment: current_env, signature: signature, catalog: catalog)
+        reason = recycle_reason(entry, environment: current_env, catalogs: catalogs)
         if reason
           discard!(entry, reason: reason)
           result[:recycled] += 1
@@ -281,10 +294,19 @@ module WarmProcessPool
       if build_backoff?
         result[:backoff_until] = @build_failed_at + BUILD_BACKOFF
       else
-        [ wanted - ready_count, 0 ].max.times do
-          build!(template)
-          result[:built] += 1
+        failure = nil
+        templates.each do |signature, template|
+          next if ready_for?(signature)
+
+          begin
+            build!(template)
+            result[:built] += 1
+          rescue StandardError => e
+            # The other configurations still get their turn; this one waits out the backoff.
+            failure = e
+          end
         end
+        raise failure if failure
       end
 
       result
@@ -295,6 +317,39 @@ module WarmProcessPool
       result
     ensure
       publish_state!(pass: result.merge(at: Time.current))
+    end
+
+    # What to keep a process for, most wanted first: the router root's defaults
+    # always, and the busiest learned configurations in the slots left over.
+    #
+    # @return [Hash{Hash => Session}] template by its configuration signature
+    def wanted_templates
+      default = template_session
+      default_signature = config_signature(default)
+      learned = demanded_templates.except(default_signature).first(size - 1).to_h
+      learned.merge(default_signature => default)
+    end
+
+    # The configurations recent router sessions started with, busiest first. Read
+    # from the sessions themselves, so any trigger, root default or API caller that
+    # starts routers often enough is covered without being named here.
+    def demanded_templates
+      rows = Session.excluding_status_summary_forks
+        .where("metadata->>'agent_root_key' IN (?)", AgentRootsConfig::ROUTER_ROOT_NAMES)
+        .where(created_at: DEMAND_WINDOW.ago..)
+        .order(created_at: :desc)
+        .pluck(*TEMPLATE_COLUMNS)
+
+      rows.map { |values| Session.new(TEMPLATE_COLUMNS.zip(values).to_h.merge(metadata: { "agent_root_key" => AgentRootsConfig.router_root_name })) }
+        # #spawn_warm boots Claude Code, at the model's default effort.
+        .select { |session| session.agent_runtime == ClaudeAuthProvider::RUNTIME && session.effort_override.blank? }
+        .group_by { |session| config_signature(session) }
+        .select { |_, sessions| sessions.size >= MIN_DEMAND }
+        .sort_by { |_, sessions| -sessions.size }
+        .to_h { |signature, sessions| [ signature, sessions.first ] }
+    rescue StandardError => e
+      logger.warn("Could not read which router configurations are in demand", error: "#{e.class}: #{e.message}")
+      {}
     end
 
     # The router root's defaults, as a session the Quick Router creates gets
@@ -593,14 +648,15 @@ module WarmProcessPool
       raise Entry::Mismatch.new("fetch_failed", e.message)
     end
 
-    def recycle_reason(entry, wanted:, environment:, signature:, catalog:)
-      return "disabled" if wanted.zero?
+    # @param catalogs [Hash{Hash => String}] catalog digest by wanted signature
+    def recycle_reason(entry, environment:, catalogs:)
+      return "disabled" if catalogs.empty?
       return "exited" unless entry.alive?
       return "aged_out" if entry.age_seconds > MAX_AGE.to_i
       return "environment_changed" if entry.environment_key != environment
-      return "config_changed" if entry.config_signature != signature
-      return "catalog_changed" if entry.catalog_digest != catalog
-      return "surplus" if ready_count >= wanted
+      return "config_changed" unless catalogs.key?(entry.config_signature)
+      return "catalog_changed" if entry.catalog_digest != catalogs[entry.config_signature]
+      return "surplus" if ready_for?(entry.config_signature)
 
       failed = entry.mcp_status(timeout: PROBE_TIMEOUT_SECONDS).select { |server| server["status"] == "failed" }
       "mcp_failed" if failed.any?
@@ -619,6 +675,10 @@ module WarmProcessPool
     def give_back(entry)
       entry.state = :ready
       @mutex.synchronize { @entries << entry }
+    end
+
+    def ready_for?(signature)
+      @mutex.synchronize { @entries.any? { |entry| entry.state == :ready && entry.config_signature == signature } }
     end
 
     def ready_count
