@@ -1258,6 +1258,10 @@ one page render into N listings.
   failure re-raises: pretending an unreachable store is an empty one turns an
   outage into "that secret does not exist".
 - **Failure backoff** — 5s, so an outage is not retried on every request.
+- **A miss reloads** — a name the snapshot does not hold forces a reload in the caller's own request, at
+  most every 10s, so a value just added is found. A reload renders every parameter, so do not look up a
+  name on every request unless the store holds it. `AppUrl` reads the public base URL from the process
+  environment first for this reason.
 - **Generation counter** — an `invalidate` during an in-flight refresh discards
   that refresh's result, so a write is never masked by a read that started before
   it.
