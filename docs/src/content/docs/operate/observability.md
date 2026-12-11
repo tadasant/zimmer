@@ -52,6 +52,18 @@ requests, so that is what the log exporter is shaped around. It ships two kinds 
 - **`rails.logger`** — every WARN/ERROR/FATAL line, broadcast off `Rails.logger`. The
   catch-all, so a plain `Rails.logger.error` from anywhere in the app still lands.
 
+### Slow MCP requests
+
+A `/mcp` request that takes over a second logs one WARN line, `[SlowMcpRequest]`, with the tool's name and
+where the time went: `before_controller` (middleware), `connection` (getting a live database connection),
+`db` (inside queries) and `body_wait` (reading the request). Time in none of them is Ruby work or an
+outside call. `SlowMcpRequestLog` writes it. The slow-query lines cannot show this on their own, because
+opening a connection is not a query.
+
+```logsql
+{service.name="zimmer"} "[SlowMcpRequest]" _time:1d
+```
+
 ### The iOS app's call log
 
 A third kind of record comes from the phone. The iOS app logs every step of its Live voice calls
