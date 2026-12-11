@@ -33,13 +33,14 @@ require "fileutils"
 # The pool lives under a dot-prefixed directory because the orphan sweep skips
 # dot entries; a pooled clone has no owning session by design. A ready entry is
 # only ever created by renaming a finished build into place, and is claimed by
-# renaming it onto the session's own clone path. `rename` is atomic on one
+# renaming it to a private `.building-` name. `rename` is atomic on one
 # filesystem, so of two requests racing for one entry exactly one gets it and
 # the other moves on to the next entry, or to the cold path.
 #
 # A claimed clone is then fetched to the branch tip, so it is as fresh as a cold
-# clone would have been. A fetch that fails discards the claimed clone and the
-# caller makes an ordinary clone instead.
+# clone would have been, and only then renamed onto the session's clone path. A
+# fetch that fails discards the claimed clone and the caller makes an ordinary
+# clone instead.
 #
 # == Replenishment
 #

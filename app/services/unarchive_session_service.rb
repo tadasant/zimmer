@@ -156,12 +156,15 @@ class UnarchiveSessionService
     # For a session that has a clone but was never spawned in, the accessor
     # answers the clone root for both, and the pair collapses to one stat — which
     # is the right check for a session whose agent never ran anywhere else.
+    #
+    # An empty clone root is another unarchive's claim on the path, held while it fetches.
     clone_path = session.clone_root
     working_directory = session.working_directory
     clone_fully_exists = clone_path.present? &&
                          file_system.directory?(clone_path) &&
                          working_directory.present? &&
-                         file_system.directory?(working_directory)
+                         file_system.directory?(working_directory) &&
+                         file_system.children(clone_path).any?
 
     if clone_fully_exists
       # Clone still exists - just restore transcript file and transition state
