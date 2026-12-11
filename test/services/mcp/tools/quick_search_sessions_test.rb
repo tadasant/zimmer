@@ -189,6 +189,21 @@ class Mcp::Tools::QuickSearchSessionsTest < ActiveSupport::TestCase
     assert_includes output, "Scan complete"
   end
 
+  test "a transcript search over the limit is refused and says so, and the limit is given back" do
+    args = { "query" => "anything", "search_contents" => true }
+    slots = Mcp::Tools::QuickSearchSessions.const_get(:CONTENT_SEARCHES)
+    slots.acquire(Mcp::Tools::QuickSearchSessions::MAX_CONCURRENT_CONTENT_SEARCHES)
+    begin
+      error = assert_raises(Mcp::ToolError) { @tool.call(args) }
+      assert_includes error.message, "Nothing was searched"
+      assert_includes @tool.call("query" => "anything"), "No sessions found"
+    ensure
+      slots.release(Mcp::Tools::QuickSearchSessions::MAX_CONCURRENT_CONTENT_SEARCHES)
+    end
+
+    3.times { assert_includes @tool.call(args), "Scan complete" }
+  end
+
   test "search_contents is ignored without a query, and pagination still applies" do
     output = @tool.call("search_contents" => true, "status" => "running", "per_page" => 1)
 
