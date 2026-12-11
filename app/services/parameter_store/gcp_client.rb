@@ -246,8 +246,30 @@ module ParameterStore
       ids = managed_parameter_ids
 
       ids.each_slice(FANOUT).flat_map do |slice|
-        slice.filter_map { |id| rendered_envelope(id, namespaces) }
+        in_threads(slice) { |id| rendered_envelope(id, namespaces) }.compact
       end
+    end
+
+    # The block's answer for each item, in the items' order, with one thread per
+    # item. Each call opens its own connection and the account mints its token
+    # under a lock, so the calls share nothing. A read that fails waits for the
+    # others, and the error raised is the first item's, as it would be one at a
+    # time. Only a caller that is itself interrupted leaves reads running, each
+    # bounded by the transport's timeout.
+    def in_threads(items)
+      outcomes = items.map do |item|
+        Thread.new do
+          Thread.current.report_on_exception = false # the caller raises it
+          [ yield(item), nil ]
+        rescue => e
+          [ nil, e ]
+        end
+      end.map(&:value)
+
+      error = outcomes.filter_map(&:last).first
+      raise error if error
+
+      outcomes.map(&:first)
     end
 
     def managed_parameter_ids
