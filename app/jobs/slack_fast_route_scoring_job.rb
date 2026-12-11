@@ -4,7 +4,7 @@
 # where each router actually sent the message (SlackFastRoute::Scorer). Level-triggered: each run
 # reads every row still awaiting a verdict, so a skipped tick costs nothing.
 class SlackFastRouteScoringJob < ApplicationJob
-  queue_as :maintenance
+  queue_as :default
   include SingletonSweep
 
   def perform

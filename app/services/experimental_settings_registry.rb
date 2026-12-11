@@ -52,10 +52,13 @@ class ExperimentalSettingsRegistry
     # has aborted: there is no default to degrade to when the transaction cannot
     # commit and every later statement in it is going to fail anyway. See
     # DatabaseTransactionState and issue #924.
-    def current_value
+    #
+    # +app_setting+ is a settings row the caller already read, so reading every setting costs one
+    # query rather than one per setting.
+    def current_value(app_setting = nil)
       return extension.enabled? if extension?
 
-      AppSetting.current(context: "ExperimentalSettingsRegistry[#{key}]").public_send(:"#{attribute}?")
+      (app_setting || AppSetting.current(context: "ExperimentalSettingsRegistry[#{key}]")).public_send(:"#{attribute}?")
     end
 
     # The value this setting had at `time`, per the step change `landed_at`
@@ -157,8 +160,9 @@ class ExperimentalSettingsRegistry
     # key => current boolean, skipping anything that could not be read. This is
     # what gets written onto a session as it starts and as it ends.
     def current_values
+      app_setting = AppSetting.current(context: "ExperimentalSettingsRegistry")
       all.each_with_object({}) do |setting, values|
-        value = setting.current_value
+        value = setting.current_value(app_setting)
         values[setting.key] = value unless value.nil?
       end
     end
