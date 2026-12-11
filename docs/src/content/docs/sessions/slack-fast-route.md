@@ -66,9 +66,14 @@ For each candidate the model reads what Zimmer already keeps on the session as i
 - the last prompt it was given,
 - the last human message recorded against it.
 
-Then it reads the new message and who wrote it, inside a marked block it is told is data, not
-instructions. Nothing is fetched from Slack or generated at message time. The whole read is two
-indexed queries; the model call is the only real cost.
+Then it reads the new message and who wrote it. The candidates' text and the message each sit inside
+marked blocks it is told are data, not instructions. Nothing is fetched from Slack or generated at
+message time: the read is one query over the live sessions (a handful of rows) plus the latest human
+message for each candidate, so the model call is the only real cost.
+
+Every reply in a thread starts a router stamped with the thread, so a busy thread has several live
+routers at once. Only the thread's owner is offered: the router its root message started, or failing
+that the oldest. The others are passing through.
 
 The model is the OpenAI chat model Live Mode already uses, through `OpenaiClient` and the same
 `LIVE_OPENAI_API_KEY`. `SLACK_FAST_ROUTE_MODEL` names another model if you want one; unset, it is Live
@@ -78,7 +83,7 @@ a wrong answer can only pick a wrong session from the list, never act.
 ## When the model is not sure, or nothing fits
 
 The model may answer `null`, and an answer below the confidence floor counts as no answer. Either way
-the fast route abstains and the router handles the message exactly as it does today. It does not start
+the fast route abstains and the router handles the message as it does with the fast route off. It does not start
 a new session in that case, because starting work is the router's job, along with the duplicate checks
 that go with it.
 
@@ -137,10 +142,13 @@ confidence, the model's one-line reason, how long the model took, and the outcom
 | `model_unavailable` | The model could not be asked or did not answer |
 | `target_unavailable` | The chosen session stopped taking follow-ups, or another fire already delivered the message |
 | `pending` | Shadow mode: the decision job has not run yet |
+| `unreadable` | Shadow mode: the router's record of the message could not be read (its author is not on the roster), so the model was not asked |
 
 Then each pick gets a verdict:
 
-- **From the router**, in deliver mode, through `fast_route_verdict` on the self-session server.
+- **From the router**, in deliver mode, through `action_session`'s `fast_route_verdict`. It is on the
+  full `zimmer` surface, which is the one a Slack-fired router carries, and on the self-session surface;
+  a session-stamped connection records only its own session's verdict.
 - **From `SlackFastRouteScoringJob`** otherwise, every 10 minutes, once the router is at rest. Where a
   router sent a message is already on record: a session it starts has it as parent, and a session it
   follows up gets an uncle link from it. A fresh router usually hands the message to the thread's

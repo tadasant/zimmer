@@ -36,6 +36,7 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_not_nil router, "the router still starts: System 2 checks every delivery"
     assert_includes router.prompt, "Zimmer's fast route has already delivered this message (ts 1799100100.000200) to session #{@worker.id}"
     assert_includes router.prompt, "`fast_route_verdict`"
+    assert_includes router.prompt, "`mcp__zimmer__action_session` for a router", "the surface a Slack-fired router carries"
     assert_includes requests.sole[:messages].last[:content], "use the second draft"
 
     queued = @worker.enqueued_messages.sole
@@ -92,6 +93,30 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_equal "target_unavailable", SlackFastRouteDecision.sole.outcome
   end
 
+  test "deliver: a fire that starts no router delivers nothing and records nothing" do
+    fast_route("deliver")
+    stub_fast_model(answer: { session_id: @worker.id, confidence: 0.95 })
+    Trigger.any_instance.stubs(:create_session!).returns(nil) # burst control, or a pending session
+
+    SlackEventJob.perform_now("EvHeld", SlackEventJob.event_arguments(slack_event(ts: "1799100200.000200", thread_ts: THREAD, text: "<@#{BOT_ID}> again")))
+
+    assert_empty @worker.enqueued_messages
+    assert_empty SlackFastRouteDecision.all, "the reserved delivery is given back, so a retry decides again"
+  end
+
+  test "deliver: a message another fire already delivered is not delivered again" do
+    fast_route("deliver")
+    stub_fast_model(answer: { session_id: @worker.id, confidence: 0.95 })
+    SlackFastRouteDecision.create!(mode: "deliver", outcome: "delivered", channel_id: CHANNEL,
+      message_ts: "1799100100.000200", thread_ts: THREAD, chosen_session: @worker)
+
+    router = reply
+
+    assert_not_includes router.prompt, "fast route"
+    assert_empty @worker.enqueued_messages
+    assert_equal "target_unavailable", SlackFastRouteDecision.where.not(router_session_id: nil).sole.outcome
+  end
+
   test "shadow: the router starts untouched, and the job records the choice afterwards" do
     fast_route("shadow")
     stub_fast_model(answer: { session_id: @worker.id, confidence: 0.9, reason: "Drafting." })
@@ -110,14 +135,14 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_empty @worker.enqueued_messages, "shadow delivers nothing"
   end
 
-  test "shadow: a router with no recorded message is an abstention, not a guess from its prompt" do
+  test "shadow: a router with no recorded message is unreadable, not a guess from its prompt" do
     fast_route("shadow")
     requests = stub_fast_model(answer: { session_id: @worker.id, confidence: 0.9 })
 
     reply
     SlackFastRouteDecisionJob.perform_now(SlackFastRouteDecision.sole.id)
 
-    assert_equal "abstained", SlackFastRouteDecision.sole.outcome
+    assert_equal "unreadable", SlackFastRouteDecision.sole.outcome
     assert_empty requests
   end
 

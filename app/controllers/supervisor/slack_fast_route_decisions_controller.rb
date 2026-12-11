@@ -6,7 +6,10 @@ module Supervisor
   # router did not.
   class SlackFastRouteDecisionsController < Supervisor::ApplicationController
     def update
-      requested_resource.verdict_at = Time.current if verdict_changed?
+      if verdict_changed?
+        requested_resource.verdict_at = Time.current
+        requested_resource.verdict_source = "human" if params.dig(:slack_fast_route_decision, :verdict_source).blank?
+      end
       super
     end
 

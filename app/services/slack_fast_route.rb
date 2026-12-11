@@ -83,7 +83,14 @@ module SlackFastRoute
   def applies?(trigger, message)
     message.present? && message.thread_reply? && message.addressed? &&
       !trigger.reuse_session && !trigger.workflow_backed? &&
-      trigger.agent_root_name == AgentRootsConfig.router_root_name
+      router_root?(trigger.agent_root_name)
+  end
+
+  # Whether +name+ is the router root, under the name the catalog resolves or any alias it has
+  # carried, scoped (`@local/zimmer-orchestrator`) or bare.
+  def router_root?(name)
+    bare = name.to_s.split("/").last
+    ([ AgentRootsConfig.router_root_name ] + AgentRootsConfig::ROUTER_ROOT_NAMES).include?(bare)
   end
 
   # Before the fire's transaction, because it may call the model. In deliver mode this is the whole

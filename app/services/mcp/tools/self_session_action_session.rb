@@ -26,16 +26,14 @@ module Mcp
       # — the `open-pr` skill holding a PR for a merge decision is the obvious
       # caller. The mark it writes is a `session` one, which a human's outranks.
       #
-      # `fast_route_verdict` is self-only for the reason `rest_in_needs_input` is: it is a statement a
-      # router makes about the one Slack fast-route choice it was started to check
-      # (SlackFastRouteDecision.for_router), and no other session was asked to check it.
+      # `fast_route_verdict` is on both surfaces, with one body (ActionSession). A router fired by a
+      # Slack trigger carries the full `zimmer` server, which SelfSessionInjector counts as covering
+      # this one, so the full surface is where it finds the action; this one has it for a session
+      # that was given the self-session server alone.
       ACTIONS = %w[update_notes update_title set_heartbeat set_carplay_fit pause_into_spot_queue rest_in_needs_input message_parent fast_route_verdict archive].freeze
 
       SELF_ACTION_DESC = 'Action to perform: "update_notes", "update_title", "set_heartbeat", "set_carplay_fit", "pause_into_spot_queue", "rest_in_needs_input", "message_parent", "fast_route_verdict", "archive"'
 
-      SELF_VERDICT_DESC = 'Required for "fast_route_verdict": "right" when the session Zimmer\'s Slack fast route delivered the message to is where it belonged, "wrong" when it is not.'
-      SELF_CORRECT_SESSION_ID_DESC = 'Optional for "fast_route_verdict" with verdict "wrong": the session you routed the message to instead. Leave it out when you started new work for it.'
-      SELF_VERDICT_NOTE_DESC = 'Optional for "fast_route_verdict": one sentence on why, read by whoever tunes the fast route.'
 
       SELF_QUEUE_PROMPT_DESC = 'Optional for "pause_into_spot_queue": what you want to be resumed with when the queue reaches you, in place of the default nudge. Write it to your future self — you will read it cold, with no memory of this turn beyond the transcript.'
 
@@ -118,9 +116,9 @@ module Mcp
           force_immediate: { type: "boolean", description: SELF_MESSAGE_FORCE_IMMEDIATE_DESC },
           unarchive_parent: { type: "boolean", description: SELF_UNARCHIVE_PARENT_DESC },
           acting_session_id: { type: [ "number", "string" ], description: SELF_ACTING_SESSION_ID_DESC },
-          verdict: { type: "string", enum: %w[right wrong], description: SELF_VERDICT_DESC },
-          correct_session_id: { type: [ "number", "string" ], description: SELF_CORRECT_SESSION_ID_DESC },
-          note: { type: "string", description: SELF_VERDICT_NOTE_DESC }
+          verdict: { type: "string", enum: %w[right wrong], description: VERDICT_DESC },
+          correct_session_id: { type: [ "number", "string" ], description: CORRECT_SESSION_ID_DESC },
+          note: { type: "string", description: VERDICT_NOTE_DESC }
         },
         required: [ "session_id", "action" ]
       })
@@ -140,7 +138,6 @@ module Mcp
       def dispatch(action, args)
         return message_parent(args) if action == "message_parent"
         return rest_in_needs_input(find_session(args["session_id"]), args) if action == "rest_in_needs_input"
-        return fast_route_verdict(args) if action == "fast_route_verdict"
 
         super
       end
@@ -209,48 +206,6 @@ module Mcp
         lines.join("\n")
       rescue Sessions::RestInNeedsInput::Error => e
         raise ToolError, e.message
-      end
-
-      # Record the router's judgement of the fast-route choice it was started to check. Like
-      # `message_parent`, it speaks for the calling session, so where the connection knows which
-      # session it belongs to, that is the only one it may speak for.
-      def fast_route_verdict(args)
-        router = requester_session(args)
-        if context.self_session_id.present? && context.self_session_id != router.id
-          raise ToolError, "\"fast_route_verdict\" records the verdict of the session making the call, and this MCP " \
-                           "connection belongs to session ##{context.self_session_id}. Pass \"session_id\": " \
-                           "#{context.self_session_id}, your own."
-        end
-
-        verdict = args["verdict"].to_s
-        unless %w[right wrong].include?(verdict)
-          raise ToolError, "\"verdict\" must be \"right\" or \"wrong\" for \"fast_route_verdict\"."
-        end
-
-        decision = SlackFastRouteDecision.for_router(router)
-        if decision.nil? || decision.outcome != "delivered"
-          raise ToolError, "Session ##{router.id} was not started to check a Slack fast-route delivery, so there " \
-                           "is no choice to record a verdict on."
-        end
-
-        corrected = nil
-        if verdict == "wrong" && args["correct_session_id"].present?
-          corrected = find_session(args["correct_session_id"])
-        end
-
-        decision.update!(
-          verdict: verdict, verdict_source: "router", verdict_at: Time.current,
-          corrected_session_id: corrected&.id, verdict_note: args["note"].to_s.squish.truncate(1_000).presence
-        )
-
-        [
-          "## Fast-Route Verdict Recorded",
-          "",
-          "- **Message:** #{decision.channel_id}/#{decision.message_ts}",
-          "- **Delivered to:** session ##{decision.chosen_session_id}",
-          "- **Verdict:** #{verdict}",
-          ("- **Belonged in:** session ##{corrected.id}" if corrected)
-        ].compact.join("\n")
       end
 
       # The one place this surface DOES enforce its aim, and the exception is

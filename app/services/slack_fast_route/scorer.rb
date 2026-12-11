@@ -50,11 +50,11 @@ module SlackFastRoute
       verdict, corrected = judge(direct.uniq, reached.uniq)
       return false if verdict.nil?
 
-      @decision.update!(
+      # Conditional, so a verdict the router recorded since this row was read stands.
+      SlackFastRouteDecision.where(id: @decision.id, verdict: nil).update_all(
         verdict: verdict, verdict_source: "scorer", verdict_at: @now,
-        corrected_session_id: corrected, router_target_ids: reached.uniq
-      )
-      true
+        corrected_session_id: corrected, router_target_ids: reached.uniq, updated_at: @now
+      ) == 1
     end
 
     private

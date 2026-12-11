@@ -46,11 +46,10 @@ module SlackFastRoute
       return [] if sessions.empty?
 
       humans = latest_human_messages(sessions.map(&:id))
-      router_root = AgentRootsConfig.router_root_name
       sessions.map do |session|
         Candidate.new(
           session: session,
-          role: session.metadata.to_h["agent_root_key"] == router_root ? "router" : "worker",
+          role: router?(session) ? "router" : "worker",
           summary: session.status_summary&.summary.to_s.squish.truncate(SUMMARY_EXCERPT),
           last_prompt: session.prompt.to_s.squish.truncate(PROMPT_EXCERPT),
           last_human_message: humans[session.id].to_s.squish.truncate(HUMAN_EXCERPT)
@@ -80,7 +79,26 @@ module SlackFastRoute
         .order(:id)
         .limit(LIMIT * 3)
 
-      scope.select { |session| names_thread?(session) && slack_capable?(session) }.first(LIMIT)
+      found = scope.select { |session| names_thread?(session) && slack_capable?(session) }
+      without_passing_routers(found).first(LIMIT)
+    end
+
+    def router?(session)
+      SlackFastRoute.router_root?(session.metadata.to_h["agent_root_key"])
+    end
+
+    # Every Slack fire starts a router stamped with the thread, so a busy thread has several live
+    # routers: the one that owns it, and the ones later replies started, which hand their message on
+    # (or check a fast-route choice) and archive. Only the owner is a place to send a message. It is
+    # the router the thread's root message started, or failing that the oldest one (the routers'
+    # own "One Slack Thread, One Router" rule).
+    def without_passing_routers(sessions)
+      routers = sessions.select { |session| router?(session) }
+      return sessions if routers.size <= 1
+
+      owner = routers.find { |session| session.metadata.to_h[SlackOutageMarker::TS_KEY] == @message.thread_ts } ||
+              routers.min_by(&:id)
+      sessions - (routers - [ owner ])
     end
 
     def names_thread?(session)

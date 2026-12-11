@@ -55,8 +55,10 @@ module SlackFastRoute
       <<~NOTE.strip
         ---
 
-        Zimmer's fast route has already delivered this message (ts #{message.ts}) to session #{target.id},
-        "#{target.title.to_s.squish.truncate(120)}" (#{session_url(target)}). It chose that session from
+        Zimmer's fast route has already delivered this message (ts #{message.ts}) to session #{target.id}
+        (#{session_url(target)}). Its title:
+        #{fence('title', target.title.to_s.squish.truncate(120))}
+        It chose that session from
         #{choice.candidate_ids.length} live session#{'s' if choice.candidate_ids.length != 1} in this thread,
         with confidence #{confidence}. Session #{target.id} has the message and will answer it in the thread.
         Do not deliver this message to session #{target.id} again, and do not hand it to the thread's owner
@@ -67,7 +69,8 @@ module SlackFastRoute
         1. Work out where you would have routed it, as you normally would.
         2. If session #{target.id} is right — it is the session that should act on the message, or it is the
            thread's owner router, or it is one of that router's sessions working on what the message is
-           about — record that with `action_session` on the `zimmer-self-session` server: action
+           about — record that with `action_session` on whichever Zimmer server you carry
+           (`mcp__zimmer__action_session` for a router), passing your own id as `session_id`: action
            `fast_route_verdict`, `verdict: "right"`. Post nothing in the thread; session #{target.id} answers.
            Then archive.
         3. If it is wrong, intervene: send session #{target.id} a `follow_up` telling it to disregard the

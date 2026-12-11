@@ -90,6 +90,29 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal "router", found.first.role
   end
 
+  test "of the routers a busy thread has, only the owner is offered" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    passing = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD,
+      metadata: { "agent_root_key" => "zimmer-orchestrator", "slack_channel_id" => CHANNEL, "slack_message_ts" => "1799000050.000100", "slack_thread_ts" => THREAD })
+    owner = thread_session(fixture: :needs_input, channel: CHANNEL, thread_ts: THREAD,
+      metadata: { "agent_root_key" => "zimmer-orchestrator", "slack_channel_id" => CHANNEL, "slack_message_ts" => THREAD })
+    worker = thread_session(fixture: :waiting, channel: CHANNEL, thread_ts: THREAD)
+
+    found = SlackFastRoute::Candidates.for(reply).map(&:id)
+
+    assert_includes found, owner.id
+    assert_includes found, worker.id
+    assert_not_includes found, passing.id, "a router a later reply started is passing through"
+  end
+
+  test "the router root matches under an alias or a scoped name" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+
+    assert SlackFastRoute.router_root?("zimmer-router")
+    assert SlackFastRoute.router_root?("@local/zimmer-orchestrator")
+    assert_not SlackFastRoute.router_root?("zimmer")
+  end
+
   test "a top-level message has no candidates" do
     thread_session(channel: CHANNEL, thread_ts: THREAD)
 

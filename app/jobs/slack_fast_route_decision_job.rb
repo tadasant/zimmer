@@ -13,7 +13,7 @@
 class SlackFastRouteDecisionJob < ApplicationJob
   queue_as :inference
 
-  # A message the job could not read back. Recorded as abstained, with why.
+  # A message the job could not read back. Its own outcome, so it is not counted as an abstention.
   UNREADABLE = "the router's record of the message could not be read"
 
   def perform(decision_id)
@@ -22,7 +22,7 @@ class SlackFastRouteDecisionJob < ApplicationJob
 
     message = message_for(decision)
     if message.nil?
-      decision.update!(outcome: "abstained", error: UNREADABLE)
+      decision.update!(outcome: "unreadable", error: UNREADABLE)
       return
     end
 
