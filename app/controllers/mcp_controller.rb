@@ -46,7 +46,8 @@ require "mcp"
 class McpController < Api::BaseController
   # Before authentication, so a `sync: true` call's budget counts everything
   # this request does (see Mcp::Context#request_started_at).
-  prepend_before_action :stamp_request_start
+  # Prepended callbacks run last-named first, so the stamp also counts the connection.
+  prepend_before_action :time_database_connection, :stamp_request_start
 
   def handle
     status, headers, body = transport.handle_request(request)
@@ -68,6 +69,20 @@ class McpController < Api::BaseController
 
   def stamp_request_start
     @request_started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  end
+
+  # The first query would open or check the connection anyway. Doing it here, timed, is what
+  # lets SlowMcpRequestLog tell a slow connection from a slow query. A request with no credential
+  # is refused without a query, so it must not wait for a connection. A failure is raised as the
+  # first query's would be, rather than waiting out the pool twice.
+  def time_database_connection
+    return if api_key_from_request.blank?
+
+    started = SlowMcpRequestLog.now
+    request.env[SlowMcpRequestLog::CONTROLLER_KEY] = started
+    ActiveRecord::Base.lease_connection.verify!
+  ensure
+    request.env[SlowMcpRequestLog::CONNECTION_KEY] = SlowMcpRequestLog.now - started if started
   end
 
   # An OAuth access token (it carries a prefix no API key does) is checked as

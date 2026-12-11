@@ -49,6 +49,10 @@ module Zimmer
     require_relative "../lib/middleware/digested_asset_cache_headers"
     config.middleware.insert_before ActionDispatch::Static, DigestedAssetCacheHeaders
 
+    # Outermost, so its total covers everything this process does for the request.
+    require_relative "../lib/middleware/slow_mcp_request_log"
+    config.middleware.insert_before 0, SlowMcpRequestLog
+
     # Zimmer Extensions (see app/services/zimmer/extension.rb) live one directory each
     # under app/extensions/<id>/ so an extension is a single self-contained,
     # deletable unit. Collapse those per-extension directories so Zeitwerk does
