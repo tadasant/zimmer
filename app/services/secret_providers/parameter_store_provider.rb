@@ -78,6 +78,11 @@ module SecretProviders
     #   store could not be consulted at all and no snapshot is held.
     def get(variable) = entry_for(variable)&.last
 
+    # The value the held snapshot has, or nil. Unlike #get, a name it lacks does
+    # not reload the namespace, so this is the read for a caller that goes through
+    # many names the store may never have held.
+    def get_held(variable) = find(@cache.get(@namespaces), variable)&.last
+
     def has?(variable) = !entry_for(variable).nil?
 
     # Every name the store holds, across the namespaces it reads. Free: the

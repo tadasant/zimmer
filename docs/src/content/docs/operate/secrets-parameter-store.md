@@ -1253,6 +1253,9 @@ namespace is one list plus a render per parameter, so per-key caching would turn
 one page render into N listings.
 
 - **Single flight** — concurrent readers share one refresh.
+- **Refresh behind a held value** — a snapshot lives 60s. For the next 60s a caller gets the held values at
+  once while one background thread reloads; older than 2 minutes, the caller waits for the reload. A rotated
+  secret can be served for up to 2 minutes rather than 1. An `invalidate` still takes effect immediately.
 - **Stale on error, only when a value is held.** A refresh that fails while
   values are held serves the last known good ones and logs a warning. A *cold*
   failure re-raises: pretending an unreachable store is an empty one turns an
@@ -1262,6 +1265,8 @@ one page render into N listings.
   most every 10s, so a value just added is found. A reload renders every parameter, so do not look up a
   name on every request unless the store holds it. `AppUrl` reads the public base URL from the process
   environment first for this reason.
+  Code that goes through many names that may never have been set uses `get_held`, which never reloads; the
+  transcript redactor does.
 - **Generation counter** — an `invalidate` during an in-flight refresh discards
   that refresh's result, so a write is never masked by a read that started before
   it.

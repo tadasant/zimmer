@@ -617,7 +617,7 @@ token=#{'Zz9' * 12}
     server = ServersConfig::Server.new("fake", { "type" => "stdio", "env" => { "TOKEN" => "${FAKE_SECRET_VAR}" } })
 
     ServersConfig.stub(:all, [ server ]) do
-      SecretProviders.chain.stub(:get, ->(name) { name == "FAKE_SECRET_VAR" ? "s3cret-value-not-a-shape" : nil }) do
+      SecretProviders.chain.stub(:get_held, ->(name) { name == "FAKE_SECRET_VAR" ? "s3cret-value-not-a-shape" : nil }) do
         TranscriptRedactor.reset_known_secrets!
 
         assert_includes TranscriptRedactor.known_secrets, [ "s3cret-value-not-a-shape", "ENV:FAKE_SECRET_VAR" ]
@@ -633,7 +633,7 @@ token=#{'Zz9' * 12}
     values = { "SHORT_VAR" => "abc123", "BOOL_VAR" => "true", "SPACED_VAR" => "not a secret at all" }
 
     ServersConfig.stub(:all, [ server ]) do
-      SecretProviders.chain.stub(:get, ->(name) { values[name] }) do
+      SecretProviders.chain.stub(:get_held, ->(name) { values[name] }) do
         TranscriptRedactor.reset_known_secrets!
 
         assert_empty TranscriptRedactor.known_secrets.map(&:first) & values.values
@@ -740,8 +740,8 @@ token=#{'Zz9' * 12}
   def with_injected_secret_sources(&block)
     ServersConfig.stubs(:all).returns([])
     SecretsLoader.stubs(:all).returns("SKILL_SECRET" => INJECTED_SKILL_SECRET, "STRAD_API_KEY" => INJECTED_STRAD_TOKEN)
-    SecretProviders.chain.stubs(:get).returns(nil)
-    SecretProviders.chain.stubs(:get).with("ZIMMER_PROD_API_KEY").returns(INJECTED_ZIMMER_KEY)
+    SecretProviders.chain.stubs(:get_held).returns(nil)
+    SecretProviders.chain.stubs(:get_held).with("ZIMMER_PROD_API_KEY").returns(INJECTED_ZIMMER_KEY)
     ApiKey.stubs(:env_keys).returns([ INJECTED_API_KEYS_ENTRY ])
     TranscriptRedactor.reset_known_secrets!
     block.call
@@ -790,7 +790,7 @@ token=#{'Zz9' * 12}
   def with_bundle(bundle, env: {})
     SecretsLoader.stubs(:all).returns(bundle)
     ServersConfig.stubs(:all).returns([])
-    SecretProviders.chain.stubs(:get).returns(nil)
+    SecretProviders.chain.stubs(:get_held).returns(nil)
     ApiKey.stubs(:env_keys).returns([])
     original = env.keys.to_h { |name| [ name, ENV[name] ] }
     env.each { |name, value| ENV[name] = value }
@@ -824,8 +824,8 @@ token=#{'Zz9' * 12}
     })
     with_bundle({}) do
       ServersConfig.stubs(:all).returns([ server ])
-      SecretProviders.chain.stubs(:get).with("ZIMMER_STAGING_BASE_URL").returns(ALLOWLIST_BASE_URL)
-      SecretProviders.chain.stubs(:get).with("FIXTURE_HOOK_URL").returns(ALLOWLIST_WEBHOOK)
+      SecretProviders.chain.stubs(:get_held).with("ZIMMER_STAGING_BASE_URL").returns(ALLOWLIST_BASE_URL)
+      SecretProviders.chain.stubs(:get_held).with("FIXTURE_HOOK_URL").returns(ALLOWLIST_WEBHOOK)
       TranscriptRedactor.reset_known_secrets!
       known = TranscriptRedactor.known_secrets.to_h
 
@@ -898,7 +898,7 @@ token=#{'Zz9' * 12}
     })
     with_bundle({}) do
       ServersConfig.stubs(:all).returns([ server ])
-      SecretProviders.chain.stubs(:get).with("FIXTURE_INGEST_MODE").returns("webhook_rehearsal")
+      SecretProviders.chain.stubs(:get_held).with("FIXTURE_INGEST_MODE").returns("webhook_rehearsal")
       TranscriptRedactor.reset_known_secrets!
 
       refute TranscriptRedactor.known_secrets.to_h.key?("webhook_rehearsal")
@@ -986,7 +986,7 @@ token=#{'Zz9' * 12}
       TranscriptRedactor::ALLOWLIST_VALUES_ENV => "fixture0deploy0token0value0z9,#{INJECTED_ZIMMER_KEY},#{INJECTED_API_KEYS_ENTRY}"
     }
     with_bundle(bundle, env: env) do
-      SecretProviders.chain.stubs(:get).with("ZIMMER_PROD_API_KEY").returns(INJECTED_ZIMMER_KEY)
+      SecretProviders.chain.stubs(:get_held).with("ZIMMER_PROD_API_KEY").returns(INJECTED_ZIMMER_KEY)
       ApiKey.stubs(:env_keys).returns([ INJECTED_API_KEYS_ENTRY ])
       TranscriptRedactor.reset_known_secrets!
       known = TranscriptRedactor.known_secrets.to_h

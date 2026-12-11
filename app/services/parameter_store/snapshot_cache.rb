@@ -12,8 +12,13 @@ module ParameterStore
   # reads, mapped to one `{VARIABLE => value}` map per namespace, since the
   # resolver reads the canonical namespace and the pre-rename one together.
   #
-  # Four behaviours, each load-bearing:
+  # Five behaviours, each load-bearing:
   #
+  #   * **Refresh behind a held value** — a reload renders every parameter and
+  #     takes seconds. A caller that finds a value just past its TTL gets that
+  #     value now, and one background thread reloads. A value older than
+  #     `max_stale` is not served: that caller waits, so a rotated secret outlives
+  #     its rotation by at most `max_stale`.
   #   * **Single flight** — concurrent readers share one refresh. Zimmer resolves
   #     secrets on the session-spawn path, which can fan out.
   #   * **Stale on error, only when a value is held.** A refresh that fails while
@@ -29,6 +34,7 @@ module ParameterStore
     include RedactedInspect
 
     DEFAULT_TTL = 60.seconds
+    DEFAULT_MAX_STALE = 2.minutes
     FAILURE_BACKOFF = 5.seconds
 
     Entry = Struct.new(:values, :fetched_at, :generation, :last_failure_at, keyword_init: true) do
@@ -37,18 +43,23 @@ module ParameterStore
       def redacted_inspect_fields = { fetched_at: fetched_at, generation: generation }
     end
 
-    def initialize(ttl: DEFAULT_TTL, &loader)
+    def initialize(ttl: DEFAULT_TTL, max_stale: DEFAULT_MAX_STALE, &loader)
       @ttl = ttl
+      @max_stale = max_stale
       @loader = loader
+      @refreshing = {}
       @entries = {}
       @locks = Hash.new { |hash, key| hash[key] = Mutex.new }
       @guard = Mutex.new
     end
 
-    # Values for `key`, refreshing when stale.
+    # Values for `key`. Past the TTL they are refreshed: behind the held ones
+    # until `max_stale`, and before answering after that or when nothing is held.
     # @return [Hash] whatever the loader returns; `{}` when nothing is held.
     def get(key)
-      refresh(key) if stale?(key)
+      if stale?(key)
+        age(key) < @max_stale ? refresh_in_background(key) : refresh(key)
+      end
       entry(key)&.values || {}
     end
 
@@ -116,6 +127,25 @@ module ParameterStore
     end
 
     private
+
+    # One thread per key at a time. A failure is recorded by #refresh, which keeps
+    # the held values; what reaches the rescue is a failure after an invalidate,
+    # and the next caller, holding nothing, will see that outage for itself.
+    def refresh_in_background(key)
+      @guard.synchronize do
+        return if @refreshing[key]
+
+        @refreshing[key] = true
+      end
+
+      Thread.new do
+        Rails.application.executor.wrap { refresh(key) }
+      rescue => e
+        Rails.logger.warn "[ParameterStore] background refresh of #{Array(key).join(', ')} failed (#{e.class})"
+      ensure
+        @guard.synchronize { @refreshing.delete(key) }
+      end
+    end
 
     def lock(key)
       @guard.synchronize { @locks[key] }

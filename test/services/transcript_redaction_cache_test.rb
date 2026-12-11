@@ -108,7 +108,7 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
     # Poll one: the secret store is unreachable, so the known-value tier is
     # empty and the secret goes through unredacted.
     ServersConfig.stub(:all, [ server ]) do
-      SecretProviders.chain.stub(:get, ->(_name) { nil }) do
+      SecretProviders.chain.stub(:get_held, ->(_name) { nil }) do
         TranscriptRedactor.reset_known_secrets!
         assert_includes TranscriptRedactionCache.redact(PATH, content), secret
       end
@@ -119,7 +119,7 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
     # this cache replaced gave that back for free.
     grown = content + %({"role":"assistant","content":"and then some more"}\n)
     ServersConfig.stub(:all, [ server ]) do
-      SecretProviders.chain.stub(:get, ->(name) { name == "FAKE_SECRET_VAR" ? secret : nil }) do
+      SecretProviders.chain.stub(:get_held, ->(name) { name == "FAKE_SECRET_VAR" ? secret : nil }) do
         TranscriptRedactor.reset_known_secrets!
         result = TranscriptRedactionCache.redact(PATH, grown)
 
@@ -138,7 +138,7 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
 
     server = ServersConfig::Server.new("fake", { "type" => "stdio", "env" => { "TOKEN" => "${FAKE_SECRET_VAR}" } })
     ServersConfig.stub(:all, [ server ]) do
-      SecretProviders.chain.stub(:get, ->(name) { name == "FAKE_SECRET_VAR" ? "another-value-with-no-shape" : nil }) do
+      SecretProviders.chain.stub(:get_held, ->(name) { name == "FAKE_SECRET_VAR" ? "another-value-with-no-shape" : nil }) do
         TranscriptRedactor.reset_known_secrets!
 
         refute_equal first, TranscriptRedactor.known_secrets_fingerprint

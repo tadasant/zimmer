@@ -36,6 +36,17 @@ module SecretProviders
     # "set, from the Parameter Store" without a secret ever entering a view.
     #
     # @return [SecretProviders::Env, SecretProviders::RailsCredentials, SecretProviders::ParameterStoreProvider, nil]
+    # #get without the reload a missing name costs in the Parameter Store. A value
+    # added since the last snapshot is missed until the next one, so this is not
+    # for resolving a credential somebody is about to use.
+    def get_held(variable)
+      providers.each do |provider|
+        value = provider.respond_to?(:get_held) ? provider.get_held(variable) : provider.get(variable)
+        return value unless value.nil?
+      end
+      nil
+    end
+
     def provider_for(variable)
       providers.find { |provider| provider.has?(variable) }
     end

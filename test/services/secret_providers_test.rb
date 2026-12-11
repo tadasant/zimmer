@@ -341,6 +341,22 @@ class SecretProvidersTest < ActiveSupport::TestCase
     assert_equal before, @fake.requests.size
   end
 
+  test "a bulk read of names the store lacks never reloads it, and an ordinary read still does" do
+    @fake.seed_secret("HELD", "1")
+    chain = SecretProviders::Chain.new([ @fake.provider ])
+    assert_equal "1", chain.get_held("HELD")
+    @fake.seed_secret("ADDED_LATER", "2")
+    before = @fake.requests.size
+
+    travel 11.seconds do
+      assert_nil chain.get_held("ADDED_LATER")
+      assert_nil chain.get_held("NEVER_SET")
+      assert_equal before, @fake.requests.size
+
+      assert_equal "2", chain.get("ADDED_LATER"), "a credential somebody is about to use is found as soon as it exists"
+    end
+  end
+
   test "the badge title names the namespace that actually answered" do
     @fake.seed_secret("MOVED", "1")
     @fake.seed_secret("NOT_YET", "2", path: legacy_path("NOT_YET"))

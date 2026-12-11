@@ -1182,8 +1182,13 @@ module TranscriptRedactor
     # interpolator consults XOauthTokenVendor first, which MINTS a fresh access
     # token as a side effect. Building a redaction table must never spend a
     # credential. X tokens are picked up from the database below instead.
+    #
+    # #get_held, because the catalog names many optional variables nobody has set,
+    # and looking one up with #get reloads the whole store in whatever request or
+    # poll is rebuilding this table. A value added since the last snapshot joins
+    # the table on its next rebuild.
     def resolve_variable(name)
-      SecretProviders.chain.get(name)
+      SecretProviders.chain.get_held(name)
     rescue StandardError
       # A single unreachable provider must not cost us the rest of the table.
       nil
