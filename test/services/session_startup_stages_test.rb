@@ -53,4 +53,17 @@ class SessionStartupStagesTest < ActiveSupport::TestCase
     assert_equal 1, warnings.size
     assert_match(/session=1 total=6000ms/, warnings.first)
   end
+
+  test "a turn is due at the later of its enqueue and its scheduled time" do
+    job = AgentSessionJob.new
+    job.enqueued_at = Time.utc(2026, 1, 1, 0, 0, 0)
+    job.scheduled_at = Time.utc(2026, 1, 1, 0, 5, 0)
+    assert_equal Time.utc(2026, 1, 1, 0, 5, 0), job.startup_queued_since
+
+    job.scheduled_at = nil
+    assert_equal Time.utc(2026, 1, 1, 0, 0, 0), job.startup_queued_since
+
+    job.enqueued_at = nil
+    assert_nil job.startup_queued_since
+  end
 end

@@ -287,16 +287,17 @@ class AgentSessionJob < ApplicationJob
   #
   # @param job_id [String, nil]
   # @return [Boolean]
-  # When this turn was asked for, for SessionStartupStages: the enqueue ActiveJob recorded.
-  # nil when it did not record one, so a missing value never reads as zero.
-  def startup_queued_since
-    enqueued_at.presence && Time.zone.parse(enqueued_at.to_s)
-  rescue ArgumentError
-    nil
-  end
-
   def self.executing?(job_id)
     job_id.present? && LIVE_EXECUTIONS.include?(job_id)
+  end
+
+  # When this turn became due, for SessionStartupStages: the later of the enqueue and the
+  # time it was scheduled for, so a deliberate delay (a timed wake) is not read as a
+  # queue wait. nil when neither was recorded, so a missing value never reads as zero.
+  def startup_queued_since
+    [ enqueued_at, scheduled_at ].filter_map { |t| t.presence && Time.zone.parse(t.to_s) }.max
+  rescue ArgumentError
+    nil
   end
 
   # Register this job's execution for as long as it is on a thread here.
