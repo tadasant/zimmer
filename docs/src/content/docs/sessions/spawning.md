@@ -605,6 +605,22 @@ by the CLI itself, without a model call.
 The session's own prompt is the first message the process is ever sent, so it is the first `user`
 turn in the transcript, exactly as on a cold start. Nothing is said to the process before it.
 
+### Which configurations it keeps
+
+A process reads its skills, hooks and servers at boot, so it fits only a session with the same ones. The
+pool keeps one process per configuration, up to `WARM_ROUTER_PROCESSES`:
+
+- the router root's defaults, always, which is what the Quick Router asks for;
+- in the slots left over, the configurations router sessions started with most in the last 24 hours, if
+  a configuration was used at least three times.
+
+A configuration that has a process keeps its slot until another is used half again as often, so two
+triggers with similar traffic do not keep evicting each other.
+
+The second kind is learned from the session rows. A trigger names its own servers and skills, so without
+it no triggered session could ever match: on the Tadasant deployment 46 of 51 router starts in one day
+were `config_mismatch`.
+
 ### What a claim does
 
 A router session's fresh start asks the pool first, before the warm clone pool. A claim:
@@ -644,7 +660,7 @@ reason it started cold (`config_mismatch`, `boot_context_changed`, `workspace_ch
 `session_config_dir_exists`, `resume`, `fetch_failed`, `stale`, `claim_error`, `not_started`).
 
 **What starts cold.** A session whose runtime, effort, MCP servers, skills, hooks, plugins,
-branch or subdirectory differ from the router root's defaults. A non-default effort is a CLI flag
+branch or subdirectory match none of the kept configurations. A non-default effort is a CLI flag
 with no control request to change it, so it takes the cold path. A different model is patched with
 `set_model` and stays warm.
 
@@ -657,10 +673,11 @@ exits, and the next refill builds a replacement and sweeps what the old worker l
 `WarmProcessPoolReplenishJob` runs every minute and after every claim. It replaces a process that
 has exited, is older than 60 minutes, booted on an account, token, CLI binary, router configuration
 or catalog that has since changed, reports a failed MCP server, or does not answer its probe; then
-it builds up to the pool size. After a failed build it waits five minutes before trying again,
+it builds one process for each kept configuration that has none. A configuration whose build fails waits
+five minutes before it is tried again, and the next busiest has its slot meanwhile,
 since each attempt takes a warm clone from cold router starts. Each process is probed on its own,
 so one that errors is recycled without stranding the others. A build claims a
-warm clone when there is one, runs `air prepare` for the router root's defaults, drops the servers
+warm clone when there is one, runs `air prepare` for its configuration, drops the servers
 `air prepare` injects per session (they have no session yet), spawns, and waits up to 60 seconds
 for every MCP server to connect.
 
@@ -677,10 +694,10 @@ process, never its clone.
 | Knob | Default | What it does |
 | --- | --- | --- |
 | Warm Quick Router process (Settings → Experimental) | off | Keep warm router processes at all |
-| `WARM_ROUTER_PROCESSES` | `1` | How many to keep (clamped to 0–2); `0` turns the pool off whatever the toggle says |
+| `WARM_ROUTER_PROCESSES` | `2` | The most to keep, each for a different configuration (clamped to 0–3), at about 250 MB of RAM apiece; `0` turns the pool off whatever the toggle says |
 
-Each idle process costs about 250 MB of RAM. With one process, the second of two requests a few
-seconds apart spawns cold.
+Each idle process costs about 250 MB of RAM. The second of two requests for the same configuration a
+few seconds apart spawns cold.
 
 **Seeing it.** `/health` has a Warm Router Process card: whether a process is ready, its age, model
 and account, the last refill and what it recycled, and how many router starts in the last 24 hours

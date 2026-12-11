@@ -9905,9 +9905,12 @@ transcript. The development server's MCP endpoint is slower to connect than prod
 slows both paths. The production win is a projection from those numbers. `metadata["warm_process"]` on every router session, and the Warm Router Process card on
 `/health`, are how it gets measured once it is on. The edges it ships with, all deliberate for now:
 
-- **One request at a time.** With one process, the second of two requests a few seconds apart
-  spawns cold, while the refill boots a replacement. `WARM_ROUTER_PROCESSES=2` buys a second at about
-  250 MB of RAM.
+- **One request at a time per configuration.** The second of two requests for the same configuration a
+  few seconds apart spawns cold, while the refill boots a replacement. `WARM_ROUTER_PROCESSES` adds
+  configurations, not spares.
+- **A changed trigger starts cold for a while.** The pool learns a configuration from the sessions that
+  used it, so after a trigger's servers or skills change, its sessions spawn cold until the new
+  configuration is among the busiest of the last 24 hours.
 - **It lives in one worker's memory.** The worker holds each process's stdin, so only that worker's
   agent jobs can claim it, and a deploy or worker restart ends it. A request in the minute after a
   deploy spawns cold.
@@ -9936,7 +9939,8 @@ slows both paths. The production win is a projection from those numbers. `metada
 - **Its boot memory stays charged to its own cgroup.** Moving a process between cgroups does not move
   memory it already charged, so about 250 MB of boot memory is counted against the warm process's
   cgroup, not the session's bound. Both sit under the sessions pool.
-- **A non-default effort, or any artifact selection other than the root's defaults, starts cold.**
+- **A non-default effort, or an artifact selection the pool does not keep, starts cold.** So does any
+  session whose MCP servers need OAuth credentials Zimmer injects.
   So does a request that arrives while the account or its token has just rotated.
 
 ## The Prewarming page's latency is observational

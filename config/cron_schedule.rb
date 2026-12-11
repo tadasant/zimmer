@@ -425,7 +425,7 @@ module CronSchedule
     warm_process_pool_replenish: {
       cron: "* * * * *", # Every minute — a deploy or worker restart ends the process; this boots the next
       class: "WarmProcessPoolReplenishJob",
-      description: "Keep an idle Claude Code process booted for the router root (when Settings → Experimental turns it on) so a Quick Router request skips process boot",
+      description: "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot",
       environments: %i[production staging]
     },
     spot_ceiling_sweep: {
