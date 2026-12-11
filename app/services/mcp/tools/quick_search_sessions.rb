@@ -195,12 +195,23 @@ module Mcp
           return content_search(args, scope, query, match, per_page, verbose)
         end
 
-        scope = apply_query(scope, query, match) if query.present?
-
-        total_count = scope.count
+        if query.present?
+          # Every match's id, in order, from one search: the page and the total both come out of it,
+          # and with no LIMIT the planner has no shortcut to mistake for a cheaper plan.
+          scope = apply_query(scope, query, match)
+          matched_ids, notes = SessionSearchable.through_indexes(query) do
+            ids = scope.pluck(:id)
+            [ ids, narrowing_notes(args, query, match, ids.size) ]
+          end
+          page_ids = matched_ids.slice((page - 1) * per_page, per_page) || []
+          sessions = Session.where(id: page_ids).in_order_of(:id, page_ids).to_a
+          total_count = matched_ids.size
+        else
+          sessions = scope.limit(per_page).offset((page - 1) * per_page).to_a
+          total_count = scope.count
+          notes = []
+        end
         total_pages = (total_count.to_f / per_page).ceil
-        sessions = scope.limit(per_page).offset((page - 1) * per_page)
-        notes = query.present? ? narrowing_notes(args, query, match, total_count) : []
 
         if sessions.empty?
           return [ "No sessions found matching the specified criteria.", *notes ].join("\n\n")

@@ -10,9 +10,10 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+  enable_extension "pg_trgm"
 
   create_table "account_rotation_events", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -1430,8 +1431,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.index "((custom_metadata ->> 'github_pull_request_urls'::text))", name: "index_sessions_on_custom_metadata_pr_urls", where: "((custom_metadata ->> 'github_pull_request_urls'::text) IS NOT NULL)"
     t.index "((custom_metadata ->> 'replaces_session'::text))", name: "index_sessions_on_replaces_session", where: "((custom_metadata ->> 'replaces_session'::text) IS NOT NULL)"
     t.index "((custom_metadata ->> 'router_session_id'::text))", name: "index_sessions_on_router_session_id"
+    t.index "((custom_metadata)::text) gin_trgm_ops", name: "index_sessions_on_custom_metadata_text_trgm", using: :gin
     t.index "((metadata ->> 'agent_root_key'::text))", name: "index_sessions_on_agent_root_key"
     t.index "((metadata ->> 'trigger_id'::text))", name: "index_sessions_on_trigger_id", where: "((metadata ->> 'trigger_id'::text) IS NOT NULL)"
+    t.index "((metadata)::text) gin_trgm_ops", name: "index_sessions_on_metadata_text_trgm", using: :gin
     t.index "status, ((metadata ->> 'clone_path'::text))", name: "index_sessions_on_status_clone_path_expression", where: "((metadata ->> 'clone_path'::text) IS NOT NULL)"
     t.index ["agent_runtime"], name: "index_sessions_on_agent_runtime"
     t.index ["archived_at", "id"], name: "index_sessions_on_transcript_copy_candidates", where: "((archived_at IS NOT NULL) AND (transcript_byte_size > 0))"
@@ -1461,6 +1464,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.index ["status", "updated_at", "id"], name: "index_sessions_on_failed_stale_clone_candidates", where: "((metadata ->> 'clone_path'::text) IS NOT NULL)"
     t.index ["status", "updated_at", "id"], name: "index_sessions_on_legacy_archived_stale_clone_candidates", where: "((trash_after IS NULL) AND (archived_at IS NULL) AND ((metadata ->> 'clone_path'::text) IS NOT NULL))"
     t.index ["status"], name: "index_sessions_on_status"
+    t.index ["title"], name: "index_sessions_on_title_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["trash_after"], name: "index_sessions_on_trash_after", where: "(trash_after IS NOT NULL)"
     t.index ["visibility", "snoozed_until"], name: "index_sessions_on_visibility_and_snoozed_until"
   end
