@@ -109,10 +109,10 @@ class ExperimentalSettingsRegistry
     Setting.new(
       key: "warm_router_process",
       title: "Warm Quick Router process",
-      description: "Keep one idle Claude Code process booted for the Quick Router, with its MCP servers " \
-                   "connected, so a request skips process start and CLI boot. It makes no API call and " \
-                   "spends no quota while idle, and the request is its first turn. Costs about 250 MB of " \
-                   "RAM. See /health → Warm router process for how often a request claimed it.",
+      description: "Keep an idle Claude Code process booted for the Quick Router, and one for the busiest other " \
+                   "router configuration, with their MCP servers connected, so a request skips process start " \
+                   "and CLI boot. They make no API call and spend no quota while idle, and the request is the " \
+                   "first turn. Costs about 250 MB of RAM each. See /health → Warm router process for how often a request claimed it.",
       attribute: :warm_router_process_enabled,
       default_on: -> { AppSetting::DEFAULT_WARM_ROUTER_PROCESS_ENABLED }
     )

@@ -608,6 +608,9 @@ pool keeps one process per configuration, up to `WARM_ROUTER_PROCESSES`:
 - in the slots left over, the configurations router sessions started with most in the last 24 hours, if
   a configuration was used at least three times.
 
+A configuration that has a process keeps its slot until another is used half again as often, so two
+triggers with similar traffic do not keep evicting each other.
+
 The second kind is learned from the session rows. A trigger names its own servers and skills, so without
 it no triggered session could ever match: on the Tadasant deployment 46 of 51 router starts in one day
 were `config_mismatch`.
@@ -664,8 +667,8 @@ exits, and the next refill builds a replacement and sweeps what the old worker l
 `WarmProcessPoolReplenishJob` runs every minute and after every claim. It replaces a process that
 has exited, is older than 60 minutes, booted on an account, token, CLI binary, router configuration
 or catalog that has since changed, reports a failed MCP server, or does not answer its probe; then
-it builds one process for each kept configuration that has none. After a failed build it waits five
-minutes before trying again,
+it builds one process for each kept configuration that has none. A configuration whose build fails waits
+five minutes before it is tried again, and the next busiest has its slot meanwhile,
 since each attempt takes a warm clone from cold router starts. Each process is probed on its own,
 so one that errors is recycled without stranding the others. A build claims a
 warm clone when there is one, runs `air prepare` for its configuration, drops the servers
@@ -687,8 +690,8 @@ process, never its clone.
 | Warm Quick Router process (Settings → Experimental) | off | Keep warm router processes at all |
 | `WARM_ROUTER_PROCESSES` | `2` | The most to keep, each for a different configuration (clamped to 0–3), at about 250 MB of RAM apiece; `0` turns the pool off whatever the toggle says |
 
-Each idle process costs about 250 MB of RAM. With one process, the second of two requests a few
-seconds apart spawns cold.
+Each idle process costs about 250 MB of RAM. The second of two requests for the same configuration a
+few seconds apart spawns cold.
 
 **Seeing it.** `/health` has a Warm Router Process card: whether a process is ready, its age, model
 and account, the last refill and what it recycled, and how many router starts in the last 24 hours

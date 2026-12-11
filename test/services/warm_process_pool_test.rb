@@ -361,7 +361,7 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
 
     skills = WarmProcessPool.wanted_templates.values.map { |template| template.catalog_skills.sort }
 
-    assert_equal [ [ "open-pr", "wait-for-ci" ], WarmProcessPool.template_session.catalog_skills.sort ], skills
+    assert_equal [ WarmProcessPool.template_session.catalog_skills.sort, [ "open-pr", "wait-for-ci" ] ], skills
   end
 
   test "a learned template matches the sessions it was learned from" do
@@ -394,8 +394,49 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     assert_equal 2, built.size
     assert_equal 1, result[:built]
     assert_equal "no clone", result[:error]
-  ensure
-    WarmProcessPool.instance_variable_set(:@build_failed_at, nil)
+  end
+
+  test "a configuration whose build failed gives its slot to the next busiest until its backoff ends" do
+    4.times { create_router_session(skills: [ "open-pr" ]) }
+    3.times { create_router_session(skills: [ "wait-for-ci" ]) }
+    learned = -> { WarmProcessPool.wanted_templates.values.last.catalog_skills }
+    WarmProcessPool.stubs(:environment_key).returns("env")
+    WarmProcessPool.stubs(:build!).raises(GitCloneService::GitError, "server down")
+
+    assert_equal [ "open-pr" ], learned.call
+    WarmProcessPool.replenish!
+
+    assert_equal [ "wait-for-ci" ], learned.call
+    travel(WarmProcessPool::BUILD_BACKOFF + 1.second) { assert_equal [ "open-pr" ], learned.call }
+  end
+
+  test "a configuration with a process keeps its slot until another is clearly busier" do
+    held = 4.times.map { create_router_session(skills: [ "open-pr" ]) }.last
+    # Kept by the last refill, and its process claimed since: that must not cost it the slot.
+    WarmProcessPool.instance_variable_set(:@wanted_signatures, [ WarmProcessPool.config_signature(held) ])
+    learned = -> { WarmProcessPool.wanted_templates.values.last.catalog_skills }
+
+    5.times { create_router_session(skills: [ "wait-for-ci" ]) }
+    assert_equal [ "open-pr" ], learned.call
+
+    2.times { create_router_session(skills: [ "wait-for-ci" ]) }
+    assert_equal [ "wait-for-ci" ], learned.call
+  end
+
+  test "a configuration whose servers need injected OAuth credentials is not learned" do
+    3.times { create_router_session(skills: [ "open-pr" ]).merge_metadata!("warm_process" => "oauth_mcp_servers") }
+
+    assert_equal 1, WarmProcessPool.wanted_templates.size
+  end
+
+  test "a kept configuration whose process was just taken is a miss, not a mismatch" do
+    other = WarmProcessPool.register(start_entry(signature: { "other" => true }))
+    session = router_session
+    WarmProcessPool.instance_variable_set(:@wanted_signatures, [ WarmProcessPool.config_signature(session) ])
+
+    assert_nil WarmProcessPool.claim(session)
+    assert_equal "missed", session.reload.metadata["warm_process"]
+    assert_equal [ other ], WarmProcessPool.entries
   end
 
   test "turning the setting off recycles every process and builds none" do
@@ -444,8 +485,6 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
 
     assert_equal "clone failed", first[:error]
     assert second[:backoff_until].present?
-  ensure
-    WarmProcessPool.instance_variable_set(:@build_failed_at, nil)
   end
 
   test "a process whose MCP server failed is recycled" do

@@ -106,6 +106,10 @@ module WarmProcessPool
   # A configuration seen fewer times than this in DEMAND_WINDOW is not worth a process.
   MIN_DEMAND = 3
   DEMAND_WINDOW = 24.hours
+
+  # How far ahead a configuration must be to take the slot of one the last refill kept. Two triggers
+  # with similar traffic would otherwise swap it on every start, and neither would ever hit.
+  HELD_ADVANTAGE = 1.5
   TEMPLATE_COLUMNS = %i[agent_runtime git_root branch subdirectory mcp_servers catalog_skills catalog_hooks
     catalog_plugins config auto_compact_window].freeze
 
@@ -114,6 +118,8 @@ module WarmProcessPool
 
   @mutex = Mutex.new
   @entries = []
+  @wanted_signatures = []
+  @build_failures = {}
   @known_ids = Set.new
 
   class << self
@@ -291,43 +297,38 @@ module WarmProcessPool
         result[:recycled_reasons] << "probe_failed"
       end
 
-      if build_backoff?
-        result[:backoff_until] = @build_failed_at + BUILD_BACKOFF
-      else
-        failure = nil
-        templates.each do |signature, template|
-          next if ready_for?(signature)
+      @wanted_signatures = templates.keys
+      templates.each do |signature, template|
+        next if ready_for?(signature)
+        next result[:backoff_until] = backoff_until(signature) if backoff_until(signature)
 
-          begin
-            build!(template)
-            result[:built] += 1
-          rescue StandardError => e
-            # The other configurations still get their turn; this one waits out the backoff.
-            failure = e
-          end
+        begin
+          build!(template)
+          result[:built] += 1
+        rescue StandardError => e
+          note_build_failure(signature, e, result)
         end
-        raise failure if failure
       end
 
       result
     rescue StandardError => e
       logger.warn("Warm process refill failed; the next pass retries", error: "#{e.class}: #{e.message}")
-      @build_failed_at = Time.current
       result[:error] = e.message.to_s.lines.first.to_s.strip.truncate(300)
       result
     ensure
       publish_state!(pass: result.merge(at: Time.current))
     end
 
-    # What to keep a process for, most wanted first: the router root's defaults
-    # always, and the busiest learned configurations in the slots left over.
+    # What to keep a process for, in the order to build them: the router root's
+    # defaults, then the busiest learned configurations in the slots left over. One
+    # whose build just failed gives its slot to the next until its backoff ends.
     #
     # @return [Hash{Hash => Session}] template by its configuration signature
     def wanted_templates
       default = template_session
       default_signature = config_signature(default)
-      learned = demanded_templates.except(default_signature).first(size - 1).to_h
-      learned.merge(default_signature => default)
+      learned = demanded_templates.except(default_signature).reject { |signature, _| backoff_until(signature) }
+      { default_signature => default }.merge(learned.first(size - 1).to_h)
     end
 
     # The configurations recent router sessions started with, busiest first. Read
@@ -338,18 +339,27 @@ module WarmProcessPool
         .where("metadata->>'agent_root_key' IN (?)", AgentRootsConfig::ROUTER_ROOT_NAMES)
         .where(created_at: DEMAND_WINDOW.ago..)
         .order(created_at: :desc)
-        .pluck(*TEMPLATE_COLUMNS)
+        .pluck(Arel.sql("metadata->>'warm_process'"), *TEMPLATE_COLUMNS)
 
-      rows.map { |values| Session.new(TEMPLATE_COLUMNS.zip(values).to_h.merge(metadata: { "agent_root_key" => AgentRootsConfig.router_root_name })) }
+      groups = rows.map { |outcome, *values| [ learned_template(values), outcome ] }
         # #spawn_warm boots Claude Code, at the model's default effort.
-        .select { |session| session.agent_runtime == ClaudeAuthProvider::RUNTIME && session.effort_override.blank? }
-        .group_by { |session| config_signature(session) }
-        .select { |_, sessions| sessions.size >= MIN_DEMAND }
-        .sort_by { |_, sessions| -sessions.size }
-        .to_h { |signature, sessions| [ signature, sessions.first ] }
+        .select { |session, _| session.agent_runtime == ClaudeAuthProvider::RUNTIME && session.effort_override.blank? }
+        .group_by { |session, _| config_signature(session) }
+        # #deliver! refuses every session whose servers need injected OAuth credentials.
+        .reject { |_, uses| uses.any? { |_, outcome| outcome == "oauth_mcp_servers" } }
+        .select { |_, uses| uses.size >= MIN_DEMAND }
+
+      groups
+        .sort_by { |signature, uses| [ -uses.size * (@wanted_signatures.include?(signature) ? HELD_ADVANTAGE : 1), signature.to_json ] }
+        .to_h { |signature, uses| [ signature, uses.first.first ] }
     rescue StandardError => e
       logger.warn("Could not read which router configurations are in demand", error: "#{e.class}: #{e.message}")
       {}
+    end
+
+    # A recent session's configuration, as a session that was never saved.
+    def learned_template(values)
+      Session.new(TEMPLATE_COLUMNS.zip(values).to_h.merge(metadata: { "agent_root_key" => AgentRootsConfig.router_root_name }))
     end
 
     # The router root's defaults, as a session the Quick Router creates gets
@@ -365,10 +375,19 @@ module WarmProcessPool
       session
     end
 
-    # Whether a recent build failed. A failing build would otherwise retry every
-    # minute, taking a warm clone from cold router starts each time.
-    def build_backoff?
-      @build_failed_at.present? && @build_failed_at > BUILD_BACKOFF.ago
+    # When a configuration whose build failed may be tried again, or nil. Without
+    # it a failing build would retry every minute, taking a warm clone from cold
+    # router starts each time. Per configuration, so one whose MCP server is down
+    # never holds up the others.
+    def backoff_until(signature)
+      failed_at = @build_failures[signature]
+      failed_at + BUILD_BACKOFF if failed_at && failed_at > BUILD_BACKOFF.ago
+    end
+
+    def note_build_failure(signature, error, result)
+      logger.warn("Could not build a warm router process; it waits out its backoff", error: "#{error.class}: #{error.message}")
+      @build_failures[signature] = Time.current
+      result[:error] = error.message.to_s.lines.first.to_s.strip.truncate(300)
     end
 
     def build!(template)
@@ -473,6 +492,8 @@ module WarmProcessPool
         all = @entries.dup
         @entries.clear
         @known_ids.clear
+        @wanted_signatures = []
+        @build_failures = {}
         all
       end
       held.each(&:terminate!)
@@ -615,10 +636,12 @@ module WarmProcessPool
     def checkout_for(signature)
       @mutex.synchronize do
         ready = @entries.select { |entry| entry.state == :ready }
-        return [ nil, "missed" ] if ready.empty?
+        # A configuration the pool keeps, or any at all when it holds nothing, is one
+        # it is about to refill. Any other is one it does not keep.
+        missed = ready.empty? || @wanted_signatures.include?(signature)
 
         entry = ready.select { |candidate| candidate.config_signature == signature }.max_by(&:created_at)
-        return [ nil, "config_mismatch" ] unless entry
+        return [ nil, missed ? "missed" : "config_mismatch" ] unless entry
 
         @entries.delete(entry)
         entry.state = :claiming
@@ -679,10 +702,6 @@ module WarmProcessPool
 
     def ready_for?(signature)
       @mutex.synchronize { @entries.any? { |entry| entry.state == :ready && entry.config_signature == signature } }
-    end
-
-    def ready_count
-      @mutex.synchronize { @entries.count { |entry| entry.state == :ready } }
     end
 
     # Stop a process nobody has adopted and remove what it made. Its memory

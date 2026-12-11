@@ -9939,7 +9939,8 @@ slows both paths. The production win is a projection from those numbers. `metada
 - **Its boot memory stays charged to its own cgroup.** Moving a process between cgroups does not move
   memory it already charged, so about 250 MB of boot memory is counted against the warm process's
   cgroup, not the session's bound. Both sit under the sessions pool.
-- **A non-default effort, or any artifact selection other than the root's defaults, starts cold.**
+- **A non-default effort, or an artifact selection the pool does not keep, starts cold.** So does any
+  session whose MCP servers need OAuth credentials Zimmer injects.
   So does a request that arrives while the account or its token has just rotated.
 
 ## The Prewarming page's latency is observational
