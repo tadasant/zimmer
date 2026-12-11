@@ -1,0 +1,105 @@
+# frozen_string_literal: true
+
+module SlackFastRoute
+  # The sessions a thread reply may be delivered to, with what the fast model reads about each.
+  #
+  # A candidate is a live session (`accepts_follow_up?`) that names the thread in its metadata and
+  # has a Slack server attached. Routers record the thread on every child they start off Slack
+  # (`slack_channel_id` and `slack_thread_ts` in custom_metadata, sometimes the thread's URL), and a
+  # router a Slack fire started carries it in its system metadata — the same keys the router's own
+  # "search 0" finds a thread's owner by. The Slack-server rule is what keeps delivery to sessions
+  # that can answer in the thread themselves.
+  #
+  # Nothing here is gathered at message time beyond two indexed reads. The context is what Zimmer
+  # already keeps on every session as it works: the title, the status summary written when it came
+  # to rest, the last prompt it was given, and the last human message recorded against it.
+  class Candidates
+    # More than this in one thread is rare, and the prompt stays short.
+    LIMIT = 8
+
+    LIVE_STATUSES = %i[running waiting needs_input].freeze
+
+    SUMMARY_EXCERPT = 600
+    PROMPT_EXCERPT = 600
+    HUMAN_EXCERPT = 300
+
+    Candidate = Data.define(:session, :role, :summary, :last_prompt, :last_human_message) do
+      def id = session.id
+    end
+
+    # @param message [SlackFastRoute::Message]
+    # @param exclude_ids [Array<Integer>] sessions not to offer (the router this fire started)
+    # @return [Array<Candidate>] oldest first
+    def self.for(message, exclude_ids: [])
+      new(message, exclude_ids).candidates
+    end
+
+    def initialize(message, exclude_ids)
+      @message = message
+      @exclude_ids = Array(exclude_ids).compact
+    end
+
+    def candidates
+      return [] unless @message.thread_reply?
+
+      sessions = thread_sessions
+      return [] if sessions.empty?
+
+      humans = latest_human_messages(sessions.map(&:id))
+      router_root = AgentRootsConfig.router_root_name
+      sessions.map do |session|
+        Candidate.new(
+          session: session,
+          role: session.metadata.to_h["agent_root_key"] == router_root ? "router" : "worker",
+          summary: session.status_summary&.summary.to_s.squish.truncate(SUMMARY_EXCERPT),
+          last_prompt: session.prompt.to_s.squish.truncate(PROMPT_EXCERPT),
+          last_human_message: humans[session.id].to_s.squish.truncate(HUMAN_EXCERPT)
+        )
+      end
+    end
+
+    private
+
+    # Live sessions whose metadata names this thread. The SQL narrows by the thread's seconds prefix
+    # and the channel, which every recorded form of a thread contains (the dotted ts, the root URL,
+    # a reply URL); the Ruby check then requires the thread itself, dotted or as it appears in a
+    # permalink, so that a number that merely shares the prefix does not count.
+    def thread_sessions
+      prefix = @message.thread_ts.split(".").first
+      return [] if prefix.blank?
+
+      scope = Session.where(status: LIVE_STATUSES)
+        .where.not(id: @exclude_ids)
+        .where(
+          "(metadata::text ILIKE :prefix OR custom_metadata::text ILIKE :prefix) AND " \
+          "(metadata::text ILIKE :channel OR custom_metadata::text ILIKE :channel)",
+          prefix: "%#{Session.sanitize_sql_like(prefix)}%",
+          channel: "%#{Session.sanitize_sql_like(@message.channel_id)}%"
+        )
+        .includes(:status_summary)
+        .order(:id)
+        .limit(LIMIT * 3)
+
+      scope.select { |session| names_thread?(session) && slack_capable?(session) }.first(LIMIT)
+    end
+
+    def names_thread?(session)
+      text = "#{session.metadata.to_json} #{session.custom_metadata.to_json}"
+      text.include?(@message.channel_id) &&
+        (text.include?(@message.thread_ts) || text.include?("p#{@message.thread_ts.delete('.')}"))
+    end
+
+    # A session that can post in Slack: one of its MCP servers is a Slack server.
+    def slack_capable?(session)
+      Array(session.mcp_servers).any? { |server| server.to_s.include?("slack") }
+    end
+
+    def latest_human_messages(session_ids)
+      HumanMessage.where(session_id: session_ids)
+        .order(:session_id, occurred_at: :desc, id: :desc)
+        .select("DISTINCT ON (session_id) session_id, content")
+        .map { |row| [ row.session_id, row.content ] }
+        .to_h
+    end
+  end
+end

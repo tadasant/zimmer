@@ -25,9 +25,17 @@ module Mcp
       # can it be done by voice" is exactly the thing a session knows about itself
       # — the `open-pr` skill holding a PR for a merge decision is the obvious
       # caller. The mark it writes is a `session` one, which a human's outranks.
-      ACTIONS = %w[update_notes update_title set_heartbeat set_carplay_fit pause_into_spot_queue rest_in_needs_input message_parent archive].freeze
+      #
+      # `fast_route_verdict` is self-only for the reason `rest_in_needs_input` is: it is a statement a
+      # router makes about the one Slack fast-route choice it was started to check
+      # (SlackFastRouteDecision.for_router), and no other session was asked to check it.
+      ACTIONS = %w[update_notes update_title set_heartbeat set_carplay_fit pause_into_spot_queue rest_in_needs_input message_parent fast_route_verdict archive].freeze
 
-      SELF_ACTION_DESC = 'Action to perform: "update_notes", "update_title", "set_heartbeat", "set_carplay_fit", "pause_into_spot_queue", "rest_in_needs_input", "message_parent", "archive"'
+      SELF_ACTION_DESC = 'Action to perform: "update_notes", "update_title", "set_heartbeat", "set_carplay_fit", "pause_into_spot_queue", "rest_in_needs_input", "message_parent", "fast_route_verdict", "archive"'
+
+      SELF_VERDICT_DESC = 'Required for "fast_route_verdict": "right" when the session Zimmer\'s Slack fast route delivered the message to is where it belonged, "wrong" when it is not.'
+      SELF_CORRECT_SESSION_ID_DESC = 'Optional for "fast_route_verdict" with verdict "wrong": the session you routed the message to instead. Leave it out when you started new work for it.'
+      SELF_VERDICT_NOTE_DESC = 'Optional for "fast_route_verdict": one sentence on why, read by whoever tunes the fast route.'
 
       SELF_QUEUE_PROMPT_DESC = 'Optional for "pause_into_spot_queue": what you want to be resumed with when the queue reaches you, in place of the default nudge. Write it to your future self — you will read it cold, with no memory of this turn beyond the transcript.'
 
@@ -55,6 +63,7 @@ module Mcp
         - **rest_in_needs_input**: Make the turn you are in end in `needs_input` — on the human's homepage action queue — instead of going back to sleep on a wake you have armed. Reach for it whenever your final message asks a human for something: a decision, an approval, an answer, a merge. Without it, a turn in which you arm a wake ends asleep in `waiting`, and while a `wake_me_up_later` backstop is armed so does every later turn — including one that answered a human's follow-up — so the human does not see you until the wake fires, possibly hours later. The hand-back lasts until the human replies or you arm a new wake: a machine turn in between — a wake firing, a poller notice, a router's follow-up, a recovery after an interrupted turn — does not put you back to sleep on the old one. Once the human replies, the turn that carries their reply goes back to sleep on your armed wakes when it ends, so you do not have to re-arm anything after answering them; if that turn still needs them, call this again in it. Your wakes stay armed by default, so whichever comes first, the human's reply or a wake, resumes you ("I need you, and wake me if the child finishes first"). Pass "cancel_wakes": true to also cancel every one-time wake armed on yourself, when the wait no longer has a reason. Do NOT arm a short dummy wake to destroy a backstop; this is the supported way. Call it LAST in the turn — a wake armed after it puts you back to sleep — then end the turn. It does not override a spot-queue park or another sleep you asked for without a wake.
         - **message_parent**: Send a message to the session that started this one (requires "message" and "reason"; optional "force_immediate", "unarchive_parent"). You name no target — Zimmer resolves your parent itself, and there is no way to message any other session from here. Reach for it when your parent needs to hear from you now: the work is "done", there is an "update" it should act on, or you have a "question" — and above all when you were handed a goal you cannot accomplish because of what you ARE rather than what you did: the work belongs to a different agent root ("wrong_scope"), or you were not given an MCP server, credential, or privilege it needs ("missing_tools"). Your parent is the session that chose your scope and your tools, so it is the one that can fix either — tell it what went wrong and what would unblock it, rather than filing an issue or parking in needs_input for a human. A running parent takes the report on its queue and reads it when its turn ends; a parent asleep or waiting takes it now. An archived or failed parent is refused, with the error naming what to do instead.
         - **pause_into_spot_queue**: Put yourself to sleep in the spot queue instead of at a wall-clock time. Use it in place of `wake_me_up_later` whenever the honest answer to "when should I come back" is "whenever there is quota headroom for me" rather than a time you would be inventing — waiting on nothing in particular, or on work that is not yours and has no deadline. You go dormant in "waiting" with NO wake-up trigger, and Zimmer resumes you when a Claude Code account is under both quota targets and a session slot is free, highest precedence first. It also cancels any one-time wake you had armed, and makes this session "spot" if it was "priority" — a priority session cannot sit in the queue. This is NOT the tool for waiting on a specific event or a deadline: `wake_me_up_later` and `wake_me_up_when_session_changes_state` are, and a session parked here is behind however much of the queue outranks it. End your turn after calling it.
+        - **fast_route_verdict**: Record whether the Slack fast route chose right (requires "verdict": "right" or "wrong"; optional "correct_session_id", "note"). Only for a router whose prompt says Zimmer's fast route already delivered its Slack message to a session: say whether that session is where the message belonged, after intervening if it is not. It is how misroutes are counted, so record it either way.
         - **archive**: Archive a session (marks as completed). Refused when a message is still queued for the session — archiving discards it, and nothing delivers a queued message once the session is in the trash. The refusal is almost always right: a message that arrived while you were working is one you have not seen, so end your turn instead and it is delivered as your next turn, after which archiving succeeds. Set "force" to true only when you have read the message and are deliberately throwing it away.
 
         **Use cases:**
@@ -108,7 +117,10 @@ module Mcp
           reason: { type: "string", enum: Sessions::MessageParent::REASONS.keys, description: SELF_MESSAGE_REASON_DESC },
           force_immediate: { type: "boolean", description: SELF_MESSAGE_FORCE_IMMEDIATE_DESC },
           unarchive_parent: { type: "boolean", description: SELF_UNARCHIVE_PARENT_DESC },
-          acting_session_id: { type: [ "number", "string" ], description: SELF_ACTING_SESSION_ID_DESC }
+          acting_session_id: { type: [ "number", "string" ], description: SELF_ACTING_SESSION_ID_DESC },
+          verdict: { type: "string", enum: %w[right wrong], description: SELF_VERDICT_DESC },
+          correct_session_id: { type: [ "number", "string" ], description: SELF_CORRECT_SESSION_ID_DESC },
+          note: { type: "string", description: SELF_VERDICT_NOTE_DESC }
         },
         required: [ "session_id", "action" ]
       })
@@ -128,6 +140,7 @@ module Mcp
       def dispatch(action, args)
         return message_parent(args) if action == "message_parent"
         return rest_in_needs_input(find_session(args["session_id"]), args) if action == "rest_in_needs_input"
+        return fast_route_verdict(args) if action == "fast_route_verdict"
 
         super
       end
@@ -196,6 +209,48 @@ module Mcp
         lines.join("\n")
       rescue Sessions::RestInNeedsInput::Error => e
         raise ToolError, e.message
+      end
+
+      # Record the router's judgement of the fast-route choice it was started to check. Like
+      # `message_parent`, it speaks for the calling session, so where the connection knows which
+      # session it belongs to, that is the only one it may speak for.
+      def fast_route_verdict(args)
+        router = requester_session(args)
+        if context.self_session_id.present? && context.self_session_id != router.id
+          raise ToolError, "\"fast_route_verdict\" records the verdict of the session making the call, and this MCP " \
+                           "connection belongs to session ##{context.self_session_id}. Pass \"session_id\": " \
+                           "#{context.self_session_id}, your own."
+        end
+
+        verdict = args["verdict"].to_s
+        unless %w[right wrong].include?(verdict)
+          raise ToolError, "\"verdict\" must be \"right\" or \"wrong\" for \"fast_route_verdict\"."
+        end
+
+        decision = SlackFastRouteDecision.for_router(router)
+        if decision.nil? || decision.outcome != "delivered"
+          raise ToolError, "Session ##{router.id} was not started to check a Slack fast-route delivery, so there " \
+                           "is no choice to record a verdict on."
+        end
+
+        corrected = nil
+        if verdict == "wrong" && args["correct_session_id"].present?
+          corrected = find_session(args["correct_session_id"])
+        end
+
+        decision.update!(
+          verdict: verdict, verdict_source: "router", verdict_at: Time.current,
+          corrected_session_id: corrected&.id, verdict_note: args["note"].to_s.squish.truncate(1_000).presence
+        )
+
+        [
+          "## Fast-Route Verdict Recorded",
+          "",
+          "- **Message:** #{decision.channel_id}/#{decision.message_ts}",
+          "- **Delivered to:** session ##{decision.chosen_session_id}",
+          "- **Verdict:** #{verdict}",
+          ("- **Belonged in:** session ##{corrected.id}" if corrected)
+        ].compact.join("\n")
       end
 
       # The one place this surface DOES enforce its aim, and the exception is

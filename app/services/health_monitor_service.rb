@@ -353,7 +353,7 @@ class HealthMonitorService
     retry_budget_health sigterm_retry_health api_error_retry_health
     post_deploy_task_health cron_health log_retention_health transcript_storage_health
     database_size_health inbound_event_health root_data_health operating_costs_health
-    warm_clone_pool_health warm_process_pool_health trigger_poller_health security_health
+    warm_clone_pool_health warm_process_pool_health slack_fast_route_health trigger_poller_health security_health
   ].freeze
 
   # The sections `overall_status` summarizes. The others are absent on purpose, each for
@@ -728,6 +728,45 @@ class HealthMonitorService
       status: :healthy,
       message: "#{ready} of #{report[:size]} warm router #{'process'.pluralize(report[:size])} ready."
     )
+  end
+
+  # The Slack fast route (SlackFastRoute): which switch is on, and what it did and how its choices
+  # held up over the last week — the misroute measurement, read off SlackFastRouteDecision.
+  #
+  # Not folded into `overall_status`: with the route off, or failing, every Slack message still
+  # goes through the router as it always did.
+  def slack_fast_route_health
+    mode = SlackFastRoute.mode
+    summary = SlackFastRouteDecision.summary
+    summary.merge(mode: mode || "off", status: slack_fast_route_status(mode, summary))
+  rescue StandardError => e
+    raise if @raise_unreadable
+
+    @logger.warn("Slack fast route health could not be read", error: e.message)
+    {
+      mode: "unknown", window_days: 0, total: 0, outcomes: {}, verdicts: {}, median_latency_ms: nil,
+      status: HealthStatus.new(status: :warning, message: "Slack fast route status could not be read: #{e.message}")
+    }
+  end
+
+  def slack_fast_route_status(mode, summary)
+    if mode.nil?
+      return HealthStatus.new(
+        status: :healthy,
+        message: "Off: every Slack message goes through a router. Turn on shadow or deliver under Settings → Experimental."
+      )
+    end
+
+    wrong = summary[:verdicts]["wrong"].to_i
+    judged = summary[:verdicts].slice("right", "wrong").values.sum
+    unavailable = summary[:outcomes]["model_unavailable"].to_i
+    message = "#{mode.capitalize}: #{summary[:total]} thread #{'reply'.pluralize(summary[:total])} in #{summary[:window_days]} days; " \
+              "#{wrong} of #{judged} judged #{'choice'.pluralize(judged)} wrong."
+    if unavailable.positive? && unavailable == summary[:total]
+      return HealthStatus.new(status: :warning, message: "#{message} The model never answered — check LIVE_OPENAI_API_KEY on the Live page.")
+    end
+
+    HealthStatus.new(status: :healthy, message: message)
   end
 
   # How big `logs` is, and whether LogRetentionJob is keeping up.

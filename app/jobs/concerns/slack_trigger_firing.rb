@@ -275,6 +275,9 @@ module SlackTriggerFiring
     # Rendered before the transaction: it makes Slack API calls (permalinks, author names), and
     # those should not hold a transaction open.
     rendered ||= render_slack_fire(condition, candidates, channel_id: channel_id, dm: dm)
+    # The Slack fast route (SlackFastRoute) decides here, outside the transaction, because it may ask
+    # a model. A burst is left to the router: the fast route routes one message at a time.
+    fast_route = prepare_fast_route(condition, message, channel_id, rendered) if folded.empty?
     session = nil
     fired = candidates
 
@@ -314,13 +317,17 @@ module SlackTriggerFiring
       end
 
       if fired.any?
-        session = trigger.create_session!(
-          prompt: rendered.prompt,
-          session_metadata: SlackOutageMarker.source_metadata(
-            channel_id: channel_id, message_ts: rendered.head.ts,
-            event_type: condition.event_type, thread_ts: rendered.head.try(:thread_ts)
+        # With the fast route on, a thread reply may also be queued into the session it is for, and
+        # the router this starts is told so (the note) and checks it.
+        session = SlackFastRoute.fire(fast_route, trigger: trigger) do |fast_route_note|
+          trigger.create_session!(
+            prompt: [ rendered.prompt, fast_route_note ].compact.join("\n\n"),
+            session_metadata: SlackOutageMarker.source_metadata(
+              channel_id: channel_id, message_ts: rendered.head.ts,
+              event_type: condition.event_type, thread_ts: rendered.head.try(:thread_ts)
+            )
           )
-        )
+        end
 
         if session
           # We record the human's OWN words, never the rendered prompt: `prompt`
@@ -393,6 +400,25 @@ module SlackTriggerFiring
     coalesced = folded_count.positive? ? " (coalescing #{folded_count} further message(s) that landed within #{trigger.effective_coalesce_window_seconds}s)" : ""
     Rails.logger.info "#{slack_log_tag} Created session #{session.id} for trigger #{trigger.id} from #{dm ? 'DM' : 'channel'} message #{head.ts}#{coalesced}"
     session
+  end
+
+  # What the Slack fast route needs of +message+, read off the render that already resolved its link
+  # and its author's name.
+  def prepare_fast_route(condition, message, channel_id, rendered)
+    SlackFastRoute.prepare(
+      trigger: condition.trigger,
+      message: SlackFastRoute::Message.new(
+        channel_id: channel_id,
+        ts: message.ts.to_s,
+        thread_ts: message.try(:thread_ts).presence&.to_s,
+        text: message.text.to_s,
+        author_id: message.try(:user).presence,
+        author_name: get_author_name(message),
+        permalink: rendered.head_permalink,
+        channel_name: rendered.channel_name,
+        event_type: condition.event_type
+      )
+    )
   end
 
   # The prompt for one fire: the trigger's template rendered from the first message, plus — for

@@ -1,0 +1,256 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "mocha/minitest"
+
+# The pieces of the Slack fast route that do not need a fire: who the candidates are, how the
+# model's answer is read, and how a choice is judged afterwards.
+class SlackFastRouteTest < ActiveSupport::TestCase
+  include SlackFastRouteTestHelpers
+
+  CHANNEL = "C0FASTRT1"
+  THREAD = "1799000000.000100"
+  REPLY = "1799000100.000200"
+
+  def reply(text: "use the second draft", thread_ts: THREAD, ts: REPLY, event_type: "bot_mention")
+    SlackFastRoute::Message.new(
+      channel_id: CHANNEL, ts: ts, thread_ts: thread_ts, text: text, author_id: "U0ALICE",
+      author_name: "Alice", permalink: "https://slack.example/p1", channel_name: "general", event_type: event_type
+    )
+  end
+
+  # --- the switches ---------------------------------------------------------------------------
+
+  test "the route is off until a switch is on, and deliver wins over shadow" do
+    assert_nil SlackFastRoute.mode
+
+    fast_route("shadow")
+    assert_equal "shadow", SlackFastRoute.mode
+
+    AppSetting.editable.update!(slack_fast_route_shadow_enabled: true, slack_fast_route_deliver_enabled: true)
+    assert_equal "deliver", SlackFastRoute.mode
+  end
+
+  test "only a thread reply fired by a fresh-router trigger is the fast route's" do
+    trigger = triggers(:enabled_slack_trigger)
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+
+    assert SlackFastRoute.applies?(trigger, reply)
+    assert_not SlackFastRoute.applies?(trigger, reply(thread_ts: nil)), "a top-level message"
+    assert_not SlackFastRoute.applies?(trigger, reply(thread_ts: REPLY)), "a thread's own root"
+    assert SlackFastRoute.applies?(trigger, reply(event_type: "dm_message")), "a DM thread reply"
+    assert_not SlackFastRoute.applies?(trigger, reply(event_type: "passive_listen_thread")),
+      "a passive listener's fire keeps the router's silence test"
+    assert_not SlackFastRoute.applies?(trigger, reply(event_type: "new_message")), "a message nobody addressed to Zimmer"
+
+    trigger.reuse_session = true
+    assert_not SlackFastRoute.applies?(trigger, reply), "a trigger that reuses a session routes itself"
+
+    trigger.reuse_session = false
+    AgentRootsConfig.stubs(:router_root_name).returns("some-other-root")
+    assert_not SlackFastRoute.applies?(trigger, reply), "a trigger that does not start a router"
+  end
+
+  # --- candidates -----------------------------------------------------------------------------
+
+  test "the candidates are the live sessions in the thread that can answer in Slack" do
+    worker = thread_session(fixture: :needs_input, channel: CHANNEL, thread_ts: THREAD)
+    running = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD, title: "Fix the calendar")
+    thread_session(fixture: :waiting, channel: CHANNEL, thread_ts: THREAD, mcp_servers: [ "context7" ])
+    thread_session(fixture: :archived, channel: CHANNEL, thread_ts: THREAD)
+    thread_session(fixture: :failed, channel: CHANNEL, thread_ts: "1799000000.999999")
+
+    found = SlackFastRoute::Candidates.for(reply)
+
+    assert_equal [ worker.id, running.id ].sort, found.map(&:id).sort,
+      "not one without a Slack server, not an archived one, not one in another thread"
+    assert(found.all? { |candidate| candidate.role == "worker" })
+  end
+
+  test "a thread named by its permalink counts, a number that merely shares the prefix does not" do
+    by_url = sessions(:needs_input)
+    by_url.update_columns(mcp_servers: [ "slack-zimmer" ],
+      custom_metadata: { "slack_thread" => "https://x.slack.com/archives/#{CHANNEL}/p#{THREAD.delete('.')}" })
+    near_miss = sessions(:running)
+    near_miss.update_columns(mcp_servers: [ "slack-zimmer" ],
+      custom_metadata: { "slack_channel_id" => CHANNEL, "slack_thread_ts" => "1799000000.555555" })
+
+    assert_equal [ by_url.id ], SlackFastRoute::Candidates.for(reply).map(&:id)
+  end
+
+  test "a router in the thread is offered as one, and excluded sessions are not offered" do
+    router = thread_session(fixture: :needs_input, channel: CHANNEL, thread_ts: THREAD,
+      metadata: { "agent_root_key" => "zimmer-orchestrator" })
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    worker = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD)
+
+    found = SlackFastRoute::Candidates.for(reply, exclude_ids: [ worker.id ])
+
+    assert_equal [ router.id ], found.map(&:id)
+    assert_equal "router", found.first.role
+  end
+
+  test "a top-level message has no candidates" do
+    thread_session(channel: CHANNEL, thread_ts: THREAD)
+
+    assert_empty SlackFastRoute::Candidates.for(reply(thread_ts: nil))
+  end
+
+  # --- the decider ----------------------------------------------------------------------------
+
+  test "a confident answer naming a candidate is a choice, and the model sees each candidate and the fenced message" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.93, reason: "It asked which draft." })
+
+    result = SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply))
+
+    assert_equal "chosen", result.outcome
+    assert_equal worker.id, result.session_id
+    assert_in_delta 0.93, result.confidence
+    assert_equal "It asked which draft.", result.reason
+    assert_equal [ worker.id ], result.candidate_ids
+    assert_not_nil result.latency_ms
+
+    input = requests.sole[:messages].last[:content]
+    assert_includes input, "Session #{worker.id} (worker"
+    assert_includes input, "Title: Draft the emails"
+    assert_match(/\[begin (\h+)\]\nuse the second draft\n\[end \1\]/, input)
+    assert_equal({ type: "json_object" }, requests.sole[:response_format])
+  end
+
+  test "an answer below the floor, naming no candidate, or unreadable is an abstention" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    candidates = SlackFastRoute::Candidates.for(reply)
+
+    stub_fast_model(answer: { session_id: worker.id, confidence: 0.5, reason: "Not sure." })
+    low = SlackFastRoute::Decider.new.decide(reply, candidates)
+    assert_equal "abstained", low.outcome
+    assert_equal worker.id, low.session_id, "a named candidate below the floor is still recorded"
+
+    stub_fast_model(answer: { session_id: 999_999_999, confidence: 0.99 })
+    assert_equal "abstained", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
+
+    stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
+    assert_equal "abstained", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
+  end
+
+  test "no candidates means no model call, and a model that fails is unavailable" do
+    requests = stub_fast_model(answer: { session_id: 1, confidence: 1 })
+    assert_equal "no_candidates", SlackFastRoute::Decider.new.decide(reply, []).outcome
+    assert_empty requests
+
+    thread_session(channel: CHANNEL, thread_ts: THREAD)
+    stub_fast_model(error: OpenaiClient::Error.new("OpenAI did not answer in time (ReadTimeout)"))
+    result = SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply))
+    assert_equal "model_unavailable", result.outcome
+    assert_match(/did not answer in time/, result.error)
+  end
+
+  test "no key is unavailable, not an error" do
+    thread_session(channel: CHANNEL, thread_ts: THREAD)
+    OpenaiClient.stubs(:api_key).returns(nil)
+
+    assert_equal "model_unavailable", SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply)).outcome
+  end
+
+  # --- the scorer -----------------------------------------------------------------------------
+
+  def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 12.minutes.ago)
+    SlackFastRouteDecision.create!(
+      mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
+      candidate_ids: candidates || [ chosen&.id ].compact,
+      channel_id: CHANNEL, message_ts: SecureRandom.hex(4), thread_ts: THREAD, created_at: created_at
+    )
+  end
+
+  def router_at_rest
+    router = sessions(:archived)
+    router.update_columns(created_at: 30.minutes.ago)
+    router
+  end
+
+  test "a shadow choice the router followed up is right" do
+    router = router_at_rest
+    chosen = sessions(:needs_input)
+    row = decision(outcome: "chosen", chosen: chosen, router: router)
+    SessionUncleLink.create!(session: chosen, uncle_session: router, source: "follow_up")
+
+    assert_equal 1, SlackFastRoute::Scorer.run
+    assert_equal [ "right", "scorer" ], row.reload.values_at(:verdict, :verdict_source)
+    assert_equal [ chosen.id ], row.router_target_ids
+  end
+
+  test "a shadow choice reached through the owner router's forward is right; one the router sent elsewhere is wrong" do
+    router = router_at_rest
+    owner = sessions(:waiting)
+    chosen = sessions(:needs_input)
+    right = decision(outcome: "chosen", chosen: chosen, router: router)
+    SessionUncleLink.create!(session: owner, uncle_session: router, source: "follow_up")
+    SessionUncleLink.create!(session: chosen, uncle_session: owner, source: "follow_up")
+
+    SlackFastRoute::Scorer.run
+    assert_equal "right", right.reload.verdict
+
+    other_router = sessions(:failed)
+    other_router.update_columns(created_at: 30.minutes.ago)
+    wrong = decision(outcome: "chosen", chosen: chosen, router: other_router)
+    elsewhere = sessions(:running)
+    SessionUncleLink.create!(session: elsewhere, uncle_session: other_router, source: "follow_up")
+
+    SlackFastRoute::Scorer.run
+    assert_equal "wrong", wrong.reload.verdict
+    assert_equal elsewhere.id, wrong.corrected_session_id
+  end
+
+  test "a delivery the router moved is wrong, and one it left alone is unchecked" do
+    router = router_at_rest
+    chosen = sessions(:needs_input)
+    left = decision(outcome: "delivered", mode: "deliver", chosen: chosen, router: router)
+
+    SlackFastRoute::Scorer.run
+    assert_equal "unchecked", left.reload.verdict
+
+    moved = decision(outcome: "delivered", mode: "deliver", chosen: chosen, router: router)
+    SessionUncleLink.create!(session: chosen, uncle_session: router, source: "follow_up") # "disregard it"
+    elsewhere = sessions(:running)
+    SessionUncleLink.create!(session: elsewhere, uncle_session: router, source: "follow_up")
+
+    SlackFastRoute::Scorer.run
+    assert_equal [ "wrong", elsewhere.id ], moved.reload.values_at(:verdict, :corrected_session_id)
+  end
+
+  test "an abstention the router routed into the thread anyway is a miss" do
+    router = router_at_rest
+    in_thread = sessions(:needs_input)
+    row = decision(outcome: "abstained", chosen: nil, router: router, candidates: [ in_thread.id ])
+    SessionUncleLink.create!(session: in_thread, uncle_session: router, source: "follow_up")
+
+    SlackFastRoute::Scorer.run
+    assert_equal "abstain_missed", row.reload.verdict
+  end
+
+  test "the scorer waits for the router to come to rest, and never overrides the router's own verdict" do
+    busy = sessions(:running)
+    busy.update_columns(created_at: 30.minutes.ago)
+    waiting_on = decision(outcome: "chosen", chosen: sessions(:needs_input), router: busy)
+    judged = decision(outcome: "delivered", mode: "deliver", chosen: sessions(:needs_input), router: router_at_rest)
+    judged.update!(verdict: "right", verdict_source: "router")
+
+    assert_equal 0, SlackFastRoute::Scorer.run
+    assert_nil waiting_on.reload.verdict
+    assert_equal "router", judged.reload.verdict_source
+  end
+
+  test "the summary counts the week's outcomes and verdicts" do
+    decision(outcome: "chosen", chosen: sessions(:needs_input), router: router_at_rest).update!(verdict: "right", latency_ms: 800)
+    decision(outcome: "abstained", chosen: nil, router: router_at_rest).update!(latency_ms: 1200)
+    decision(outcome: "chosen", chosen: nil, router: nil, created_at: 9.days.ago)
+
+    summary = SlackFastRouteDecision.summary
+
+    assert_equal 2, summary[:total]
+    assert_equal({ "chosen" => 1, "abstained" => 1 }, summary[:outcomes])
+    assert_equal({ "right" => 1 }, summary[:verdicts])
+    assert_equal 1200, summary[:median_latency_ms]
+  end
+end

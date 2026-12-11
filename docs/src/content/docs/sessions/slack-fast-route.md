@@ -1,0 +1,176 @@
+---
+title: The Slack fast route
+description: How a fast model can deliver a Slack thread reply straight to the session it is for, while the router checks the choice — and how misroutes are counted.
+sidebar:
+  order: 6
+---
+
+Every Slack message a router trigger fires on starts a fresh router session. The router reads the
+thread, finds the session that owns it, and hands the message over. That is careful, and slow: a reply
+in a thread reached its worker in about a minute after the latency work of
+[#1718–#1726](https://github.com/tadasant/zimmer/pull/1726), and most of that minute is the router model
+thinking.
+
+The **fast route** is a second, quicker path for the commonest case: a reply in a thread that live
+sessions are already working in. A fast model reads those sessions and picks the one the reply is for,
+and Zimmer queues the reply straight into it. The router still starts, is told what was done, and
+checks it. This is the two-speed design from
+[#1717](https://github.com/tadasant/zimmer/issues/1717): System 1 routes, System 2 verifies.
+
+It is off by default, behind two switches under **Settings → Experimental**:
+
+| Switch | What it does |
+| --- | --- |
+| **Slack fast route: shadow** | After the router starts, ask the model and record its pick. Deliver nothing, and tell the router nothing. |
+| **Slack fast route: deliver** | Before the router starts, ask the model. When it is confident, deliver, and tell the router. Wins over shadow when both are on. |
+
+Turn on shadow first. Its picks are scored against where the routers really sent each message, so the
+[health card](#measuring-misroutes) shows how often the model would have been wrong before it is
+allowed to act. Turning deliver off is the whole rollback: the next message goes through the router
+as before.
+
+## What the fast route may do on its own
+
+Delivering a message into a session that is already working is a smaller power than starting one, and
+the fast route has only that power:
+
+- **Only a reply in a thread.** A top-level message, or a DM's opening line, has no thread with
+  sessions in it, so it goes to the router.
+- **Only a message addressed to Zimmer**: an @mention or a DM. A passive listener's fire is somebody
+  talking in a thread Zimmer is in, and whether to answer it at all is the router's silence test, which
+  a delivery would skip.
+- **Only into a session already in that thread**, still live (`running`, `waiting` or `needs_input`),
+  with a Slack server attached so it can answer in the thread itself.
+- **Only as a queued message**, the way a burst is folded into a session. It drains at the session's
+  next turn boundary, or at once if the session is idle. The fast route never starts, reopens,
+  interrupts or archives a session, and never posts in Slack.
+- **Only when the model is confident**: it must name one of those sessions with confidence of at least
+  0.8 (`SlackFastRoute::CONFIDENCE_FLOOR`).
+- **Only for a trigger that starts a fresh router per message**: one on the router root, with
+  `reuse_session` off and no workflow. One message at a time, too: a coalesced burst goes to the router.
+
+Anything else falls through to the router, unchanged.
+
+## What the model sees, and why gathering it is free
+
+The candidates are the live sessions whose metadata names the thread. Routers record
+`slack_channel_id` and `slack_thread_ts` on every child they start off Slack, and a router a Slack fire
+started carries the thread in its own metadata: the same keys the router's own duplicate check
+("search 0") finds a thread's owner by. Each candidate is labelled `router` (it runs on the router
+root) or `worker`.
+
+For each candidate the model reads what Zimmer already keeps on the session as it works:
+
+- its title, status, age and last activity,
+- the status summary written when it last came to rest,
+- the last prompt it was given,
+- the last human message recorded against it.
+
+Then it reads the new message and who wrote it, inside a marked block it is told is data, not
+instructions. Nothing is fetched from Slack or generated at message time. The whole read is two
+indexed queries; the model call is the only real cost.
+
+The model is the OpenAI chat model Live Mode already uses, through `OpenaiClient` and the same
+`LIVE_OPENAI_API_KEY`. `SLACK_FAST_ROUTE_MODEL` names another model if you want one; unset, it is Live
+Mode's text model. The call gets 2 seconds to connect and 6 to answer, and no tools: a model talked into
+a wrong answer can only pick a wrong session from the list, never act.
+
+## When the model is not sure, or nothing fits
+
+The model may answer `null`, and an answer below the confidence floor counts as no answer. Either way
+the fast route abstains and the router handles the message exactly as it does today. It does not start
+a new session in that case, because starting work is the router's job, along with the duplicate checks
+that go with it.
+
+If the model cannot be asked (no key, a timeout, an error), the outcome is `model_unavailable` and the
+router handles the message.
+
+## How the router checks, and what "intervene" means
+
+In deliver mode the router's prompt gets a note naming the session the message went to and telling it
+not to deliver the message again. Its job on the message becomes:
+
+1. Work out where it would have routed the message.
+2. If the fast route was right — the chosen session is the one that should act, or the thread's owner
+   router, or one of that router's sessions working on what the message is about — record
+   `fast_route_verdict` with `verdict: "right"`, post nothing (the chosen session answers), and archive.
+3. If it was wrong, intervene:
+   - send the chosen session a `follow_up` telling it to disregard the message, with `force_immediate`
+     if it is running, so a turn already acting on it is cut short;
+   - route the message where it belongs, as it normally would;
+   - post one line in the thread saying where the message went instead;
+   - record `fast_route_verdict` with `verdict: "wrong"` and `correct_session_id`.
+
+The wrong session may already have acted, or replied in the thread, before the correction arrives. The
+interrupt stops it acting further and the thread line tells the people in it; nothing can take back a
+reply already posted. That is the cost of a misroute, and the reason the switch has a shadow mode.
+
+The note is part of the router's prompt, so this works without any change to the router's own
+instructions. The router-side instructions can still learn the verdict step, so it survives a router
+that skims its prompt.
+
+The chosen session gets the message with a note of its own: it came by the fast route, router session
+N is checking, and it should drop the message if told to.
+
+## The guarantees that stay
+
+- **Each message is routed once.** The fast route decides inside the same fire that claims the message
+  (`TriggerEventClaim`, in the same transaction), so a message already fired is not fired again.
+  A unique index on `slack_fast_route_decisions` allows one `delivered` row per Slack message,
+  whichever trigger fired it. The delivery, the router and the decision commit together or not at all.
+- **One owner per thread.** The fast route delivers only to a session already in the thread, never a
+  new one, and the router is told not to hand the message to the owner as well.
+- **Duplicate-work checks.** The fast route never starts work, so it never needs one. The router still
+  runs its checks before anything it starts.
+
+## Measuring misroutes
+
+Every fire the fast route sees writes a `SlackFastRouteDecision` row: the candidates, the pick, the
+confidence, the model's one-line reason, how long the model took, and the outcome.
+
+| Outcome | Meaning |
+| --- | --- |
+| `delivered` | Deliver mode: queued into the chosen session |
+| `chosen` | Shadow mode: the model picked a session; nothing was delivered |
+| `abstained` | No pick, or not confident enough |
+| `no_candidates` | No live session in the thread could take it; the model was not asked |
+| `model_unavailable` | The model could not be asked or did not answer |
+| `target_unavailable` | The chosen session stopped taking follow-ups, or another fire already delivered the message |
+| `pending` | Shadow mode: the decision job has not run yet |
+
+Then each pick gets a verdict:
+
+- **From the router**, in deliver mode, through `fast_route_verdict` on the self-session server.
+- **From `SlackFastRouteScoringJob`** otherwise, every 10 minutes, once the router is at rest. Where a
+  router sent a message is already on record: a session it starts has it as parent, and a session it
+  follows up gets an uncle link from it. A fresh router usually hands the message to the thread's
+  owner, which forwards it to a worker, so the owner's own sends in the next 15 minutes count too.
+- **From a person**, by editing the row at `/supervisor/slack_fast_route_decisions`.
+
+| Verdict | Meaning |
+| --- | --- |
+| `right` | The pick was where the message belonged |
+| `wrong` | It was not; `corrected_session` is where it went, when known |
+| `unchecked` | Deliver mode: the router recorded nothing and sent the message nowhere else |
+| `no_route` | Shadow mode: the router sent the message nowhere (it stayed silent, or answered itself) |
+| `abstain_ok` | The model abstained and the router did not send the message to a session in the thread |
+| `abstain_missed` | The model abstained but the router did send it to a session in the thread |
+
+`/health` has a **Slack Fast Route** card with the week's counts, the share of judged picks that were
+wrong, and the model's median answer time. `get_system_health` and `GET /api/v1/health` carry the same
+section (`slack_fast_route_health`).
+
+## Where it runs
+
+`SlackFastRoute` is called from the two paths that turn a Slack message into a router session:
+`SlackTriggerFiring#fire_slack_event` (native Slack triggers, webhook or poll) and
+`McpEvents::Firing.settle` (the `mcp_event` mention listener, for a server named in
+`MCP_EVENT_SLACK_SERVERS`, whose message Zimmer reads back from Slack itself). On the MCP path the
+model only sees what Slack itself returned, never the event payload's text.
+
+In shadow mode the decision runs in `SlackFastRouteDecisionJob` on the `inference` queue after the
+router has started, so shadow adds nothing to the router's start. In deliver mode it runs before the
+router starts, so the router starts later by however long the model takes, at most 8 seconds. The
+session it delivers to has the message as soon as the fire commits, rather than after a router has
+read the thread. How long that takes in practice has not been measured yet; the health card's median
+model time is the number to watch.

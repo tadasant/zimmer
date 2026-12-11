@@ -11,6 +11,7 @@ require "socket"
 # Synthetic ids only.
 class McpEventHumanCaptureTest < ActiveJob::TestCase
   include McpEventCatalogHelper
+  include SlackFastRouteTestHelpers
 
   # The slice of Slack's Web API the re-read uses, answering from a list of messages.
   class FakeSlackApi
@@ -161,6 +162,24 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
     assert_equal "a reply", session.human_messages.sole.content
     assert_equal TS, session.metadata[SlackOutageMarker::THREAD_TS_KEY]
     assert_equal "new_message", session.metadata[SlackOutageMarker::EVENT_TYPE_KEY]
+  end
+
+  # The Slack fast route on this path: the model reads Slack's own copy of the reply, and the reply
+  # is queued into the session already in its thread while the router checks.
+  test "with the fast route delivering, a thread reply reaches the thread's session, in Slack's words" do
+    AgentRootsConfig.stubs(:router_root_name).returns(@trigger.agent_root_name)
+    fast_route("deliver")
+    worker = thread_session(channel: "C0CHAN", thread_ts: TS)
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.9, reason: "Its question." })
+    @slack.post("C0CHAN", TS, user: "U0OTHER01", text: "parent")
+
+    router = fire(ts: "1793000009.000200", thread_ts: TS, slack: { user: HUMAN, text: "<@UBOT> the second one, as Slack has it", thread_ts: TS })
+
+    assert_includes requests.sole[:messages].last[:content], "the second one, as Slack has it"
+    assert_includes worker.enqueued_messages.sole.content, "the second one, as Slack has it"
+    assert_includes router.prompt, "already delivered this message (ts 1793000009.000200) to session #{worker.id}"
+    assert_equal "<@UBOT> the second one, as Slack has it", worker.human_messages.sole.content
+    assert_equal [ "delivered", router.id ], SlackFastRouteDecision.sole.values_at(:outcome, :router_session_id)
   end
 
   test "a DM is recorded as one" do
