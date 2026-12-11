@@ -657,6 +657,10 @@ the new-session form, the trigger form and the session detail page show such a s
 than omit because a human, unlike an agent, is usually one click on this page away from fixing the
 reason. → [Availability, and what an agent is offered](/air/mcp-servers/#availability-and-what-an-agent-is-offered)
 
+A page load builds that list fresh. A session page that is already open is redrawn whenever the session
+changes, and those redraws reuse the last list built, refreshing one older than a minute in the background.
+So a badge on a page left open can be out of date until a later redraw. Reloading the page corrects it.
+
 ### How the list fills in, and why it re-orders itself
 
 The rows ship as `loading="lazy"` frames and `connector_list_controller` then

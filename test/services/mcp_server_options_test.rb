@@ -49,53 +49,71 @@ class McpServerOptionsTest < ActiveSupport::TestCase
     refute_includes option_for(options, "strad-secrets-staging-rw")[:unavailable_reason], "`"
   end
 
-  test "a redraw takes the last list built and does not probe in the caller" do
-    with_mixed_availability_catalog { McpServerOptions.all }
-    McpServerOptions::Cache.reset
-    ConnectorStatusProbe.expects(:all).never
+  test "a redraw takes the last list built, by any process, and does not probe in the caller" do
+    holding_lists do
+      with_mixed_availability_catalog do
+        McpServerOptions.all
+        McpServerOptions::Cache.reset
+        ConnectorStatusProbe.expects(:all).never
 
-    assert option_for(McpServerOptions.for_redraw, "strad-secrets-staging-rw")[:unavailable]
-  end
-
-  test "an old list is still what the redraw gets, and is rebuilt once behind it" do
-    with_mixed_availability_catalog do
-      McpServerOptions.all
-      McpServerOptions::Cache.reset
-      queued = []
-      McpServerOptions.background = ->(work) { queued << work }
-
-      travel 2.minutes do
-        stale = McpServerOptions.for_redraw
-        McpServerOptions.for_redraw
-        assert_equal 1, queued.size, "redraws while one rebuild is out do not start another"
-
-        queued.shift.call
-        refute_same stale, McpServerOptions.for_redraw
-        assert_empty queued, "the rebuilt list is fresh"
+        assert option_for(McpServerOptions.for_redraw, "strad-secrets-staging-rw")[:unavailable]
       end
     end
   end
 
-  test "with nothing built yet a redraw offers the whole catalog, flagging nothing" do
-    with_mixed_availability_catalog do
-      McpServerOptions.background = ->(_work) { }
+  test "an old list is still what the redraw gets, and is rebuilt once behind it" do
+    holding_lists do
+      with_mixed_availability_catalog do
+        McpServerOptions.all
+        McpServerOptions::Cache.reset
+        queued = []
+        McpServerOptions.background = ->(work) { queued << work }
 
-      options = McpServerOptions.for_redraw
+        travel 2.minutes do
+          2.times { assert_equal 4, McpServerOptions.for_redraw.size }
+          assert_equal 1, queued.size, "redraws while one rebuild is out do not start another"
 
-      assert_equal 4, options.size
-      assert(options.none? { |option| option[:unavailable] })
+          queued.shift.call
+          McpServerOptions.for_redraw
+          assert_empty queued, "the rebuilt list is fresh"
+        end
+      end
     end
-  ensure
-    McpServerOptions.instance_variable_set(:@building, false)
   end
 
-  test "a page load answers afresh and replaces what redraws reuse" do
-    McpServerOptions.send(:hold, [ { name: "stale" } ])
+  test "a slow rebuild does not undo the list of a page loaded while it ran" do
+    holding_lists do
+      newer = { options: [ { name: "from the page" } ], built_at: 1.second.from_now }
+      ConnectorStatusProbe.stubs(:all).with { Rails.cache.write(McpServerOptions::HELD_CACHE_KEY, newer) }.returns([])
 
-    with_mixed_availability_catalog { McpServerOptions.all }
-    McpServerOptions::Cache.reset
+      McpServerOptions.all
+      McpServerOptions::Cache.reset
 
-    assert_equal 4, McpServerOptions.for_redraw.size
+      assert_equal newer[:options], McpServerOptions.for_redraw
+    end
+  end
+
+  test "with nothing held yet a redraw offers the whole catalog, flagging nothing" do
+    holding_lists do
+      with_mixed_availability_catalog do
+        McpServerOptions.background = ->(_work) { }
+
+        options = McpServerOptions.for_redraw
+
+        assert_equal 4, options.size
+        assert(options.none? { |option| option[:unavailable] })
+      end
+    end
+  end
+
+  test "a rebuild that fails does not stop the next one" do
+    holding_lists do
+      ServersConfig.stubs(:all).returns([])
+      McpServerOptions.stubs(:build).raises("no catalog")
+      McpServerOptions.for_redraw
+
+      assert_not McpServerOptions.instance_variable_get(:@building)
+    end
   end
 
   test "a server the catalog declares unavailable is flagged with the catalog's own reason" do
@@ -182,5 +200,12 @@ class McpServerOptionsTest < ActiveSupport::TestCase
     end
 
     assert_match(/McpServerOptions.*falling back to catalog.*probe exploded/, entries.map(&:last).join("\n"))
+  end
+
+  private
+
+  # The suite's cache store keeps nothing.
+  def holding_lists(&block)
+    Rails.stub(:cache, ActiveSupport::Cache::MemoryStore.new, &block)
   end
 end
