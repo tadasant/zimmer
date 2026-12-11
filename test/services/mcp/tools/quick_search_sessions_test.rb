@@ -585,6 +585,20 @@ class Mcp::Tools::QuickSearchSessionsTest < ActiveSupport::TestCase
     assert_includes @tool.call(args.merge("page" => 9)), "No sessions found"
   end
 
+  # SET LOCAL lasts until the outermost transaction ends, which here is the test's own, so the
+  # plain listing goes first.
+  test "a search runs with index-friendly planner costs, and a plain listing does not" do
+    setting = -> { ActiveRecord::Base.connection.select_value("SHOW random_page_cost") }
+    original = setting.call
+    during = []
+    @tool.define_singleton_method(:load_page) { |*args| during << setting.call; super(*args) }
+
+    @tool.call({})
+    @tool.call("query" => "anything")
+
+    assert_equal [ original, "1.1" ], during
+  end
+
   def capture_searches(&block)
     count = 0
     counter = ->(*, payload) { count += 1 if payload[:sql].include?("ILIKE") }

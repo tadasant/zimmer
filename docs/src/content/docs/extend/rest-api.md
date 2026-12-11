@@ -407,8 +407,14 @@ the response echoes `match`.
 URL or a message timestamp does not read the whole table. A query shorter than three characters has no
 trigram to look up and still scans. On a large install the indexes are built after the deploy rather
 than during it, by `db/post_deploy/20261211160100_build_session_metadata_search_indexes.rb`; `/health`
-shows when each finished and its size. They cost a little on every write to `metadata`, about 3ms an
-update on a synthetic table of 31,000 sessions. Transcript search does not use them.
+shows when each finished and its size. Transcript search does not use them.
+
+They make writes to `sessions` slower. Nearly every update pays, not only one that changes `metadata`,
+because `updated_at` is indexed too. On a synthetic table of 31,000 sessions a typical update went from
+about 2ms to 5ms, and roughly one in a hundred took 0.3s or more while Postgres merged pending index
+entries. Postgres also underrates the indexes for a long query, so `quick_search_sessions` lowers
+`random_page_cost` for its own search. This endpoint and the dashboard do not, and a query the length of
+a Slack permalink can still scan there.
 
 **The JSON columns are matched in Postgres's canonical spelling, and both spellings of a query
 work.** `metadata` is a `jsonb` column, so Postgres stores one normalised form of the document and

@@ -177,6 +177,19 @@ module SessionSearchable
     query.to_s.split(/\s+/).reject(&:empty?).uniq(&:downcase).first(MAX_ALL_WORDS)
   end
 
+  # Run a title and metadata search with the planner told what it costs. Load every row inside
+  # the block: the setting ends with it.
+  #
+  # Postgres prices a sequential scan of `sessions` by its heap pages, not by the TOASTed metadata
+  # it has to decompress, and prices a trigram index by the length of the pattern. Left alone it
+  # picks the scan for anything as long as a Slack permalink: 4.6s against 0.04s on 31,000 rows.
+  def self.with_index_costs
+    Session.transaction do
+      Session.connection.execute("SET LOCAL random_page_cost = 1.1")
+      yield
+    end
+  end
+
   # Does this parameter value mean "yes, search transcript contents"?
   #
   # The dashboard's checkbox posts "1" and the REST API documented "true", and the two

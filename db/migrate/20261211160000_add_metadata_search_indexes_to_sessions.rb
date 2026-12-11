@@ -6,7 +6,7 @@
 # Built inline only on a small table. On a large one the build outlasts the 120-second
 # `deploy_timeout` that health-gates `db:prepare`, so this declines and
 # db/post_deploy/20261211160100_build_session_metadata_search_indexes.rb does it. The extension
-# is left to that task too: a database role that may not create it must not fail a boot.
+# is left to that task too, so a large install whose database role may not create it still boots.
 class AddMetadataSearchIndexesToSessions < ActiveRecord::Migration[8.1]
   disable_ddl_transaction!
 

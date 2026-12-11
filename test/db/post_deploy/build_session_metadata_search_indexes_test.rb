@@ -27,6 +27,18 @@ class BuildSessionMetadataSearchIndexesTest < ActiveSupport::TestCase
     assert_equal before, filenodes, "a repeat run must not rebuild"
   end
 
+  test "rebuilds an index an interrupted build left invalid" do
+    finish_building
+    index = "index_sessions_on_title_trgm"
+    connection.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = '#{index}'::regclass")
+    broken = filenodes.to_h[index]
+
+    finish_building
+
+    assert_includes valid_indexes, index
+    assert_not_equal broken, filenodes.to_h[index]
+  end
+
   test "defines the indexes the schema declares, so a fresh install and production agree" do
     finish_building
     built = definitions

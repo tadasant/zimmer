@@ -195,15 +195,16 @@ module Mcp
           return content_search(args, scope, query, match, per_page, verbose)
         end
 
-        scope = apply_query(scope, query, match) if query.present?
-
-        offset = (page - 1) * per_page
-        sessions = scope.limit(per_page).offset(offset).to_a
-        # A search predicate can cost a scan of the whole table, and a page that came back short
-        # already says how many rows there are. Count only when it does not.
-        total_count = page_settles_total?(sessions, offset, per_page) ? offset + sessions.size : scope.count
+        if query.present?
+          scope = apply_query(scope, query, match)
+          sessions, total_count, notes = SessionSearchable.with_index_costs do
+            load_page(scope, page, per_page).then { |rows, total| [ rows, total, narrowing_notes(args, query, match, total) ] }
+          end
+        else
+          sessions, total_count = load_page(scope, page, per_page)
+          notes = []
+        end
         total_pages = (total_count.to_f / per_page).ceil
-        notes = query.present? ? narrowing_notes(args, query, match, total_count) : []
 
         if sessions.empty?
           return [ "No sessions found matching the specified criteria.", *notes ].join("\n\n")
@@ -238,9 +239,14 @@ module Mcp
 
       private
 
-      # An empty page past the first may lie beyond the end, so it settles nothing.
-      def page_settles_total?(sessions, offset, per_page)
-        sessions.size < per_page && (sessions.any? || offset.zero?)
+      # The page's rows and the total they came from. A search predicate can cost a scan of the
+      # whole table, and a page that came back short already says how many rows there are, so count
+      # only when it does not. An empty page past the first may lie beyond the end.
+      def load_page(scope, page, per_page)
+        offset = (page - 1) * per_page
+        sessions = scope.limit(per_page).offset(offset).to_a
+        settled = sessions.size < per_page && (sessions.any? || offset.zero?)
+        [ sessions, settled ? offset + sessions.size : scope.count ]
       end
 
       # The transcript-searching half. Ordered newest-first and reported with its own
