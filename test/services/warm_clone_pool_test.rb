@@ -313,14 +313,51 @@ class WarmClonePoolTest < ActiveSupport::TestCase
     assert_equal 1, WarmClonePool.ready_entries(@repo, @branch).size
   end
 
-  test "create_clone does not claim for a caller-supplied path" do
+  test "create_clone puts a pooled clone at the path the caller asked for" do
     WarmClonePool.replenish!
+    GitCloneService.expects(:run_git_clone_with_retry).never
     path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-66666666")
 
     result = GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)
 
-    assert_not result[:warm]
-    assert_equal 1, WarmClonePool.ready_entries(@repo, @branch).size
+    assert result[:warm]
+    assert_equal path, result[:clone_path]
+    assert File.exist?(File.join(path, "README.md"))
+  end
+
+  test "create_clone never puts a pooled clone over an occupied path" do
+    WarmClonePool.replenish!
+    path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-77777777")
+    FileUtils.mkdir_p(path)
+    File.write(File.join(path, "work.txt"), "another session's work")
+
+    result = GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)
+
+    assert_not_equal path, result[:clone_path]
+    assert_equal [ "work.txt" ], Dir.children(path)
+  end
+
+  test "create_clone still lands on the requested path when the pool has nothing usable" do
+    path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-99999999")
+    empty_pool = GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)
+    assert_equal [ path, false ], empty_pool.values_at(:clone_path, :warm)
+
+    path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-aaaaaaaa")
+    WarmClonePool.replenish!
+    WarmClonePool.stubs(:catch_up!).raises(GitCloneService::GitError, "fetch failed")
+    failed_claim = GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)
+    assert_equal [ path, false ], failed_claim.values_at(:clone_path, :warm)
+    assert File.exist?(File.join(path, "README.md"))
+  end
+
+  test "the session's path stays empty until the claimed clone is at the branch tip" do
+    WarmClonePool.replenish!
+    path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-bbbbbbbb")
+    during = nil
+    WarmClonePool.stubs(:catch_up!).with { during = Dir.children(path); true }
+
+    assert GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)[:warm]
+    assert_equal [], during
   end
 
   test "create_clone resolves the subdirectory on a claimed clone" do

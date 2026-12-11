@@ -165,7 +165,7 @@ class AgentSessionJobArchivedSessionTest < ActiveJob::TestCase
     # anything is enqueued, so the job that arrives here sees a live session.
     AirPrepareService.any_instance.stubs(:prepare!)
     mock_fs = MockFileSystemAdapter.new
-    mock_fs.mkdir_p(CLONE_PATH)
+    mock_fs.mkdir_p(File.join(CLONE_PATH, ".git"))
 
     result = UnarchiveSessionService.call(session: @session, file_system: mock_fs)
     assert result.success?, "unarchive must succeed: #{result.error}"

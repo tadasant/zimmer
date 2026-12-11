@@ -7,6 +7,8 @@ require "open3"
 require "tmpdir"
 
 class UnarchiveSessionServiceTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     # Create sample transcript content (JSONL format)
     @transcript_lines = [
@@ -51,7 +53,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   # abandoned archive with a stale clone, and the hourly reapers delete the clone
   # this service is in the middle of building.
   test "marks the session reap-protected for the duration of the unarchive" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     # Sampled from inside the run, at the transcript write — a real step that
     # happens before the status transition.
@@ -84,7 +86,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
 
   test "quick unarchive when clone still exists" do
     # Clone still exists
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(
       session: @session,
@@ -122,7 +124,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   # destroyed the only remaining copy of the agent's answer, and left the resumed
   # agent with no memory of what it had just said (session 13908).
   test "keeps the longer transcript already on disk and heals the stored copy from it" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     transcript_path = File.join(
       File.expand_path("~"), ".claude", "projects",
@@ -150,7 +152,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   # recreated at a new path, a truncated write) is still replaced by the stored
   # record. The guard only ever grows the conversation.
   test "still overwrites a shorter transcript on disk with the stored copy" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     transcript_path = File.join(
       File.expand_path("~"), ".claude", "projects",
@@ -173,7 +175,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   # back to the plain write here would overwrite the longer file with the shorter
   # stored copy — destroying exactly the turns the guard exists to save.
   test "keeps the longer transcript on disk even when healing the stored copy fails" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     transcript_path = File.join(
       File.expand_path("~"), ".claude", "projects",
@@ -207,7 +209,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   # read of the file. Redaction preserves line count, so this case is invisible
   # to the length comparison and needs its own test.
   test "redacts secrets out of the transcript it adopts from disk" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     transcript_path = File.join(
       File.expand_path("~"), ".claude", "projects",
@@ -229,6 +231,50 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       "the adopted turn itself must still be stored"
     refute_includes stored, "sk-ant-api03-ZZZZfakefakefakefakefake0123456789",
       "a secret in the file must not be written into the stored transcript"
+  end
+
+  test "a recreated clone comes from the warm pool when it serves the session, and the pool is refilled" do
+    path = "/home/test/.zimmer/clones/test-repo-main-99999-warm"
+    asked = []
+    clone = lambda do |_git_root, **kwargs|
+      asked << kwargs[:warm]
+      { clone_path: path, working_directory: path, warm: kwargs[:warm] }
+    end
+    @mock_fs.mkdir_p(path)
+    WarmClonePool.stubs(:serves?).returns(true)
+
+    GitCloneService.stub :create_clone, clone do
+      assert_enqueued_with(job: WarmClonePoolReplenishJob) do
+        assert UnarchiveSessionService.call(session: @session, file_system: @mock_fs).success?
+      end
+    end
+
+    assert_equal [ true ], asked
+  end
+
+  test "an empty clone root is another unarchive's claim, not a finished clone" do
+    claimed = @session.clone_root
+    @mock_fs.mkdir_p(claimed)
+    @session.merge_metadata!("working_directory" => claimed)
+    fresh = "/home/test/.zimmer/clones/test-repo-main-99999-second"
+    @mock_fs.mkdir_p(fresh)
+
+    GitCloneService.stub :create_clone, ->(_git_root, **) { { clone_path: fresh, working_directory: fresh } } do
+      assert UnarchiveSessionService.call(session: @session, file_system: @mock_fs).clone_restored
+    end
+    assert_equal fresh, @session.reload.metadata["clone_path"]
+  end
+
+  test "a refill that cannot be enqueued does not fail the unarchive" do
+    path = "/home/test/.zimmer/clones/test-repo-main-99999-refill"
+    @mock_fs.mkdir_p(path)
+    refuse = -> { raise ActiveRecord::ConnectionNotEstablished, "no database" }
+
+    GitCloneService.stub :create_clone, ->(_git_root, **) { { clone_path: path, working_directory: path, warm: true } } do
+      WarmClonePoolReplenishJob.stub :perform_later, refuse do
+        assert UnarchiveSessionService.call(session: @session, file_system: @mock_fs).success?
+      end
+    end
   end
 
   test "full unarchive when clone was deleted recreates clone" do
@@ -452,7 +498,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   end
 
   test "preserves session_id for Claude Code resumption" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
     original_session_id = @session.session_id
 
     result = UnarchiveSessionService.call(
@@ -468,7 +514,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   end
 
   test "creates log entry on successful unarchive" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(
       session: @session,
@@ -494,7 +540,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       }
     )
 
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
     @mock_fs.mkdir_p(full_working_directory)
 
     result = UnarchiveSessionService.call(
@@ -513,7 +559,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
 
   test "handles session without transcript" do
     @session.update!(transcript: nil)
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(
       session: @session,
@@ -527,7 +573,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   end
 
   test "calls regenerate_mcp_config when session has MCP servers" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     # AirPrepareService is stubbed globally in setup
     result = UnarchiveSessionService.call(
@@ -541,7 +587,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
 
   test "handles session without MCP servers" do
     @session.update!(mcp_servers: nil)
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(
       session: @session,
@@ -560,7 +606,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     @session.update!(
       custom_metadata: { "injected_mcp_servers" => [ "stale-server-from-prior-run" ] }
     )
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     # Simulate AIR having injected a fresh self-session server during prepare!.
     # prepare! is already stubbed in setup; stub the attr_reader to return the
@@ -589,7 +635,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     @session.update!(
       custom_metadata: { "injected_mcp_servers" => [ "stale-self-session-from-prior-run" ] }
     )
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     AirPrepareService.any_instance.stubs(:injected_mcp_servers).returns([])
 
@@ -616,7 +662,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       catalog_plugins: nil,
       custom_metadata: { "injected_mcp_servers" => [ "stale-server" ] }
     )
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     AirPrepareService.any_instance.stubs(:ensure_baseline_mcp_config!)
     AirPrepareService.any_instance.stubs(:injected_mcp_servers)
@@ -644,7 +690,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     # breaking downstream-session spawning. The unarchive must restore the
     # servers from the root's currently-resolved defaults. See session 8410.
     @session.update!(mcp_servers: [], catalog_skills: nil, catalog_hooks: nil, catalog_plugins: nil)
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     # Root currently resolves these defaults (default_in_roots folded in).
     @session.stubs(:agent_root_default_mcp_servers).returns([ "context7" ])
@@ -674,7 +720,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     # must stay empty and fall through to ensure_baseline_mcp_config! — we only
     # heal the documented "landed empty" defect, never invent servers.
     @session.update!(mcp_servers: [], catalog_skills: nil, catalog_hooks: nil, catalog_plugins: nil)
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     @session.stubs(:agent_root_default_mcp_servers).returns([])
 
@@ -701,7 +747,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   # that sees the flags `air prepare` would have been handed.
   test "unarchive drops an MCP server id the catalog has since removed instead of failing" do
     @session.update_column(:mcp_servers, [ "context7", "gmail-pool-readonly" ])
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     AirPrepareService.any_instance.unstub(:prepare!)
     AirPrepareService.stubs(:ensure_air_installed!)
@@ -728,7 +774,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     # When the session already has explicit MCP servers, unarchive must leave
     # them untouched — backfill only targets the empty-column defect.
     @session.update!(mcp_servers: [ "context7" ])
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     # Resolved root defaults differ; they must NOT overwrite the explicit list.
     @session.stubs(:agent_root_default_mcp_servers).returns([ "linear" ])
@@ -754,7 +800,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     # (the same gate the controller uses) keeps the valid servers and drops the
     # bogus one, so the heal still succeeds.
     @session.update!(mcp_servers: [], catalog_skills: nil, catalog_hooks: nil, catalog_plugins: nil)
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     @session.stubs(:agent_root_default_mcp_servers)
       .returns([ "context7", "this-server-does-not-exist-xyz" ])
@@ -816,7 +862,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   end
 
   test "transitions to needs_input state not waiting or failed" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(
       session: @session,
@@ -831,7 +877,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   end
 
   test "succeeds even when MCP config regeneration fails" do
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     # Stub AirPrepareService to raise an exception
     AirPrepareService.any_instance.stubs(:prepare!).raises("AIR prepare failed")
@@ -863,7 +909,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     )
 
     # Only create the clone path, not the subdirectory
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
     # Do NOT create full_working_directory - simulates incomplete/corrupted clone
 
     # Mock GitCloneService to return a fresh clone
@@ -910,7 +956,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       }
     )
 
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     GitCloneService.stub :create_clone, ->(*, **) { flunk("must not re-clone a tree that is already on disk") } do
       result = UnarchiveSessionService.call(
@@ -938,7 +984,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       )
     )
 
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(
       session: @session,
@@ -1115,7 +1161,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
   test "transition_to_needs_input checks guard before clearing archived_at on success path" do
     # The fixture session is archived. Confirm the happy path still works after
     # the reorder (guard first, then destructive write).
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     service = UnarchiveSessionService.new(session: @session, file_system: @mock_fs)
     result = service.send(:transition_to_needs_input)
@@ -1321,7 +1367,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
         "agent_root_key" => "catalog-management"
       }
     )
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(session: @session, file_system: @mock_fs)
     assert result.success?
@@ -1492,7 +1538,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
 
   test "quick unarchive of a Codex session succeeds without writing under ~/.claude/projects" do
     @session.update!(agent_runtime: "codex")
-    @mock_fs.mkdir_p(@clone_path)
+    @mock_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(session: @session, file_system: @mock_fs)
 
@@ -1545,7 +1591,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
         super
       end
     end.new
-    raising_fs.mkdir_p(@clone_path)
+    raising_fs.mkdir_p(File.join(@clone_path, ".git"))
 
     result = UnarchiveSessionService.call(session: @session, file_system: raising_fs)
 
