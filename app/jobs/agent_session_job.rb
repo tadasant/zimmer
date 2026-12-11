@@ -295,7 +295,7 @@ class AgentSessionJob < ApplicationJob
   # time it was scheduled for, so a deliberate delay (a timed wake) is not read as a
   # queue wait. nil when neither was recorded, so a missing value never reads as zero.
   def startup_queued_since
-    [ enqueued_at, scheduled_at ].filter_map { |t| t.presence && Time.zone.parse(t.to_s) }.max
+    [ enqueued_at, scheduled_at ].filter_map { |t| t.is_a?(String) ? Time.iso8601(t) : t }.max
   rescue ArgumentError
     nil
   end
@@ -1238,6 +1238,7 @@ class AgentSessionJob < ApplicationJob
           )
           air_service.ensure_baseline_mcp_config!
         end
+        @startup_stages.mark(:prepare)
         store_injected_mcp_servers(session, air_service.injected_mcp_servers)
 
         # Surface any narrowing of the session's toolset into the session's own
@@ -1298,6 +1299,7 @@ class AgentSessionJob < ApplicationJob
           # `.env` would otherwise never be written — a clone created before
           # scoping would keep the whole bundle across every retry.
           inject_secrets_to_env_file(session, working_directory, log_buffer)
+          @startup_stages.mark(:prepare)
 
           # Re-inject OAuth credentials before spawning into the reused clone.
           # The reused-clone path is taken after a job retry AND after the user
