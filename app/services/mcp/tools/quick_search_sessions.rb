@@ -41,6 +41,7 @@ module Mcp
       COMPACT_OMITTED_FIELDS = [ "Slug", "Repository", "Branch", "Prompt", "MCP Servers" ].freeze
 
       tool_name "quick_search_sessions"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Search for agent sessions in Zimmer, by identity or by what was said in them.

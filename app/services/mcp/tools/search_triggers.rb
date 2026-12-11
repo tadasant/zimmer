@@ -57,6 +57,7 @@ module Mcp
       SLACK_TIMESTAMP_TAIL = /(\d{9,11}\.\d{1,6})\z/
 
       tool_name "search_triggers"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Search and list automation triggers.
