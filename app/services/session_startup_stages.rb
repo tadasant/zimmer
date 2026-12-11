@@ -1,0 +1,68 @@
+# frozen_string_literal: true
+
+# How long one agent turn took to get from "queued" to a running process, stage by stage.
+#
+# The session's own log cannot answer this: LogBuffer stamps lines when it flushes, so a
+# dozen steps report one time. Every Slack reply pays this at least twice, once for the
+# router and once for the session it hands the work to.
+#
+# Stages, each measured from the previous mark that was reached:
+#
+#   queued    the turn waiting for a worker: session creation (first turn) or the
+#             enqueue (later turns) until the job starts
+#   clone     taking a warm process or clone, or cloning
+#   prepare   `air prepare`: MCP config, skills, the session's secrets
+#   context   everything else before the spawn: OAuth gate, system prompt, checks
+#   spawn     starting the process, or handing the prompt to a warm one
+#
+# A stage the turn did not go through is left out.
+class SessionStartupStages
+  SLOW_AFTER_SECONDS = 5
+  STAGES = %i[clone prepare context spawn].freeze
+
+  def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  # @param queued_since [Time, nil] when the turn was asked for; nil when unknown
+  def initialize(session_id:, queued_since: nil)
+    @session_id = session_id
+    @queued = queued_since && [ Time.current - queued_since, 0 ].max
+    @started = self.class.now
+    @last = @started
+    @seconds = {}
+  end
+
+  # The stage named has just finished.
+  def mark(stage)
+    now = self.class.now
+    @seconds[stage] = (@seconds[stage] || 0) + (now - @last)
+    @last = now
+  end
+
+  # One line for the session's log, and a WARN when the whole start took longer than
+  # SLOW_AFTER_SECONDS. Safe to call once; later calls do nothing.
+  def report(log_buffer, warm_process: nil, warm_clone: nil)
+    return if @reported
+
+    @reported = true
+    line = summary(warm_process: warm_process, warm_clone: warm_clone)
+    log_buffer&.add(line, level: "info")
+    Rails.logger.warn(line) if total >= SLOW_AFTER_SECONDS
+  rescue StandardError => e
+    Rails.logger.warn("[SessionStartup] could not report start-up stages: #{e.class}")
+  end
+
+  def total = (@queued || 0) + (@last - @started)
+
+  private
+
+  def summary(warm_process:, warm_clone:)
+    parts = [ "[SessionStartup] session=#{@session_id} total=#{ms(total)}" ]
+    parts << "queued=#{ms(@queued)}" if @queued
+    STAGES.each { |stage| parts << "#{stage}=#{ms(@seconds[stage])}" if @seconds.key?(stage) }
+    parts << "warm_process=#{warm_process}" if warm_process
+    parts << "warm_clone=#{warm_clone}" if warm_clone
+    parts.join(" ")
+  end
+
+  def ms(seconds) = "#{(seconds * 1000).round}ms"
+end

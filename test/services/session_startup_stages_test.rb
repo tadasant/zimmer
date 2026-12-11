@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "mocha/minitest"
+
+class SessionStartupStagesTest < ActiveSupport::TestCase
+  class Lines
+    attr_reader :lines
+
+    def initialize = @lines = []
+    def add(line, level:) = @lines << [ level, line ]
+  end
+
+  test "reports each stage the turn reached, in order, with the time since the previous mark" do
+    clock = [ 100.0, 100.4, 101.9, 102.0, 104.5 ]
+    SessionStartupStages.stubs(:now).returns(*clock)
+    stages = SessionStartupStages.new(session_id: 7, queued_since: 3.seconds.ago)
+    log = Lines.new
+
+    %i[clone prepare context spawn].each { |stage| stages.mark(stage) }
+    stages.report(log, warm_process: "claimed")
+
+    line = log.lines.sole.last
+    assert_match(/\A\[SessionStartup\] session=7 total=\d+ms queued=\d+ms clone=400ms prepare=1500ms context=100ms spawn=2500ms warm_process=claimed\z/, line)
+    assert_in_delta 7.5, stages.total, 0.1
+  end
+
+  test "a stage the turn skipped is left out, and an unknown queue time is not reported as zero" do
+    SessionStartupStages.stubs(:now).returns(10.0, 10.2)
+    stages = SessionStartupStages.new(session_id: 7)
+    log = Lines.new
+
+    stages.mark(:spawn)
+    stages.report(log)
+
+    assert_equal "[SessionStartup] session=7 total=200ms spawn=200ms", log.lines.sole.last
+  end
+
+  test "a slow start is also a WARN, a fast one is not, and a second report adds nothing" do
+    warnings = []
+    Rails.logger.stubs(:warn).with { |message| warnings << message; true }
+
+    SessionStartupStages.stubs(:now).returns(0.0, 6.0)
+    slow = SessionStartupStages.new(session_id: 1)
+    slow.mark(:spawn)
+    2.times { slow.report(Lines.new) }
+
+    SessionStartupStages.stubs(:now).returns(0.0, 1.0)
+    fast = SessionStartupStages.new(session_id: 2)
+    fast.mark(:spawn)
+    fast.report(Lines.new)
+
+    assert_equal 1, warnings.size
+    assert_match(/session=1 total=6000ms/, warnings.first)
+  end
+end

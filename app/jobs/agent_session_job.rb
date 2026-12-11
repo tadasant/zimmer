@@ -287,6 +287,14 @@ class AgentSessionJob < ApplicationJob
   #
   # @param job_id [String, nil]
   # @return [Boolean]
+  # When this turn was asked for, for SessionStartupStages: the enqueue ActiveJob recorded.
+  # nil when it did not record one, so a missing value never reads as zero.
+  def startup_queued_since
+    enqueued_at.presence && Time.zone.parse(enqueued_at.to_s)
+  rescue ArgumentError
+    nil
+  end
+
   def self.executing?(job_id)
     job_id.present? && LIVE_EXECUTIONS.include?(job_id)
   end
@@ -535,6 +543,7 @@ class AgentSessionJob < ApplicationJob
     handed_off_process = false
     log_buffer = LogBuffer.new(session)
     lifecycle_manager = create_lifecycle_manager(session, log_buffer)
+    @startup_stages = SessionStartupStages.new(session_id: session.id, queued_since: startup_queued_since)
 
     # Human-readable runtime label (e.g. "Claude Code", "Codex") for operator-facing
     # log lines. Hardcoding "Claude CLI" here previously sent operators debugging
@@ -1369,6 +1378,7 @@ class AgentSessionJob < ApplicationJob
               "[DIAGNOSTIC] GitCloneService.create_clone returned successfully",
               level: "debug"
             )
+            @startup_stages.mark(:clone)
           rescue GitCloneService::GitError => e
             # A transient failure whose in-process retries were exhausted surfaces
             # as TransientGitError. Rather than hard-fail the session (forcing a
@@ -1511,6 +1521,7 @@ class AgentSessionJob < ApplicationJob
           else
             air_service.ensure_baseline_mcp_config!
           end
+          @startup_stages.mark(:prepare)
           store_injected_mcp_servers(session, air_service.injected_mcp_servers)
 
           # Check for OAuth requirements and inject credentials after .mcp.json is written
@@ -1859,6 +1870,8 @@ class AgentSessionJob < ApplicationJob
           return
         end
 
+        @startup_stages.mark(:context)
+
         # A claimed warm process takes the prompt instead of a new process being
         # spawned; any refusal there falls through to the ordinary spawn below.
         if @warm_process
@@ -1920,6 +1933,9 @@ class AgentSessionJob < ApplicationJob
 
         process_pid = spawn_result.pid
         stderr_log_path = spawn_result.stderr_log_path
+        @startup_stages.mark(:spawn)
+        @startup_stages.report(log_buffer, warm_process: session.metadata&.dig("warm_process"),
+                                           warm_clone: session.metadata&.dig("warm_clone"))
 
         # Log a concise, runtime-correct summary of the spawned command (for
         # debugging). The adapter owns this string so it names the real binary and
