@@ -72,15 +72,17 @@ class McpController < Api::BaseController
   end
 
   # The first query would open or check the connection anyway. Doing it here, timed, is what
-  # lets SlowMcpRequestLog tell a slow connection from a slow query.
+  # lets SlowMcpRequestLog tell a slow connection from a slow query. A request with no credential
+  # is refused without a query, so it must not wait for a connection. A failure is raised as the
+  # first query's would be, rather than waiting out the pool twice.
   def time_database_connection
+    return if api_key_from_request.blank?
+
     started = SlowMcpRequestLog.now
     request.env[SlowMcpRequestLog::CONTROLLER_KEY] = started
     ActiveRecord::Base.lease_connection.verify!
-  rescue ActiveRecord::ActiveRecordError
-    # Left for the first query to raise, where callers already handle it.
   ensure
-    request.env[SlowMcpRequestLog::CONNECTION_KEY] = SlowMcpRequestLog.now - started
+    request.env[SlowMcpRequestLog::CONNECTION_KEY] = SlowMcpRequestLog.now - started if started
   end
 
   # An OAuth access token (it carries a prefix no API key does) is checked as

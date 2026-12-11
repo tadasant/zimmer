@@ -6,12 +6,17 @@
 # outside a query leaves no other trace: config/initializers/database_instrumentation.rb sees
 # only statements, and opening a database connection is not one.
 #
+#   body_wait          reading the request body, which Puma does before calling the app
 #   before_controller  middleware and routing
 #   connection         getting a live database connection (McpController)
-#   db                 time inside queries
-#   body_wait          reading the request body from the client
+#   db                 time inside queries, including the few that set up a new connection
+#
+# The total includes body_wait. Nothing here sees the time a request spent queued for one of
+# Puma's threads, so a client that waited much longer than the total was waiting for a thread.
+# `sync=true` marks a call that holds the line open on purpose.
 class SlowMcpRequestLog
   THRESHOLD_MS = 1000
+  MAX_NAME_CHARS = 80
   CONTROLLER_KEY = "zimmer.mcp.controller_started_at"
   CONNECTION_KEY = "zimmer.mcp.connection_ms"
 
@@ -45,19 +50,26 @@ class SlowMcpRequestLog
   private
 
   def report(env, started, db_ms, queries)
-    total = self.class.now - started
+    body_wait = env["puma.request_body_wait"].to_f
+    total = self.class.now - started + body_wait
     return if total < THRESHOLD_MS
 
     params = env["action_dispatch.request.request_parameters"] || {}
-    tool = params.dig("params", "name") if params["params"].is_a?(Hash)
+    call = params["params"].is_a?(Hash) ? params["params"] : {}
+    sync = call["arguments"].is_a?(Hash) && call["arguments"]["sync"].to_s == "true"
     entered = env[CONTROLLER_KEY]
     Rails.logger.warn(
-      "[SlowMcpRequest] #{total.round}ms method=#{params["method"].inspect} tool=#{tool.inspect} " \
-      "before_controller=#{entered ? (entered - started).round : "n/a"}ms " \
-      "connection=#{env[CONNECTION_KEY]&.round || "n/a"}ms db=#{db_ms.round}ms queries=#{queries} " \
-      "body_wait=#{env["puma.request_body_wait"].to_i}ms"
+      "[SlowMcpRequest] #{total.round}ms method=#{name(params["method"])} tool=#{name(call["name"])} sync=#{sync} " \
+      "before_controller=#{ms(entered && entered - started)} " \
+      "connection=#{ms(env[CONNECTION_KEY])} db=#{db_ms.round}ms queries=#{queries} " \
+      "body_wait=#{body_wait.round}ms request_id=#{env["action_dispatch.request_id"]}"
     )
   rescue StandardError => e
     Rails.logger.warn("[SlowMcpRequest] could not describe a slow request: #{e.class}")
   end
+
+  def ms(value) = value ? "#{value.round}ms" : "n/a"
+
+  # From the request body, so bounded, and quoted so it cannot forge a field or a line.
+  def name(value) = value.to_s.truncate(MAX_NAME_CHARS).inspect
 end

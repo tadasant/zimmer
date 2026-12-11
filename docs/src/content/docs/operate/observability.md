@@ -55,10 +55,12 @@ requests, so that is what the log exporter is shaped around. It ships two kinds 
 ### Slow MCP requests
 
 A `/mcp` request that takes over a second logs one WARN line, `[SlowMcpRequest]`, with the tool's name and
-where the time went: `before_controller` (middleware), `connection` (getting a live database connection),
-`db` (inside queries) and `body_wait` (reading the request). Time in none of them is Ruby work or an
-outside call. `SlowMcpRequestLog` writes it. The slow-query lines cannot show this on their own, because
-opening a connection is not a query.
+where the time went: `body_wait` (reading the request), `before_controller` (middleware), `connection`
+(getting a live database connection) and `db` (inside queries). The rest is Ruby work or an outside call.
+`SlowMcpRequestLog` writes it. The slow-query lines cannot show this on their own, because opening a
+connection is not a query. Time spent queued for a Puma thread is not in the total, so a client that
+waited far longer than the line says was waiting for a thread. `sync=true` marks a call that is meant to
+wait.
 
 ```logsql
 {service.name="zimmer"} "[SlowMcpRequest]" _time:1d
