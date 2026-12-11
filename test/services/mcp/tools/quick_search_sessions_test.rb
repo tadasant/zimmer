@@ -566,7 +566,7 @@ class Mcp::Tools::QuickSearchSessionsTest < ActiveSupport::TestCase
   end
 
   # Each of these queries can scan the whole sessions table, so how many run IS the latency.
-  test "a search whose page holds every match runs one search query, found or not" do
+  test "a search runs one search query, found or not" do
     create_titled_session("Wombat single scan")
 
     found = capture_searches { assert_includes @tool.call("query" => "Wombat single", "show_archived" => true), "Found 1 session(s) (page 1 of 1)" }
@@ -585,18 +585,23 @@ class Mcp::Tools::QuickSearchSessionsTest < ActiveSupport::TestCase
     assert_includes @tool.call(args.merge("page" => 9)), "No sessions found"
   end
 
-  # SET LOCAL lasts until the outermost transaction ends, which here is the test's own, so the
-  # plain listing goes first.
-  test "a search runs with index-friendly planner costs, and a plain listing does not" do
-    setting = -> { ActiveRecord::Base.connection.select_value("SHOW random_page_cost") }
-    original = setting.call
-    during = []
-    @tool.define_singleton_method(:load_page) { |*args| during << setting.call; super(*args) }
+  test "pages come back in the listing's own order" do
+    newest, middle, oldest = 3.times.map { |i| create_titled_session("Bilby order #{i}", created_at: i.hours.ago) }
 
-    @tool.call({})
-    @tool.call("query" => "anything")
+    first = @tool.call("query" => "Bilby order", "per_page" => 2)
+    second = @tool.call("query" => "Bilby order", "per_page" => 2, "page" => 2)
 
-    assert_equal [ original, "1.1" ], during
+    assert_equal [ newest.id, middle.id ], first.scan(/\(ID: (\d+)\)/).flatten.map(&:to_i)
+    assert_equal [ oldest.id ], second.scan(/\(ID: (\d+)\)/).flatten.map(&:to_i)
+  end
+
+  test "only a query with a trigram to look up is steered onto the indexes" do
+    settings = -> { %w[enable_seqscan random_page_cost].map { |name| ActiveRecord::Base.connection.select_value("SHOW #{name}") } }
+    original = settings.call
+
+    # SET LOCAL lasts until the outermost transaction ends, which here is the test's own.
+    assert_equal original, SessionSearchable.through_indexes("a-b") { settings.call }
+    assert_equal [ "off", "1.1" ], SessionSearchable.through_indexes("abc") { settings.call }
   end
 
   def capture_searches(&block)

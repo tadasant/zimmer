@@ -196,12 +196,19 @@ module Mcp
         end
 
         if query.present?
+          # Every match's id, in order, from one search: the page and the total both come out of it,
+          # and with no LIMIT the planner has no shortcut to mistake for a cheaper plan.
           scope = apply_query(scope, query, match)
-          sessions, total_count, notes = SessionSearchable.with_index_costs do
-            load_page(scope, page, per_page).then { |rows, total| [ rows, total, narrowing_notes(args, query, match, total) ] }
+          matched_ids, notes = SessionSearchable.through_indexes(query) do
+            ids = scope.pluck(:id)
+            [ ids, narrowing_notes(args, query, match, ids.size) ]
           end
+          page_ids = matched_ids.slice((page - 1) * per_page, per_page) || []
+          sessions = Session.where(id: page_ids).in_order_of(:id, page_ids).to_a
+          total_count = matched_ids.size
         else
-          sessions, total_count = load_page(scope, page, per_page)
+          sessions = scope.limit(per_page).offset((page - 1) * per_page).to_a
+          total_count = scope.count
           notes = []
         end
         total_pages = (total_count.to_f / per_page).ceil
@@ -238,16 +245,6 @@ module Mcp
       end
 
       private
-
-      # The page's rows and the total they came from. A search predicate can cost a scan of the
-      # whole table, and a page that came back short already says how many rows there are, so count
-      # only when it does not. An empty page past the first may lie beyond the end.
-      def load_page(scope, page, per_page)
-        offset = (page - 1) * per_page
-        sessions = scope.limit(per_page).offset(offset).to_a
-        settled = sessions.size < per_page && (sessions.any? || offset.zero?)
-        [ sessions, settled ? offset + sessions.size : scope.count ]
-      end
 
       # The transcript-searching half. Ordered newest-first and reported with its own
       # scan footer rather than a page count, because a bounded scan cannot honestly

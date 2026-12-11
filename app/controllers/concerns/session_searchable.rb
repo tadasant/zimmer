@@ -177,14 +177,18 @@ module SessionSearchable
     query.to_s.split(/\s+/).reject(&:empty?).uniq(&:downcase).first(MAX_ALL_WORDS)
   end
 
-  # Run a title and metadata search with the planner told what it costs. Load every row inside
-  # the block: the setting ends with it.
+  # Run a title and metadata search through its trigram indexes. Load every row inside the block:
+  # the settings end with it.
   #
   # Postgres prices a sequential scan of `sessions` by its heap pages, not by the TOASTed metadata
   # it has to decompress, and prices a trigram index by the length of the pattern. Left alone it
-  # picks the scan for anything as long as a Slack permalink: 4.6s against 0.04s on 31,000 rows.
-  def self.with_index_costs
+  # scans for anything as long as a Slack permalink: 8.5s against 0.03s on 31,000 rows. A pattern
+  # with no three characters in a row has no trigram to look up, so it is left to scan.
+  def self.through_indexes(query)
+    return yield unless query.match?(/[[:alnum:]]{3}/)
+
     Session.transaction do
+      Session.connection.execute("SET LOCAL enable_seqscan = off")
       Session.connection.execute("SET LOCAL random_page_cost = 1.1")
       yield
     end
