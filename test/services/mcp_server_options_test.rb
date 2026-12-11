@@ -73,7 +73,7 @@ class McpServerOptionsTest < ActiveSupport::TestCase
           2.times { assert_equal 4, McpServerOptions.for_redraw.size }
           assert_equal 1, queued.size, "redraws while one rebuild is out do not start another"
 
-          queued.shift.call
+          Thread.new(&queued.shift).join # as production runs it
           McpServerOptions.for_redraw
           assert_empty queued, "the rebuilt list is fresh"
         end
@@ -110,6 +110,7 @@ class McpServerOptionsTest < ActiveSupport::TestCase
     holding_lists do
       ServersConfig.stubs(:all).returns([])
       McpServerOptions.stubs(:build).raises("no catalog")
+      McpServerOptions.background = ->(work) { work.call }
       McpServerOptions.for_redraw
 
       assert_not McpServerOptions.instance_variable_get(:@building)

@@ -279,10 +279,11 @@ module ActiveSupport
     setup(prepend: true) { WebAuth::Configuration.reset! }
 
     # A live redraw rebuilds its server list on a thread, which a test's transaction and stubs do
-    # not reach. Inline, it is an ordinary call.
+    # not reach. Off here: a redraw offers the catalog unflagged unless the test holds a list, and
+    # McpServerOptionsTest runs the rebuild itself.
     setup(prepend: true) do
       McpServerOptions.reset!
-      McpServerOptions.background = ->(work) { work.call }
+      McpServerOptions.background = ->(_work) { }
     end
 
     # BroadcastService's circuit breaker is class-level state that outlives a
