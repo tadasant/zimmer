@@ -30,6 +30,11 @@ module Mcp
       description
     end
 
+    # For a tool that only looks things up. A client may then run several such calls at once:
+    # without the hint Claude Code runs one batch's calls one after another, so an agent pays
+    # for every lookup in turn. Never declare it on a tool that writes.
+    READ_ONLY = { read_only_hint: true, destructive_hint: false, idempotent_hint: true, open_world_hint: false }.freeze
+
     def self.to_h
       super.merge(description: rendered_description)
     end

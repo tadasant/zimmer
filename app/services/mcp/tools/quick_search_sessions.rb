@@ -41,6 +41,7 @@ module Mcp
       COMPACT_OMITTED_FIELDS = [ "Slug", "Repository", "Branch", "Prompt", "MCP Servers" ].freeze
 
       tool_name "quick_search_sessions"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Search for agent sessions in Zimmer, by identity or by what was said in them.
@@ -249,7 +250,26 @@ module Mcp
       # The transcript-searching half. Ordered newest-first and reported with its own
       # scan footer rather than a page count, because a bounded scan cannot honestly
       # produce either a total or a stable page number — see SessionContentSearch.
-      def content_search(args, scope, query, match, per_page, verbose)
+      # A transcript search holds a Puma thread for up to its time budget, and production's web has
+      # three. The read-only hint invites a client to send several at once, so one is always kept free.
+      MAX_CONCURRENT_CONTENT_SEARCHES = 2
+      CONTENT_SEARCHES = Concurrent::Semaphore.new(MAX_CONCURRENT_CONTENT_SEARCHES)
+      private_constant :CONTENT_SEARCHES
+
+      def content_search(...)
+        unless CONTENT_SEARCHES.try_acquire
+          raise ToolError, "#{MAX_CONCURRENT_CONTENT_SEARCHES} transcript searches are already running, which is the " \
+                           "most this server runs at once. Nothing was searched. Send this one again when they finish."
+        end
+
+        begin
+          run_content_search(...)
+        ensure
+          CONTENT_SEARCHES.release
+        end
+      end
+
+      def run_content_search(args, scope, query, match, per_page, verbose)
         matches, scan = search_sessions_by_content(
           scope, query, limit: per_page, cursor: args["scan_cursor"], all_words: match == MATCH_ALL_WORDS
         )
