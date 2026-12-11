@@ -252,12 +252,14 @@ module ParameterStore
 
     # The block's answer for each item, in the items' order, with one thread per
     # item. Each call opens its own connection and the account mints its token
-    # under a lock, so the calls share nothing. Every thread is finished before
-    # this returns or raises, so a failed read leaves none running, and the error
-    # raised is the first item's, as it would be one at a time.
+    # under a lock, so the calls share nothing. A read that fails waits for the
+    # others, and the error raised is the first item's, as it would be one at a
+    # time. Only a caller that is itself interrupted leaves reads running, each
+    # bounded by the transport's timeout.
     def in_threads(items)
       outcomes = items.map do |item|
         Thread.new do
+          Thread.current.report_on_exception = false # the caller raises it
           [ yield(item), nil ]
         rescue => e
           [ nil, e ]
