@@ -90,6 +90,11 @@ class SessionDestroyCascadeTest < ActiveSupport::TestCase
     # asserts nothing, so the edge goes away with either session.
     [ "session_uncle_links", "session_id", :cascade ],
     [ "session_uncle_links", "uncle_session_id", :cascade ],
+    # Nullify on all three: a fast-route decision is the record of how a Slack message was routed,
+    # and it outlives every session it names, as a trigger claim does.
+    [ "slack_fast_route_decisions", "chosen_session_id", :nullify ],
+    [ "slack_fast_route_decisions", "corrected_session_id", :nullify ],
+    [ "slack_fast_route_decisions", "router_session_id", :nullify ],
     [ "subagent_transcripts", "session_id", :cascade ],
     # Nullify for the same reason the parent usage row does, and it has to MATCH the
     # parent: `session_token_usages` blanks its own `session_id` on delete, so a

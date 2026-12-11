@@ -114,12 +114,15 @@ the connection.
 carries `get_session`, `get_session_provenance`, `get_configs`, `send_push_notification`,
 `wake_me_up_later`, `wake_me_up_when_session_changes_state`, a **restricted `action_session`** —
 the same tool name, but its `action` enum is narrowed to `update_notes`, `update_title`, `set_heartbeat`,
-`pause_into_spot_queue`, `rest_in_needs_input`, `message_parent`, and `archive` — and a
-**self-scoped `get_costs`**, narrowed the same way to the calling session's own spend. All but two
-of `action_session`'s actions are narrowings of the full surface;
+`set_carplay_fit`, `pause_into_spot_queue`, `rest_in_needs_input`, `message_parent`, `fast_route_verdict`,
+and `archive` — and a **self-scoped `get_costs`**, narrowed the same way to the calling session's own
+spend. All but two of `action_session`'s actions are narrowings of the full surface;
 [`message_parent`](#message_parent-the-action-with-no-target) and
 [`rest_in_needs_input`](/sessions/lifecycle/#handing-back-with-a-wake-armed) are on this surface and
-on no other.
+on no other. [`fast_route_verdict`](/sessions/slack-fast-route/#measuring-misroutes) is on both: a
+router a Slack trigger starts carries the full `zimmer` server, which suppresses this one's injection,
+so the full surface is where that router finds it. On either, a session-stamped connection records
+only its own session's verdict.
 A session can manage itself; it cannot restart, fork, or re-configure anything. In particular the
 capability/config edits on the full surface — `change_mcp_servers`, `change_model`, `change_effort`, `change_skills`,
 `change_hooks`, `change_plugins`, `change_goal`, `change_auto_compact_window`,

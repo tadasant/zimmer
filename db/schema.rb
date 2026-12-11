@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -152,6 +152,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_160000) do
     t.boolean "quota_pool_available"
     t.datetime "quota_pool_available_changed_at"
     t.boolean "session_scoped_credentials_enabled", default: false, null: false
+    t.boolean "slack_fast_route_deliver_enabled", default: false, null: false
+    t.boolean "slack_fast_route_shadow_enabled", default: false, null: false
     t.boolean "spot_gating_enabled", default: false, null: false
     t.integer "spot_max_concurrent_sessions", default: 10, null: false
     t.boolean "spot_preemption_enabled", default: true, null: false
@@ -1469,6 +1471,38 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_160000) do
     t.index ["visibility", "snoozed_until"], name: "index_sessions_on_visibility_and_snoozed_until"
   end
 
+  create_table "slack_fast_route_decisions", force: :cascade do |t|
+    t.jsonb "candidate_ids", default: [], null: false
+    t.string "channel_id", null: false
+    t.bigint "chosen_session_id"
+    t.decimal "confidence", precision: 4, scale: 3
+    t.bigint "corrected_session_id"
+    t.datetime "created_at", null: false
+    t.text "error"
+    t.integer "latency_ms"
+    t.string "message_ts", null: false
+    t.string "mode", null: false
+    t.string "model"
+    t.string "outcome", null: false
+    t.text "reason"
+    t.bigint "router_session_id"
+    t.jsonb "router_target_ids"
+    t.string "thread_ts", null: false
+    t.bigint "trigger_id"
+    t.datetime "updated_at", null: false
+    t.string "verdict"
+    t.datetime "verdict_at"
+    t.text "verdict_note"
+    t.string "verdict_source"
+    t.index ["channel_id", "message_ts"], name: "index_slack_fast_route_decisions_on_channel_id_and_message_ts"
+    t.index ["channel_id", "message_ts"], name: "index_slack_fast_route_decisions_one_delivery", unique: true, where: "((outcome)::text = 'delivered'::text)"
+    t.index ["chosen_session_id"], name: "index_slack_fast_route_decisions_on_chosen_session_id"
+    t.index ["corrected_session_id"], name: "index_slack_fast_route_decisions_on_corrected_session_id"
+    t.index ["created_at"], name: "index_slack_fast_route_decisions_on_created_at"
+    t.index ["router_session_id"], name: "index_slack_fast_route_decisions_on_router_session_id"
+    t.index ["trigger_id"], name: "index_slack_fast_route_decisions_on_trigger_id"
+  end
+
   create_table "subagent_transcripts", force: :cascade do |t|
     t.string "agent_id", null: false
     t.datetime "created_at", null: false
@@ -1866,6 +1900,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_160000) do
   add_foreign_key "sessions", "board_categories", on_delete: :nullify
   add_foreign_key "sessions", "categories", on_delete: :nullify
   add_foreign_key "sessions", "sessions", column: "parent_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "sessions", column: "chosen_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "sessions", column: "corrected_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "sessions", column: "router_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "triggers", on_delete: :nullify
   add_foreign_key "subagent_transcripts", "sessions", on_delete: :cascade
   add_foreign_key "token_usage_features", "session_token_usages", column: "request_id", primary_key: "request_id", on_delete: :cascade
   add_foreign_key "token_usage_features", "sessions", on_delete: :nullify

@@ -3576,7 +3576,7 @@ class SessionStateMachineTest < ActiveSupport::TestCase
     logged = log_output.string
 
     assert_match(
-      /\[AppSetting\] ExperimentalSettingsRegistry\[mcp_tool_search\] could not read the settings row/, logged,
+      /\[AppSetting\] ExperimentalSettingsRegistry could not read the settings row/, logged,
       "the originating failure has to exist in the logs at all, naming its caller — that is what #924 cost a full triage"
     )
     assert_equal 1, logged.scan(/could not read the settings row/).length,

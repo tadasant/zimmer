@@ -240,6 +240,11 @@
       "class": "WarmProcessPoolReplenishJob",
       "description": "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot"
     },
+    "slack_fast_route_scoring": {
+      "cron": "*/10 * * * *",
+      "class": "SlackFastRouteScoringJob",
+      "description": "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message"
+    },
     "spot_ceiling_sweep": {
       "cron": "*/5 * * * *",
       "class": "SpotCeilingSweepJob",
@@ -601,6 +606,11 @@
       "cron": "* * * * *",
       "class": "WarmProcessPoolReplenishJob",
       "description": "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot"
+    },
+    "slack_fast_route_scoring": {
+      "cron": "*/10 * * * *",
+      "class": "SlackFastRouteScoringJob",
+      "description": "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message"
     },
     "spot_ceiling_sweep": {
       "cron": "*/5 * * * *",

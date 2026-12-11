@@ -52,10 +52,13 @@ class ExperimentalSettingsRegistry
     # has aborted: there is no default to degrade to when the transaction cannot
     # commit and every later statement in it is going to fail anyway. See
     # DatabaseTransactionState and issue #924.
-    def current_value
+    #
+    # +app_setting+ is a settings row the caller already read, so reading every setting costs one
+    # query rather than one per setting.
+    def current_value(app_setting = nil)
       return extension.enabled? if extension?
 
-      AppSetting.current(context: "ExperimentalSettingsRegistry[#{key}]").public_send(:"#{attribute}?")
+      (app_setting || AppSetting.current(context: "ExperimentalSettingsRegistry[#{key}]")).public_send(:"#{attribute}?")
     end
 
     # The value this setting had at `time`, per the step change `landed_at`
@@ -115,6 +118,26 @@ class ExperimentalSettingsRegistry
                    "first turn. Costs about 250 MB of RAM each. See /health → Warm router process for how often a request claimed it.",
       attribute: :warm_router_process_enabled,
       default_on: -> { AppSetting::DEFAULT_WARM_ROUTER_PROCESS_ENABLED }
+    ),
+    Setting.new(
+      key: "slack_fast_route_shadow",
+      title: "Slack fast route: shadow",
+      description: "For each reply in a Slack thread that live sessions are working in, ask a fast model " \
+                   "(Live Mode's OpenAI key and text model) which of them the reply is for, and record the " \
+                   "answer. Delivers nothing and tells the router nothing; the router's own route is what " \
+                   "the answer is scored against. See /health → Slack fast route.",
+      attribute: :slack_fast_route_shadow_enabled,
+      default_on: -> { AppSetting::DEFAULT_SLACK_FAST_ROUTE_SHADOW_ENABLED }
+    ),
+    Setting.new(
+      key: "slack_fast_route_deliver",
+      title: "Slack fast route: deliver",
+      description: "When the fast model is confident, queue the thread reply straight into the session it " \
+                   "chose, before the router has read it. The router still starts, is told the choice, and " \
+                   "checks it, moving the message if it was wrong. Only ever delivers to a live session " \
+                   "already in that thread with a Slack server; never starts or reopens one. Overrides shadow.",
+      attribute: :slack_fast_route_deliver_enabled,
+      default_on: -> { AppSetting::DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED }
     )
   ].freeze
 
@@ -137,8 +160,9 @@ class ExperimentalSettingsRegistry
     # key => current boolean, skipping anything that could not be read. This is
     # what gets written onto a session as it starts and as it ends.
     def current_values
+      app_setting = AppSetting.current(context: "ExperimentalSettingsRegistry")
       all.each_with_object({}) do |setting, values|
-        value = setting.current_value
+        value = setting.current_value(app_setting)
         values[setting.key] = value unless value.nil?
       end
     end

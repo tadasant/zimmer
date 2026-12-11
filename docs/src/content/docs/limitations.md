@@ -9943,6 +9943,30 @@ slows both paths. The production win is a projection from those numbers. `metada
   session whose MCP servers need OAuth credentials Zimmer injects.
   So does a request that arrives while the account or its token has just rotated.
 
+## The Slack fast route has not run against a real Slack thread
+
+The [Slack fast route](/sessions/slack-fast-route/) ships with both switches off, and its tests run
+against a stubbed model. Nothing has yet measured how often the model picks right, how long it takes
+in production, or how a router behaves when its prompt says the message was already delivered. Shadow
+mode exists to answer the first two before deliver is turned on.
+
+Other edges, known and left:
+
+- **The model's view is only as fresh as the sessions' summaries.** A session that has been running for
+  an hour without coming to rest is described by its last prompt and an older summary.
+- **A thread is found by the keys routers record.** A child a router started without `slack_thread_ts`
+  or the thread's URL in its metadata is invisible to the fast route, as it is to the router's own
+  search 0.
+- **A misroute can still be acted on.** The router interrupts the wrong session and says so in the
+  thread, but a reply that session already posted stays posted.
+- **The scorer reads intent from lineage.** A shadow pick is `right` only when the router (or the owner
+  router it handed to, within 15 minutes) followed up or started the chosen session. A forward through
+  an uncle link that already existed leaves no new record, and such a pick stays unjudged.
+- **Top-level messages and a DM's opening line never take the fast route**, because they have no
+  thread with sessions in it. Neither do passive-listener replies, which keep the router's silence test.
+- **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model
+  changes the fast route's too, unless `SLACK_FAST_ROUTE_MODEL` pins one.
+
 ## The Prewarming page's latency is observational
 
 `/prewarming` compares time to first response for sessions that hit a warm pool with ones that

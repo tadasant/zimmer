@@ -428,6 +428,12 @@ module CronSchedule
       description: "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot",
       environments: %i[production staging]
     },
+    slack_fast_route_scoring: {
+      cron: "*/10 * * * *", # Every 10 minutes — a router needs a few minutes to route; a verdict is not urgent
+      class: "SlackFastRouteScoringJob",
+      description: "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message",
+      environments: %i[production staging]
+    },
     spot_ceiling_sweep: {
       cron: "*/5 * * * *", # Every 5 minutes — quota readings land every 15, so this is not the bound
       class: "SpotCeilingSweepJob",

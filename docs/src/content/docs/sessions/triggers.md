@@ -432,6 +432,13 @@ know you have picked it up. The reaction is a commitment to reply — never add 
 before you have decided to. Then do the work and reply in the thread.
 ```
 
+#### The fast route for thread replies
+
+With a fast-route switch on under Settings → Experimental, a reply in a thread that live sessions are
+already working in can be queued straight into the one it is for, picked by a fast model, while the
+router this trigger starts checks the choice. Only a trigger on the router root that starts a fresh
+session per message takes part. See [The Slack fast route](/sessions/slack-fast-route/).
+
 #### When the model is unreachable: the outage marker
 
 Both Slack prompts above make the :eyes: reaction the agent's own act, so it costs a model turn.

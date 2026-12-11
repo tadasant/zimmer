@@ -36,6 +36,9 @@ class AppSettingDashboard < Administrate::BaseDashboard
     warm_clone_pool_active_roots_enabled: Field::Boolean,
     # Settings → Experimental: whether WarmProcessPool keeps a booted router process.
     warm_router_process_enabled: Field::Boolean,
+    # Settings → Experimental: the two Slack fast route switches (SlackFastRoute).
+    slack_fast_route_shadow_enabled: Field::Boolean,
+    slack_fast_route_deliver_enabled: Field::Boolean,
     # The MCP Apps trust boundary: the master switch, and the JSONB list of MCP
     # servers whose `ui://` fragments may be rendered. /settings is the
     # purpose-built surface for both. See McpApps::Policy.
