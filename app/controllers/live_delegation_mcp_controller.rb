@@ -17,6 +17,8 @@
 # Every call is one `tool_call` row on the voice-engine ledger, under the
 # delegation's id, which is how ClaudeDelegate learns that Claude hung up.
 class LiveDelegationMcpController < McpController
+  # A delegation token is refused without a query, and SlowMcpRequestLog does not cover this path.
+  skip_before_action :time_database_connection
   skip_before_action :authenticate_api_key
   before_action :authenticate_delegation_token
 
