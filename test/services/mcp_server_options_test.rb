@@ -49,6 +49,55 @@ class McpServerOptionsTest < ActiveSupport::TestCase
     refute_includes option_for(options, "strad-secrets-staging-rw")[:unavailable_reason], "`"
   end
 
+  test "a redraw takes the last list built and does not probe in the caller" do
+    with_mixed_availability_catalog { McpServerOptions.all }
+    McpServerOptions::Cache.reset
+    ConnectorStatusProbe.expects(:all).never
+
+    assert option_for(McpServerOptions.for_redraw, "strad-secrets-staging-rw")[:unavailable]
+  end
+
+  test "an old list is still what the redraw gets, and is rebuilt once behind it" do
+    with_mixed_availability_catalog do
+      McpServerOptions.all
+      McpServerOptions::Cache.reset
+      queued = []
+      McpServerOptions.background = ->(work) { queued << work }
+
+      travel 2.minutes do
+        stale = McpServerOptions.for_redraw
+        McpServerOptions.for_redraw
+        assert_equal 1, queued.size, "redraws while one rebuild is out do not start another"
+
+        queued.shift.call
+        refute_same stale, McpServerOptions.for_redraw
+        assert_empty queued, "the rebuilt list is fresh"
+      end
+    end
+  end
+
+  test "with nothing built yet a redraw offers the whole catalog, flagging nothing" do
+    with_mixed_availability_catalog do
+      McpServerOptions.background = ->(_work) { }
+
+      options = McpServerOptions.for_redraw
+
+      assert_equal 4, options.size
+      assert(options.none? { |option| option[:unavailable] })
+    end
+  ensure
+    McpServerOptions.instance_variable_set(:@building, false)
+  end
+
+  test "a page load answers afresh and replaces what redraws reuse" do
+    McpServerOptions.send(:hold, [ { name: "stale" } ])
+
+    with_mixed_availability_catalog { McpServerOptions.all }
+    McpServerOptions::Cache.reset
+
+    assert_equal 4, McpServerOptions.for_redraw.size
+  end
+
   test "a server the catalog declares unavailable is flagged with the catalog's own reason" do
     options = with_mixed_availability_catalog { McpServerOptions.all }
     option = option_for(options, "strad-secrets-oauth")

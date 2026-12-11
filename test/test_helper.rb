@@ -278,6 +278,13 @@ module ActiveSupport
     # store, in every order.
     setup(prepend: true) { WebAuth::Configuration.reset! }
 
+    # A live redraw rebuilds its server list on a thread, which a test's transaction and stubs do
+    # not reach. Inline, it is an ordinary call.
+    setup(prepend: true) do
+      McpServerOptions.reset!
+      McpServerOptions.background = ->(work) { work.call }
+    end
+
     # BroadcastService's circuit breaker is class-level state that outlives a
     # test, and since #524 EVERY broadcast in the app can trip it — including the
     # ones on Session/Log commit callbacks, which fire in tests that are about

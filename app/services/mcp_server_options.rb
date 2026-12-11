@@ -46,8 +46,74 @@ class McpServerOptions
   #
   # @return [Array<Hash>] `{name:, title:, scope:, description:, unavailable:, unavailable_reason:, startup_timeout_sec:}`
   def self.all
-    Cache.options ||= build
+    Cache.options ||= build.tap { |options| hold(options) }
   end
+
+  # How old the held list may be before a live redraw asks for a new one.
+  HELD_FOR = 1.minute
+
+  Held = Struct.new(:options, :built_at)
+
+  @held = nil
+  @building = false
+  @guard = Mutex.new
+
+  class << self
+    # Runs a rebuild away from the caller. Tests make it inline.
+    attr_accessor :background
+  end
+  self.background = lambda do |work|
+    Thread.new { Rails.application.executor.wrap { work.call } }
+  end
+
+  # The list for a live redraw of a page somebody already has open: a broadcast runs inside the
+  # request or job that changed the session, and nobody asked it about server availability. A
+  # probe there resolves every variable of every catalog server, and one the Parameter Store lacks
+  # reloads that store, which held a status change up for six seconds.
+  #
+  # So it takes what this process built last, however old, and has a list older than HELD_FOR
+  # rebuilt for the next redraw. #all stays the fresh answer, and replaces the held list: the page
+  # somebody comes back to after authorizing a connector is built by #all, and so are the redraws
+  # after it. Before anything is built it is the catalog without availability flags.
+  #
+  # @return [Array<Hash>] as #all
+  def self.for_redraw
+    return Cache.options if Cache.options
+
+    held = @held
+    rebuild_in_background if held.nil? || held.built_at < HELD_FOR.ago
+    (@held || held)&.options || ServersConfig.all.map { |server| option(server, nil) }
+  end
+
+  # Forget the held list.
+  def self.reset!
+    @guard.synchronize { @held = nil }
+  end
+
+  def self.hold(options)
+    @guard.synchronize { @held = Held.new(options, Time.current) }
+  end
+  private_class_method :hold
+
+  def self.rebuild_in_background
+    @guard.synchronize do
+      return if @building
+
+      @building = true
+    end
+
+    background.call(lambda do
+      hold(build)
+    rescue => e
+      Rails.logger.warn "[McpServerOptions] background rebuild failed: #{e.class}: #{e.message}"
+    ensure
+      @guard.synchronize { @building = false }
+    end)
+  rescue ThreadError => e
+    @guard.synchronize { @building = false }
+    Rails.logger.warn "[McpServerOptions] could not start a background rebuild: #{e.message}"
+  end
+  private_class_method :rebuild_in_background
 
   # @return [Array<Hash>]
   def self.build
