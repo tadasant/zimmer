@@ -7,6 +7,8 @@ require "open3"
 require "tmpdir"
 
 class UnarchiveSessionServiceTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     # Create sample transcript content (JSONL format)
     @transcript_lines = [
@@ -229,6 +231,25 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       "the adopted turn itself must still be stored"
     refute_includes stored, "sk-ant-api03-ZZZZfakefakefakefakefake0123456789",
       "a secret in the file must not be written into the stored transcript"
+  end
+
+  test "a recreated clone comes from the warm pool when it serves the session, and the pool is refilled" do
+    path = "/home/test/.zimmer/clones/test-repo-main-99999-warm"
+    asked = []
+    clone = lambda do |_git_root, **kwargs|
+      asked << kwargs[:warm]
+      { clone_path: path, working_directory: path, warm: kwargs[:warm] }
+    end
+    @mock_fs.mkdir_p(path)
+    WarmClonePool.stubs(:serves?).returns(true)
+
+    GitCloneService.stub :create_clone, clone do
+      assert_enqueued_with(job: WarmClonePoolReplenishJob) do
+        assert UnarchiveSessionService.call(session: @session, file_system: @mock_fs).success?
+      end
+    end
+
+    assert_equal [ true ], asked
   end
 
   test "full unarchive when clone was deleted recreates clone" do

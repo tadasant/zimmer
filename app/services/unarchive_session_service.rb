@@ -472,10 +472,12 @@ class UnarchiveSessionService
       branch: session.branch || "main",
       clone_path: reused_clone_path,
       subdirectory: session.subdirectory,
-      fallback_subdirectory: session.catalog_subdirectory
+      fallback_subdirectory: session.catalog_subdirectory,
+      warm: WarmClonePool.serves?(session)
     )
+    WarmClonePoolReplenishJob.perform_later if result[:warm]
 
-    @logger.info("Clone created successfully", clone_path: result[:clone_path])
+    @logger.info("Clone created successfully", clone_path: result[:clone_path], warm: result[:warm])
     result
   rescue GitCloneService::SubdirectoryNotFoundError => e
     # Deliberately warn, not error. This is a deterministic, permanent refusal

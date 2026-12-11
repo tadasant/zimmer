@@ -493,6 +493,11 @@ session the pool serves passes `warm: true` to `GitCloneService.create_clone`, w
 3. Carries on exactly as the cold path does: subdirectory resolution, `.env`, `air prepare` for the
    session's own runtime and artifacts, OAuth, the system prompt, the spawn.
 
+Reopening an archived session claims from the pool too. Its clone was deleted when it was archived, and
+the rebuilt one has to sit at the old path, because the runtime files its transcript under that path. So
+the claim renames the pooled clone there instead of onto a generated path. An occupied path is never
+written over: the session gets a generated one, as it does without the pool.
+
 Nothing in the clone depends on the request. The model, the runtime, the spot class, attachments and
 the human-message record are all applied after the claim, the same as on a cold start. The pool has
 no session row and no agent process, so it holds no fleet slot, spends no Claude quota, and never
