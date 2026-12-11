@@ -252,6 +252,18 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     assert_equal [ true ], asked
   end
 
+  test "a refill that cannot be enqueued does not fail the unarchive" do
+    path = "/home/test/.zimmer/clones/test-repo-main-99999-refill"
+    @mock_fs.mkdir_p(path)
+    refuse = -> { raise ActiveRecord::ConnectionNotEstablished, "no database" }
+
+    GitCloneService.stub :create_clone, ->(_git_root, **) { { clone_path: path, working_directory: path, warm: true } } do
+      WarmClonePoolReplenishJob.stub :perform_later, refuse do
+        assert UnarchiveSessionService.call(session: @session, file_system: @mock_fs).success?
+      end
+    end
+  end
+
   test "full unarchive when clone was deleted recreates clone" do
     # Clone does NOT exist (deleted during archive)
     # Mock GitCloneService to return success

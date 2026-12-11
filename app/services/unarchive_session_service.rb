@@ -475,7 +475,7 @@ class UnarchiveSessionService
       fallback_subdirectory: session.catalog_subdirectory,
       warm: WarmClonePool.serves?(session)
     )
-    WarmClonePoolReplenishJob.perform_later if result[:warm]
+    refill_warm_pool if result[:warm]
 
     @logger.info("Clone created successfully", clone_path: result[:clone_path], warm: result[:warm])
     result
@@ -491,6 +491,14 @@ class UnarchiveSessionService
   rescue GitCloneService::GitError => e
     @logger.error("Failed to create clone", error: e.message)
     { error: e.message }
+  end
+
+  # Never raises: an error here would fail the unarchive with its clone already in place, and the
+  # retry would take that clone as finished and skip the session's preserved work.
+  def refill_warm_pool
+    WarmClonePoolReplenishJob.perform_later
+  rescue StandardError => e
+    @logger.warn("Could not ask for a warm pool refill", error: e.message)
   end
 
   def update_session_metadata(clone_path:, working_directory:)

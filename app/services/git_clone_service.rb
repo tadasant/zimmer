@@ -167,12 +167,9 @@ class GitCloneService
         clone_path = generate_clone_path(repo_url, branch)
       end
 
-      # The pool renames its clone onto the path, which Linux allows over the empty directory
-      # just claimed. A claim that failed may have removed that directory, so take it again.
+      # The pool renames a finished clone onto the path, which Linux allows over the empty
+      # directory just claimed, and refuses over anything else.
       claimed_warm = warm && WarmClonePool.claim(repo_url, branch, into: clone_path)
-      if warm && !claimed_warm && clone_path == requested_path && !reclaim_destination(clone_path)
-        clone_path = generate_clone_path(repo_url, branch)
-      end
 
       unless claimed_warm
         # Refuse to start a clone the volume cannot hold. Prunes orphaned clones
@@ -327,12 +324,6 @@ class GitCloneService
         error: e.message
       )
       false
-    end
-
-    # Whether this call still owns a destination it claimed earlier: the directory is as empty as
-    # it was left, or it is gone and can be made again.
-    def reclaim_destination(path)
-      (Dir.exist?(path) && Dir.empty?(path)) || claim_destination(path)
     end
 
     def discard_failed_clone(path)

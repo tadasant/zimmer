@@ -150,38 +150,47 @@ module WarmClonePool
        .map { |name| File.join(dir, name) }
   end
 
-  # Move a ready clone onto `into` and bring it to the branch tip.
+  # Bring a ready clone to the branch tip and move it onto `into`.
   #
-  # @param into [String] the session's clone path; must not exist yet
+  # The catch-up happens under a private name in the pool, and the rename onto `into` is the last
+  # step. So `into` is never a half-updated tree that another job could take for a finished clone,
+  # and a claim that fails leaves it exactly as it was. A claim that dies midway leaves the private
+  # name for #prune! to sweep as an abandoned build.
+  #
+  # @param into [String] the session's clone path; absent, or an empty directory the caller made
   # @return [Boolean] true when `into` now holds a fresh clone; false when the
   #   pool had nothing usable and the caller should clone cold
   def claim(repo_url, branch, into:)
     return false unless enabled?
 
+    claimed = nil
     FileUtils.mkdir_p(File.dirname(into))
 
     ready_entries(repo_url, branch).each do |entry|
       next if expired?(entry)
 
+      private_path = File.join(File.dirname(entry), "#{BUILDING_PREFIX}#{Time.now.to_i}-#{SecureRandom.hex(4)}")
       begin
-        File.rename(entry, into)
-      rescue Errno::ENOENT, Errno::EEXIST, Errno::ENOTEMPTY
+        File.rename(entry, private_path)
+      rescue Errno::ENOENT
         # Another request claimed this one first, or a recycle removed it.
         next
+      end
+      claimed = private_path
+
+      begin
+        catch_up!(claimed, branch)
+      rescue GitCloneService::GitError, IncompleteCloneError => e
+        logger.warn("Warm clone could not be brought to the branch tip; cloning cold", path: into, error: e.message)
+        AtomicCloneRemoval.remove(claimed)
+        return false
       end
 
       # Age-based sweeps judge a clone by its mtime, and rename keeps the
       # entry's — up to MAX_AGE old. Restamp it so the clone dates from its
       # session, as a cold clone would.
-      FileUtils.touch(into)
-
-      begin
-        catch_up!(into, branch)
-      rescue GitCloneService::GitError, IncompleteCloneError => e
-        logger.warn("Warm clone could not be brought to the branch tip; cloning cold", path: into, error: e.message)
-        AtomicCloneRemoval.remove(into)
-        return false
-      end
+      FileUtils.touch(claimed)
+      File.rename(claimed, into)
 
       logger.info("Claimed a warm clone", repo_url: repo_url, branch: branch, path: into)
       return true
@@ -189,10 +198,9 @@ module WarmClonePool
 
     false
   rescue StandardError => e
-    # The pool is an optimisation and must never be why a session fails. `into`
-    # is a freshly generated path, so whatever is there came from this claim.
+    # The pool is an optimisation and must never be why a session fails.
     logger.error("Warm clone claim failed; cloning cold", path: into, error: "#{e.class}: #{e.message}")
-    AtomicCloneRemoval.remove(into) if File.exist?(into)
+    AtomicCloneRemoval.remove(claimed) if claimed && File.exist?(claimed)
     false
   end
 

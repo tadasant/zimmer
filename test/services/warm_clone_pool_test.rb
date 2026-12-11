@@ -342,13 +342,22 @@ class WarmClonePoolTest < ActiveSupport::TestCase
     empty_pool = GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)
     assert_equal [ path, false ], empty_pool.values_at(:clone_path, :warm)
 
-    # A claim that fails after its rename takes the directory away again.
     path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-aaaaaaaa")
     WarmClonePool.replenish!
     WarmClonePool.stubs(:catch_up!).raises(GitCloneService::GitError, "fetch failed")
     failed_claim = GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)
     assert_equal [ path, false ], failed_claim.values_at(:clone_path, :warm)
     assert File.exist?(File.join(path, "README.md"))
+  end
+
+  test "the session's path stays empty until the claimed clone is at the branch tip" do
+    WarmClonePool.replenish!
+    path = File.join(@clones_base, "repo-main-#{Time.now.to_i}-bbbbbbbb")
+    during = nil
+    WarmClonePool.stubs(:catch_up!).with { during = Dir.children(path); true }
+
+    assert GitCloneService.create_clone(@repo, branch: @branch, clone_path: path, warm: true)[:warm]
+    assert_equal [], during
   end
 
   test "create_clone resolves the subdirectory on a claimed clone" do
