@@ -1440,6 +1440,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_100100) do
     t.integer "carplay_fit_line_count"
     t.datetime "carplay_engaged_at"
     t.bigint "board_category_id"
+    t.integer "agent_uid"
     t.datetime "transcript_purged_at"
     t.bigint "transcript_purge_copy_id"
     t.datetime "transcript_restored_at"
@@ -1454,6 +1455,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_100100) do
     t.index "((metadata)::text) gin_trgm_ops", name: "index_sessions_on_metadata_text_trgm", using: :gin
     t.index "status, ((metadata ->> 'clone_path'::text))", name: "index_sessions_on_status_clone_path_expression", where: "((metadata ->> 'clone_path'::text) IS NOT NULL)"
     t.index ["agent_runtime"], name: "index_sessions_on_agent_runtime"
+    t.index ["agent_uid"], name: "index_sessions_on_agent_uid", unique: true, where: "(agent_uid IS NOT NULL)"
     t.index ["archived_at", "id"], name: "index_sessions_on_transcript_copy_candidates", where: "((archived_at IS NOT NULL) AND (transcript_byte_size > 0))"
     t.index ["board_category_id"], name: "index_sessions_on_board_category_id"
     t.index ["carplay_fit"], name: "index_sessions_on_carplay_fit", where: "(carplay_fit IS NOT NULL)"
