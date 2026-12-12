@@ -708,8 +708,14 @@ class OauthServerFlowTest < ActionDispatch::IntegrationTest
   test "an unknown client or an unregistered redirect_uri is a page here, never a redirect" do
     _, challenge = pkce
 
-    get "/oauth/authorize", params: authorize_params("zmc_unknown", challenge)
+    entries = capture_log_entries do
+      get "/oauth/authorize", params: authorize_params("zmc_unknown", challenge)
+    end
     assert_response :bad_request
+    assert entries.any? { |severity, message|
+      severity == "WARN" && message.include?("[auth_failure] kind=oauth_authorize reason=invalid_client surface=oauth") &&
+        message.include?('client_id="zmc_unknown"')
+    }, entries.map { |e| e.join(" ") }.join("\n")
 
     get "/oauth/authorize", params: authorize_params(register["client_id"], challenge, redirect_uri: "https://evil.example/cb")
     assert_response :bad_request
@@ -1011,6 +1017,7 @@ class OauthServerFlowTest < ActionDispatch::IntegrationTest
 
     assert_equal 1, report[:auth_failures_by_kind_and_reason]["oauth_token"]["invalid_grant"]
     assert_equal 1, report[:auth_failures_by_kind_and_reason]["oauth_token"]["invalid_client"]
+    assert_equal 0, report[:auth_failures_by_kind_and_reason]["oauth_authorize"].values.sum, "a granted authorize is not a failure"
     assert_equal 1, report[:auth_failures_by_kind_and_reason]["oauth_access_token"]["unknown"]
     assert_equal 1, report[:client_errors_by_surface_and_status]["mcp"]["401"]
     assert_operator report[:client_errors_by_surface_and_status]["oauth"]["400"], :>=, 1

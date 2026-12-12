@@ -1,0 +1,43 @@
+#!/bin/bash
+#
+# bin/block-metadata-service: refuse the cloud metadata service (169.254.169.254) to
+# everything in this container's network namespace.
+#
+# The droplet's metadata service answers anything that can reach it with no
+# credential, and what it hands out (user_data, the droplet's identity, its network
+# layout) is none of an agent session's business. Nothing Zimmer runs needs it: the
+# app reads its configuration from the environment.
+#
+# Two rules, both REJECT so a caller fails at once rather than waiting out a timeout:
+#
+#   OUTPUT       this namespace's own processes: the worker, and every agent
+#                session it spawns.
+#   DOCKER-USER  containers the nested dockerd runs. Docker evaluates this chain
+#                before its own forwarding rules and never flushes it, so a rule
+#                placed here before dockerd starts survives dockerd's setup.
+#
+# Needs CAP_NET_ADMIN in the namespace, which the worker has only as the namespaced
+# root that bin/docker-entrypoint runs before it drops to uid 1000 (sysbox). Safe to
+# run repeatedly: each rule is added only if it is not already there.
+#
+# Exits nonzero if either rule could not be put in place; the entrypoint reports
+# that and carries on, because a worker that refuses to boot takes every session
+# down with it.
+set -u
+
+ADDRESS="${ZIMMER_METADATA_ADDRESS:-169.254.169.254}"
+IPTABLES="${IPTABLES:-iptables}"
+
+block() {
+  local chain="$1"
+  "$IPTABLES" -w -C "$chain" -d "$ADDRESS" -j REJECT 2>/dev/null ||
+    "$IPTABLES" -w -I "$chain" 1 -d "$ADDRESS" -j REJECT
+}
+
+# `-N` fails when the chain exists, which is the expected case on a second run.
+"$IPTABLES" -w -N DOCKER-USER 2>/dev/null || true
+
+status=0
+block OUTPUT || status=1
+block DOCKER-USER || status=1
+exit "$status"

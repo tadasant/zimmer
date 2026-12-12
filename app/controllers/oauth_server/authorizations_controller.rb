@@ -134,6 +134,7 @@ module OauthServer
 
     rescue_from RedirectError do |error|
       Rails.logger.info("[oauth_server] authorize for #{@client.client_id.inspect} refused: #{error.code}: #{error.description}")
+      SecurityTelemetry.record_auth_failure(:oauth_authorize, error.code, request: request, client_id: @client.client_id)
       redirect_to_client(error: error.code, error_description: error.description)
     end
 
@@ -145,7 +146,7 @@ module OauthServer
     end
 
     rescue_from NotSignedIn do
-      SecurityTelemetry.record_auth_failure(:oauth_authorize, :not_signed_in)
+      SecurityTelemetry.record_auth_failure(:oauth_authorize, :not_signed_in, request: request, client_id: params[:client_id].presence)
       @heading = "Sign in to Zimmer first"
       @detail = "Approving a connection names the person who approved it, and nobody is signed in. " \
         "This deployment has not turned on web sign-in, so it cannot issue a token for /mcp."
@@ -153,7 +154,7 @@ module OauthServer
     end
 
     rescue_from DomainRefused do |error|
-      SecurityTelemetry.record_auth_failure(:oauth_authorize, :domain_refused)
+      SecurityTelemetry.record_auth_failure(:oauth_authorize, :domain_refused, request: request, client_id: params[:client_id].presence)
       domains = oauth_config.allowed_domains
       @heading = "This account cannot connect"
       @detail = if domains.empty?
@@ -166,6 +167,9 @@ module OauthServer
 
     def render_error_page(error)
       Rails.logger.info("[oauth_server] #{request.request_method} #{request.path} refused: #{error.code}: #{error.description}")
+      unless error.code == "temporarily_unavailable"
+        SecurityTelemetry.record_auth_failure(:oauth_authorize, error.code, request: request, client_id: params[:client_id].presence)
+      end
       @heading = "This connection request can't be completed"
       @detail = error.description
       render :error, status: :bad_request

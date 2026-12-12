@@ -125,6 +125,15 @@ Its root IS host root, so starting dockerd here would hand every agent
 session root on the host.
 ```
 
+**The metadata block.** Because the worker starts as the namespaced root, the entrypoint can also
+program its own network namespace. Before it starts `dockerd`, it runs `bin/block-metadata-service`,
+which adds a `REJECT` for the droplet's metadata service (`169.254.169.254`) to `OUTPUT`, for the
+worker and every session it spawns, and to `DOCKER-USER`, for the nested daemon's containers. Docker
+evaluates `DOCKER-USER` before its own forwarding rules and does not flush it, so the rule survives
+`dockerd`'s setup. A failure prints a warning to the container log and the worker boots anyway. What
+the block does not stop is in
+[the limitation](/limitations/#agents-run-unsandboxed-on-the-app-host).
+
 ### Sysbox is also what makes per-session memory bounds possible
 
 A second thing rides on the container having its own cgroup namespace: `/sys/fs/cgroup` is

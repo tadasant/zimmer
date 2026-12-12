@@ -38,11 +38,11 @@ class WebSignInsController < ApplicationController
   def callback
     flow = session.delete(OAUTH_KEY)
     if params[:error].present?
-      SecurityTelemetry.record_auth_failure(:web_sign_in, :provider_error)
+      SecurityTelemetry.record_auth_failure(:web_sign_in, :provider_error, request: request)
       return render_login_error("Google did not sign you in (#{params[:error].to_s.truncate(80)}).")
     end
     unless valid_flow?(flow)
-      SecurityTelemetry.record_auth_failure(:web_sign_in, :flow_mismatch)
+      SecurityTelemetry.record_auth_failure(:web_sign_in, :flow_mismatch, request: request)
       return render_login_error("That sign-in did not start in this browser, or took too long. Start again.")
     end
 
@@ -59,7 +59,7 @@ class WebSignInsController < ApplicationController
     end
   rescue WebAuth::GoogleOauth::Rejected => e
     Rails.logger.warn("[web_auth] refused Google sign-in from #{request.remote_ip}: #{e.message}")
-    SecurityTelemetry.record_auth_failure(:web_sign_in, :rejected)
+    SecurityTelemetry.record_auth_failure(:web_sign_in, :rejected, request: request)
     render_login_error(e.message, status: :forbidden)
   rescue WebAuth::GoogleOauth::ExchangeFailed => e
     # A refused client credential is the deployment's fault and locks everyone

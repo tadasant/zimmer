@@ -26,8 +26,10 @@ jobs:
   close:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Skip PRs from the owner / org members / collaborators — only outside PRs are closed.
+    # Skip PRs from the owner / org members / collaborators, and Dependabot's
+    # dependency updates (.github/dependabot.yml) — only outside PRs are closed.
     if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&
       github.event.pull_request.author_association != 'COLLABORATOR'

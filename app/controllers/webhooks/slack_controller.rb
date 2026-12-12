@@ -23,7 +23,7 @@ module Webhooks
         signature: request.headers["X-Slack-Signature"]
       )
       unless verification.valid?
-        SecurityTelemetry.record_auth_failure(:webhook_slack, :bad_signature)
+        SecurityTelemetry.record_auth_failure(:webhook_slack, :bad_signature, request: request)
         return reject(:unauthorized, source, verification.reason)
       end
 

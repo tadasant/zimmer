@@ -98,6 +98,46 @@ class ApiKeyAuthenticationTest < ActionDispatch::IntegrationTest
     refute_key_logged entries, "never-issued"
   end
 
+  # An unknown key is the guess an alert has to see, so the refusal also ships
+  # at WARN as one `[auth_failure]` line, with the route and never the key.
+  test "an unknown key on /api and /mcp writes a WARN auth_failure line with the source and no key" do
+    entries = capture_log_entries do
+      get api_v1_sessions_path, headers: { "X-API-Key" => "never-issued", "User-Agent" => "probe/1.0" }
+      assert_response :unauthorized
+
+      mcp_tools_list(bearer: "never-issued-bearer")
+      assert_response :unauthorized
+    end
+
+    assert_logged entries, "WARN",
+      '[auth_failure] kind=api_key reason=unknown surface=api route="api/v1/sessions#index" method=GET ip="127.0.0.1"'
+    assert_logged entries, "WARN", 'user_agent="probe/1.0"'
+    assert_logged entries, "WARN", '[auth_failure] kind=api_key reason=unknown surface=mcp route="mcp#handle" method=POST'
+    refute_key_logged entries, "never-issued"
+  end
+
+  test "a revoked key's auth_failure line names the key by id" do
+    api_key, token = ApiKey.mint!(name: "revoked client")
+    api_key.revoke!
+
+    entries = capture_log_entries { mcp_tools_list(bearer: token) }
+
+    assert_response :unauthorized
+    assert_logged entries, "WARN", "[auth_failure] kind=api_key reason=revoked surface=mcp"
+    assert_logged entries, "WARN", "api_key_id=\"#{api_key.id}\""
+    refute_key_logged entries, token
+  end
+
+  test "an unknown OAuth access token on /mcp writes a WARN auth_failure line" do
+    token = "#{OauthServer::ACCESS_TOKEN_PREFIX}not-a-real-token"
+    entries = capture_log_entries { mcp_tools_list(bearer: token) }
+
+    assert_response :unauthorized
+    assert entries.any? { |severity, message| severity == "WARN" && message.match?(/\[auth_failure\] kind=oauth_access_token reason=(unknown|server_not_configured) surface=mcp/) },
+      entries.map { |e| e.join(" ") }.join("\n")
+    refute_key_logged entries, token
+  end
+
   private
 
   def mcp_tools_list(bearer:)

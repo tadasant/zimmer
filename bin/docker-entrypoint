@@ -93,6 +93,15 @@ if [ "$(id -u)" = "0" ]; then
       exit 1
     fi
 
+    # The droplet's metadata service answers anything that can reach it, with no
+    # credential. No agent session needs it, so refuse it to this namespace and to
+    # the nested daemon's containers. Before dockerd, so its DOCKER-USER rule is in
+    # place before the first container can start. A failure warns and carries on:
+    # refusing to boot would take every session down with it.
+    if ! /rails/bin/block-metadata-service; then
+      echo "Warning: could not block the cloud metadata service (169.254.169.254) for agent sessions" >&2
+    fi
+
     # --group 1000 hands the socket to the group the app runs as; without it the
     # socket is root-only and every `docker` call after the privilege drop fails.
     dockerd --group 1000 >/tmp/dockerd.log 2>&1 &
