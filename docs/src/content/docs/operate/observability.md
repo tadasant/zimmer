@@ -223,7 +223,10 @@ still growing — once is silence, and the thing being watched grows behind it.
 So a standing condition has two ways to page more than once. It can log a deliberate
 `Rails.logger.error`, with the GlitchTip event beside it carrying the detail rather than the
 notification — `SystemHealthMonitorJob` does this for a critical queue backlog, and demoting its line
-to WARN takes that alert to zero. Or it can throttle itself and give every page its own GlitchTip
+to WARN takes that alert to zero. Its line still carries the composition a responder needs first —
+`head_of_line=<queue>/<class>`, `ready_by_class=[…]`, `in_flight_by_class=[…]` and
+`oldest_in_flight_by_queue=[…]` — because triage reads VictoriaLogs and has no route to the GlitchTip
+body ([#329](https://github.com/tadasant/zimmer/issues/329)). Or it can throttle itself and give every page its own GlitchTip
 fingerprint, so each page is a new issue that notifies once — `WorkBacklog::LivenessSweep` does this
 for [stranded backlog rows](/operate/work-backlog/#the-alert-has-to-reach-a-human-more-than-once).
 Do not give a per-page fingerprint an ERROR line as well: each is a page, so the report reaches
