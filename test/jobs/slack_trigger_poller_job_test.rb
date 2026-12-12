@@ -3180,7 +3180,7 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
                    "the refused thread keeps its cursor, so its next re-check reads from the same oldest:"
       assert_equal later_cursor, condition.thread_recheck_cursors[PASSIVE_CHANNEL],
                    "a later channel never offered its turn keeps its rotation cursor"
-      assert_equal({ "condition_id" => condition.id, "channel_id" => ROTATION_CHANNEL },
+      assert_equal({ "condition_id" => condition.id, "channel_id" => ROTATION_CHANNEL, "thread_ts" => hot_parent_ts },
                    Rails.cache.read(SlackTriggerPollerJob::AGED_OUT_CATCH_UP_CACHE_KEY))
     end
   end
@@ -3207,6 +3207,29 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
       assert_in_delta Time.current.to_f,
                       Time.iso8601(Rails.cache.read(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY)).to_f, 5,
                       "a promoted pass is a full pass, and records its start like one"
+    end
+  end
+
+  test "the catch-up resumes at the thread the last pass yielded on, not the top of the hot band" do
+    with_real_cache do
+      condition, _rotation_parents, general_parents = stub_rotation_across_two_channels
+      Rails.cache.write(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY, 10.seconds.ago.utc.iso8601)
+      # The last pass ran out of budget part-way down the second channel's hot band.
+      yielded_on = general_parents.last(10)[4]
+      Rails.cache.write(SlackTriggerPollerJob::AGED_OUT_CATCH_UP_CACHE_KEY,
+                        { "condition_id" => condition.id, "channel_id" => PASSIVE_CHANNEL, "thread_ts" => yielded_on })
+
+      reads = []
+      SlackService.stubs(:get_thread_replies).with { |channel_id, parent_ts, *| reads << [ channel_id, parent_ts ] }.returns([])
+
+      SlackTriggerPollerJob.new("fresh").perform_now
+
+      in_yielded_channel = reads.select { |channel_id, _| channel_id == PASSIVE_CHANNEL }.map(&:last)
+      assert_equal [ PASSIVE_CHANNEL, yielded_on ], reads.first,
+                   "the first re-check is the thread the last pass could not reach"
+      assert_equal SlackTriggerPollerJob::MAX_TRACKED_THREAD_RECHECKS, in_yielded_channel.size,
+                   "and the walk wraps round, so the threads before it still get their turn"
+      assert_equal in_yielded_channel.uniq, in_yielded_channel
     end
   end
 

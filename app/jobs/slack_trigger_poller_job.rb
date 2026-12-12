@@ -149,18 +149,19 @@ class SlackTriggerPollerJob < ApplicationJob
   LAST_FULL_PASS_CACHE_KEY = "slack_trigger_poller:last_full_pass_started_at"
 
   # Where a pass whose aged-out re-checks yielded to a rate limit records that it owes a
-  # catch-up, and where it yielded: { "condition_id" =>, "channel_id" => }. While it is
-  # set, every pass runs as a full one (#resolve_pass) and walks conditions and channels
-  # starting from that spot (#catch_up_order), so the work the yield skipped gets the
+  # catch-up, and where it yielded: { "condition_id" =>, "channel_id" =>, "thread_ts" => }.
+  # While it is set, every pass runs as a full one (#resolve_pass) and walks conditions,
+  # channels and that channel's aged-out threads starting from that spot
+  # (#in_catch_up_order, #in_catch_up_channel_order, #resume_at_yielded_thread), so the work the yield skipped gets the
   # conversations.replies budget before anything else's aged-out work. A full pass whose
   # aged-out re-checks all ran without yielding deletes it.
   #
   # That start is what makes the yield starvation-proof. Without it, conditions and
   # channels are walked in one fixed order every pass, so under sustained pressure the
   # same early channels would spend the budget and a live aged-out thread in a later one
-  # could be skipped every minute indefinitely. Starting from where the last pass yielded
-  # and wrapping round turns the walk into a ring that resumes where it stopped, so every
-  # channel's aged-out work comes first in its turn.
+  # could be skipped every minute indefinitely. Starting from the thread where the last
+  # pass yielded and wrapping round turns the walk into a ring that resumes where it
+  # stopped, so each pass gets further round it as long as Slack accepts one re-check.
   #
   # Under sustained rate limiting every pass yields, so every pass, :20 and :40
   # included, runs as a full one. That is bounded by the yield itself: the first 429
@@ -1508,8 +1509,24 @@ class SlackTriggerPollerJob < ApplicationJob
     end
 
     hot, rotating = rotating_recheck_slice(condition, channel_id, eligible)
-    hot.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, false) } +
-      rotating.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, true) }
+    parents = hot.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, false) } +
+              rotating.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, true) }
+    resume_at_yielded_thread(parents, condition, channel_id)
+  end
+
+  # In the channel the last pass yielded in, start this pass's aged-out re-checks at the
+  # thread the 429 landed on and wrap round. Starting at the channel alone is not
+  # enough: the hot band is listed from the top every pass, so a budget that keeps
+  # running out at the same hot thread would leave the threads after it — and every
+  # channel after this one — unvisited pass after pass. Resuming at the thread makes
+  # each pass get further round the ring as long as Slack accepts at least one re-check.
+  def resume_at_yielded_thread(parents, condition, channel_id)
+    return parents unless catch_up_walk? &&
+                          @catch_up_from["condition_id"].to_i == condition.id &&
+                          @catch_up_from["channel_id"] == channel_id
+
+    start = parents.index { |parent| parent.ts == @catch_up_from["thread_ts"] }
+    start ? parents.rotate(start) : parents
   end
 
   # This poll's slice of the channel's eligible tracked threads, at most
@@ -1629,7 +1646,7 @@ class SlackTriggerPollerJob < ApplicationJob
 
     unless @aged_out_recheck_yield
       @aged_out_recheck_yield = error
-      @aged_out_yield_at = { "condition_id" => condition.id, "channel_id" => channel_id }
+      @aged_out_yield_at = { "condition_id" => condition.id, "channel_id" => channel_id, "thread_ts" => parent.ts }
     end
     note_aged_out_rechecks_skipped(1)
     true
