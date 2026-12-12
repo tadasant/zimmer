@@ -85,17 +85,43 @@ class AppUrlTest < ActiveSupport::TestCase
     refute AppUrl.placeholder?("https://zimmer.tadasant.com")
   end
 
+  # A name the Parameter Store does not hold reloads its whole namespace in the caller's request.
+  test "a base URL the deploy set is never looked up in the secret store" do
+    interpolator = mock
+    interpolator.expects(:get_env_value).never
+
+    with_prod_base_url("https://zimmer.example.org/") do
+      assert_equal "https://zimmer.example.org", AppUrl.base_url(env: "production", secrets_interpolator: interpolator)
+      assert_equal "https://zimmer.example.org",
+                   AppUrl.link_base_url("https://zimmer-mcp.example.org", env: "production", secrets_interpolator: interpolator)
+    end
+  end
+
   test "link_base_url prefers the configured base URL over the request's" do
     interpolator = stub(get_env_value: "https://zimmer.example.org/")
 
-    assert_equal "https://zimmer.example.org",
-                 AppUrl.link_base_url("https://zimmer-mcp.example.org", env: "production", secrets_interpolator: interpolator)
+    with_prod_base_url(nil) do
+      assert_equal "https://zimmer.example.org",
+                   AppUrl.link_base_url("https://zimmer-mcp.example.org", env: "production", secrets_interpolator: interpolator)
+    end
   end
 
   test "link_base_url falls back to the request's base URL when none is configured" do
     interpolator = stub(get_env_value: nil)
 
-    assert_equal "https://zimmer.self-hosted.example",
-                 AppUrl.link_base_url("https://zimmer.self-hosted.example/", env: "production", secrets_interpolator: interpolator)
+    with_prod_base_url(nil) do
+      assert_equal "https://zimmer.self-hosted.example",
+                   AppUrl.link_base_url("https://zimmer.self-hosted.example/", env: "production", secrets_interpolator: interpolator)
+    end
+  end
+
+  private
+
+  def with_prod_base_url(value)
+    original = ENV["ZIMMER_PROD_BASE_URL"]
+    ENV["ZIMMER_PROD_BASE_URL"] = value
+    yield
+  ensure
+    ENV["ZIMMER_PROD_BASE_URL"] = original
   end
 end

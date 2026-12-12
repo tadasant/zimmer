@@ -32,7 +32,8 @@ class McpServerOptions
   # Deliberately not a longer-lived cache. The staleness would land on the one
   # signal whose freshness is the point: someone who has just authorized a
   # connector at /connectors and come back to the form must not be told it is
-  # still broken.
+  # still broken. A live redraw is the one caller that takes a held list, and
+  # #for_redraw says why that does not break this.
   class Cache < ActiveSupport::CurrentAttributes
     attribute :options
   end
@@ -46,8 +47,81 @@ class McpServerOptions
   #
   # @return [Array<Hash>] `{name:, title:, scope:, description:, unavailable:, unavailable_reason:, startup_timeout_sec:}`
   def self.all
-    Cache.options ||= build
+    Cache.options ||= build_and_hold
   end
+
+  # How old the held list may be before a live redraw asks for a new one.
+  HELD_FOR = 1.minute
+  HELD_CACHE_KEY = "mcp_server_options/held"
+
+  @building = false
+  @guard = Mutex.new
+
+  class << self
+    # Runs a rebuild away from the caller. Tests make it inline.
+    attr_accessor :background
+  end
+  self.background = ->(work) { Thread.new(&work) }
+
+  # The list for a live redraw of a page somebody already has open: a broadcast runs inside the
+  # request or job that changed the session, and nobody asked it about server availability. A
+  # probe there resolves every variable of every catalog server, and one the Parameter Store lacks
+  # reloads that store, which held a status change up for six seconds.
+  #
+  # So it takes the last list built, however old, and has a list older than HELD_FOR rebuilt for
+  # the next redraw. #all stays the fresh answer and replaces the held list, which lives in
+  # Rails.cache because the two happen in different processes: the web builds the page somebody
+  # comes back to after authorizing a connector, and the worker does most redraws of it. The list
+  # holds names and availability, never a secret. With nothing held, or no cache to hold it in, it
+  # is the catalog without availability flags.
+  #
+  # @return [Array<Hash>] as #all
+  def self.for_redraw
+    return Cache.options if Cache.options
+
+    rebuild_in_background if held.nil? || held[:built_at] < HELD_FOR.ago
+    held&.dig(:options) || ServersConfig.all.map { |server| option(server, nil) }
+  end
+
+  # Forget that a rebuild is out.
+  def self.reset!
+    @guard.synchronize { @building = false }
+  end
+
+  def self.held = Rails.cache.read(HELD_CACHE_KEY)
+  private_class_method :held
+
+  # Stamped with when the build STARTED, and never put over one that started later: a slow rebuild
+  # must not undo the fresh list of a page loaded while it ran.
+  def self.build_and_hold
+    started_at = Time.current
+    options = build
+    unless held && held[:built_at] > started_at
+      Rails.cache.write(HELD_CACHE_KEY, { options: options, built_at: started_at }, expires_in: 1.day)
+    end
+    options
+  end
+  private_class_method :build_and_hold
+
+  def self.rebuild_in_background
+    @guard.synchronize do
+      return if @building
+
+      @building = true
+    end
+
+    background.call(proc do
+      Rails.application.executor.wrap { build_and_hold }
+    rescue => e
+      Rails.logger.warn "[McpServerOptions] background rebuild failed: #{e.class}: #{e.message}"
+    ensure
+      reset!
+    end)
+  rescue ThreadError => e
+    reset!
+    Rails.logger.warn "[McpServerOptions] could not start a background rebuild: #{e.message}"
+  end
+  private_class_method :rebuild_in_background
 
   # @return [Array<Hash>]
   def self.build

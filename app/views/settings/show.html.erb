@@ -185,6 +185,64 @@
         </div>
       </div>
 
+      <!-- Pre-warming Section -->
+      <div id="prewarming-settings" class="bg-white shadow-sm rounded-lg border border-gray-200">
+        <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
+          <h2 class="text-lg font-medium text-gray-900">Pre-warming</h2>
+          <p class="mt-1 text-sm text-gray-500">
+            How much Zimmer keeps ready before a session asks for it. Leave a field blank to use the
+            environment variable, or the shipped default when there is none. The pools pick a change up
+            within a minute. Every change is recorded with its reason; see
+            <%= link_to "Prewarming", prewarming_path, class: "text-indigo-600 hover:text-indigo-800" %> for how the pools are doing.
+          </p>
+        </div>
+        <div class="px-4 py-5 sm:px-6">
+          <%= form_with url: app_settings_path, method: :patch, data: { turbo: false } do %>
+            <div class="space-y-4">
+              <% @prewarming_knobs.each do |knob| %>
+                <% spec = PrewarmingKnobs.knob(knob.key) %>
+                <div>
+                  <label for="prewarming_<%= knob.key %>" class="block text-sm font-medium text-gray-900"><%= knob.label %></label>
+                  <p class="text-sm text-gray-500"><%= spec.description %></p>
+                  <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <%= number_field_tag "prewarming[#{knob.key}]", knob.stored, id: "prewarming_#{knob.key}",
+                          min: knob.min, max: knob.max, step: 1, placeholder: knob.value,
+                          class: "w-24 rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-500 focus:ring-indigo-500" %>
+                    <span class="text-xs text-gray-500">
+                      Now <%= knob.value %> (from <%= knob.source %>), <%= knob.min %>–<%= knob.max %>. <code class="font-mono"><%= spec.env %></code> is <%= knob.env_value.nil? ? "unset" : knob.env_value %>; default <%= knob.default %>.
+                    </span>
+                  </div>
+                </div>
+              <% end %>
+
+              <div>
+                <label for="prewarming_reason" class="block text-sm font-medium text-gray-900">Reason</label>
+                <p class="text-sm text-gray-500">Required for a change; it goes in the decision ledger beside the numbers it was made on.</p>
+                <%= text_field_tag "prewarming[reason]", nil, id: "prewarming_reason",
+                      class: "mt-1 w-full rounded-md border-gray-300 shadow-sm text-sm focus:border-indigo-500 focus:ring-indigo-500" %>
+              </div>
+            </div>
+
+            <div class="mt-4">
+              <%= submit_tag "Save pre-warming settings",
+                    class: "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 cursor-pointer" %>
+            </div>
+          <% end %>
+
+          <% if @prewarming_decisions.any? %>
+            <h3 class="mt-6 text-sm font-medium text-gray-900">Recent decisions</h3>
+            <ul class="mt-2 space-y-1 text-xs text-gray-600">
+              <% @prewarming_decisions.each do |decision| %>
+                <li class="break-words"><%= decision.summary %></li>
+              <% end %>
+            </ul>
+            <p class="mt-2 text-xs text-gray-500">
+              The whole ledger: <%= link_to "/supervisor/prewarming_decisions", supervisor_prewarming_decisions_path, class: "text-indigo-600 hover:text-indigo-800" %>.
+            </p>
+          <% end %>
+        </div>
+      </div>
+
       <!-- MCP Apps Section -->
       <div id="mcp-apps-settings" class="bg-white shadow-sm rounded-lg border border-gray-200">
         <div class="px-4 py-5 sm:px-6 border-b border-gray-200">

@@ -41,7 +41,8 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   Ranked; when more match, the list says so. In Ranked, *Reorder Spot Queue* (view menu) puts drag
   handles on the spot queue. A drop tells the server the nearest spot rows it landed between, as the web UI's drag-and-drop does, and the list is read again: a row
   dropped among the priority rows settles back into the spot block, since precedence cannot lift
-  it out. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
+  it out. A row let go in its own place asks the server for nothing, so its precedence stays as it
+  was. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
   priority row would lose its precedence. *Start Now*
   (press and hold a waiting session, or its session menu) takes its next turn now.
 - **[Your board](/sessions/board-v2/)** (`?view=board_v2`) draws the flat views' compact rows under your own
@@ -1128,7 +1129,12 @@ When a tap in the drill changes nothing, the job log says how far it got: `ios/b
 app's and CarPlay's logs in time order, and keeps CarPlay's as `carplay-host-log.txt` with the run.
 The drill taps again, up to three times, only when Zimmer's own record of the car
 (`carplay-drill-record.txt`, written by `CarPlayDrillRecord`, compiled under `DEBUG`) shows it ran no handler and
-redrew nothing after the tap. A tap Zimmer heard and did nothing about fails.
+redrew nothing after the tap. A tap Zimmer heard and did nothing about fails. The phone's Live screen
+writes each move of its path to the same record (`live path [old] -> [new]`, and to the app log under
+the `live` category), so the drill's Back on the phone is made again only when Live never went to its
+list, and a list covered again by a thread fails with the moves as evidence. A thread that is replaced
+(New conversation, its call moving, or its conversation ending) is replaced in place, with no push: a
+Back made while a push is still finishing can be dropped (see Known limitations).
 
 Zimmer must still be running after every step, and any crash report fails the job. The rules under
 it are in ZimmerKit and tested on Linux and macOS (`CarPlayTests`, `LiveCallScreenTests`):

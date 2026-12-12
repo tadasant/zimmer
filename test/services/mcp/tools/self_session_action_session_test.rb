@@ -12,7 +12,7 @@ class Mcp::Tools::SelfSessionActionSessionTest < ActiveSupport::TestCase
     schema = definition[:inputSchema]
 
     assert_equal "action_session", definition[:name]
-    assert_equal %w[update_notes update_title set_heartbeat set_carplay_fit pause_into_spot_queue rest_in_needs_input message_parent archive], schema[:properties][:action][:enum]
+    assert_equal %w[update_notes update_title set_heartbeat set_carplay_fit pause_into_spot_queue rest_in_needs_input message_parent fast_route_verdict archive], schema[:properties][:action][:enum]
     assert_equal %w[session_id action], schema[:required]
     assert_match(/self-management/, definition[:description])
   end
@@ -337,5 +337,45 @@ class Mcp::Tools::SelfSessionActionSessionTest < ActiveSupport::TestCase
     assert_equal "carplay_ok", session.carplay_fit
     assert_equal "session", session.carplay_fit_source
     assert_not_includes Mcp::Tools::SelfSessionActionSession::ACTIONS, "set_visibility"
+  end
+
+  # --- fast_route_verdict ---------------------------------------------------------------------
+
+  def fast_route_delivery(router:, chosen:, message_ts: "1799200100.000200")
+    SlackFastRouteDecision.create!(
+      mode: "deliver", outcome: "delivered", router_session: router, chosen_session: chosen,
+      candidate_ids: [ chosen.id ], channel_id: "C0VERDICT", message_ts: message_ts, thread_ts: "1799200000.000100"
+    )
+  end
+
+  test "fast_route_verdict records the router's judgement on the delivery it was started to check" do
+    router = sessions(:running)
+    decision = fast_route_delivery(router: router, chosen: sessions(:needs_input))
+    tool = Mcp::Tools::SelfSessionActionSession.new(context: Mcp::Context.new(tool_groups: "self_session", session_id: router.id))
+
+    result = tool.call("action" => "fast_route_verdict", "session_id" => router.id, "verdict" => "wrong",
+                       "correct_session_id" => sessions(:waiting).id, "note" => "It was about the calendar.")
+
+    assert_includes result, "## Fast-Route Verdict Recorded"
+    decision.reload
+    assert_equal [ "wrong", "router", sessions(:waiting).id, "It was about the calendar." ],
+      decision.values_at(:verdict, :verdict_source, :corrected_session_id, :verdict_note)
+    assert_not_nil decision.verdict_at
+  end
+
+  test "fast_route_verdict refuses a session with no delivery to judge, another session's, and a bad verdict" do
+    router = sessions(:running)
+    tool = Mcp::Tools::SelfSessionActionSession.new(context: Mcp::Context.new(tool_groups: "self_session", session_id: router.id))
+
+    error = assert_raises(Mcp::ToolError) { tool.call("action" => "fast_route_verdict", "session_id" => router.id, "verdict" => "right") }
+    assert_match(/was not started to check a Slack fast-route delivery/, error.message)
+
+    fast_route_delivery(router: sessions(:waiting), chosen: sessions(:needs_input))
+    error = assert_raises(Mcp::ToolError) { tool.call("action" => "fast_route_verdict", "session_id" => sessions(:waiting).id, "verdict" => "right") }
+    assert_match(/belongs to session ##{router.id}/, error.message)
+
+    fast_route_delivery(router: router, chosen: sessions(:needs_input), message_ts: "1799200100.000300")
+    error = assert_raises(Mcp::ToolError) { tool.call("action" => "fast_route_verdict", "session_id" => router.id, "verdict" => "maybe") }
+    assert_match(/must be "right" or "wrong"/, error.message)
   end
 end

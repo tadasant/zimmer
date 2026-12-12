@@ -10,6 +10,7 @@ module Mcp
     # GET /api/v1/cycle_times render — so it never parses a transcript.
     class GetCycleTime < Tool
       tool_name "get_cycle_time"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Where autonomous tasks spent their wall-clock time — the Cycle Time view (/cycle_times) as data.

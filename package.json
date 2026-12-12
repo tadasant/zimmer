@@ -1,5 +1,9 @@
 {
+  "name": "agent-orchestrator",
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.19"
+  },
+  "overrides": {
+    "postcss-selector-parser": "^6.1.5"
   }
 }

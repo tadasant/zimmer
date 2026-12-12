@@ -45,6 +45,29 @@
 # Every label set is reported, zeros included, so a series exists before its
 # first event and an alert rule never has to tell "absent" from "zero".
 #
+# == The log line
+#
+# A count says "someone is guessing"; it does not say from where. So every
+# recorded failure also writes one WARN line, which is the level the obs log
+# exporter ships (INFO never leaves the container):
+#
+#   [auth_failure] kind=api_key reason=unknown surface=mcp route="mcp#handle" method=POST ip="203.0.113.9" ...
+#
+# Every field is either drawn from a closed set (kind, reason, surface, method)
+# or `inspect`ed and truncated (route, ip, cf_ip, user_agent and the
+# LOG_CONTEXT_KEYS a call site adds), so a value cannot forge a second line.
+# Nothing secret goes in: never the presented credential, never the request
+# path (an elicitation URL carries its token in the path) — the route is the
+# controller and action instead. `kind=` and `reason=` are what an alert keys
+# on.
+#
+# QUIET_KINDS and QUIET_REASONS are counted but not logged here, because each
+# is routine legitimate traffic rather than a failed credential: `web_cable`
+# refusals already log their own line (ApplicationCable::Connection) and
+# `no_cookie` is every signed-out tab; `api_key` `missing` is every MCP client's
+# first, credential-less request, which is how OAuth discovery starts; and an
+# expired OAuth access token is a client about to refresh.
+#
 # == Failure
 #
 # Recording never raises and never waits on Redis. A flush that fails is
@@ -89,10 +112,15 @@ module SecurityTelemetry
     # code. `invalid_client` includes a client metadata document Zimmer could not
     # fetch, which is the client's host failing rather than a guess.
     "oauth_token" => %w[invalid_grant invalid_client invalid_request unsupported_grant_type invalid_target],
-    # GET/POST /oauth/authorize refused for the person. A malformed request (an
-    # unknown client_id, a bad redirect_uri) is not counted here; it shows as an
-    # `oauth` 4xx in the response counts.
-    "oauth_authorize" => %w[not_signed_in domain_refused],
+    # GET/POST /oauth/authorize refused: for the person (`not_signed_in`,
+    # `domain_refused`), or for the request by RFC 6749 error code — an unknown
+    # client_id is `invalid_client`, an unregistered redirect_uri
+    # `invalid_request`. `temporarily_unavailable` is this deployment failing,
+    # not the caller, so it is not counted.
+    "oauth_authorize" => %w[
+      not_signed_in domain_refused
+      invalid_client invalid_request invalid_redirect_uri unsupported_response_type invalid_target
+    ],
     # A plugin's API key that is valid but does not name an enabled plugin.
     "external_app" => %w[no_external_app disabled],
     # The GPT-Live delegation bearer on /live/delegation_mcp.
@@ -125,13 +153,23 @@ module SecurityTelemetry
   CLIENT_ERROR_STATUSES = %w[400 401 403 404 422 429].freeze
   CLIENT_ERROR_LABELS = (CLIENT_ERROR_STATUSES + [ OTHER ]).freeze
 
+  QUIET_KINDS = %w[web_cable].freeze
+  QUIET_REASONS = { "api_key" => %w[missing], "oauth_access_token" => %w[expired] }.freeze
+
+  # The identifiers a call site may add to the log line. Ids and public client
+  # ids only: each names a record, none of them is a credential.
+  LOG_CONTEXT_KEYS = %i[api_key_id grant_id client_id web_identity_id].freeze
+  MAX_LOG_FIELD_CHARS = 160
+
   FLUSHER_LOCK = Mutex.new
 
   module_function
 
   # @param kind [String, Symbol] one of AUTH_FAILURE_KINDS
   # @param reason [String, Symbol, nil] one of that kind's reasons; anything else is `other`
-  def record_auth_failure(kind, reason)
+  # @param request [ActionDispatch::Request, nil] where the refused request came from, for the log line
+  # @param context [Hash] LOG_CONTEXT_KEYS only; added to the log line, never to a counter
+  def record_auth_failure(kind, reason, request: nil, **context)
     kind = kind.to_s
     reasons = AUTH_FAILURE_REASONS[kind]
     if reasons.nil?
@@ -145,7 +183,50 @@ module SecurityTelemetry
 
     reason = reason.to_s
     reason = OTHER unless reasons.include?(reason)
+    log_auth_failure(kind, reason, request, context) unless quiet?(kind, reason)
     increment("auth_failure", kind, reason)
+  end
+
+  # Never raises: a log line that cannot be built must not turn a refusal into a 500.
+  def log_auth_failure(kind, reason, request, context)
+    unknown = context.keys - LOG_CONTEXT_KEYS
+    raise ArgumentError, "auth failure log context may not carry #{unknown.inspect}" if unknown.any? && Rails.env.local?
+
+    fields = { kind: kind, reason: reason }
+    if request
+      route = request.path_parameters.values_at(:controller, :action).compact.join("#")
+      fields[:surface] = surface_for(request.path)
+      fields[:route] = log_value(route)
+      fields[:method] = request.request_method.to_s[/\A[A-Z]{1,10}\z/] || OTHER
+      fields[:ip] = log_value(remote_ip(request))
+      cf_ip = request.headers["Cf-Connecting-Ip"]
+      fields[:cf_ip] = log_value(cf_ip) if cf_ip.present?
+      fields[:user_agent] = log_value(request.user_agent)
+    end
+    context.slice(*LOG_CONTEXT_KEYS).each { |name, value| fields[name] = log_value(value) unless value.nil? }
+
+    Rails.logger.warn("[auth_failure] #{fields.map { |name, value| "#{name}=#{value}" }.join(' ')}")
+    nil
+  rescue StandardError => e
+    raise if e.is_a?(ArgumentError) && Rails.env.local?
+
+    Rails.logger.error("[SecurityTelemetry] could not log #{kind}:#{reason}: #{e.class}")
+    nil
+  end
+
+  def quiet?(kind, reason)
+    QUIET_KINDS.include?(kind) || QUIET_REASONS.fetch(kind, []).include?(reason)
+  end
+
+  def log_value(value)
+    value.to_s.truncate(MAX_LOG_FIELD_CHARS).inspect
+  end
+
+  # `remote_ip` raises when Client-Ip and X-Forwarded-For disagree.
+  def remote_ip(request)
+    request.remote_ip
+  rescue ActionDispatch::RemoteIp::IpSpoofAttackError
+    "conflicting Client-Ip and X-Forwarded-For"
   end
 
   # @param stage [String, Symbol] one of WEB_SIGN_IN_STAGES

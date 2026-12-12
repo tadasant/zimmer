@@ -23,6 +23,7 @@ module Mcp
     # Read-only, like the record itself.
     class GetSessionProvenance < Tool
       tool_name "get_session_provenance"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Get a session's provenance: the lineage graph it belongs to, and the record of what Zimmer KNOWS a named human said anywhere in that graph.

@@ -11,8 +11,8 @@
       <div class="min-w-0">
         <h3 class="text-lg font-medium text-gray-900">Warm Router Process</h3>
         <p class="mt-1 text-sm text-gray-500">
-          An idle Claude Code process a Quick Router request takes instead of spawning one. It makes no
-          API call while it waits. Turn it on or off under
+          Idle Claude Code processes, one per router configuration, that a starting router session takes
+          instead of spawning one. They make no API call while they wait. Turn it on or off under
           <%= link_to "Settings → Experimental", settings_path, class: "text-blue-600 hover:text-blue-800" %>.
         </p>
       </div>

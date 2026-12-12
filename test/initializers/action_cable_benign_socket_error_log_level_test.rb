@@ -197,7 +197,7 @@ class ActionCableBenignSocketErrorLogLevelTest < ActiveSupport::TestCase
   # risk into a red test on the upgrade PR, which is where the prompt to
   # re-read the upstream source belongs.
   test "the actioncable version the overrides were verified against has not moved" do
-    assert_equal "8.1.3", ActionCable::VERSION::STRING,
+    assert_equal "8.1.4.1", ActionCable::VERSION::STRING,
       "actioncable was bumped — re-read the upstream bodies of " \
       "Connection::Base#on_error, Connection::Base#dispatch_websocket_message and " \
       "Connection::Subscriptions#remove, confirm the overrides in " \

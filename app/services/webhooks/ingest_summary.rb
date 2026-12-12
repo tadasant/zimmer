@@ -38,7 +38,34 @@ module Webhooks
       {
         window_seconds: WINDOW.to_i,
         sources: readings.values,
+        slack_passive: slack_passive_reading,
         status: status(readings)
+      }
+    end
+
+    # Which path fired the Slack messages passive listening answered: pushed by an MCP server
+    # (McpEvents::SlackPassive, seconds after the message) or found by the poller (its next pass).
+    # nil while no enabled trigger has an `mcp_event` condition serving `slack_passive`, so a
+    # deployment without the push path shows nothing.
+    #
+    # A claim is one message for one passive condition, folded or fired. `poller` is every claim the
+    # poller took on a passive condition, `poll` or `poll_record`: a message the push did not reach
+    # first, because it was left to the poller (no participation or engagement on record yet) or
+    # arrived after the poller's pass. It never moves the report's status.
+    def slack_passive_reading
+      feeds = TriggerCondition.mcp_event.joins(:trigger).where(triggers: { status: "enabled" })
+        .where("trigger_conditions.configuration->>'serves' = ?", McpEvents::SlackPassive::SERVES)
+      return nil unless feeds.exists?
+
+      passive = TriggerCondition.slack.where(
+        "trigger_conditions.configuration->>'event_type' IN (?)", TriggerCondition::PASSIVE_EVENT_TYPES
+      ).where(trigger_id: feeds.select(:trigger_id))
+      counts = TriggerEventClaim.where(created_at: @since.., trigger_condition_id: passive.select(:id)).group(:claimed_via).count
+
+      {
+        feeds: feeds.count,
+        push_claims_in_window: counts.fetch(McpEvents::SlackPassive::CLAIM_VIA, 0),
+        poller_claims_in_window: counts.fetch("poll", 0) + counts.fetch("poll_record", 0)
       }
     end
 

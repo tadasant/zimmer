@@ -32,7 +32,9 @@
 #     takes); `payload_filters` are checked by Zimmer on each event's top-level payload fields, so
 #     who may fire a trigger stays decided here even when the server also filters. `coalesce_key`
 #     (optional) names a payload field: events with the same value for it, within the trigger's
-#     coalesce window, fire one session instead of one each.
+#     coalesce window, fire one session instead of one each. `"serves" => "slack_passive"` makes
+#     the condition a push feed for its trigger's passive-listening Slack conditions instead of a
+#     firing condition of its own (McpEvents::SlackPassive).
 #
 # Both GitHub types are polled by GithubTriggerPollerJob, which owns the runtime keys
 # it stores back into `configuration` (GITHUB_POLL_STATE_KEYS). See that job for the
@@ -158,6 +160,11 @@ class TriggerCondition < ApplicationRecord
   # What an `mcp_event` condition's subscription is: changing any of these is a different stream of
   # events, so the cursor is dropped and the new one baselined rather than replayed.
   MCP_EVENT_SUBSCRIPTION_KEYS = %w[server event_name arguments].freeze
+
+  # What an `mcp_event` condition may hand its events to instead of firing one session per event
+  # (or per burst) itself. `slack_passive`: the trigger's passive-listening Slack conditions, which
+  # decide whether each Slack message continues a conversation Zimmer is in (McpEvents::SlackPassive).
+  MCP_EVENT_SERVES = %w[slack_passive].freeze
 
   # A recurring schedule may name catalog MCP servers it must be able to reach before it fires
   # (`require_reachable`) — a laptop-hosted server behind strad, typically. While any of them is
@@ -443,6 +450,18 @@ class TriggerCondition < ApplicationRecord
     return nil unless value.is_a?(String) || value.is_a?(Numeric)
 
     value.to_s.strip.presence
+  end
+
+  # What this condition hands its events to instead of firing on them itself (MCP_EVENT_SERVES), or
+  # nil for an ordinary `mcp_event` condition.
+  def mcp_event_serves
+    configuration["serves"].to_s.strip.presence
+  end
+
+  # Whether this condition is a push feed for its trigger's passive-listening Slack conditions: each
+  # Slack message its server announces goes to McpEvents::SlackPassive, never to a session of its own.
+  def serves_slack_passive?
+    condition_type == "mcp_event" && mcp_event_serves == "slack_passive"
   end
 
   # The server's opaque cursor; nil until the condition is baselined.
@@ -958,7 +977,8 @@ class TriggerCondition < ApplicationRecord
     when "mcp_event"
       filtered = mcp_event_payload_filters.any? ? ", filtered on #{mcp_event_payload_filters.keys.join(', ')}" : ""
       coalesced = mcp_event_coalesce_key ? ", coalesced by #{mcp_event_coalesce_key}" : ""
-      "MCP Event: #{mcp_event_name || '(no event)'} from #{mcp_event_server || '(no server)'}#{filtered}#{coalesced}"
+      serves = serves_slack_passive? ? ", feeding Slack passive listening" : ""
+      "MCP Event: #{mcp_event_name || '(no event)'} from #{mcp_event_server || '(no server)'}#{filtered}#{coalesced}#{serves}"
     when "schedule"
       schedule_description || "Schedule trigger"
     when "ao_event"
@@ -1257,6 +1277,12 @@ class TriggerCondition < ApplicationRecord
       end
     end
     %w[server event_name].each { |key| configuration[key] = configuration[key].to_s.strip if configuration.key?(key) }
+    # A blank `serves` is an ordinary condition: the form submits the empty choice.
+    if configuration.key?("serves")
+      serves = configuration["serves"]
+      serves = serves.strip if serves.is_a?(String)
+      serves.blank? ? configuration.delete("serves") : configuration["serves"] = serves
+    end
     # A blank coalesce key is no coalesce key: the form submits the empty field.
     if configuration.key?("coalesce_key")
       key = configuration["coalesce_key"]
@@ -1646,6 +1672,26 @@ class TriggerCondition < ApplicationRecord
     coalesce_key = configuration["coalesce_key"]
     if !coalesce_key.nil? && !(coalesce_key.is_a?(String) && coalesce_key.match?(MCP_EVENT_FIELD_FORMAT))
       errors.add(:configuration, "coalesce_key must be a payload field name, such as chat_id")
+    end
+
+    serves = configuration["serves"]
+    if !serves.nil? && !MCP_EVENT_SERVES.include?(serves)
+      errors.add(:configuration, "serves must be one of: #{MCP_EVENT_SERVES.join(', ')}")
+    elsif serves == "slack_passive" && configuration["coalesce_key"].present?
+      # The passive conditions coalesce by Slack's own rule (conversation and author); a payload
+      # coalesce key would never be read.
+      errors.add(:configuration, "coalesce_key does nothing on a condition that serves slack_passive; leave it out")
+    end
+
+    # `addressed_to_bot: false` is every message in every channel the bot is in. As an ordinary
+    # condition that is a session per Slack message, and a backlog of them from the kept cursor, so
+    # only a feed for passive listening may ask for it.
+    if McpEvents::SlackMessage.message_posted?(server, name) && mcp_event_arguments["addressed_to_bot"] == false &&
+       !serves_slack_passive?
+      errors.add(:configuration, "arguments addressed_to_bot: false subscribes to every Slack message in every channel " \
+                                 "the bot is in, so this condition would start a session per message. Set serves to " \
+                                 "slack_passive (on the trigger with the passive-listening Slack conditions), or set " \
+                                 "addressed_to_bot to true")
     end
   end
 

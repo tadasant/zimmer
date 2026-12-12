@@ -1,0 +1,55 @@
+<%# The Slack fast route: which switch is on, what it did, and how its choices held up. %>
+<%#
+  SlackFastRouteDecision.summary, wrapped by HealthMonitorService#slack_fast_route_health.
+  Same object as the REST health report and `get_system_health`.
+%>
+<% route = health_report[:slack_fast_route_health] %>
+<% if route %>
+<div class="mt-6 bg-white rounded-lg shadow" id="slack-fast-route">
+  <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="min-w-0">
+        <h3 class="text-lg font-medium text-gray-900">Slack Fast Route</h3>
+        <p class="mt-1 text-sm text-gray-500">
+          A fast model picks which session already in a Slack thread a new reply is for. In shadow it only
+          records the pick; in deliver it queues the reply into that session and the router checks it.
+          Switch it under <%= link_to "Settings → Experimental", settings_path, class: "text-blue-600 hover:text-blue-800" %>;
+          every decision is at <%= link_to "/supervisor", supervisor_slack_fast_route_decisions_path, class: "text-blue-600 hover:text-blue-800" %>.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
+        <%= status_badge(route[:status]) %>
+      </div>
+    </div>
+  </div>
+
+  <div class="px-4 py-5 sm:p-6">
+    <% outcomes = route[:outcomes] || {} %>
+    <% verdicts = route[:verdicts] || {} %>
+    <dl class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
+      <% [ [ "Thread replies", route[:total] ], [ "Delivered", outcomes["delivered"] ], [ "Judged right", verdicts["right"] ], [ "Judged wrong", verdicts["wrong"] ] ].each do |label, count| %>
+        <div class="text-center">
+          <dt class="text-sm font-medium text-gray-500"><%= label %></dt>
+          <dd class="mt-1 text-2xl font-semibold text-gray-900"><%= number_with_delimiter(count.to_i) %></dd>
+        </div>
+      <% end %>
+    </dl>
+
+    <p class="text-sm text-gray-600 mb-4 break-words">
+      <%= route[:status].message %>
+      Counts cover the last <%= route[:window_days] %> days.
+      <% if route[:median_latency_ms] %>The model answers in <%= route[:median_latency_ms] %>ms at the median.<% end %>
+    </p>
+
+    <% [ [ "Outcomes", outcomes ], [ "Verdicts", verdicts ] ].each do |label, counts| %>
+      <% next if counts.empty? %>
+      <p class="text-sm text-gray-600 mb-2 break-words">
+        <%= label %>:
+        <% counts.sort_by { |_, count| -count }.each_with_index do |(key, count), index| %>
+          <%= ", " if index.positive? %><code class="font-mono text-xs"><%= key %></code> <%= count %>
+        <% end %>
+      </p>
+    <% end %>
+  </div>
+</div>
+<% end %>

@@ -715,6 +715,16 @@ class Api::V1::ElicitationsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes logged.first, "\n"
   end
 
+  test "the reachability probe's 401 is not logged or counted as an auth failure" do
+    probe = ElicitationEndpoint::PROBE_REQUEST_ID
+    entries = capture_log_entries do
+      get "#{ElicitationEndpoint::PATH}/#{ElicitationEndpoint::SESSION_SEGMENT}/#{probe}/#{probe}"
+    end
+
+    assert_response :unauthorized
+    refute entries.any? { |_severity, message| message.include?("[auth_failure]") }
+  end
+
   private
 
   def protocol_create_path(session = @session)

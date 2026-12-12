@@ -23,6 +23,48 @@ module ParameterStore
       assert_equal({ "MCP_REGION" => "us-east1" }, @client.resolve(@namespace))
     end
 
+    test "reads a full slice of parameters at once, never more, and keeps the list's order" do
+      names = Array.new(GcpClient::FANOUT * 2) { |i| format("VAR_%02d", i) }
+      names.each { |name| @fake.seed_plain(name, name.downcase) }
+      in_flight = Concurrent::AtomicFixnum.new
+      peak = Concurrent::AtomicFixnum.new
+      # Opens only when a whole slice is waiting on it, so one-at-a-time reads time out here.
+      barrier = Concurrent::CyclicBarrier.new(GcpClient::FANOUT)
+      client = client_around(@fake) do |url, request|
+        next request.call unless url.end_with?("/versions?pageSize=100")
+
+        peak.update { |seen| [ seen, in_flight.increment ].max }
+        assert barrier.wait(10), "a slice must be read concurrently"
+        request.call.tap { in_flight.decrement }
+      end
+
+      resolved = client.resolve(@namespace)
+
+      assert_equal names, resolved.keys
+      assert_equal names.map(&:downcase), resolved.values
+      assert_equal GcpClient::FANOUT, peak.value
+    end
+
+    test "one parameter that cannot be read fails the whole read, after every other read has finished" do
+      3.times { |i| @fake.seed_plain("VAR_#{i}", "x") }
+      broken = Namespace.parameter_id(Namespace.parameter_path("VAR_1"))
+      started = Concurrent::AtomicFixnum.new
+      finished = Concurrent::AtomicFixnum.new
+      client = client_around(@fake) do |url, request|
+        next request.call unless url.include?("/versions?")
+
+        started.increment
+        next [ 503, "" ] if url.include?("/#{broken}/")
+
+        request.call.tap { finished.increment }
+      end
+
+      error = assert_raises(StoreError) { client.resolve(@namespace) }
+
+      assert_equal 503, error.status
+      assert_equal [ 3, 2 ], [ started.value, finished.value ]
+    end
+
     test "the secret value never touches a Parameter Manager payload" do
       @fake.seed_secret("STRAD_API_KEY", "sk-live-value")
 
@@ -317,6 +359,19 @@ module ParameterStore
       io.string
     ensure
       Rails.logger = previous
+    end
+
+    # A client whose every request goes through the block, which gets the URL and a
+    # proc that asks the fake store.
+    def client_around(fake, &block)
+      transport = Object.new
+      transport.define_singleton_method(:request) do |method, url, headers, body|
+        block.call(url, -> { fake.request(method, url, headers, body) })
+      end
+      account = Object.new
+      account.define_singleton_method(:access_token) { |**| "fake-token" }
+      GcpClient.new(project_id: FakeParameterStore::PROJECT, account: account, location: FakeParameterStore::LOCATION,
+        pm_api_base: FakeParameterStore::PM_BASE, sm_api_base: FakeParameterStore::SM_BASE, transport: transport)
     end
   end
 end

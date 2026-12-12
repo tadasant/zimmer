@@ -790,8 +790,10 @@ same REST routes, with the same **Enable voice** and **Type instead**. The butto
 current conversation with voice on and the call starting. When none is open it starts a new one
 with voice on. One tap on **Type instead** turns voice off in that thread. **New conversation** on
 the thread's toolbar and its confirmation are the two taps to a fresh one, in whichever mode the
-thread is in. Back leads to the Live list. The web's `/live` keeps its own entry, which opens the
-list. Starting a call on the phone
+thread is in. Back leads to the Live list, which reads again as it comes back into view. A thread
+whose conversation ends elsewhere, for instance by the car's New, moves to the conversation that is
+current, but only while it is on screen: Back pressed just as the conversation ends stays on the
+list. The web's `/live` keeps its own entry, which opens the list. Starting a call on the phone
 turns voice on first (`POST …/mode`), so Enable voice, Talk and the car's tiles all take the
 same path. A call on the phone opens a **WebSocket** to OpenAI rather than WebRTC.
 It uses the `websocket_url` the client-secret call returns, sends 24 kHz PCM16 as

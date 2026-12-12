@@ -63,6 +63,23 @@
       </div>
     <% end %>
 
+    <% if (passive = inbound[:slack_passive]) %>
+      <div>
+        <h4 class="text-sm font-semibold text-gray-900">Slack passive listening</h4>
+        <p class="mt-1 text-sm text-gray-500">Messages a passive condition answered, by the path that found them first.</p>
+        <dl class="mt-3 grid grid-cols-2 gap-4">
+          <div class="text-center">
+            <dt class="text-sm font-medium text-gray-500">Pushed</dt>
+            <dd class="mt-1 text-2xl font-semibold text-gray-900"><%= passive[:push_claims_in_window] %></dd>
+          </div>
+          <div class="text-center">
+            <dt class="text-sm font-medium text-gray-500">Poller</dt>
+            <dd class="mt-1 text-2xl font-semibold text-gray-900"><%= passive[:poller_claims_in_window] %></dd>
+          </div>
+        </dl>
+      </div>
+    <% end %>
+
     <p class="text-sm text-gray-500"><%= inbound[:status].message %></p>
   </div>
 </div>

@@ -141,7 +141,10 @@ module Mcp
           burst in one Slack channel. The first poll baselines, so nothing older fires; changing server, event or
           arguments re-baselines. Payload fields are untrusted: name them `{{event.<field>|untrusted}}`, or
           `{{event.<field>|id}}` for an identifier (rendered only in an id's shape) — a bare
-          `{{event.<field>}}` is refused. `{{event_id}}` may be bare.
+          `{{event.<field>}}` is refused. `{{event_id}}` may be bare. `"serves": "slack_passive"` makes the
+          condition fire no session of its own: each Slack message it receives goes to the SAME trigger's
+          passive_listen_thread / passive_listen_channel conditions, which fire within seconds when Zimmer is
+          in that thread or recently posted in that channel (the poller still catches the rest).
         - **schedule**: Triggered on a recurring or one-time schedule
         - **ao_event**: Triggered by an internal Zimmer event (requires configuration with event_name)
         - **github_label**: Triggered when a watched label is ADDED to a PR/issue in a watched repo
@@ -942,6 +945,13 @@ module Mcp
                            "condition's user-facing keys, so this would fire one session per event again. Send " \
                            "coalesce_key to keep it (or null to drop it on purpose), or omit configuration to " \
                            "leave the condition as it is."
+        end
+        if target.serves_slack_passive? && !incoming.key?("serves")
+          raise ToolError, "#{field} omits \"serves\" from the configuration of condition #{target.id}, which " \
+                           "hands its events to this trigger's Slack passive listening. configuration replaces the " \
+                           "condition's user-facing keys, so this would fire one session per event it receives. Send " \
+                           "serves to keep it (or null to drop it on purpose), or omit configuration to leave the " \
+                           "condition as it is."
         end
         return if target.mcp_event_payload_filters.empty?
         return if incoming.key?("payload_filters")

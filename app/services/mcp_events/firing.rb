@@ -56,8 +56,8 @@ module McpEvents
 
     # Claim and fire one event, or one group of events (#coalesced_groups). Returns a Session,
     # :folded (queued into the session an earlier event of the same group started), :filtered,
-    # :duplicate, :held, :rolled_back (the condition was edited while the event was in hand) or
-    # :failed.
+    # :duplicate, :held, :rolled_back (the condition was edited while the event was in hand),
+    # :failed, or SlackPassive::OUTCOME (below).
     #
     # A group fires ONE session: its first unclaimed event is the head the template renders, and the
     # rest are listed in a note appended to the prompt (#folded_events_note). Every event in it is
@@ -72,8 +72,14 @@ module McpEvents
     #
     # +subscription+ is the condition's mcp_event_subscription when the event was read; +cursor+ the
     # poll cursor it was read from, or ANY_CURSOR. Either having moved under the lock rolls back.
+    #
+    # A condition that serves `slack_passive` fires no session of its own: each event goes to
+    # SlackPassive, which may fire the trigger's passive Slack conditions, and the result is
+    # SlackPassive::OUTCOME. That path claims under the Slack conditions' keys, never this one's.
     def settle(condition, subscription, occurrences, via:, cursor: ANY_CURSOR, log_tag: "McpEvents::Firing")
       occurrences = [ occurrences ] unless occurrences.is_a?(Array)
+      return SlackPassive.serve(condition, occurrences, log_tag: log_tag) if condition.serves_slack_passive?
+
       occurrences = occurrences.select { |occurrence| condition.mcp_event_payload_allowed?(occurrence.data) }
       return :filtered if occurrences.empty?
 
@@ -85,6 +91,9 @@ module McpEvents
       outcome = :rolled_back
       # Before the transaction: it makes Slack API calls.
       slack_messages = read_slack_messages(condition, keyed)
+      # The Slack fast route (SlackFastRoute) may ask a model, so it decides out here too. One message
+      # at a time: a burst is left to the router.
+      fast_route = prepare_fast_route(condition, occurrences.first, slack_messages) if occurrences.one?
       ActiveRecord::Base.transaction do
         # Re-read the row under a lock: an edit that landed while the event was in hand must not be
         # written over, and one that changed the subscription makes the event moot.
@@ -121,7 +130,8 @@ module McpEvents
           end
         end
 
-        outcome = fire!(condition, fresh.first, folded: fresh.drop(1), slack_messages: slack_messages)
+        outcome = fire!(condition, fresh.first, folded: fresh.drop(1), slack_messages: slack_messages,
+          fast_route: (fast_route if fresh.one?))
         if outcome.is_a?(Session)
           TriggerEventClaim.where(trigger_condition_id: condition.id, event_key: won)
             .update_all(session_id: outcome.id, anchor_ts: group_key ? anchor_ts(fresh.first) : nil)
@@ -155,7 +165,30 @@ module McpEvents
       SlackMessage.read_all(condition, keyed.except(*claimed).values)
     end
 
-    def fire!(condition, occurrence, folded: [], slack_messages: {})
+    # What the Slack fast route needs of the Slack message +occurrence+ announced, or nil when Slack
+    # did not establish one. Only Slack's own answer is used (SlackMessage), never the payload's text.
+    def prepare_fast_route(condition, occurrence, slack_messages)
+      message = slack_messages[occurrence.event_id]
+      return nil if message.nil?
+
+      author = User.for_slack_user_id(message.author_id) if message.author_id
+      SlackFastRoute.prepare(
+        trigger: condition.trigger,
+        message: SlackFastRoute::Message.new(
+          channel_id: message.channel_id,
+          ts: message.ts,
+          thread_ts: message.thread_ts,
+          text: message.text,
+          author_id: message.author_id,
+          author_name: author&.display_name || message.author_id,
+          permalink: message.permalink,
+          channel_name: message.channel_name,
+          event_type: message.event_type
+        )
+      )
+    end
+
+    def fire!(condition, occurrence, folded: [], slack_messages: {}, fast_route: nil)
       trigger = condition.trigger
       prompt = trigger.interpolate_prompt(event: "mcp_event", event_id: occurrence.event_id, event_data: occurrence.data)
       if folded.any?
@@ -178,9 +211,14 @@ module McpEvents
 
       # Held already by #settle; taking it again is a no-op that keeps this safe to call alone.
       Trigger.lock_spawn_for_transaction!(trigger.id)
-      session = trigger.create_session!(
-        prompt: prompt, session_metadata: metadata, turn_source: (TurnSource.for_genesis(SessionGenesis::SLACK) if message)
-      )
+      # With the fast route on, a thread reply may also be queued into the session it is for, and the
+      # router this starts is told so (the note) and checks it.
+      session = SlackFastRoute.fire(fast_route, trigger: trigger) do |fast_route_note|
+        trigger.create_session!(
+          prompt: [ prompt, fast_route_note ].compact.join("\n\n"),
+          session_metadata: metadata, turn_source: (TurnSource.for_genesis(SessionGenesis::SLACK) if message)
+        )
+      end
 
       return :held if session.nil?
       return :held if %i[skipped_pending_exists dropped].include?(trigger.last_follow_up_status)

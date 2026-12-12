@@ -226,4 +226,49 @@ class AppSettingsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to settings_path
     assert_equal({}, AppSetting.current.extension_states)
   end
+
+  # --- Pre-warming --------------------------------------------------------------
+
+  test "the pre-warming form changes the knobs and writes a ledger row with a web actor" do
+    PrewarmingDecision.delete_all
+
+    patch app_settings_path, params: {
+      prewarming: { warm_router_processes: "0", warm_clone_pool_size: "", warm_clone_pool_max_clones: "14",
+                    reason: "router processes off while the box is short on memory" }
+    }
+
+    assert_redirected_to settings_path(anchor: "prewarming-settings")
+    assert_match(/Pre-warming updated/, flash[:notice])
+    setting = AppSetting.current
+    assert_equal 0, setting.warm_router_processes, "a person may turn a pool off, and move more than one step"
+    assert_nil setting.warm_clone_pool_size
+    assert_equal 14, setting.warm_clone_pool_max_clones
+
+    rows = PrewarmingDecision.order(:id).to_a
+    assert_equal [ [ "warm_router_processes", 2, 0 ], [ "warm_clone_pool_max_clones", 10, 14 ] ],
+                 rows.map { |row| [ row.knob, row.from_value, row.to_value ] }
+    assert(rows.all? { |row| row.actor.start_with?(AppSettingsController::CHANGE_SOURCE) })
+    assert_equal "router processes off while the box is short on memory", rows.first.reason
+  end
+
+  test "a pre-warming change without a reason is refused and records nothing" do
+    PrewarmingDecision.delete_all
+
+    patch app_settings_path, params: { prewarming: { warm_clone_pool_max_clones: "14", reason: "" } }
+
+    assert_redirected_to settings_path(anchor: "prewarming-settings")
+    assert_match(/reason is required/, flash[:alert])
+    assert_nil AppSetting.current.warm_clone_pool_max_clones
+    assert_equal 0, PrewarmingDecision.count
+  end
+
+  test "the settings page renders the pre-warming section" do
+    get settings_path
+
+    assert_response :success
+    assert_select "#prewarming-settings input[name='prewarming[warm_router_processes]']"
+    assert_select "#prewarming-settings input[name='prewarming[warm_clone_pool_size]']"
+    assert_select "#prewarming-settings input[name='prewarming[warm_clone_pool_max_clones]']"
+    assert_select "#prewarming-settings input[name='prewarming[reason]']"
+  end
 end

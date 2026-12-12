@@ -220,12 +220,10 @@ struct SessionListView: View {
 
     /// A drop: the rows stay where it left them while the server is told the rows of the same
     /// class it landed between and works out the precedence, as the web UI's Ranked view does.
+    /// A drop that leaves the order as it was asks nothing of the server (`BoardView.drop`).
     private func drop(_ rows: [SessionSummary], from source: IndexSet, to destination: Int) {
-        var moved = rows
-        moved.move(fromOffsets: source, toOffset: destination)
-        guard let from = source.first, let index = moved.firstIndex(where: { $0.id == rows[from].id }) else { return }
-        let (above, below) = BoardView.dropNeighbours(moved, at: index)
-        Task { await model.reorder(moved, id: moved[index].id, above: above, below: below) }
+        guard let drop = BoardView.drop(rows, from: source, to: destination) else { return }
+        Task { await model.reorder(drop.moved, id: drop.id, above: drop.above, below: drop.below) }
     }
 
     private var incompleteNotice: String {

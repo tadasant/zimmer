@@ -133,9 +133,8 @@ class GitCloneService
     #   agent root declares in the *current* catalog, so a root whose directory was renamed
     #   after the session was created still resolves (#921).
     # @param warm [Boolean] take a ready-made clone from WarmClonePool when it has
-    #   one for this repository and branch, instead of cloning. Only honoured for a
-    #   generated path; the pool's absence or a failed claim falls through to an
-    #   ordinary clone.
+    #   one for this repository and branch, instead of cloning. The pool's absence or
+    #   a failed claim falls through to an ordinary clone.
     # @return [Hash] hash with :clone_path, :working_directory, :subdirectory and :warm keys
     #   (:subdirectory is the path the clone actually landed on — the fallback, when one was taken;
     #   :warm is whether the clone came from the pool)
@@ -168,7 +167,9 @@ class GitCloneService
         clone_path = generate_clone_path(repo_url, branch)
       end
 
-      claimed_warm = warm && requested_path.nil? && WarmClonePool.claim(repo_url, branch, into: clone_path)
+      # The pool renames a finished clone onto the path, which Linux allows over the empty
+      # directory just claimed, and refuses over anything else.
+      claimed_warm = warm && WarmClonePool.claim(repo_url, branch, into: clone_path)
 
       unless claimed_warm
         # Refuse to start a clone the volume cannot hold. Prunes orphaned clones

@@ -4727,7 +4727,14 @@ class SessionTest < ActiveSupport::TestCase
   test "the metadata broadcast locals carry each server's availability" do
     session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Test")
 
-    locals = with_mixed_availability_catalog { session.send(:metadata_broadcast_locals) }
+    # The broadcast reuses the list the page load built (McpServerOptions.for_redraw).
+    locals = Rails.stub(:cache, ActiveSupport::Cache::MemoryStore.new) do
+      with_mixed_availability_catalog do
+        McpServerOptions.all
+        McpServerOptions::Cache.reset
+        session.send(:metadata_broadcast_locals)
+      end
+    end
     servers = locals[:servers_for_select]
 
     assert_equal %w[context7 zimmer-self-session strad-secrets-staging-rw strad-secrets-oauth],

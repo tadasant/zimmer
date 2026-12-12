@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class SecurityTelemetryTest < ActiveSupport::TestCase
   include SecurityTelemetryTestHelpers
@@ -39,6 +40,57 @@ class SecurityTelemetryTest < ActiveSupport::TestCase
     reasons = report[:auth_failures_by_kind_and_reason]["oauth_token"]
     assert_equal 2, reasons["other"]
     refute reasons.key?("203.0.113.9")
+  end
+
+  test "a failure writes one WARN auth_failure line with the source, never the path" do
+    request = ActionDispatch::TestRequest.create(
+      "REQUEST_METHOD" => "POST", "PATH_INFO" => "/api/v1/elicitations/secret-token-in-path",
+      "REMOTE_ADDR" => "203.0.113.9", "HTTP_USER_AGENT" => "probe\nforged line", "HTTP_CF_CONNECTING_IP" => "198.51.100.4"
+    )
+    request.path_parameters = { controller: "api/v1/elicitations", action: "create" }
+
+    entries = capture_log_entries do
+      SecurityTelemetry.record_auth_failure(:elicitation_token, :invalid, request: request)
+      SecurityTelemetry.record_auth_failure(:oauth_token, :invalid_grant, client_id: "zmc_1")
+    end
+
+    lines = entries.select { |_severity, message| message.start_with?("[auth_failure]") }
+    assert_equal [ "WARN", "WARN" ], lines.map(&:first)
+    assert_equal '[auth_failure] kind=elicitation_token reason=invalid surface=api route="api/v1/elicitations#create" ' \
+      'method=POST ip="203.0.113.9" cf_ip="198.51.100.4" user_agent="probe\\nforged line"', lines.first.last
+    assert_equal '[auth_failure] kind=oauth_token reason=invalid_grant client_id="zmc_1"', lines.last.last
+    refute entries.any? { |_severity, message| message.include?("secret-token-in-path") }
+  end
+
+  test "a quiet kind is counted but writes no auth_failure line" do
+    entries = capture_log_entries { SecurityTelemetry.record_auth_failure(:web_cable, :no_cookie) }
+    refute entries.any? { |_severity, message| message.include?("[auth_failure]") }
+  end
+
+  test "routine reasons are counted but write no auth_failure line" do
+    entries = capture_log_entries do
+      SecurityTelemetry.record_auth_failure(:api_key, :missing)
+      SecurityTelemetry.record_auth_failure(:oauth_access_token, :expired)
+    end
+    refute entries.any? { |_severity, message| message.include?("[auth_failure]") }
+  end
+
+  test "outside local envs a log line that cannot be written never raises" do
+    request = ActionDispatch::TestRequest.create("REMOTE_ADDR" => "203.0.113.9")
+    request.path_parameters = { controller: "mcp", action: "handle" }
+    request.stubs(:remote_ip).raises(ActionDispatch::RemoteIp::IpSpoofAttackError)
+
+    entries = capture_log_entries { SecurityTelemetry.record_auth_failure(:api_key, :unknown, request: request) }
+    assert entries.any? { |severity, message| severity == "WARN" && message.include?('ip="conflicting Client-Ip and X-Forwarded-For"') },
+      "a spoofed-IP conflict still writes the line"
+
+    Rails.env.stubs(:local?).returns(false)
+    Rails.logger.stubs(:warn).raises(IOError)
+    assert_nil SecurityTelemetry.log_auth_failure("api_key", "unknown", request, { token: "not-allowed" })
+  end
+
+  test "a log context key outside the allowed set raises where tests run" do
+    assert_raises(ArgumentError) { SecurityTelemetry.record_auth_failure(:api_key, :unknown, token: "x") }
   end
 
   test "an unknown kind is a bug at the call site and raises where tests run" do

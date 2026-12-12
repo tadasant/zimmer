@@ -269,7 +269,7 @@
         <p class="mt-1 text-sm text-gray-600">
           Ready-made git clones a starting session claims instead of cloning. Scope <code class="font-mono text-xs">router</code>
           keeps them for the Quick Router alone; <code class="font-mono text-xs">active</code> for every recently active agent root
-          (Settings → Experimental → Warm clones for every active root). <code class="font-mono text-xs">QUICK_ROUTER_WARM_CLONES=0</code> turns it off.
+          (Settings → Experimental → Warm clones for every active root). Setting warm clones per key to 0 (Settings → Pre-warming) turns it off.
         </p>
         <% if @clone_pool[:error] %>
           <p class="mt-2 text-sm text-yellow-700 break-words">Current state could not be read: <%= @clone_pool[:error] %></p>

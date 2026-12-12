@@ -292,10 +292,10 @@ class HealthController < ApplicationController
 
   # True when the client Rails resolved is the host's loopback.
   #
-  # A request carrying an RFC 7239 `Forwarded` header is never the host's: Rails
-  # prefers that header over X-Forwarded-For, nothing on the collector's path
-  # sets it, and a client could otherwise name 127.0.0.1 there. An address
-  # remote_ip cannot settle (a spoofed Client-IP raises) is not the host's either.
+  # StripClientAddressHeaders drops a `Forwarded` header before it gets here, so the
+  # first line is a backstop: should that middleware ever go, a client could
+  # otherwise name 127.0.0.1 there. An address remote_ip cannot settle is not the
+  # host's either.
   def request_from_the_host?
     return false if request.headers["Forwarded"].present?
 

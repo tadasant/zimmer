@@ -57,6 +57,7 @@ module Mcp
       MAX_METADATA_VALUE_CHARS = 300
 
       tool_name "get_session"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Get detailed information about a specific agent session.

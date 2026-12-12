@@ -17,6 +17,8 @@
 # Every call is one `tool_call` row on the voice-engine ledger, under the
 # delegation's id, which is how ClaudeDelegate learns that Claude hung up.
 class LiveDelegationMcpController < McpController
+  # A delegation token is refused without a query, and SlowMcpRequestLog does not cover this path.
+  skip_before_action :time_database_connection
   skip_before_action :authenticate_api_key
   before_action :authenticate_delegation_token
 
@@ -46,7 +48,7 @@ class LiveDelegationMcpController < McpController
       else "its conversation is no longer an active gpt_live_claude call"
       end
       Rails.logger.warn("[live.claude] #{request.request_method} #{request.path} refused from #{request.remote_ip}: #{reason}")
-      SecurityTelemetry.record_auth_failure(:live_delegation_token, :invalid)
+      SecurityTelemetry.record_auth_failure(:live_delegation_token, :invalid, request: request)
       render_api_error("Unauthorized", "Invalid or expired delegation token", status: :unauthorized)
     end
   end

@@ -162,7 +162,7 @@ module SlackTriggerFiring
   # Appended to the first prompt when the poller finds a burst in one pass. With
   # `follow_up: true` it is instead a message of its own, queued into a session the
   # burst already started — how the webhook folds a burst that arrives one message
-  # per delivery (see SlackEventJob#fold_into_session).
+  # per delivery (see #fold_slack_message_into_session).
   #
   # `permalinks` is passed in rather than resolved here: the caller needs the same
   # links for the human-message records, and each one costs a Slack API call.
@@ -251,30 +251,41 @@ module SlackTriggerFiring
   # Fire +condition+'s trigger for +message+ and the messages folded into it, and return the
   # session, or nil when nothing was spawned.
   #
-  # +via+ is "poll" or "webhook". A webhook fire always claims its messages in
-  # TriggerEventClaim before it spawns; a poll fire does so only while the webhook path is switched
-  # on, so with Slack on `poll` the poller takes no lock and lets no claim decide anything. The claim
-  # happens in the same transaction as the spawn, so a message the other path already fired is not
-  # fired again, and a fire that raises releases its claim with its rollback.
+  # +via+ is "poll", "webhook" or "mcp_event_passive". A webhook or MCP-event fire always claims its
+  # messages in TriggerEventClaim before it spawns; a poll fire does so while the webhook path is
+  # switched on, and always for a passive-listening condition, which McpEvents::SlackPassive can
+  # race whatever Slack's ingest mode is. Otherwise, with Slack on `poll`, the poller takes no lock
+  # and lets no claim decide anything. The claim happens in the same transaction as the spawn, so a
+  # message the other path already fired is not fired again, and a fire that raises releases its
+  # claim with its rollback.
   #
-  # On `poll` the poller still RECORDS a claim (`poll_record`) for every message a session was
-  # spawned for, after the spawn and in the same transaction, with the session on it. Nothing reads
-  # it to decide anything there; it is the record of which messages this condition fired on, which
-  # is what compare_trigger_fires lines up against another path's fires — an `mcp_event` trigger
-  # shadowing this one, say.
+  # A poll fire on `poll` claims as `poll_record`, never `poll`: Webhooks::IngestSummary reads a
+  # `poll` claim as a message the Slack webhook missed. Where it takes no claim up front, it still
+  # RECORDS one (`poll_record`) for every message a session was spawned for, after the spawn and in
+  # the same transaction, with the session on it. Nothing reads that to decide anything; it is the
+  # record of which messages this condition fired on, which is what compare_trigger_fires lines up
+  # against another path's fires — an `mcp_event` trigger shadowing this one, say.
+  #
+  # +extra_metadata+ is merged into the spawned session's metadata: how a path that is not the
+  # poller says so on the session (`slack_fire_path`).
   #
   # +rendered+ is a fire the caller already rendered (SlackEventJob does, before opening its own
   # transaction). Without one it is rendered here, still before the transaction.
   #
   # Raises whatever the spawn raises; the caller decides what a failure costs.
-  def fire_slack_event(condition, message, channel_id:, dm:, via:, folded: [], rendered: nil)
+  def fire_slack_event(condition, message, channel_id:, dm:, via:, folded: [], rendered: nil, extra_metadata: {})
     trigger = condition.trigger
     candidates = [ message ] + folded
-    claiming = via == "webhook" || Webhooks::Source.slack.webhook_enabled?
+    webhook_on = Webhooks::Source.slack.webhook_enabled?
+    claiming = via != "poll" || webhook_on || condition.passive_listen?
+    claim_via = via == "poll" && !webhook_on ? "poll_record" : via
 
     # Rendered before the transaction: it makes Slack API calls (permalinks, author names), and
     # those should not hold a transaction open.
     rendered ||= render_slack_fire(condition, candidates, channel_id: channel_id, dm: dm)
+    # The Slack fast route (SlackFastRoute) decides here, outside the transaction, because it may ask
+    # a model. A burst is left to the router: the fast route routes one message at a time.
+    fast_route = prepare_fast_route(condition, message, channel_id, rendered) if folded.empty?
     session = nil
     fired = candidates
 
@@ -301,7 +312,7 @@ module SlackTriggerFiring
         keys = candidates.index_with { |candidate| TriggerEventClaim.slack_event_key(channel_id, candidate.ts) }
         won = TriggerEventClaim.claim!(
           condition, keys.values,
-          via: via, group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts
+          via: claim_via, group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts
         )
         fired = candidates.select { |candidate| won.include?(keys[candidate]) }
 
@@ -314,13 +325,17 @@ module SlackTriggerFiring
       end
 
       if fired.any?
-        session = trigger.create_session!(
-          prompt: rendered.prompt,
-          session_metadata: SlackOutageMarker.source_metadata(
-            channel_id: channel_id, message_ts: rendered.head.ts,
-            event_type: condition.event_type, thread_ts: rendered.head.try(:thread_ts)
+        # With the fast route on, a thread reply may also be queued into the session it is for, and
+        # the router this starts is told so (the note) and checks it.
+        session = SlackFastRoute.fire(fast_route, trigger: trigger) do |fast_route_note|
+          trigger.create_session!(
+            prompt: [ rendered.prompt, fast_route_note ].compact.join("\n\n"),
+            session_metadata: SlackOutageMarker.source_metadata(
+              channel_id: channel_id, message_ts: rendered.head.ts,
+              event_type: condition.event_type, thread_ts: rendered.head.try(:thread_ts)
+            ).merge(extra_metadata.to_h.stringify_keys)
           )
-        )
+        end
 
         if session
           # We record the human's OWN words, never the rendered prompt: `prompt`
@@ -360,6 +375,13 @@ module SlackTriggerFiring
               via: "poll_record", group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts, session_id: session.id
             )
           end
+        elsif releases_unspawned_claims?(via)
+          # Nothing was spawned, so the push gives its claims back and the poller, which owns the
+          # cursors and has not passed these messages yet, decides on them at its next pass.
+          TriggerEventClaim.where(
+            trigger_condition_id: condition.id,
+            event_key: fired.map { |fired_message| TriggerEventClaim.slack_event_key(channel_id, fired_message.ts) }
+          ).delete_all
         end
       end
     end
@@ -382,9 +404,14 @@ module SlackTriggerFiring
     # `skip_if_pending_session` drops the message the same way and for the same
     # reason: a session this trigger already spawned is still queued, so the
     # message it would have spawned a second session for is covered by that one.
+    #
+    # The MCP-event push for passive listening is the exception (#releases_unspawned_claims?): it
+    # runs ahead of the poller, so it gives the message back rather than dropping it, and the
+    # poller's own fire, which asks burst control and the pending session again, decides.
     if session.nil?
       reason = trigger.last_fire_skipped_for_pending_session? ? "session #{trigger.last_fire_pending_session.id} is still pending" : "burst-suppressed"
-      Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — dropping it"
+      outcome = releases_unspawned_claims?(via) ? "leaving it to the poller" : "dropping it"
+      Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — #{outcome}"
       return nil
     end
 
@@ -393,6 +420,34 @@ module SlackTriggerFiring
     coalesced = folded_count.positive? ? " (coalescing #{folded_count} further message(s) that landed within #{trigger.effective_coalesce_window_seconds}s)" : ""
     Rails.logger.info "#{slack_log_tag} Created session #{session.id} for trigger #{trigger.id} from #{dm ? 'DM' : 'channel'} message #{head.ts}#{coalesced}"
     session
+  end
+
+  # Whether a fire through +via+ that spawned nothing gives its claims back. Only the passive push
+  # (McpEvents::SlackPassive) does: the poller has not reached its messages yet, so keeping the claim
+  # would lose a message the poller would have fired. The Slack webhook keeps its claim: it is built
+  # to replace the poller (webhook_with_poll_fallback is the step before `webhook`, where no poller
+  # runs), so its decision is final and a burst it dropped is not replayed one pass later.
+  def releases_unspawned_claims?(via)
+    via == McpEvents::SlackPassive::CLAIM_VIA
+  end
+
+  # What the Slack fast route needs of +message+, read off the render that already resolved its link
+  # and its author's name.
+  def prepare_fast_route(condition, message, channel_id, rendered)
+    SlackFastRoute.prepare(
+      trigger: condition.trigger,
+      message: SlackFastRoute::Message.new(
+        channel_id: channel_id,
+        ts: message.ts.to_s,
+        thread_ts: message.try(:thread_ts).presence&.to_s,
+        text: message.text.to_s,
+        author_id: message.try(:user).presence,
+        author_name: get_author_name(message),
+        permalink: rendered.head_permalink,
+        channel_name: rendered.channel_name,
+        event_type: condition.event_type
+      )
+    )
   end
 
   # The prompt for one fire: the trigger's template rendered from the first message, plus — for
@@ -507,5 +562,194 @@ module SlackTriggerFiring
     @author_name_cache[message.user] ||= SlackService.get_user_name(message.user)
   rescue SlackService::SlackError
     message.user
+  end
+
+  # ── Passive listening ───────────────────────────────────────────────────────
+  #
+  # What decides that a message continues a conversation Zimmer is in. SlackTriggerPollerJob applies
+  # these to what it reads, and McpEvents::SlackPassive to what an MCP server pushes, so the two
+  # paths cannot disagree about which messages a passive condition fires on.
+
+  # Whether Zimmer has posted in a channel recently enough for that channel's
+  # top-level messages to count as continuing a conversation it is part of.
+  def channel_engaged?(bot_activity_ts)
+    return false if bot_activity_ts.blank?
+
+    bot_activity_ts.to_f >= SlackTriggerPollerJob::CHANNEL_ENGAGEMENT_WINDOW.ago.to_f
+  end
+
+  # Whether Zimmer's own posts in this channel count as being in a conversation.
+  #
+  # They don't in the alert channel. Zimmer does not post there itself — the obs
+  # pipeline's incoming webhook does — and a machine-posted page would otherwise
+  # mark the channel engaged and turn the whole engagement window of it into a
+  # session per message, in the one channel guaranteed to be noisy when things are
+  # going wrong. Threads are unaffected: if Zimmer actually replied in a thread there,
+  # that IS a conversation and passive_listen_thread still follows it.
+  def engagement_channel?(channel_id)
+    channel_id != alert_channel_id
+  end
+
+  def alert_channel_id
+    return @alert_channel_id if defined?(@alert_channel_id)
+
+    @alert_channel_id = SlackService.alert_channel_id
+  end
+
+  # The oldest a reply may be and still fire, given the baseline passive listening
+  # has for a thread.
+  #
+  # Two baselines reach here and both can be arbitrarily stale. First sight of a
+  # thread falls back to the CHANNEL cursor, which tracks top-level messages — in a
+  # channel whose conversation lives in threads that is weeks old. And a thread's
+  # OWN cursor is only as fresh as its last re-check, which the recheck rotation
+  # bounds per sweep but nothing bounds across a gap: a deploy, a long outage, or a
+  # thread that was starved by the truncation #rotating_recheck_slice replaces can
+  # all leave a cursor months behind. Firing on the whole gap would spawn a session
+  # per accumulated reply, on messages nobody is waiting for an answer to any more.
+  #
+  # Clamping to THREAD_BACKFILL_HORIZON means meeting a thread late costs at most a
+  # day of catch-up instead of the whole backlog, whichever way it was met. It
+  # bounds the backfill only: a thread re-checked at the ordinary cadence sits far
+  # inside the clamp, so replies in it fire however old the THREAD is.
+  def backfill_baseline(baseline_ts)
+    [ baseline_ts, format("%.6f", SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON.ago.to_f) ].max_by(&:to_f)
+  end
+
+  # Whether a message may fire a passive-listening condition, given that the
+  # conversation it belongs to already qualifies.
+  #
+  # No bot fires passively — not Zimmer, not anyone else's app. bot_mention accepts
+  # other apps because an @mention is an explicit request; a passive listener firing
+  # on every CI notification that lands in a thread it once replied to is precisely
+  # the noise passive listening must not make. Messages with no user (legacy
+  # webhooks) have no identity to check the allow-list against, and message
+  # subtypes that aren't somebody talking — joins, topic changes, edits — never
+  # count as a conversation continuing.
+  #
+  # An @mention never fires passively either, on EITHER passive event type. A
+  # mention posted inside a thread Zimmer is in is both a mention and a reply in a
+  # participated thread, and a mention in an engaged channel is both a mention and a
+  # top-level message there — so without this, one Slack message spawned two
+  # concurrent sessions on identical text, one per matching trigger. Mentions belong
+  # to bot_mention, which exists to catch being addressed directly; the passive
+  # types own everything else.
+  #
+  # The exclusion is unconditional, and does NOT check that some bot_mention
+  # condition would in fact pick the message up — conditions are polled
+  # independently, and one cannot see the others. So a deployment hears nothing when
+  # @mentioned if it has no bot_mention condition, if its bot_mention condition is
+  # disabled or scoped to a different channel, or if its allow-lists diverge (they
+  # are per-condition). That is the intended division of labour rather than an
+  # oversight — being addressed directly is what bot_mention is for — but it is a
+  # silent drop, so it is logged.
+  def passive_candidate?(condition, message, bot_id)
+    return false if message.user.blank?
+    return false if message.user == bot_id
+    return false if message.bot_id.present?
+    return false if SlackTriggerPollerJob::PASSIVE_IGNORED_SUBTYPES.include?(message.subtype)
+
+    if mentions_bot?(message, bot_id)
+      Rails.logger.info "#{slack_log_tag} Message #{message.ts} mentions the bot — left to " \
+                        "bot_mention rather than fired passively by condition #{condition.id}"
+      return false
+    end
+
+    condition.user_allowed?(message.user)
+  end
+
+  # ── One message at a time ───────────────────────────────────────────────────
+
+  # Fire +condition+ for one +message+, or fold it into the session its burst already started —
+  # how a path that sees a burst one message per delivery still makes it one session. SlackEventJob
+  # (via "webhook") and McpEvents::SlackPassive (via "mcp_event_passive") come through here.
+  #
+  # Every Slack API call this needs — the permalink, the author's name, the channel's — is made
+  # here, before the transaction, so a rate-limited Slack holds no transaction, no pooled
+  # connection and no lock while it retries.
+  #
+  # Inside, the trigger's spawn lock comes first (Trigger.lock_spawn_for_transaction!). The
+  # `triggers` queue runs several of these at once, and the lock makes each fire of one trigger
+  # see what the previous one committed: a burst's second message finds the first one's session
+  # to fold into, and skip_if_pending_session sees a session another delivery just spawned.
+  #
+  # Returns the session fired, :folded, or nil (claimed already, or nothing spawned).
+  def deliver_slack_message(condition, message, channel_id:, dm:, via:, extra_metadata: {})
+    trigger = condition.trigger
+    window = trigger.effective_coalesce_window_seconds
+    group_key = coalescing_group_key(message, channel_id) if window.positive?
+
+    rendered = render_slack_fire(condition, [ message ], channel_id: channel_id, dm: dm)
+    fold_note = if group_key
+      folded_messages_note(
+        [ message ],
+        trigger: trigger,
+        permalinks: { message => rendered.head_permalink },
+        channel_name: dm ? "this DM" : "##{rendered.channel_name}",
+        window: window,
+        follow_up: true
+      )
+    end
+
+    outcome = nil
+    ActiveRecord::Base.transaction do
+      Trigger.lock_spawn_for_transaction!(trigger.id)
+
+      if group_key
+        group = TriggerEventClaim.open_group(condition, group_key, message.ts, window)
+        target = Session.find_by(id: group.session_id) if group
+
+        # A session that cannot take a follow-up cannot take the message, so the message opens a
+        # group of its own instead of vanishing into a queue nothing will drain.
+        if target&.accepts_follow_up?
+          outcome = fold_slack_message_into_session(condition, message, channel_id: channel_id, group: group,
+            session: target, dm: dm, rendered: rendered, note: fold_note, via: via)
+          next
+        end
+      end
+
+      outcome = fire_slack_event(condition, message, channel_id: channel_id, dm: dm, via: via, rendered: rendered,
+        extra_metadata: extra_metadata)
+    end
+    outcome
+  end
+
+  # Queue +message+ into +session+ as a note naming it, the way the poller names a folded message
+  # in the first prompt. Returns :folded, or nil when the message was already claimed.
+  #
+  # A queued message rather than an edit to the prompt: the session may already be running, and
+  # the queue is the one sanctioned way to hand it something new. It drains at the next turn
+  # boundary, or at once if the session is idle, and Sessions::ArchiveGuard refuses to archive a
+  # session over a message still in it — so the session cannot finish without reading this.
+  def fold_slack_message_into_session(condition, message, channel_id:, group:, session:, dm:, rendered:, note:, via:)
+    won = TriggerEventClaim.claim!(
+      condition, [ TriggerEventClaim.slack_event_key(channel_id, message.ts) ],
+      via: via, group_key: group.group_key, anchor_ts: group.anchor_ts, session_id: session.id
+    )
+    # A redelivery, or a message the other path already fired.
+    return nil if won.empty?
+
+    session.lock!
+    session.enqueued_messages.create!(
+      content: note,
+      position: Sessions::QueueTail.next_position!(session),
+      status: "pending",
+      source_context: TurnSource.for_genesis(SessionGenesis::SLACK).to_h
+    )
+
+    HumanMessageCapture.record_slack_message(
+      session: session,
+      slack_user_id: message.user,
+      content: message.text.to_s,
+      entry_point: dm ? "slack.dm" : "slack.channel_message",
+      slack_channel: rendered.channel_name,
+      slack_permalink: rendered.head_permalink,
+      occurred_at: slack_ts_to_time(message.ts)
+    )
+
+    Rails.logger.info "#{slack_log_tag} Folded message #{message.ts} into session #{session.id} for trigger " \
+                      "#{condition.trigger_id}: same author as the message that opened the group at #{group.anchor_ts}, " \
+                      "within #{condition.trigger.effective_coalesce_window_seconds}s"
+    :folded
   end
 end

@@ -4,7 +4,7 @@
 #
 # == Two scopes
 #
-# `router` — the router root's repository, one clone (QUICK_ROUTER_WARM_CLONES),
+# `router` — the router root's repository, one clone (`warm_clone_pool_size`),
 # served to router sessions only. This is the pool as it first shipped.
 #
 # `active` — every (repository, branch) that a catalog agent root started
@@ -66,7 +66,8 @@ module WarmPoolPolicy
   INCUMBENT_MIN_STARTS = 4
   INCUMBENT_BONUS = 1.25
 
-  # The most clones `active` keeps altogether. WARM_CLONE_POOL_MAX_CLONES overrides.
+  # The most clones `active` keeps altogether, unless the Settings value or
+  # WARM_CLONE_POOL_MAX_CLONES overrides it (PrewarmingKnobs).
   DEFAULT_MAX_CLONES = 10
 
   # How long a plan is reused. Also how long a catalog change — a root's url,
@@ -87,13 +88,10 @@ module WarmPoolPolicy
     scope == "active"
   end
 
+  # The `warm_clone_pool_max_clones` knob (PrewarmingKnobs): the Settings value,
+  # else WARM_CLONE_POOL_MAX_CLONES, else DEFAULT_MAX_CLONES, clamped to 1–30.
   def max_clones
-    configured = ENV["WARM_CLONE_POOL_MAX_CLONES"].presence
-    return DEFAULT_MAX_CLONES if configured.nil?
-
-    Integer(configured, 10).clamp(1, 30)
-  rescue ArgumentError
-    DEFAULT_MAX_CLONES
+    PrewarmingKnobs.value("warm_clone_pool_max_clones")
   end
 
   # The keys to keep clones of, in the order they are built.
@@ -118,12 +116,15 @@ module WarmPoolPolicy
   # @return [Hash] { scope:, max_clones:, targets: [Hash], passed_over: [Hash] }
   def plan(base_size:, scope: self.scope, ranked: false)
     ranked ||= scope == "active"
-    Rails.cache.fetch([ "warm_pool_policy", scope, ranked, base_size, max_clones ], expires_in: CACHE_TTL) do
-      build_plan(scope, base_size, ranked: ranked)
+    cap = max_clones
+    Rails.cache.fetch([ "warm_pool_policy", scope, ranked, base_size, cap ], expires_in: CACHE_TTL) do
+      build_plan(scope, base_size, ranked: ranked, max_clones: cap)
     end
   end
 
-  def build_plan(current_scope, base_size, ranked: true, now: Time.current)
+  # `max_clones` is read once by the caller: it is a settings read, and the loop
+  # below would otherwise make one per candidate.
+  def build_plan(current_scope, base_size, ranked: true, now: Time.current, max_clones: self.max_clones)
     roots = AgentRootsConfig.all
     router = router_target(roots, base_size)
     ranked = ranked ? rank(roots, now: now) : []

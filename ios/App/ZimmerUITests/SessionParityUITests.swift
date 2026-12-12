@@ -364,6 +364,7 @@ final class RankedUITests: XCTestCase {
         let last = app.descendants(matching: .any)["session.row.1027"]
         let first = app.descendants(matching: .any)["session.row.1031"]
         let second = app.descendants(matching: .any)["session.row.1042"]
+        let third = app.descendants(matching: .any)["session.row.1035"]
         XCTAssertTrue(last.waitForExistence(timeout: timeout))
         // Both rows on screen, or the drag has no frame to start from or land on.
         // Read from the frame: `isHittable` throws, rather than answering no, for an element
@@ -431,9 +432,11 @@ final class RankedUITests: XCTestCase {
         // place, and well inside the section. A drop at the first row's top edge sits a couple
         // of points under the Priority section, and a touch that strays over it cancels the
         // move: the row springs back and no drop is ever made.
-        handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.6, thenDragTo: second.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.25)),
-                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        func drag() {
+            handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.6, thenDragTo: second.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.25)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
         // Read the order the rows settle in, not the toast: it is up for less time than the
         // drag's own idle wait can take. The rows take the dropped order before the server
         // answers (`AppModel.reorder`), so the order alone does not say the move was taken: a
@@ -441,6 +444,23 @@ final class RankedUITests: XCTestCase {
         func above(_ upper: XCUIElement, _ lower: XCUIElement) -> Bool {
             guard let a = laidOut(upper), let b = laidOut(lower) else { return false }
             return a.minY < b.minY
+        }
+        drag()
+        // On a loaded runner the list can carry the lifted row up without ever opening a gap
+        // for it, so it is let go in its own place. That drop changes nothing — the app asks
+        // the server for nothing (`BoardView.drop`) — and the rows show it at once, the dropped
+        // order being local. Only then — every row still where it started, the deploy key under
+        // the Postgres row — is the drag made again, once: a drop that lands anywhere else, or
+        // a move the app mishandles, still fails below. The handle is the same element still,
+        // the order being unchanged.
+        let settled = Date().addingTimeInterval(3)
+        while Date() < settled && !above(last, second) { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+        if !above(last, second) && above(first, second) && above(second, third) && above(third, last) {
+            XCTContext.runActivity(named: "The drop changed nothing; drag again") { _ in
+                let said = app.staticTexts["toast.log"].value as? String ?? ""
+                XCTAssertFalse(said.contains("Moved in the spot queue"), "a drop in its own place reports no move")
+                drag()
+            }
         }
         XCTAssertTrue(eventually { above(last, second) }, "the dropped session now sits second")
         XCTAssertTrue(eventually { above(first, last) }, "the sweep still heads the spot queue")

@@ -10,8 +10,8 @@
 # SERVED_EVENT_TYPES — new_message (channel or thread), bot_mention (one channel, every channel
 # the bot is in, one thread, and DMs) and dm_message. Passive listening is not served: whether a
 # reply continues a conversation Zimmer is in depends on participation state
-# (participating_threads, bot_activity_timestamps) that only the poller learns, so those
-# conditions stay on the poller however Slack is configured.
+# (participating_threads, bot_activity_timestamps) that only the poller learns. Their push path
+# is an `mcp_event` condition that serves `slack_passive` (McpEvents::SlackPassive), not this job.
 #
 # What it does not do is move a condition's cursor. In webhook_with_poll_fallback mode the
 # poller owns the cursors; advancing one past a message the webhook saw would hide from the
@@ -20,8 +20,8 @@
 # Coalescing. The poller folds a burst it finds in one pass into one session. The webhook sees
 # the same burst one message per delivery, so the first message spawns at once and each later
 # one — same conversation, same author, inside the trigger's window of the first — is folded
-# into that session as a queued message (see #fold_into_session). One session per burst either
-# way, and every message reaches it.
+# into that session as a queued message (see SlackTriggerFiring#fold_slack_message_into_session).
+# One session per burst either way, and every message reaches it.
 class SlackEventJob < ApplicationJob
   include SlackTriggerFiring
 
@@ -195,96 +195,9 @@ class SlackEventJob < ApplicationJob
       condition.user_allowed?(message.user)
   end
 
-  # Fire +condition+ for +message+, or fold it into the session its burst already started.
-  #
-  # Every Slack API call this needs — the permalink, the author's name, the channel's — is made
-  # here, before the transaction, so a rate-limited Slack holds no transaction, no pooled
-  # connection and no lock while it retries.
-  #
-  # Inside, the trigger's spawn lock comes first (Trigger.lock_spawn_for_transaction!). The
-  # `triggers` queue runs several of these at once, and the lock makes each fire of one trigger
-  # see what the previous one committed: a burst's second message finds the first one's session
-  # to fold into, and skip_if_pending_session sees a session another delivery just spawned.
+  # Fire +condition+ for +message+, or fold it into the session its burst already started
+  # (SlackTriggerFiring#deliver_slack_message).
   def deliver(condition, message)
-    trigger = condition.trigger
-    window = trigger.effective_coalesce_window_seconds
-    group_key = coalescing_group_key(message, message.channel) if window.positive?
-    dm = direct_message?(message)
-
-    rendered = render_slack_fire(condition, [ message ], channel_id: message.channel, dm: dm)
-    fold_note = if group_key
-      folded_messages_note(
-        [ message ],
-        trigger: trigger,
-        permalinks: { message => rendered.head_permalink },
-        channel_name: dm ? "this DM" : "##{rendered.channel_name}",
-        window: window,
-        follow_up: true
-      )
-    end
-
-    ActiveRecord::Base.transaction do
-      Trigger.lock_spawn_for_transaction!(trigger.id)
-
-      if group_key
-        group = TriggerEventClaim.open_group(condition, group_key, message.ts, window)
-        target = Session.find_by(id: group.session_id) if group
-
-        if target && foldable?(target)
-          fold_into_session(condition, message, group: group, session: target, dm: dm, rendered: rendered, note: fold_note)
-          next
-        end
-      end
-
-      fire_slack_event(condition, message, channel_id: message.channel, dm: dm, via: "webhook", rendered: rendered)
-    end
-  end
-
-  # A session that cannot take a follow-up cannot take the message, so the message opens a group of
-  # its own instead of vanishing into a queue nothing will drain.
-  def foldable?(session)
-    session.accepts_follow_up?
-  end
-
-  # Queue +message+ into +session+ as a note naming it, the way the poller names a folded message
-  # in the first prompt.
-  #
-  # A queued message rather than an edit to the prompt: the session may already be running, and
-  # the queue is the one sanctioned way to hand it something new. It drains at the next turn
-  # boundary, or at once if the session is idle, and Sessions::ArchiveGuard refuses to archive a
-  # session over a message still in it — so the session cannot finish without reading this.
-  def fold_into_session(condition, message, group:, session:, dm:, rendered:, note:)
-    won = TriggerEventClaim.claim!(
-      condition, [ TriggerEventClaim.slack_event_key(message.channel, message.ts) ],
-      via: "webhook", group_key: group.group_key, anchor_ts: group.anchor_ts, session_id: session.id
-    )
-    # A redelivery, or a message the poller already fired.
-    return if won.empty?
-
-    session.lock!
-    session.enqueued_messages.create!(
-      content: note,
-      position: Sessions::QueueTail.next_position!(session),
-      status: "pending",
-      source_context: TurnSource.for_genesis(SessionGenesis::SLACK).to_h
-    )
-
-    HumanMessageCapture.record_slack_message(
-      session: session,
-      slack_user_id: message.user,
-      content: message.text.to_s,
-      entry_point: dm ? "slack.dm" : "slack.channel_message",
-      slack_channel: rendered.channel_name,
-      slack_permalink: rendered.head_permalink,
-      occurred_at: slack_ts_to_time(message.ts)
-    )
-
-    Rails.logger.info "[SlackEventJob] Folded message #{message.ts} into session #{session.id} for trigger " \
-                      "#{condition.trigger_id}: same author as the message that opened the group at #{group.anchor_ts}, " \
-                      "within #{rendered_window(condition)}s"
-  end
-
-  def rendered_window(condition)
-    condition.trigger.effective_coalesce_window_seconds
+    deliver_slack_message(condition, message, channel_id: message.channel, dm: direct_message?(message), via: "webhook")
   end
 end

@@ -57,6 +57,7 @@ module Mcp
           *operating_costs_lines(report),
           *warm_clone_pool_lines(report),
           *warm_process_pool_lines(report),
+          *slack_fast_route_lines(report),
           "",
           "### Health Details",
           "```json",
@@ -214,8 +215,19 @@ module Mcp
 
         [
           "- **Webhook ingest:** #{status.message}",
-          *enabled.map { |s| inbound_source_line(s) }
+          *enabled.map { |s| inbound_source_line(s) },
+          *slack_passive_line(inbound[:slack_passive])
         ]
+      end
+
+      # Slack passive listening's push path (McpEvents::SlackPassive) against the poller. Silent
+      # while no trigger has a feed.
+      def slack_passive_line(reading)
+        return [] if reading.nil?
+
+        window = "#{(Webhooks::IngestSummary::WINDOW / 1.hour).to_i}h"
+        [ "  - Slack passive listening, last #{window}: #{reading[:push_claims_in_window]} message(s) fired from pushed " \
+          "events, #{reading[:poller_claims_in_window]} by the poller" ]
       end
 
       # Copies of old transcripts in object storage. Silent while it is off.
@@ -326,6 +338,20 @@ module Mcp
           *Array(pool[:entries]).map do |entry|
             "  - `#{entry[:id]}` (pid #{entry[:pid]}): #{entry[:state]}, #{entry[:age_seconds].to_i / 60} min old, #{entry[:model]}"
           end
+        ]
+      end
+
+      # The Slack fast route: which switch is on, and the week's outcomes and verdicts, the numbers
+      # the /health card shows. Silent when the report carries no section.
+      def slack_fast_route_lines(report)
+        route = report[:slack_fast_route_health]
+        return [] if route.nil? || route[:status].nil?
+
+        counts = ->(hash) { (hash || {}).sort_by { |key, count| [ -count, key ] }.map { |key, count| "#{key} #{count}" }.join(", ").presence || "none" }
+        latency = route[:median_latency_ms] ? "; median model time #{route[:median_latency_ms]}ms" : ""
+        [
+          "- **Slack fast route:** #{route[:status].message} Outcomes: #{counts.call(route[:outcomes])}. " \
+          "Verdicts: #{counts.call(route[:verdicts])}#{latency}."
         ]
       end
 

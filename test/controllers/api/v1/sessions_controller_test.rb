@@ -1364,7 +1364,7 @@ class Api::V1::SessionsControllerTest < ActionDispatch::IntegrationTest
 
     # Create the clone directory so unarchive can find it (quick path)
     clone_path = session.metadata&.dig("clone_path")
-    FileUtils.mkdir_p(clone_path) if clone_path
+    FileUtils.mkdir_p(File.join(clone_path, ".git")) if clone_path
 
     begin
       post unarchive_api_v1_session_path(session.id), headers: @headers

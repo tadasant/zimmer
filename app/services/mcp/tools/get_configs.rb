@@ -12,6 +12,7 @@ module Mcp
     # endpoint serves clients that asked for the catalog, not for a choice.
     class GetConfigs < Tool
       tool_name "get_configs"
+      annotations(**READ_ONLY)
 
       SECTIONS = %w[mcp_servers agent_roots models goals].freeze
       NAMES_MAX = 50

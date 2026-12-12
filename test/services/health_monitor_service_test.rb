@@ -209,7 +209,7 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
   test "warm_clone_pool_health says so when the pool is off" do
     WarmClonePool.stubs(:report).returns(warm_pool_report(enabled: false, targets: []))
 
-    assert_match(/Off: QUICK_ROUTER_WARM_CLONES is 0/, @service.full_health_report[:warm_clone_pool_health][:status].message)
+    assert_match(/Off: warm clones per key is 0/, @service.full_health_report[:warm_clone_pool_health][:status].message)
   end
 
   test "warm_clone_pool_health degrades to a warning rather than failing the report" do
@@ -254,6 +254,21 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     pool = @service.full_health_report[:warm_process_pool_health]
     assert_equal :warning, pool[:status].status
     assert_empty pool[:entries]
+  end
+
+  test "slack_fast_route_health says when it is off, and counts the week's choices when on" do
+    route = @service.full_health_report[:slack_fast_route_health]
+    assert_equal "off", route[:mode]
+    assert_match(/^Off:/, route[:status].message)
+
+    AppSetting.editable.update!(slack_fast_route_shadow_enabled: true)
+    SlackFastRouteDecision.create!(mode: "shadow", outcome: "chosen", verdict: "wrong", channel_id: "C1", message_ts: "1.1", thread_ts: "1.0")
+    SlackFastRouteDecision.create!(mode: "shadow", outcome: "chosen", verdict: "right", channel_id: "C1", message_ts: "1.2", thread_ts: "1.0")
+
+    route = @service.full_health_report[:slack_fast_route_health]
+    assert_equal "shadow", route[:mode]
+    assert_equal :healthy, route[:status].status
+    assert_equal "Shadow: 2 thread replies in 7 days; 1 of 2 judged choices wrong.", route[:status].message
   end
 
   def with_database_capacity(value)

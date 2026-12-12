@@ -700,6 +700,11 @@ API call, and a claimed one makes the same first call a cold start would, with t
 as its first message. What it costs is about 250 MB of RAM per idle process, not quota. Its report is
 the claimed/missed counts on `/health`.
 
+`slack_fast_route_shadow` and `slack_fast_route_deliver` (the [Slack fast route](/sessions/slack-fast-route/))
+ship off with no `landed_at`. Neither spends Claude quota: each makes one OpenAI chat call per Slack
+thread reply a router trigger fires on, billed to Live Mode's OpenAI key. Their report is the Slack
+Fast Route card on `/health`, not the cost cohorts.
+
 ### Retiring a setting
 
 When the question a setting was asking has been answered and the losing branch is deleted, its

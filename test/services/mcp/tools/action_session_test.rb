@@ -2827,4 +2827,27 @@ class Mcp::Tools::ActionSessionTest < ActiveSupport::TestCase
     error = assert_raises(Mcp::ToolError) { tool.call({ "session_id" => session.id, "action" => "set_carplay_fit", "carplay_fit" => "maybe" }) }
     assert_match(/carplay_ok, laptop_only/, error.message)
   end
+
+  # A router a Slack trigger starts carries the full `zimmer` server, and SelfSessionInjector counts
+  # that as covering the self-session surface, so the full surface is the only place it can record
+  # its fast-route verdict.
+  test "fast_route_verdict: a router carrying only the full zimmer surface records its own verdict" do
+    router = sessions(:running)
+    decision = SlackFastRouteDecision.create!(
+      mode: "deliver", outcome: "delivered", router_session: router, chosen_session: sessions(:needs_input),
+      candidate_ids: [ sessions(:needs_input).id ], channel_id: "C0FULL", message_ts: "1799400100.000200", thread_ts: "1799400000.000100"
+    )
+    tool = Mcp::Tools::ActionSession.new(context: Mcp::Context.new(tool_groups: "sessions", session_id: router.id))
+
+    assert_includes Mcp::Tools::ActionSession.to_h.dig(:inputSchema, :properties, :action, :enum), "fast_route_verdict"
+    result = tool.call("action" => "fast_route_verdict", "session_id" => router.id, "verdict" => "right")
+
+    assert_includes result, "## Fast-Route Verdict Recorded"
+    assert_equal [ "right", "router" ], decision.reload.values_at(:verdict, :verdict_source)
+
+    error = assert_raises(Mcp::ToolError) do
+      tool.call("action" => "fast_route_verdict", "session_id" => sessions(:waiting).id, "verdict" => "wrong")
+    end
+    assert_match(/belongs to session ##{router.id}/, error.message)
+  end
 end

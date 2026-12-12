@@ -15,6 +15,11 @@
 #   `/settings`; here it takes the iOS app's sign-in acting as you, the same proof
 #   `authorize_merge` asks for. An API key is refused.
 #
+# - Pre-warming (PrewarmingKnobs): an API key is held to the bounded rules the
+#   `set_prewarming_knobs` MCP tool is — ±1, one change per knob per 20 hours,
+#   never to or from 0 — because an agent holds the same key. The iOS app's sign-in acting
+#   as you may set any value in bounds, as the Settings page may.
+#
 # Not here: the spot gate, the backlog top-up and the genesis classes, which
 # share the row but are the fleet's quota posture (`get_spot_policy`).
 class Api::V1::AppSettingsController < Api::BaseController
@@ -39,11 +44,19 @@ class Api::V1::AppSettingsController < Api::BaseController
   #   - mcp_apps_enabled: the master switch (a person's sign-in only)
   #   - mcp_apps_allowed_servers: [names] from `mcp_apps.eligible_servers`;
   #     anything else is dropped, as the page drops it (a person's sign-in only)
+  #   - prewarming: { "<knob>": integer|null, ..., "reason": "why" } — see
+  #     `prewarming.knobs[].key`. Applied first and on its own: a refused change
+  #     is a 422 and nothing else in the request is saved.
   #
   # Answers with the same shape as GET, after the save. An unusable runtime +
   # model pair, or an unknown experimental key, is a 422 and nothing changes.
   def update
     attrs = params[:app_settings].respond_to?(:to_unsafe_h) ? params[:app_settings].to_unsafe_h : {}
+    if attrs.key?("prewarming")
+      refusal = apply_prewarming(attrs.delete("prewarming"))
+      return render_api_error("Pre-warming not saved", refusal, status: :unprocessable_entity) if refusal
+    end
+
     setting = AppSetting.editable
     setting.policy_change_source = change_source
 
@@ -90,6 +103,21 @@ class Api::V1::AppSettingsController < Api::BaseController
   end
 
   private
+
+  # @return [String, nil] why the change was refused, or nil when it was applied
+  def apply_prewarming(submitted)
+    return "prewarming must be an object of knob: integer, plus reason" unless submitted.respond_to?(:each_pair)
+
+    submitted = submitted.to_h.stringify_keys
+    PrewarmingKnobs.apply!(
+      changes: submitted.except("reason"), reason: submitted["reason"], actor: change_source,
+      bounded: !(native_app_request? && native_app_grant.acts_as_human?),
+      metrics: -> { PrewarmingReport.new.metrics }
+    )
+    nil
+  rescue PrewarmingKnobs::Refused => e
+    e.message
+  end
 
   # The MCP Apps pair is a person's to change: the app's sign-in acting as you.
   # Checked before anything is read, so the refusal names the rule and nothing else.
@@ -144,6 +172,16 @@ class Api::V1::AppSettingsController < Api::BaseController
         enabled: setting.mcp_apps_enabled?,
         allowed_servers: Array(setting.mcp_apps_allowed_servers).map(&:to_s),
         eligible_servers: McpApps::Policy.eligible_servers.map { |server| { name: server.name, title: server.title } }
+      },
+      prewarming: {
+        knobs: PrewarmingKnobs.resolve_all(setting: setting).map do |knob|
+          { key: knob.key, label: knob.label, value: knob.value, source: knob.source, stored: knob.stored,
+            env: PrewarmingKnobs.knob(knob.key).env, env_value: knob.env_value, default: knob.default,
+            min: knob.min, max: knob.max }
+        end,
+        recent_decisions: PrewarmingDecision.newest_first.limit(5).map do |decision|
+          decision.slice(:id, :knob, :from_value, :to_value, :reason, :actor, :created_at)
+        end
       }
     }
   end

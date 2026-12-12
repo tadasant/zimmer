@@ -170,6 +170,52 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 %{ endif ~}
+  # --- Refuse the cloud metadata service to every container ------------------------
+  #
+  # DigitalOcean's metadata service (169.254.169.254) answers anything that reaches it, with
+  # no credential, and hands out user_data -- this file -- along with the droplet's identity.
+  # Nothing in a container needs it: the app reads its configuration from the environment.
+  # DOCKER-USER sees only traffic FORWARDED out of containers on Docker's bridge networks, so
+  # the rule leaves the host's own processes alone (DigitalOcean's droplet and metrics agents
+  # read the service from the host), and host-network containers (Caddy) are unaffected too.
+  # It does cover the worker and every agent session inside it, including containers the
+  # worker's nested dockerd starts, even `--privileged --network host` ones: their packets
+  # leave the worker's namespace and cross this host's FORWARD chain. No container can
+  # remove it, because no container holds CAP_NET_ADMIN in the host's namespace.
+  #
+  # The app's own entrypoint adds the same REJECT inside the worker's namespace
+  # (bin/block-metadata-service); that one ships with a deploy but a session can delete it.
+  # This one is the floor. A unit rather than a runcmd line: iptables rules do not survive a
+  # reboot, so it re-applies every time Docker starts (PartOf + WantedBy docker.service).
+  - path: /usr/local/sbin/zimmer-block-metadata
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Idempotent: insert the REJECT only if it is not already there. Fails, so the unit
+      # shows failed, if FORWARD does not jump to DOCKER-USER (Docker's nftables firewall
+      # backend, for one): a rule in a chain nothing consults protects nothing.
+      set -eu
+      if ! iptables -w -C FORWARD -j DOCKER-USER 2>/dev/null; then
+        echo "FORWARD does not jump to DOCKER-USER; the metadata block would protect nothing" >&2
+        exit 1
+      fi
+      iptables -w -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null ||
+        iptables -w -I DOCKER-USER 1 -d 169.254.169.254 -j REJECT
+  - path: /etc/systemd/system/zimmer-metadata-block.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Refuse the cloud metadata service (169.254.169.254) to containers
+      After=docker.service
+      PartOf=docker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/zimmer-block-metadata
+
+      [Install]
+      WantedBy=docker.service
   # Caddy is the edge: it owns :80 and (with a domain) :443, and reverse-proxies to
   # kamal-proxy on :8080. kamal-proxy still does the health-gated zero-downtime
   # container swap behind it -- it just cannot own :80/:443 itself, because it binds
@@ -248,6 +294,9 @@ runcmd:
   - install -m 0644 /tmp/dj.json /etc/docker/daemon.json && rm -f /tmp/dj.json
   - systemctl enable --now sysbox-mgr sysbox-fs || true
   - systemctl restart docker
+  # Docker is up, so DOCKER-USER exists; see "Refuse the cloud metadata service" above.
+  - systemctl daemon-reload
+  - systemctl enable --now zimmer-metadata-block.service
   # --- Authorize the Kamal deploy key + the admin keys ---------------------------
   - install -d -m 0700 /root/.ssh
   - touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys

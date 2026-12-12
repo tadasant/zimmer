@@ -59,7 +59,13 @@ module McpEvents
       end
 
       def source?(server, event_name)
-        servers.include?(server.to_s) && [ EVENT_NAME, "#{server}__#{EVENT_NAME}" ].include?(event_name.to_s)
+        servers.include?(server.to_s) && message_posted?(server, event_name)
+      end
+
+      # Whether +event_name+ is a Slack message event of +server+, whether or not the deployment named
+      # the server. What TriggerCondition's validation keys on, which must not depend on a setting.
+      def message_posted?(server, event_name)
+        [ EVENT_NAME, "#{server}__#{EVENT_NAME}" ].include?(event_name.to_s)
       end
 
       private
@@ -78,7 +84,8 @@ module McpEvents
       def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       # The channel, ts and parent ts the payload names, or nil unless all are well-formed Slack
-      # identifiers and the event's id is the one that channel and ts make.
+      # identifiers and the event's id is the one that channel and ts make. Public for
+      # McpEvents::SlackPassive, which reads the same pointer and nothing else of the payload.
       def pointer(occurrence)
         data = occurrence.data.is_a?(Hash) ? occurrence.data : {}
         channel_id, ts, thread_ts = data.values_at("channel_id", "ts", "thread_ts").map { |value| value.to_s.presence }
@@ -90,6 +97,7 @@ module McpEvents
 
         [ channel_id, ts, thread_ts ]
       end
+      public :pointer
     end
 
     attr_reader :channel_id, :permalink, :channel_name

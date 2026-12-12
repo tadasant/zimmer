@@ -35,12 +35,12 @@ class WebSecondFactorsController < ApplicationController
       redirect_to return_to, notice: "Signed in with a recovery code. #{remaining} left. " \
         "If you lost your authenticator, set up a new one in Settings."
     when :locked
-      SecurityTelemetry.record_auth_failure(:web_second_factor, :locked)
+      SecurityTelemetry.record_auth_failure(:web_second_factor, :locked, request: request, web_identity_id: @identity.id)
       minutes = ((@identity.second_factor_locked_until - Time.current) / 60.0).ceil
       @error = "Too many wrong codes. Try again in #{helpers.pluralize(minutes, "minute")}."
       render :new, status: :too_many_requests
     else
-      SecurityTelemetry.record_auth_failure(:web_second_factor, :wrong_code)
+      SecurityTelemetry.record_auth_failure(:web_second_factor, :wrong_code, request: request, web_identity_id: @identity.id)
       @error = "That code did not match. Check you are reading the entry you set up for this Zimmer " \
         "(#{totp_host}), not another deployment's. Then check the time on your phone, or use a recovery code."
       render :new, status: :unprocessable_entity
@@ -56,7 +56,8 @@ class WebSecondFactorsController < ApplicationController
   def confirm_setup
     @recovery_codes = @identity.confirm_totp_enrollment!(params[:code])
     if @recovery_codes.nil?
-      SecurityTelemetry.record_auth_failure(:web_second_factor, :enrollment_wrong_code)
+      SecurityTelemetry.record_auth_failure(:web_second_factor, :enrollment_wrong_code, request: request,
+                                                                          web_identity_id: @identity.id)
       @secret = @identity.pending_totp_secret!
       @error = "That code did not match. Make sure you added the key shown here, then enter the code it shows now."
       return render :setup, status: :unprocessable_entity

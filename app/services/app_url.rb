@@ -34,9 +34,16 @@ module AppUrl
   # @param secrets_interpolator [SecretsInterpolator] resolves the env-var / secret lookup
   # @return [String] e.g. "https://zimmer.your-domain.com" when configured
   def base_url(env: Rails.env, secrets_interpolator: SecretsInterpolator.new)
-    resolved = secrets_interpolator.get_env_value(base_url_key(env)) || fallback_base_url(env)
+    (configured_base_url(env, secrets_interpolator) || fallback_base_url(env)).to_s.chomp("/")
+  end
 
-    resolved.to_s.chomp("/")
+  # The base URL the deployment set, or nil. The process environment first: the value is public,
+  # the deploy sets it there, and every /mcp request asks for it. The secret chain asks the
+  # Parameter Store before the environment, and a name the store does not hold makes it reload the
+  # whole namespace inside the request, as often as every ten seconds.
+  def configured_base_url(env, secrets_interpolator)
+    key = base_url_key(env)
+    ENV[key].presence || secrets_interpolator.get_env_value(key).presence
   end
 
   # The base URL for links in a response to a web request — the MCP tools' session,
@@ -50,8 +57,7 @@ module AppUrl
   # @param request_base_url [String] the request's `base_url`
   # @return [String] no trailing slash
   def link_base_url(request_base_url, env: Rails.env, secrets_interpolator: SecretsInterpolator.new)
-    configured = secrets_interpolator.get_env_value(base_url_key(env)).presence
-    (configured || request_base_url).to_s.chomp("/")
+    (configured_base_url(env, secrets_interpolator) || request_base_url).to_s.chomp("/")
   end
 
   # @return [String] the variable `env` reads its base URL from
