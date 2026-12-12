@@ -305,4 +305,20 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
     assert_equal "${{ inputs.nested_docker }}", step["if"]
     assert_includes step["run"], "scripts/converge-sysbox.sh"
   end
+
+  # The preflight's uid check once parsed ssh's "Warning: Permanently added ..." line as the
+  # uid_map and passed on the word "Permanently". Run its parser over real captured shapes.
+  test "the preflight reads the host uid only off a uid_map line" do
+    steps = YAML.safe_load(File.read(WORKFLOW)).dig("jobs", "deploy", "steps")
+    run = steps.find { |s| s["name"] == "Preflight the droplet's sysbox runtime" }["run"]
+    assert_includes run, "ssh -o LogLevel=ERROR"
+    parser = run[/host_uid=\$\(echo "\$\{map\}" \| awk '([^']+)'\)/, 1]
+    assert parser, "the preflight no longer derives host_uid with awk; update this test"
+
+    parse = ->(map) { Open3.capture2("awk", parser, stdin_data: map).first.strip }
+    assert_equal "100000", parse.call("Warning: Permanently added 'h' (ED25519) to the list of known hosts.\n         0     100000      65536\n")
+    assert_equal "0", parse.call("         0          0 4294967295\n")
+    assert_equal "", parse.call("Warning: Permanently added 'h' (ED25519) to the list of known hosts.\n")
+    assert_includes run, 'if [ -z "${host_uid}" ]; then'
+  end
 end

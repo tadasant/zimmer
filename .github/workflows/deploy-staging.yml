@@ -554,7 +554,11 @@ jobs:
           ssh root@"${STAGING_HOST}" \
             "docker info --format '{{range \$k,\$v := .Runtimes}}{{\$k}} {{end}}'" || true
 
-          if ! map=$(ssh root@"${STAGING_HOST}" \
+          # LogLevel=ERROR: ~/.ssh/config sends known hosts to /dev/null, so every connection
+          # otherwise prints "Warning: Permanently added ..." on stderr. Captured by the 2>&1
+          # below, that line became the "map", and the uid check read "Permanently" as the
+          # host uid and passed without checking anything.
+          if ! map=$(ssh -o LogLevel=ERROR root@"${STAGING_HOST}" \
                 'docker run --rm --runtime=sysbox-runc alpine head -1 /proc/self/uid_map' 2>&1); then
             echo "::error::The droplet cannot start a sysbox container, so the worker would not start either."
             echo "::error::${map}"
@@ -568,8 +572,15 @@ jobs:
           fi
 
           echo "sysbox container uid_map: ${map}"
-          # Field 2 is the host uid that container uid 0 maps to. 0 means no namespace.
-          host_uid=$(echo "${map}" | awk '{print $2}')
+          # Field 2 is the host uid that container uid 0 maps to. 0 means no namespace. Read
+          # it only off a line shaped like a uid_map entry, and fail if there is none: any
+          # other line here is noise, and a check that parses noise passes on anything.
+          host_uid=$(echo "${map}" | awk '$1 == "0" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {print $2; exit}')
+          if [ -z "${host_uid}" ]; then
+            echo "::error::Could not find a uid_map line in the sysbox container's output, so the"
+            echo "::error::user namespace is unverified. Refusing to deploy."
+            exit 1
+          fi
           if [ "${host_uid}" = "0" ]; then
             echo "::error::A sysbox container started but its root maps to host uid 0 -- there is no"
             echo "::error::user namespace, so the worker's root would be real host root. Refusing to deploy."

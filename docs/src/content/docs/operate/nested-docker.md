@@ -339,6 +339,11 @@ non-identity map (`0 100000 65536`) can only happen if the runtime resolved, the
 docker run --rm --runtime=sysbox-runc alpine head -1 /proc/self/uid_map
 ```
 
+It reads the host uid only from a line shaped like a `uid_map` entry, and refuses the deploy if
+there is none. Before 2026-12-12 it took the first line of output, which was ssh's
+`Warning: Permanently added ...`, so the check read "Permanently" as the uid and passed on every
+deploy. The worker check after the cutover was still real.
+
 **After** the cutover it asserts the properties an agent session actually depends on: the
 container's runtime is `sysbox-runc`, its `uid_map` is non-identity, the host socket is
 **not** among its mounts, the inner daemon answers `docker version` **as uid 1000** (not
