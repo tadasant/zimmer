@@ -384,8 +384,10 @@ it left off.
 The two entries share the poller's singleton key, so they never overlap: a tick that lands while the
 other pass runs is a no-op. A slow fresh pass can therefore take a full pass's :00 tick. To keep a run
 of them from taking every one, a fresh pass that finds no full pass has started in the last 2 minutes
-(`FULL_PASS_MAX_AGE`) runs as a full pass instead. A deferred pass (see the caution under
-[Everything is polled](#everything-is-polled)) comes back as the same kind of pass.
+(`FULL_PASS_MAX_AGE`) runs as a full pass instead. A fresh pass also runs as a full one while an
+aged-out catch-up is owed (see [below](#re-checking-more-threads-than-one-poll-can-afford)). A
+deferred pass (see the caution under [Everything is polled](#everything-is-polled)) comes back as
+the same kind of pass.
 
 The Slack rate limits this is sized against are Tier 3, about 50 calls a minute per method. For *N*
 member channels walked by passive listening and *D* DM conversations polled:
@@ -401,7 +403,8 @@ which it does when the slice reaches back to the condition's cursor (fewer than 
 messages since the last pass). An unscoped `bot_mention` condition reads each channel twice, adding
 3*N* a minute. A thread reply is fetched by whichever pass sees it first, so more passes spread the
 `conversations.replies` calls for moved threads rather than multiplying them. The aged-out re-checks
-are the replies cost that grows with tracked threads, and they stay at once a minute.
+are the replies cost that grows with tracked threads, and they stay at once a minute, except while a
+catch-up is owed after a rate limit (below).
 
 #### Re-checking more threads than one poll can afford
 
@@ -432,15 +435,31 @@ untouched while it waits its turn, so when its slot comes up the fetch still sta
 reply Zimmer saw. A channel tracking fewer threads than the budget rotates nothing and writes no
 cursor.
 
-The rotating half is also the first thing a poll gives up under a rate limit. When Slack answers a
-rotating re-check with a 429, the poll stops rotating re-checks for the rest of that pass, in every
-channel and condition, and logs one WARN saying how many it skipped. It does **not** defer the poll:
-a deferral holds every Slack trigger for 30 seconds or more, which is too much to pay for a wake-up
-check on a quiet thread. The channel where the 429 landed had already advanced its rotation cursor,
-so its skipped threads lose that turn. Channels met after it keep their cursor, so their threads get
-the turn on the next poll. No reply is lost either way, because a skipped thread's own cursor does
-not move. A 429 on the hot band, on a thread found in recent history, or on a channel read still
-defers the poll as below.
+The aged-out re-checks, hot band and rotation alike, are also the first thing a poll gives up under
+a rate limit. When Slack answers one with a 429, the poll stops aged-out re-checks for the rest of
+that pass, in every channel and condition, and logs one WARN saying where and how many it skipped.
+It does **not** defer the poll: a deferral holds the singleton slot for 30 seconds or more, which
+stops every Slack trigger's polling, fresh passes included, and that is too much to pay for a
+re-check of a thread whose parent is weeks old. The channel where the 429 landed had already
+advanced its rotation cursor, so its skipped rotating threads lose that turn. Channels met after it
+keep their cursor, so their threads get the turn later. No reply is lost either way, because a
+skipped thread's own cursor does not move. A 429 on a thread found in recent history, or on a
+channel read, still defers the poll as below.
+
+A pass that yields owes a catch-up, recorded in the Rails cache
+(`slack_trigger_poller:aged_out_catch_up_owed`) with the condition and channel it yielded in. The
+next pass, even a fresh one at :20 or :40, runs as a full pass and walks the conditions and the
+member channels starting from that spot, wrapping round. So the work the yield skipped gets the
+`conversations.replies` budget before anything else's aged-out work, and a channel late in Slack's
+order cannot be skipped every pass under sustained pressure: each pass resumes the walk where the
+last one stopped. A full pass whose aged-out re-checks all run without a 429 clears the record. If
+the cache cannot be read or written, the pass runs as its cron entry asked, in the ordinary order,
+and still yields rather than defers.
+
+Under sustained rate limiting every pass yields, so every pass runs as a full one. That costs no more
+than Slack allows, because the first 429 on an aged-out re-check ends them for the pass. Cron health
+reads ticks by cron key, so a `slack_trigger_poller_fresh` tick that ran as a full pass is still
+just a tick of that key.
 
 Two things the budget does *not* bound, both of which matter when a thread is reached across a long
 gap rather than at the ordinary cadence. `conversations.replies` paginates at 100, so a thread with
@@ -3516,8 +3535,8 @@ Nothing is lost — `last_message_ts` is a cursor, so the next successful poll s
 this way logs at WARN, precisely because nothing was lost. After five deferrals the job logs at
 ERROR, alerts, and the ordinary cron cadence takes over.
 
-One 429 does not defer: a rate limit on a rotating re-check of an aged-out thread ends that poll's
-rotating re-checks instead, and the poll carries on. See
+One 429 does not defer: a rate limit on a re-check of an aged-out thread, hot band or rotating, ends
+that poll's aged-out re-checks instead, the poll carries on, and the next pass catches them up. See
 [Re-checking more threads than one poll can afford](#re-checking-more-threads-than-one-poll-can-afford).
 :::
 

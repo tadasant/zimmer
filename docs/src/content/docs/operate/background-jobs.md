@@ -1688,13 +1688,23 @@ unwinding mid-sweep would skip them and replay finished units as duplicate sessi
 rescues record the failure instead, the sweep completes its bookkeeping, and the deferral happens
 once at the end.
 
-One failure is answered without a deferral. A 429 on a *rotating* re-check of an aged-out tracked
-thread (the wake-up rotation in `rotating_recheck_slice`) ends the rotating re-checks for the rest
-of the pass, in every channel and condition, and is not recorded for the deferral. The pass logs one
-WARN with the number of re-checks it skipped. The rotation cursor was written before the re-checks
-began and the skipped threads' own cursors never move, so they lose only their turn. A deferral
-there would hold every Slack trigger for 30–120s to re-check a thread that had gone quiet, and in
-production that came to about twelve deferrals an hour.
+One failure is answered without a deferral. A 429 on a re-check of an aged-out tracked thread, in
+the hot band or the rotation (`aged_out_thread_parents`), ends the aged-out re-checks for the rest of
+the pass, in every channel and condition, and is not recorded for the deferral. The pass logs one
+WARN with where it yielded and how many re-checks it skipped. The rotation cursor was written before
+the re-checks began and the skipped threads' own cursors never move, so they lose only their turn. A
+deferral there would hold the singleton slot, and with it every Slack trigger and the fresh passes,
+for 30–120s to re-check a weeks-old thread; in production that came to about thirteen deferrals an
+hour.
+
+The yield records a catch-up in the Rails cache (`slack_trigger_poller:aged_out_catch_up_owed`,
+holding the condition and channel). While it is set, every pass, the :20 and :40 fresh ticks
+included, runs as a full pass and walks conditions and member channels starting from that spot, so
+the skipped work goes first and the walk resumes where it stopped rather than restarting at the same
+channel every time. A full pass whose aged-out re-checks all run without a 429 clears it. Under
+sustained rate limiting that makes every pass a full one, bounded by the yield itself: the first 429
+ends the aged-out calls for the pass. Cron freshness reads ticks by cron key, so a fresh-key tick
+that ran as a full pass is still a tick of `slack_trigger_poller_fresh`.
 
 Those unit rescues log a `TransientError` at **WARN**, and that is load-bearing. The deferral
 re-reads the unit from a cursor that never moved, so the work is not lost — while an ERROR line
@@ -1764,7 +1774,8 @@ That leaves one key that is never judged: `slack_trigger_poller_fresh`, which fi
 40, where no other key fires. Its ticks have no witnesses, so every tick it owes is excused and it
 reads fresh whether or not cron is enqueuing it. The poller is still watched: `slack_trigger_poller`,
 the full pass on the same class at :00, is judged like any other key, and the Slack heartbeat
-covers both. A fresh tick refused because the full pass held the singleton slot is read as refused,
+covers both. A fresh tick that ran as a full pass (to make up a missed one, or an aged-out catch-up)
+is still a tick of the fresh key. A fresh tick refused because the full pass held the singleton slot is read as refused,
 not missed, for either key: the slot is found by concurrency key, and both entries share one. See
 [Limitations](/limitations/).
 

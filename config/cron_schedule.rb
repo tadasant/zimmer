@@ -202,8 +202,9 @@ module CronSchedule
     # Slack is polled three times a minute by two entries for one class: the full pass at
     # :00, and a fresh pass at :20 and :40 that leaves out the re-checks of tracked threads
     # whose parent has aged out of recent history. Those re-checks are the calls Slack
-    # rate-limits, and they stay once a minute; everything a new reply or message needs
-    # runs every 20 seconds. The two share SlackTriggerPollerJob's singleton concurrency
+    # rate-limits, and they stay once a minute (more only while a catch-up after a rate
+    # limit is owed, see SlackTriggerPollerJob::AGED_OUT_CATCH_UP_CACHE_KEY); everything
+    # a new reply or message needs runs every 20 seconds. The two share SlackTriggerPollerJob's singleton concurrency
     # key, so they never overlap: a tick that lands while the other pass runs is a no-op.
     # See SlackTriggerPollerJob::PASSES.
     slack_trigger_poller: {

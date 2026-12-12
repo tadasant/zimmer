@@ -133,7 +133,8 @@ class SlackTriggerPollerJob < ApplicationJob
   # with no DM polling. An unscoped bot_mention condition still reads each channel twice
   # (#discover_thread_parents), adding 3N a minute where one is enabled. The aged-out
   # re-checks are the only replies cost that grows with tracked threads, and they keep
-  # their once-a-minute cadence.
+  # their once-a-minute cadence, except while a catch-up is owed after a rate limit
+  # (AGED_OUT_CATCH_UP_CACHE_KEY), when they run every pass until the first 429.
   PASSES = %w[full fresh].freeze
 
   # How long after a full pass STARTED a fresh pass takes its place. Longer than the
