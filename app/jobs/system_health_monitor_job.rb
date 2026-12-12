@@ -235,9 +235,15 @@ class SystemHealthMonitorJob < ApplicationJob
     # Quote the gate's own message rather than rebuilding it: it names WHICH of the
     # two critical shapes fired — a single starved lane, or no lane picking work up
     # at all — and that is the first thing the responder needs.
+    #
+    # The composition rides on the same line (#329). The full body below goes to
+    # GlitchTip only, and the log line is the one record obs triage can read from
+    # VictoriaLogs — on 2026-12-12 the triage of a starved `default` lane could
+    # see THAT the lane was starved and not WHICH class was holding or flooding it.
     Rails.logger.error(
       "[SystemHealthMonitorJob] #{system_health[:status].message} " \
-      "(#{depth} ready job(s), for #{streak} consecutive check(s))"
+      "(#{depth} ready job(s), for #{streak} consecutive check(s))" \
+      "#{log_composition(system_health[:queue_stats])}"
     )
 
     # The title varies by shape (a wedged lane is not a backlog), so GlitchTip
@@ -348,6 +354,27 @@ class SystemHealthMonitorJob < ApplicationJob
         "global ready age, and is gated on throughput so a healthy fleet behind a slow " \
         "lane does not page twice."
     ].join("\n")
+  end
+
+  # The part of #build_details a responder needs first, on one line for the
+  # ERROR record: what is at the head of the line, what the ready work is made
+  # of, what the worker is holding, and which class holds each lane's oldest
+  # thread. Every value is off the `queue_stats` the gate already computed, for
+  # the reason #head_of_line_suffix gives. Empty when there are no stats to
+  # quote, so the line never claims a composition it did not read.
+  def log_composition(stats)
+    return "" if stats.blank?
+
+    head = stats[:head_of_line]
+    parts = []
+    if head.present?
+      parts << "head_of_line=#{head[:queue]}/#{head[:job_class]} " \
+        "waiting #{HealthMonitorService.format_wait(head[:age_seconds])}"
+    end
+    parts << "ready_by_class=[#{HealthMonitorService.format_breakdown(stats[:ready_count_by_job_class])}]"
+    parts << "in_flight_by_class=[#{HealthMonitorService.format_breakdown(stats[:claimed_count_by_job_class])}]"
+    parts << "oldest_in_flight_by_queue=[#{HealthMonitorService.format_breakdown(stats[:oldest_claimed_job_class_by_queue])}]"
+    " #{parts.join('; ')}"
   end
 
   # Names the lane and the job class behind the age the line just quoted, so the

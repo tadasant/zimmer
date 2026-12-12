@@ -166,6 +166,50 @@ class StatusSummaryBackstopJobTest < ActiveJob::TestCase
     end
   end
 
+  # A purged transcript's chunks are gone; its row still vouches for the lines
+  # they held. There is nothing for a generation to read, so the counter must not
+  # be taken as a transcript to summarize.
+  test "a session whose transcript was purged is not swept" do
+    session = at_rest
+    session.update_columns(transcript_purged_at: Time.current)
+    SessionTranscriptChunk.where(session_id: session.id).delete_all
+
+    assert_no_enqueued_jobs only: SessionStatusSummaryJob do
+      StatusSummaryBackstopJob.perform_now
+    end
+  end
+
+  # #329: every session at rest is re-examined every RETRY_INTERVAL, so reading
+  # each one's transcript made this sweep the database's heaviest reader of
+  # `session_transcript_chunks.content`. The decision is the row's line counter.
+  test "examining a session reads no transcript content" do
+    stale = at_rest
+    SessionStatusSummary.create!(
+      session: stale, state: "ready", summary: "Where things stood a while ago.",
+      transcript_line_count: 1, generated_at: 1.hour.ago
+    )
+    current = at_rest
+    SessionStatusSummary.create!(
+      session: current, state: "ready", summary: "Where things stand.",
+      transcript_line_count: 2, generated_at: 1.minute.ago
+    )
+
+    content_reads = []
+    callback = lambda do |*, payload|
+      sql = payload[:sql].to_s
+      content_reads << sql if sql.include?("session_transcript_chunks") && sql.include?("\"content\"")
+    end
+
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      assert_enqueued_with(job: SessionStatusSummaryJob, args: [ stale.id, { headless: false } ]) do
+        StatusSummaryBackstopJob.perform_now
+      end
+    end
+
+    assert_empty content_reads
+    assert_no_enqueued_jobs(only: SessionStatusSummaryJob) { StatusSummaryBackstopJob.perform_now }
+  end
+
   # A summary fork IS a session that comes to rest at needs_input. Sweeping one
   # would fork the fork.
   test "status summary forks are not swept" do

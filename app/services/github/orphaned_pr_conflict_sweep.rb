@@ -102,10 +102,17 @@ module Github
     # the evaluation before it writes anything, so the suspicion stands.
     class RevivalDeferred < StandardError; end
 
-    # The columns a sweep reads. Everything but the transcript, which can be
-    # megabytes and is needed only by a revival, which re-reads the row whole.
+    # The columns a sweep reads. Everything but the two free-text columns that
+    # can be large — the legacy `transcript` (megabytes) and the `prompt` (a
+    # router's prompt carries its whole brief) — neither of which the gate reads.
+    # Only a revival needs them, and it re-reads the row whole.
+    #
+    # This query runs every two minutes over every producer that ended in the
+    # last week with a PR on it, then once more per due row. With `prompt` in
+    # it, it was the wide `sessions` SELECT that crossed the 5s choke line on
+    # that cadence through the 2026-12-12 `default`-lane backlog (#329).
     def self.swept_columns
-      Session.column_names - %w[transcript]
+      Session.column_names - %w[transcript prompt]
     end
 
     # Sessions this sweep may watch: archived or failed, with PR urls recorded.

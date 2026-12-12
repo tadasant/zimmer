@@ -642,7 +642,12 @@ moved past. Staleness is the whole test, and a `failed` state is deliberately no
 failure that matters leaves the summary stale anyway, while a `failed` record whose summary *is*
 current is exactly the case that must not be retried, since the generator would answer an unforced
 retry with "Summary is current" and the session would be re-enqueued forever. A session with no
-transcript is skipped, for the same reason the transition hook skips it.
+transcript is skipped, for the same reason the transition hook skips it, and so is one whose
+transcript was purged. "How far has the transcript moved" is answered from the row's
+`transcript_line_count`, never by reading the transcript: every session at rest is re-examined
+once per `RETRY_INTERVAL`, so reading each one's chunks made this sweep the heaviest reader of
+`session_transcript_chunks` on the database and held a `default` thread for minutes
+([#329](https://github.com/tadasant/zimmer/issues/329)).
 
 It is a repair sweep, not polling, and the difference is enforced rather than asserted:
 
@@ -652,8 +657,9 @@ It is a repair sweep, not polling, and the difference is enforced rather than as
   session is looked at once per `RETRY_INTERVAL` (30 minutes) rather than once per sweep. That bounds
   what a session which can never be summarized — one whose clone has been reclaimed — costs the
   sweep; the *ordering* is what stops it taking that cost ahead of a session that could be repaired.
-  The stamp is a `WHERE`, not a filter in Ruby, so the steady state — every session at rest already
-  stamped — returns no rows at all rather than the whole action queue. A `SCAN_LIMIT` of 200 bounds
+  The stamp is a `WHERE`, not a filter in Ruby, so a sweep returns only the sessions whose stamp has
+  lapsed rather than the whole action queue. Stamps lapse, so that is not "no rows": every session
+  at rest comes due again each `RETRY_INTERVAL` for as long as it stays at rest. A `SCAN_LIMIT` of 200 bounds
   the pathological case, and a sweep that reaches it logs that it did.
 - **It enqueues only what the `inference` lane has room for.** Both repair paths enqueue a
   `SessionStatusSummaryJob`, and that job runs on the two-thread `inference` lane. So the sweep's

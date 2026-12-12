@@ -133,6 +133,27 @@ class SystemHealthMonitorJobTest < ActiveJob::TestCase
     assert_match(/SystemHealthMonitorJob/, errors.first.last)
   end
 
+  # #329: obs triage reads the ERROR record from VictoriaLogs and has no route to
+  # the GlitchTip body, so the record itself names the head of the line, what the
+  # ready work is, and what the worker is holding.
+  test "the ERROR record names the head-of-line class and what each lane is holding" do
+    make_queue_critical
+    claim_jobs(2)
+    Rails.cache.write(SystemHealthMonitorJob::STREAK_CACHE_KEY, 1)
+    ErrorReporter.stubs(:report_message)
+
+    entries = capture_log_entries { SystemHealthMonitorJob.perform_now }
+
+    line = entries.find { |severity, _message| severity == "ERROR" }&.last
+    assert line, "a critical check on a confirmed streak must log the page"
+    assert_includes line, "head_of_line=default/PlaceholderJob waiting"
+    assert_includes line,
+      "ready_by_class=[PlaceholderJob #{HealthMonitorService::QUEUE_DEPTH_CRITICAL_THRESHOLD + 5}]"
+    assert_includes line, "in_flight_by_class=[PlaceholderJob 2]"
+    assert_includes line, "oldest_in_flight_by_queue=[default PlaceholderJob]"
+    refute_includes line, "\n", "one record, one line: a newline splits it in VictoriaLogs"
+  end
+
   # The two critical shapes are different incidents with different responses, so
   # they must stay distinguishable in the page: a starved-`inference` page at 10:00
   # read as a cross-lane stall at 10:15 sends the responder the wrong way.
