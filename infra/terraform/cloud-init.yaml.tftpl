@@ -288,19 +288,20 @@ runcmd:
   #    repairs a box this block failed on); test/scripts/converge_sysbox_test.rb fails
   #    if the two drift apart.
   #
-  # Best-effort, in a subshell: a failed install must not abort the rest of this boot
-  # script (cloud-init concatenates every runcmd entry into ONE /bin/sh script), and
-  # the staging deploy's "Converge sysbox" step repairs it.
+  # Best-effort: a failed install must not abort the rest of this boot script
+  # (cloud-init concatenates every runcmd entry into ONE /bin/sh script), and the
+  # staging deploy's "Converge sysbox" step repairs it. An explicit `&&` chain, NOT a
+  # `( set -e; ... ) || echo` subshell: errexit is ignored inside anything whose
+  # status `||` tests, so that form would run apt-get on a .deb that failed its
+  # checksum.
   - apt-get install -y jq fuse3 rsync
   - |
-    (
-    set -eu
     sysbox_url=https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
     sysbox_sha=eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9
-    curl -fsSL --retry 3 -o /tmp/sysbox.deb "$sysbox_url"
-    echo "$sysbox_sha  /tmp/sysbox.deb" | sha256sum -c -
-    apt-get install -y /tmp/sysbox.deb
-    ) || echo "sysbox install failed; the deploy's converge step will repair it"
+    curl -fsSL --retry 3 -o /tmp/sysbox.deb "$sysbox_url" \
+      && echo "$sysbox_sha  /tmp/sysbox.deb" | sha256sum -c - \
+      && apt-get install -y /tmp/sysbox.deb \
+      || echo "sysbox install failed; the deploy's converge step will repair it"
   - rm -f /tmp/sysbox.deb
   # A BLOCK SCALAR, not a plain one, and that is load-bearing: the jq filter below
   # contains `": "` (a colon and a space), which in a YAML plain scalar starts an

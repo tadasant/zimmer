@@ -251,7 +251,10 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
       "cloud-init and scripts/converge-sysbox.sh pin different sysbox checksums; bump them together"
     assert_match %r{\Ahttps://github\.com/nestybox/sysbox/releases/download/}, url,
       "pin the GitHub release asset, not the downloads.nestybox.com redirect that broke on 2026-12-12"
-    assert_includes template, "sha256sum -c -"
+    # The install must be gated on the checksum by `&&`. A `( set -e; ... ) || echo`
+    # subshell looks equivalent and is not: errexit is ignored inside anything `||` tests.
+    assert_match %r{sha256sum -c - \\\n\s*&& apt-get install -y /tmp/sysbox\.deb}, template,
+      "cloud-init must install the sysbox .deb only after its checksum verified"
   end
 
   test "the staging deploy converges sysbox before it preflights it" do
