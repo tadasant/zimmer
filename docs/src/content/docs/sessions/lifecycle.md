@@ -59,6 +59,30 @@ routes, `Trigger#follow_up_session!`, `EnqueuedMessageDrainJob`, `Sessions::Mess
 `Session#claim_system_recovery_turn!`, which is what stops a recovery sweep enqueuing a second turn
 against a session that already has one queued.
 
+### A queued message keeps the thread it was handed off on
+
+The `agents` lane dequeues by GoodJob priority, then by age, and every turn carries priority 0. So
+a turn that ends with a message queued behind it hands off by enqueuing the next turn and exiting.
+At priority 0 that new row joins the back of the lane, and the thread the session just released goes
+to whatever row is oldest. On a full pool, each queued message then cost the session a full wait for
+a thread. A router with two follow-ups queued behind a running turn sat in `waiting` for four minutes
+between them (https://zimmer.tadasant.com/sessions/33206).
+
+`EnqueuedMessageProcessorService` enqueues the handoff turn at `HANDOFF_JOB_PRIORITY` (−10). That is
+ahead of every ordinary turn and behind a [Force](#force-taking-a-thread-off-somebody-elses-turn)
+(−100), so the thread the outgoing turn releases goes to the session's own next turn. Only the
+handoff path does this, because it is the one place where a thread is known to come free the moment
+the row lands. Nothing queued loses a thread it would otherwise have had; it waits as it would if the
+outgoing turn had run a little longer. A message delivered after the session has already paused goes
+through `EnqueuedMessageDrainJob` at the default priority, because by then the thread is gone.
+
+The run is capped at `MAX_CONSECUTIVE_PRIORITY_HANDOFFS` (3). The session records the run under
+`queued_handoff_streak` in its metadata, along with the job id of the turn the last priority handoff
+enqueued. The run continues only while that turn is the one handing off again, so any other turn in
+between ends it. A fourth consecutive handoff is enqueued at priority 0 behind everything already
+waiting, and the count starts again. This bounds how long a queue that keeps being refilled can hold
+a thread the rest of the fleet is waiting for.
+
 **Which states can take a turn at all is a separate question with one answer:
 `Session#accepts_follow_up?`.** `running`, `waiting` and `needs_input` take one; `failed` and
 `archived` do not. The REST and MCP follow-up doors ask it, and so do `Sessions::InterruptService`

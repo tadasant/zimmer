@@ -82,6 +82,71 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
     assert_not EnqueuedMessage.exists?(message.id), "Message should be deleted"
   end
 
+  # --- The handoff keeps the worker thread ------------------------------------
+
+  def handoff_job_priorities
+    enqueued_jobs.select { |j| j["job_class"] == "AgentSessionJob" }.map { |j| j["priority"] }
+  end
+
+  test "a handoff from running enqueues the next turn ahead of the default agents priority" do
+    @session.update!(status: :running, running_job_id: "outgoing-job")
+    @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
+
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message
+
+    assert_equal [ EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY ], handoff_job_priorities
+    assert_operator EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY, :<, 0
+    assert_operator EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY, :>,
+                    Sessions::ForceTurnStart::FORCED_JOB_PRIORITY
+    streak = @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]
+    assert_equal 1, streak["count"]
+    assert_equal enqueued_jobs.last["job_id"], streak["job_id"]
+  end
+
+  test "the post-pause path enqueues at the default priority, since its thread is already gone" do
+    @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
+
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message
+
+    assert_equal [ nil ], handoff_job_priorities
+    assert_nil @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]
+  end
+
+  test "consecutive handoffs keep the thread up to the cap, then one waits in line and the run restarts" do
+    cap = EnqueuedMessageProcessorService::MAX_CONSECUTIVE_PRIORITY_HANDOFFS
+    (cap + 2).times { |i| @session.enqueued_messages.create!(content: "Message #{i}", position: i + 1) }
+
+    outgoing = "first-turn"
+    (cap + 2).times do
+      @session.reload.update!(status: :running, running_job_id: outgoing)
+      assert EnqueuedMessageProcessorService.new(@session).process_next_message
+      # The turn the handoff enqueued is the one that hands off next.
+      outgoing = enqueued_jobs.last["job_id"]
+    end
+
+    priority = EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY
+    assert_equal [ priority ] * cap + [ nil, priority ], handoff_job_priorities
+    assert_equal 1, @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]["count"]
+  end
+
+  test "a handoff from a turn the last handoff did not enqueue starts a new run" do
+    @session.update!(
+      status: :running,
+      running_job_id: "some-other-turn",
+      metadata: @session.metadata.merge(
+        EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY => {
+          "count" => EnqueuedMessageProcessorService::MAX_CONSECUTIVE_PRIORITY_HANDOFFS, "job_id" => "an-old-turn"
+        }
+      )
+    )
+    @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
+
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message
+
+    assert_equal [ EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY ], handoff_job_priorities
+    assert_equal 1, @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]["count"]
+  end
+
   test "process_next_message handoff from running does NOT call resume!" do
     # may_resume? is false from running, so resume! would raise AASM::InvalidTransition.
     # The service must detect this and skip the resume call.

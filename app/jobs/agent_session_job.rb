@@ -66,7 +66,11 @@ class AgentSessionJob < ApplicationJob
   #   AgentSessionJob.enqueue_with_prompt(session.id, "What's in this image?", images: [
   #     { path: "/tmp/image.png", media_type: "image/png" }
   #   ])
-  def self.enqueue_with_prompt(session_id, prompt, images: nil, files: nil, delay: nil)
+  #
+  # @param priority [Integer, nil] GoodJob priority for the row (smaller runs first;
+  #   every other `agents` job carries 0). Only the queued-message handoff passes one —
+  #   see EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY.
+  def self.enqueue_with_prompt(session_id, prompt, images: nil, files: nil, delay: nil, priority: nil)
     raise ArgumentError, "session_id cannot be nil" if session_id.nil?
     raise ArgumentError, "prompt must be a String" unless prompt.is_a?(String)
     raise ArgumentError, "prompt cannot be blank" if prompt.blank?
@@ -75,7 +79,10 @@ class AgentSessionJob < ApplicationJob
     options[:images] = images if images.present?
     options[:files] = files if files.present?
 
-    target = delay ? set(wait: delay) : self
+    job_options = {}
+    job_options[:wait] = delay if delay
+    job_options[:priority] = priority unless priority.nil?
+    target = job_options.any? ? set(**job_options) : self
 
     if options.any?
       target.perform_later(session_id, prompt, **options)
