@@ -2169,6 +2169,10 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
 
     SlackService.stubs(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).returns([])
     SlackService.stubs(:get_messages_since).with(PASSIVE_CHANNEL, since_ts: anything).returns([ passive_message(good_ts) ])
+    # A channel Zimmer cannot read refuses every read in it, and passive listening reads
+    # recent history first.
+    SlackService.stubs(:get_channel_history).with(other_channel, limit: 50)
+      .raises(SlackService::SlackError, "channel_not_found")
     SlackService.stubs(:get_messages_since).with(other_channel, since_ts: anything)
       .raises(SlackService::SlackError, "channel_not_found")
 
@@ -3505,6 +3509,8 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     condition.configuration["channel_timestamps"] = { PASSIVE_CHANNEL => passive_ts(3.hours) }
     condition.save!
 
+    # Every read in the channel fails, recent history (read first) included.
+    SlackService.stubs(:get_channel_history).raises(slack_not_in_channel)
     SlackService.stubs(:get_messages_since).raises(slack_not_in_channel)
 
     poll = -> { capture_log_lines { SlackTriggerPollerJob.new.send(:process_condition, condition.reload) } }
@@ -3701,9 +3707,11 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
         job.send(:defer_poll, SlackService::TransientError.new("down"))
       end
 
+      # ActiveJob deserializes arguments lazily, at perform, so read them from the
+      # serialized form the retry carries.
+      assert_equal [ pass ], job.serialize["arguments"]
       revived = SlackTriggerPollerJob.new
       revived.deserialize(job.serialize)
-      assert_equal [ pass ], revived.arguments
       assert_equal 1, revived.send(:deferral_count)
     end
   end
