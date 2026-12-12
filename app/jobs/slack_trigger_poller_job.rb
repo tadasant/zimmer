@@ -1287,52 +1287,6 @@ class SlackTriggerPollerJob < ApplicationJob
     end
   end
 
-  # Whether Zimmer has posted in a channel recently enough for that channel's
-  # top-level messages to count as continuing a conversation it is part of.
-  def channel_engaged?(bot_activity_ts)
-    return false if bot_activity_ts.blank?
-
-    bot_activity_ts.to_f >= CHANNEL_ENGAGEMENT_WINDOW.ago.to_f
-  end
-
-  # Whether Zimmer's own posts in this channel count as being in a conversation.
-  #
-  # They don't in the alert channel. Zimmer does not post there itself — the obs
-  # pipeline's incoming webhook does — and a machine-posted page would otherwise
-  # mark the channel engaged and turn the whole engagement window of it into a
-  # session per message, in the one channel guaranteed to be noisy when things are
-  # going wrong. Threads are unaffected: if Zimmer actually replied in a thread there,
-  # that IS a conversation and passive_listen_thread still follows it.
-  def engagement_channel?(channel_id)
-    channel_id != alert_channel_id
-  end
-
-  def alert_channel_id
-    return @alert_channel_id if defined?(@alert_channel_id)
-
-    @alert_channel_id = SlackService.alert_channel_id
-  end
-
-  # The oldest a reply may be and still fire, given the baseline passive listening
-  # has for a thread.
-  #
-  # Two baselines reach here and both can be arbitrarily stale. First sight of a
-  # thread falls back to the CHANNEL cursor, which tracks top-level messages — in a
-  # channel whose conversation lives in threads that is weeks old. And a thread's
-  # OWN cursor is only as fresh as its last re-check, which the recheck rotation
-  # bounds per sweep but nothing bounds across a gap: a deploy, a long outage, or a
-  # thread that was starved by the truncation #rotating_recheck_slice replaces can
-  # all leave a cursor months behind. Firing on the whole gap would spawn a session
-  # per accumulated reply, on messages nobody is waiting for an answer to any more.
-  #
-  # Clamping to THREAD_BACKFILL_HORIZON means meeting a thread late costs at most a
-  # day of catch-up instead of the whole backlog, whichever way it was met. It
-  # bounds the backfill only: a thread re-checked at the ordinary cadence sits far
-  # inside the clamp, so replies in it fire however old the THREAD is.
-  def backfill_baseline(baseline_ts)
-    [ baseline_ts, format("%.6f", THREAD_BACKFILL_HORIZON.ago.to_f) ].max_by(&:to_f)
-  end
-
   # Check this channel's threads for replies that continue a conversation Zimmer is
   # already in, and fire on them.
   #
@@ -1418,48 +1372,6 @@ class SlackTriggerPollerJob < ApplicationJob
         "participating_threads" => known_participating | participating_updates
       ))
     end
-  end
-
-  # Whether a message may fire a passive-listening condition, given that the
-  # conversation it belongs to already qualifies.
-  #
-  # No bot fires passively — not Zimmer, not anyone else's app. bot_mention accepts
-  # other apps because an @mention is an explicit request; a passive listener firing
-  # on every CI notification that lands in a thread it once replied to is precisely
-  # the noise passive listening must not make. Messages with no user (legacy
-  # webhooks) have no identity to check the allow-list against, and message
-  # subtypes that aren't somebody talking — joins, topic changes, edits — never
-  # count as a conversation continuing.
-  #
-  # An @mention never fires passively either, on EITHER passive event type. A
-  # mention posted inside a thread Zimmer is in is both a mention and a reply in a
-  # participated thread, and a mention in an engaged channel is both a mention and a
-  # top-level message there — so without this, one Slack message spawned two
-  # concurrent sessions on identical text, one per matching trigger. Mentions belong
-  # to bot_mention, which exists to catch being addressed directly; the passive
-  # types own everything else.
-  #
-  # The exclusion is unconditional, and does NOT check that some bot_mention
-  # condition would in fact pick the message up — conditions are polled
-  # independently, and one cannot see the others. So a deployment hears nothing when
-  # @mentioned if it has no bot_mention condition, if its bot_mention condition is
-  # disabled or scoped to a different channel, or if its allow-lists diverge (they
-  # are per-condition). That is the intended division of labour rather than an
-  # oversight — being addressed directly is what bot_mention is for — but it is a
-  # silent drop, so it is logged.
-  def passive_candidate?(condition, message, bot_id)
-    return false if message.user.blank?
-    return false if message.user == bot_id
-    return false if message.bot_id.present?
-    return false if PASSIVE_IGNORED_SUBTYPES.include?(message.subtype)
-
-    if mentions_bot?(message, bot_id)
-      Rails.logger.info "[SlackTriggerPollerJob] Message #{message.ts} mentions the bot — left to " \
-                        "bot_mention rather than fired passively by condition #{condition.id}"
-      return false
-    end
-
-    condition.user_allowed?(message.user)
   end
 
   # Tracked threads in this channel whose parent has aged out of the recent-history

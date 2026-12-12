@@ -365,6 +365,67 @@ unscoped `bot_mention`: the condition fans out across many channels, each with i
 single "newest message" to compare against.
 :::
 
+#### Passive listening from pushed events
+
+The poller finds a passive reply at its next pass, every 20 seconds at best. An `mcp_event` condition
+on the **same trigger** as the passive conditions, with `"serves": "slack_passive"`, fires them from
+events instead, a few seconds after the message is posted:
+
+```json
+{
+  "server": "slack-zimmer",
+  "event_name": "slack-zimmer__message_posted",
+  "serves": "slack_passive",
+  "arguments": { "addressed_to_bot": false, "include_dms": false },
+  "payload_filters": { "user_id": ["U0123ABCD", "U0456EFGH"] }
+}
+```
+
+`addressed_to_bot: false` asks the server for every message in the channels the bot is in, not only
+the ones addressed to it. The `user_id` filter should list the same people as the passive conditions'
+allow-list. It runs first, so nobody else's message costs a Slack read. Leave out `coalesce_key`:
+passive fires coalesce by Slack's own rule, conversation and author, and saving refuses the key here.
+Saving also refuses `addressed_to_bot: false` on a Slack `message_posted` condition without
+`serves: slack_passive`, from the form, the API and `action_trigger` alike. As an ordinary condition
+it would start a session for every message in every channel the bot is in.
+
+Such a condition fires no session of its own. Every event it receives, by webhook or by catch-up poll,
+goes to `McpEvents::SlackPassive`, which fires the trigger's passive conditions by the poller's rules:
+
+1. It takes only the pointer from the payload: channel, `ts` and `thread_ts`. The server must be named
+   in `MCP_EVENT_SLACK_SERVERS`, and the event id must be `slack:<channel>:<ts>`. A DM, a group DM, or
+   a payload with `mentions_bot: true` stops here.
+2. A reply goes to each `passive_listen_thread` condition that has the thread in
+   `participating_threads`. A top-level message goes to each `passive_listen_channel` condition whose
+   `bot_activity_timestamps` puts the channel inside the engagement window. The alert channel is
+   excluded, as it is for the poller. Either way the message must be newer than that condition's
+   cursor for the thread or channel. A message at or behind the cursor has already been decided by
+   the poller.
+3. Zimmer reads the message back from Slack with its own token. Slack's answer is what the
+   [candidate rules](#passive-listening-passive_listen_thread-passive_listen_channel) run on: no bot
+   authors, no ignored subtypes, no @mention of Zimmer, and the author on the allow-list.
+4. It fires through the poller's code, so the session is the one the poller would have started: the
+   same prompt, the same `slack_*` metadata, and one more key, `slack_fire_path: "mcp_event"`. A
+   message from the same author in the same conversation, inside the coalescing window, is folded
+   into the session its burst already started.
+
+It reads the poller's state and never writes it. Participation and engagement are learned only by the
+poller, and every cursor stays the poller's. So whatever the push cannot decide, the poller still
+does, on its next pass, as before. That covers a reply in a thread Zimmer joined since the last pass,
+a channel Zimmer has just posted in, a Slack read that failed, and a fire that raised. A push that
+spawns nothing, because burst control or `skip_if_pending_session` held it, gives its claim back, and
+the poller decides on the message at its next pass.
+
+Both paths claim `slack:<channel>:<ts>` for the passive condition in `trigger_event_claims`, inside
+the transaction that spawns. The push claims as `mcp_event_passive`. The poller always claims a
+passive fire before it spawns, whatever Slack's ingest mode, as `poll_record` on `poll`. Whichever
+comes second fires nothing.
+
+The *Webhook Ingest* panel on `/health` ([Slack Events API delivery](#slack-events-api-delivery)) shows the split while a feed exists: messages the
+passive conditions answered in the last 24 hours, pushed and by the poller. The same reading is
+`inbound_event_health.slack_passive` in `GET /api/v1/health`, and a line in `get_system_health`. Each
+event also writes one log line, `Slack passive feed <id>: event <event id> <outcome>`.
+
 #### How often Slack is polled
 
 `SlackTriggerPollerJob` runs three passes a minute, from two cron entries on the same class:
@@ -661,8 +722,9 @@ only records where it is. The exception is the @mention that gets the bot invite
 before the bot was a member, so Slack sends it as an `app_mention` only, which this job ignores. The
 poller [catches it](#a-channel-the-bot-was-just-added-to).
 
-Passive listening is not served. Those conditions stay on the poller in every mode, because whether
-a reply continues a conversation Zimmer is in depends on state only the poller learns.
+Passive listening is not served. Whether a reply continues a conversation Zimmer is in depends on
+state only the poller learns. Its push path is an `mcp_event` condition, see
+[Passive listening from pushed events](#passive-listening-from-pushed-events).
 
 **The poller keeps running.** In `webhook_with_poll_fallback` it polls exactly as before, and it is
 what catches a message Slack never delivered. The two paths share `trigger_event_claims`: before
@@ -727,7 +789,9 @@ claim is one message for one trigger condition, so a coalesced burst counts once
 A poll claim on a condition the webhook serves is a message the webhook did not deliver first. On
 `poll` the poller records what it fired as `poll_record` claims instead, which the panel never
 counts. Passive listening is left out of the counts:
-the webhook never serves it, so the poller claims every one of those messages by design.
+the webhook never serves it. While a trigger has an `mcp_event` condition that
+[serves passive listening](#passive-listening-from-pushed-events), the panel adds one more reading:
+passive messages fired from pushed events against those the poller fired.
 
 The panel reads *warning* in three cases: a switched-on source has poll claims in the window, a
 source is switched on with no signing secret, or an accepting source received no delivery at all in
@@ -759,6 +823,7 @@ URL with `Bearer ${STRAD_API_KEY}`, resolved by `McpServerEndpoint` exactly as f
 | `arguments` | no | An object sent with every `events/poll`. The event type's `inputSchema` says what it takes. At most 4 KB of JSON |
 | `payload_filters` | no | Payload field => the values allowed to fire. Zimmer checks it on every event's top-level `data`. A field the payload does not carry fails the filter |
 | `coalesce_key` | no | A top-level payload field. Events with the same value for it, within the trigger's [coalescing window](#coalescing-a-burst-of-mcp-events), fire one session. Without it, every event fires its own |
+| `serves` | no | `slack_passive`: fire no session per event, and hand each Slack message to the trigger's passive-listening conditions instead. See [Passive listening from pushed events](#passive-listening-from-pushed-events) |
 
 The form takes `arguments` and `payload_filters` as JSON text; the API and `action_trigger` take
 objects. `action_trigger` refuses an update whose `configuration` leaves out a `coalesce_key` the

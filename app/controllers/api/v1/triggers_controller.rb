@@ -120,6 +120,9 @@ class Api::V1::TriggersController < Api::BaseController
   #       - payload_filters: object of payload field => allowed values, checked by Zimmer (optional)
   #       - coalesce_key: a payload field (optional). Events with the same value for it within the
   #         trigger's coalesce_window_seconds fire ONE session, the rest folded into it.
+  #       - serves: "slack_passive" (optional). The condition fires no session of its own: each
+  #         Slack message its server pushes goes to the trigger's passive-listening Slack
+  #         conditions (McpEvents::SlackPassive).
   #       The template must write payload fields as {{event.<field>|untrusted}} or {{event.<field>|id}}.
   def create
     @trigger = Trigger.new(trigger_params)
@@ -314,7 +317,7 @@ class Api::V1::TriggersController < Api::BaseController
       catalog_skills: [], catalog_hooks: [], catalog_plugins: [],
       trigger_conditions_attributes: [
         :id, :condition_type, :_destroy,
-        configuration: [ :channel_id, :channel_name, :event_type, :thread_ts, :interval, :unit, :time, :day_of_week, :timezone, :event_name, :scheduled_at, :watched_session_id, :target, :server, :arguments, :payload_filters, :coalesce_key, :require_reachable, :reachable_dwell_minutes, :reachable_tools_include, :reachable_tools_include_mode, :reachable_tools_exclude, require_reachable: [], reachable_tools_include: [], reachable_tools_exclude: [], allowed_user_ids: [], repos: [], labels: [], exclude_labels: [], arguments: {}, payload_filters: {} ]
+        configuration: [ :channel_id, :channel_name, :event_type, :thread_ts, :interval, :unit, :time, :day_of_week, :timezone, :event_name, :scheduled_at, :watched_session_id, :target, :server, :arguments, :payload_filters, :coalesce_key, :serves, :require_reachable, :reachable_dwell_minutes, :reachable_tools_include, :reachable_tools_include_mode, :reachable_tools_exclude, require_reachable: [], reachable_tools_include: [], reachable_tools_exclude: [], allowed_user_ids: [], repos: [], labels: [], exclude_labels: [], arguments: {}, payload_filters: {} ]
       ]
     )
     permitted[:mcp_servers] ||= []

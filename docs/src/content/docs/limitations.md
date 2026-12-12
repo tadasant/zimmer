@@ -6237,6 +6237,31 @@ but nothing tells that session a sibling group was coalesced in the pass before 
 already asks a session to check the channel for an investigation already under way, which is what
 covers it.
 
+### Pushed passive listening only reads what the poller learned
+
+An `mcp_event` condition that [serves passive listening](/sessions/triggers/#passive-listening-from-pushed-events)
+fires a passive reply within seconds only when the poller has already recorded the conversation: the
+thread in `participating_threads`, or the channel's engagement in `bot_activity_timestamps`. It never
+learns either itself. The common case it misses is the first reply after Zimmer joins a thread: if
+the reply lands before the poller's next pass (20 seconds at most) has seen Zimmer's own message,
+the push leaves it, and the poller fires it on that pass, at the old latency. Learning participation
+from the push as well would need Zimmer's own messages in the feed, and a second writer of the
+poller's state.
+
+Three smaller edges:
+
+- **A burst split across both paths can start two sessions.** The push fires a burst's first
+  message, and a later message folds into that session. But if a poller pass reads the burst
+  between one message's post and its push, the poller fires a fresh session for the messages it
+  wins, rather than folding them. Each message still fires once. The webhook path has the same edge.
+- **Every pushed candidate costs one Slack read.** Zimmer reads the message back with its own token
+  before firing, as `McpEvents::SlackMessage` does. The payload filter and the participation check
+  run first, so only a reply in a participating thread or a message in an engaged channel costs one.
+- **A passive message the poller's burst cap dropped leaves a claim with no session.** The poller
+  claims passive messages before it spawns, so `compare_trigger_fires` lists such a message as a fire
+  with no session. The poller never retried a message dropped that way, before or after. A push that
+  spawns nothing gives its claim back instead, so the poller still gets its turn.
+
 ### Passive listening decides restraint in the prompt, not in the poller
 
 `passive_listen_thread` fires on every new reply in a thread Zimmer has spoken in, and
