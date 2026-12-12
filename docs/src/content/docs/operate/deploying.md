@@ -214,6 +214,13 @@ publishes `:8080` on every interface, so a tailnet peer can skip Caddy and forge
 itself. That has always been true. It reaches only the tailnet, and Tailscale ACLs decide who that is. `test/integration/client_ip_behind_cloudflare_test.rb`
 pins all three cases.
 
+**A client-sent `Forwarded` or `Client-Ip` header is dropped before Rails reads it.** No proxy on
+either path sets one. `ActionDispatch::RemoteIp` cross-checks both against `X-Forwarded-For`, and
+since Rails 8.1.4.1 that includes `Forwarded`. When they disagree it raises `IpSpoofAttackError`, and
+it does so from the request logger, outside `ShowExceptions`, so a forged header would turn any
+request into a bare 500. The `StripClientAddressHeaders` middleware, which sits before `RemoteIp`,
+deletes both headers. The address is then always the one the proxies appended to `X-Forwarded-For`.
+
 ### 3. Keep the box's own traffic on the box: `ZIMMER_PIN_DOMAIN_TO_HOST`
 
 Agent sessions call Zimmer at `https://<domain>/mcp`. Once public DNS points the domain at Cloudflare,
@@ -1567,7 +1574,7 @@ means for a job.
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
-| `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs are left open), pointing them at the issue tracker. |
+| `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, and `dependabot[bot]`'s dependency updates, are left open), pointing them at the issue tracker. |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
 | `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the five base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
 | `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, the unpinned installers. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
@@ -1577,11 +1584,44 @@ means for a job.
 | `open-transcripts-drift.yml` | daily cron + manual + PR/push touching the vendored files | re-fetches the upstream OpenTranscripts files pinned in `vendor/open_transcripts/UPSTREAM.json` and fails when the bytes have moved (see [Transcripts](/sessions/transcripts/)). Deliberately not on every PR — an upstream commit must not turn unrelated pull requests red. A scheduled failure reaches Slack through `alert-ci-failure.yml`. |
 | `domain-cert-staging.yml` | weekly cron + manual + `workflow_call` | issues/renews the Let's Encrypt cert for `var.domain` via ACME DNS-01 and pushes it to the droplet (see [Custom-domain HTTPS](#custom-domain-https-over-the-tailnet)). The **scheduled** run is guarded by the same droplet check as the teardown: with staging down there is no box to push a cert to, so it skips the week rather than failing. |
 
+### Dependency updates and the repository's security settings
+
+`.github/dependabot.yml` asks Dependabot for grouped version-update PRs once a week for gems, npm
+(the root and `docs/`, which may arrive as one PR per directory) and GitHub Actions. `pr-auto-close.yml` leaves `dependabot[bot]`
+PRs open. A Dependabot PR is a same-repo branch, so CI runs on it, but GitHub gives it no Actions
+secrets. Nothing merges it automatically: it goes through review like any other PR.
+
+The repository's security settings are not in a file. They live under **Settings → Code security**.
+Secret scanning, push protection, private vulnerability reporting, Dependabot alerts and Dependabot
+security updates are on. A security update opens its own PR, one per vulnerable package, as soon as
+an advisory lands.
+
+**An advisory Dependabot cannot patch is fixed with an npm `overrides` entry.** When a parent
+package pins the vulnerable version, the security-update job fails with `security_update_not_possible`
+and [pages #alerts](#ci-failure-alerts). Bumping the parent fixes it when a release allows the
+patched version. When none does, add an `overrides` entry to that directory's `package.json` and
+prove the build is unchanged. Two are in place:
+
+| Directory | Override | Pinned by | Proof it is safe |
+| --- | --- | --- | --- |
+| `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
+| `docs/` | `css-what` `^8.1.0` | `css-select@5` (through `svgo@4` under `astro`), which wants `^6`; the newest `svgo` still stops at `^7` | `astro check && astro build` passes with every page's HTML unchanged, and `css-select` 5 drives selectors through `css-what` 8 |
+
+`css-what` 8 is ESM-only and `css-select` 5 loads it with `require`. That needs Node 22.12 or later,
+which is already what Astro 7 requires. Remove an override once the parent's own range allows the
+patched version.
+
 ### CI failure alerts
 
 When **any** workflow in this repo fails on `main`, `alert-ci-failure.yml` posts the
 repo, the workflow, the commit subject, the author and a link to the run into **#alerts**
-in the Tadasant Slack workspace. Any of your other repos can carry the identical
+in the Tadasant Slack workspace. A failed Dependabot update job counts. GitHub reports it as a run
+on `main` named `<ecosystem> in <dir> for <package> - Update #<n>`, with the path
+`dynamic/dependabot/…`. It still pages, under its own headline: "Dependabot could not complete an
+update on `main`". The message links to the open Dependabot alerts and carries no commit line,
+because the commit at the head of `main` did not cause it. The runner-loss re-run below skips these
+runs, so nothing holds the page back. A failed security update means an advisory is still
+unpatched, so it is never silenced. Any of your other repos can carry the identical
 listener under the identical secret names; if so, keep them symmetric and change them
 together.
 

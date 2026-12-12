@@ -16,7 +16,7 @@
 # command error — unrecognized commands, and `find` failures on the `message`
 # (perform_action) path — still surfaces at `.error`.
 #
-# Verified against actioncable 8.1.3's `Connection::Subscriptions#remove`, which
+# Verified against actioncable 8.1.4.1's `Connection::Subscriptions#remove`, which
 # does exactly two observable things this override reproduces: an `.info`
 # "Unsubscribing from channel" log, then `remove_subscription` when the
 # subscription exists. If a Rails upgrade changes that method, re-check this

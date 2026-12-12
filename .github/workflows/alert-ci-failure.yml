@@ -94,7 +94,7 @@ jobs:
       # workflow_run checks out the default branch, never the failed run's code, so this
       # executes only what is already on main.
       - uses: actions/checkout@v4
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'dynamic'
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
@@ -111,8 +111,12 @@ jobs:
         # A runner GitHub loses mid-job ("The hosted runner lost communication with the
         # server", the job's only failure-level annotation) gets one re-run, from attempt 1
         # only; one lost on any re-run pages.
+        #
+        # Not for a Dependabot update job (`event: dynamic`): every one of them shares a single
+        # workflow id whatever the package, so "the newest run on main" would be another
+        # package's update answering for this one and could swallow the page. Those always page.
         id: retry
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'dynamic'
         # A step timeout fails the step and lets the job carry on to the alert; a job
         # timeout would not. The script's own wait (WAIT_MINUTES, 170) ends inside this.
         timeout-minutes: 180
@@ -146,6 +150,10 @@ jobs:
           COMMIT_AUTHOR: ${{ github.event.workflow_run.head_commit.author.name }}
           FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
           RETRY_NOTE: ${{ steps.retry.outputs.note }}
+          # `dynamic/dependabot/...` for a Dependabot update job (version or security), which
+          # GitHub reports as a workflow run on main named
+          # "<ecosystem> in <dir> for <dep> - Update #<n>".
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
         run: |
           set -euo pipefail
 
@@ -180,6 +188,21 @@ jobs:
           # the alert down with it. #alerts wants a subject line, not an essay.
           COMMIT_SUBJECT="${COMMIT_SUBJECT:0:300}"
 
+          # A failed Dependabot update job is not a CI failure, and the commit at the head of
+          # main had nothing to do with it -- but it still pages: a failed SECURITY update
+          # (`security_update_not_possible`, typically a parent package pinning the vulnerable
+          # version) means a known advisory stays unpatched until somebody bumps the parent or
+          # adds an npm `overrides` entry. So it gets its own headline, no commit line, and a
+          # link to the open alerts, rather than going quiet.
+          HEADLINE="🚨 *CI failure on \`main\`*"
+          DEPENDABOT_ALERTS_URL=""
+          case "$WORKFLOW_PATH" in
+            dynamic/dependabot/*)
+              HEADLINE="🔒 *Dependabot could not complete an update on \`main\`*"
+              DEPENDABOT_ALERTS_URL="https://github.com/${REPO}/security/dependabot"
+              ;;
+          esac
+
           # Built before the secrets are checked, and logged: it contains nothing secret
           # (GitHub masks the channel id anyway), so a broken alert can be debugged from
           # the run log, and the escaping above is exercised even on a runner with no
@@ -192,6 +215,8 @@ jobs:
             --arg author "$COMMIT_AUTHOR" \
             --arg url "$RUN_URL" \
             --arg note "${RETRY_NOTE:-}" \
+            --arg headline "$HEADLINE" \
+            --arg alerts "$DEPENDABOT_ALERTS_URL" \
             '
             # Slack mrkdwn gives & < > special meaning; escape them or a commit message
             # like `fix: guard a < b` renders as a broken tag -- and an author name of
@@ -199,11 +224,13 @@ jobs:
             def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             {
               channel: $channel,
-              text: ("🚨 *CI failure on `main`* in `\($repo | slack)`\n"
+              text: ("\($headline) in `\($repo | slack)`\n"
                    + "*Workflow:* \($workflow | slack)\n"
-                   + "*Commit:* \($subject | slack) — _\($author | slack)_\n"
+                   + (if $alerts == "" then "*Commit:* \($subject | slack) — _\($author | slack)_\n"
+                      else "*What it means:* if this was a security update, a known vulnerability is still unpatched: bump the package that pins it, or add an npm `overrides` entry.\n" end)
                    + (if $note == "" then "" else "*Note:* \($note | slack)\n" end)
-                   + "<\($url)|View the failed run>")
+                   + "<\($url)|View the failed run>"
+                   + (if $alerts == "" then "" else " · <\($alerts)|Open Dependabot alerts>" end))
             }')"
           echo "Slack payload:"
           echo "$payload"

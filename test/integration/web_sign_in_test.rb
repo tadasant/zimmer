@@ -433,14 +433,23 @@ class WebSignInTest < ActionDispatch::IntegrationTest
     reset!
 
     sign_in_with_google
-    report = with_security_telemetry do
-      WebIdentity::MAX_FAILED_ATTEMPTS.times do
+    identity = WebIdentity.last
+    report = nil
+    entries = capture_log_entries do
+      report = with_security_telemetry do
+        WebIdentity::MAX_FAILED_ATTEMPTS.times do
+          post second_factor_path, params: { code: "000000" }
+          assert_response :unprocessable_entity
+        end
         post second_factor_path, params: { code: "000000" }
-        assert_response :unprocessable_entity
+        assert_response :too_many_requests
       end
-      post second_factor_path, params: { code: "000000" }
-      assert_response :too_many_requests
     end
+    warn_lines = entries.select { |severity, message| severity == "WARN" && message.include?("[auth_failure] kind=web_second_factor") }
+    assert_equal WebIdentity::MAX_FAILED_ATTEMPTS + 1, warn_lines.size
+    assert warn_lines.last.last.include?("reason=locked surface=web")
+    assert warn_lines.all? { |_s, message| message.include?("web_identity_id=\"#{identity.id}\"") }
+    refute entries.any? { |_s, message| message.include?("000000") }, "the presented code reached the log"
     assert_equal WebIdentity::MAX_FAILED_ATTEMPTS, report[:auth_failures_by_kind_and_reason]["web_second_factor"]["wrong_code"]
     assert_equal 1, report[:auth_failures_by_kind_and_reason]["web_second_factor"]["locked"]
     assert_includes response.body, "Try again in 15 minutes"

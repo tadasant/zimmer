@@ -1663,7 +1663,9 @@ exit each emit their own page, and the TTL auto-exits. The one thing to know is 
 ### `/health/export_diagnostics` trusts the request's origin, not a credential
 
 🟡 With web sign-in on, `GET /health/export_diagnostics` still answers without a cookie when the
-request's `remote_ip` is the host's loopback and it carries no `Forwarded` header. The
+request's `remote_ip` is the host's loopback. A client-sent `Forwarded` header, which could
+otherwise name it, is dropped before Rails reads the address
+([StripClientAddressHeaders](/operate/deploying/)). The
 fleet-telemetry collector runs on the host as a systemd unit, holds no Zimmer credential, and the
 production deploy fails if it cannot parse this endpoint (#1251). The public edge cannot pass as
 the host, because the Cloudflare edge appends the client's public address, which is the one Rails
@@ -2118,6 +2120,25 @@ and MCP config included, are readable from any session. Clearing the spawn envir
 secrets out of `env` and out of a transcript's easy reach. It is not isolation. `ZIMMER_SESSION_UID=1`
 runs a session as a Unix user of its own, which is. It is off by default and has gaps; see
 [per-session uids](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+
+**The cloud metadata service is refused, but only as a speed bump.** On a worker running under
+sysbox (nested Docker on), `bin/docker-entrypoint` runs `bin/block-metadata-service` as the
+namespaced root before it drops to uid 1000. That puts an iptables `REJECT` for `169.254.169.254` in
+the worker's own `OUTPUT` chain and in the nested daemon's `DOCKER-USER` chain, so `curl
+169.254.169.254` from a session, or from a container it starts, fails with "connection refused". It
+does not hold against a session that means to get through: every session can drive the nested
+daemon, and `docker run --privileged --network host` gives it a root in the worker's network
+namespace that can delete the rule. A worker running under plain `runc` (nested Docker off) starts
+as uid 1000, cannot program iptables, and is not blocked at all.
+
+The rule that holds against both is on the host. `infra/terraform/cloud-init.yaml.tftpl` installs
+`zimmer-metadata-block.service`, which puts the same `REJECT` in the droplet's own `DOCKER-USER` chain
+every time Docker starts. No container holds `CAP_NET_ADMIN` in the host's namespace, so none can
+delete it. It is only on droplets created since it landed. cloud-init runs once, when a droplet is
+created, and `user_data` is under `ignore_changes`, so an existing droplet has only the in-worker
+speed bump until it is rebuilt ([what a rebuild involves](/operate/provisioning/#terraform-variables)).
+Nothing converges it onto a running droplet, and no surface reachable without SSH says whether a
+given droplet has it.
 
 Zimmer used to *say* otherwise. `Session::EXECUTION_PROVIDERS` accepted `remote_sandbox`, the MCP
 `start_session` tool listed it in its enum and described it as "runs in isolated sandbox," and the
