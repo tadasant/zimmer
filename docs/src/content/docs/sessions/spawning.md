@@ -594,6 +594,10 @@ has already done all three, idle, waiting for a request.
 
 It is off by default. Turn on **Warm Quick Router process** under Settings → Experimental
 (`AppSetting#warm_router_process_enabled`, also settable through `action_app_settings`).
+It also stands down, whatever the setting says, while
+[short-lived GitHub tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions)
+are on: a warm process boots before any session exists, so there is no session to mint its token
+for.
 
 ### Idle, without spending anything
 

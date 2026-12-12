@@ -50,6 +50,11 @@
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
     },
+    "github_app_session_token_refresh": {
+      "cron": "*/10 * * * *",
+      "class": "GithubAppSessionTokenRefreshJob",
+      "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
+    },
     "token_usage_backfill": {
       "cron": "*/5 * * * *",
       "class": "TokenUsageBackfillJob",
@@ -424,6 +429,11 @@
       "cron": "*/15 * * * *",
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
+    },
+    "github_app_session_token_refresh": {
+      "cron": "*/10 * * * *",
+      "class": "GithubAppSessionTokenRefreshJob",
+      "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     },
     "token_usage_backfill": {
       "cron": "*/5 * * * *",
@@ -947,6 +957,11 @@
       "cron": "*/2 * * * *",
       "class": "SystemHealthMonitorJob",
       "description": "Alert when the GoodJob queue backlog is critical, or a cron key has stopped producing jobs (sustained across checks)"
+    },
+    "github_app_session_token_refresh": {
+      "cron": "*/10 * * * *",
+      "class": "GithubAppSessionTokenRefreshJob",
+      "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     }
   }
 }

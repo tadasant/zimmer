@@ -133,7 +133,12 @@ module WarmProcessPool
       PrewarmingKnobs.value("warm_router_processes", setting: setting)
     end
 
+    # Off while GitHub App session tokens are on (GithubAppSessionTokens): a warm
+    # process boots before any session exists, so there is no session to mint its
+    # token for, and its environment cannot be changed once it has started.
     def enabled?
+      return false if GithubAppSessionTokens.enabled_mode?
+
       setting = AppSetting.current(context: "WarmProcessPool.enabled?")
       size(setting: setting).positive? && setting.warm_router_process_enabled?
     end

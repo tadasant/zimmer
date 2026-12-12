@@ -627,6 +627,13 @@ module SessionStateMachine
     after_commit :enqueue_pi_provider_key_revoke, if: -> {
       saved_change_to_status? && status_before_last_save == "running" && !PiSessionKeys.session_live?(self)
     }
+
+    # The same for a GitHub App installation token minted for the session
+    # (GithubAppSessionTokens): revoked, and its credential file deleted, when the
+    # turn ends. GithubAppSessionTokenRefreshJob converges anything this misses.
+    after_commit :enqueue_github_app_session_token_revoke, if: -> {
+      saved_change_to_status? && status_before_last_save == "running" && !GithubAppSessionTokens.session_live?(self)
+    }
   end
 
   # See the after_commit above. One indexed EXISTS for every session that is not
@@ -637,6 +644,16 @@ module SessionStateMachine
     PiSessionKeys.enqueue_revoke(id, cutoff: Time.current, reason: "session_at_rest")
   rescue => e
     Rails.logger.warn("[PiSessionKeys] could not enqueue the at-rest revoke for session #{id}: #{e.class}: #{e.message}")
+  end
+
+  # See the after_commit above. One indexed EXISTS for every session that holds
+  # no minted token, which is every session while the feature is off.
+  def enqueue_github_app_session_token_revoke
+    return unless GithubAppSessionToken.active.where(session_id: id).exists?
+
+    GithubAppSessionTokens.enqueue_revoke(id, cutoff: Time.current)
+  rescue => e
+    Rails.logger.warn("[GithubAppSessionTokens] could not enqueue the at-rest revoke for session #{id}: #{e.class}: #{e.message}")
   end
 
   # See the after_commit above.

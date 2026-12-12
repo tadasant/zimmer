@@ -1,0 +1,86 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "open3"
+
+# The two scripts that read a session's GitHub App credential file on every call, so a
+# turn longer than the token's hour stays authenticated: bin/zimmer-git-credential (git)
+# and bin/zimmer-gh (gh). Without ZIMMER_GITHUB_APP_CREDENTIAL_FILE both must behave
+# exactly as before.
+class GithubAppCredentialScriptsTest < ActiveSupport::TestCase
+  HELPER = Rails.root.join("bin/zimmer-git-credential").to_s
+  SHIM = Rails.root.join("bin/zimmer-gh").to_s
+
+  setup do
+    @dir = Dir.mktmpdir("gh-app-scripts")
+    @file = File.join(@dir, "token")
+    File.write(@file, "ghs_fromfile\n")
+    # A stand-in for /usr/bin/gh that prints its argv and the environment it got.
+    @fake_gh = File.join(@dir, "gh")
+    File.write(@fake_gh, "#!/usr/bin/env bash\nprintf 'ARGS=%s\\n' \"$*\"\nenv | LC_ALL=C sort\n")
+    File.chmod(0o755, @fake_gh)
+  end
+
+  teardown { FileUtils.rm_rf(@dir) }
+
+  def base_env = { "PATH" => ENV["PATH"], "HOME" => ENV["HOME"] }
+
+  def helper(env, path:)
+    stdout, _stderr, status = Open3.capture3(base_env.merge(env), HELPER, "get",
+                                             stdin_data: "protocol=https\nhost=github.com\npath=#{path}\n\n",
+                                             unsetenv_others: true)
+    assert status.success?
+    stdout[/^password=(.*)$/, 1]
+  end
+
+  def shim(env, *args)
+    stdout, _stderr, status = Open3.capture3(base_env.merge("ZIMMER_REAL_GH" => @fake_gh).merge(env), SHIM, *args,
+                                             unsetenv_others: true)
+    assert status.success?
+    stdout
+  end
+
+  ROUTED = { "ZIMMER_GITHUB_CREDENTIAL_ROUTING" => "1", "ZIMMER_GITHUB_DEFAULT_OWNER" => "tadasant",
+             "GH_TOKEN" => "ghs_fromspawn" }.freeze
+
+  test "git: the credential file wins over the spawn-time GH_TOKEN for the session's owner" do
+    assert_equal "ghs_fromfile", helper(ROUTED.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file), path: "TadasAnt/zimmer.git")
+  end
+
+  test "git: the credential file never answers for another owner" do
+    assert_nil helper(ROUTED.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file), path: "pulsemcp/x.git")
+  end
+
+  test "git: a missing credential file falls back to GH_TOKEN" do
+    assert_equal "ghs_fromspawn",
+                 helper(ROUTED.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => File.join(@dir, "gone")), path: "tadasant/zimmer.git")
+  end
+
+  test "git: without the variable the helper answers exactly as before" do
+    assert_equal "ghs_fromspawn", helper(ROUTED, path: "tadasant/zimmer.git")
+    assert_nil helper(ROUTED, path: "pulsemcp/x.git")
+  end
+
+  test "gh: with the credential file, the child gets its token as GH_TOKEN and the args untouched" do
+    out = shim({ "GH_TOKEN" => "ghs_fromspawn", "ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file }, "pr", "view", "1")
+
+    assert_includes out, "ARGS=pr view 1"
+    assert_includes out.lines.map(&:chomp), "GH_TOKEN=ghs_fromfile"
+  end
+
+  test "gh: without the variable the real gh gets exactly the same environment and arguments" do
+    env = { "GH_TOKEN" => "ghs_fromspawn", "GH_CONFIG_DIR" => "/x", "SOME" => "thing" }
+    direct, _err, status = Open3.capture3(base_env.merge("ZIMMER_REAL_GH" => @fake_gh).merge(env), @fake_gh,
+                                          "api", "a b", unsetenv_others: true)
+    assert status.success?
+
+    assert_equal direct, shim(env, "api", "a b")
+  end
+
+  test "gh: an empty credential file is ignored" do
+    File.write(@file, "")
+    out = shim({ "GH_TOKEN" => "ghs_fromspawn", "ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file }, "auth", "status")
+
+    assert_includes out.lines.map(&:chomp), "GH_TOKEN=ghs_fromspawn"
+  end
+end

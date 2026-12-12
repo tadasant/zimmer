@@ -1012,6 +1012,87 @@ can be out of credit.
 `session_gone`, `expired`), `usage_usd`, and `last_error` for a revoke that has not
 succeeded yet. Read them at `/supervisor/pi_provider_keys`.
 
+### Short-lived GitHub tokens for sessions
+
+**Off by default.** Without it, a session's `git` and `gh` use a long-lived token from this store
+(`GH_TOKEN`, narrowed per owner, see [above](#not-only-mcp-secrets-gh_token-and-slack)). With it on,
+the backend holds a GitHub App's private key and gives each session an **installation token**
+minted for it: narrowed to the session's repository, limited to the permissions below, valid for
+one hour, kept fresh while the session runs, and revoked when the session comes to rest. The
+private key never reaches an agent process.
+
+**Turning it on** takes three things. If any is missing, sessions keep the long-lived token, and
+each spawn is reported to the error tracker (fingerprint `github-app-session-token-not-configured`)
+so the operator who set the switch is told.
+
+1. A GitHub App, installed on every owner whose repositories sessions work in.
+2. Its private key (the PEM GitHub generates) in this store as `ZIMMER_GITHUB_APP_PRIVATE_KEY`,
+   path `/zimmer/<env>/secrets/static/ZIMMER_GITHUB_APP_PRIVATE_KEY`. It is read **from the
+   Parameter Store link only**: a copy in encrypted credentials or the environment is ignored,
+   because the worker's environment is inherited by agents. The name is also in
+   `CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS`.
+3. Deploy settings (not secrets): `ZIMMER_GITHUB_APP_ID` (the App's numeric id) and
+   `ZIMMER_GITHUB_APP_SESSION_TOKENS=on` or `on_with_fallback`.
+
+No installation id is configured: the backend looks it up per repository
+(`GET /repos/{owner}/{repo}/installation`), so one App installed on several owners just works.
+Optional: `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` mints tokens that reach every
+repository the owner's installation covers, rather than the session's own repository only.
+
+**The permissions a session's token gets** (`GithubAppSessionTokens::SESSION_PERMISSIONS`). The App
+must be granted at least these, or GitHub refuses every mint:
+
+| Permission | Level | For |
+| --- | --- | --- |
+| Contents | write | push branches, create releases |
+| Pull requests | write | open, edit, comment on and label PRs |
+| Issues | write | file, comment on and label issues |
+| Workflows | write | push changes under `.github/workflows` |
+| Actions | write | read runs and logs, `gh run rerun`, `gh workflow run` |
+| Checks | read | `gh pr checks` |
+| Commit statuses | read | `gh pr checks` |
+| Metadata | read | required by every App |
+
+**How the token reaches the session.** It is the session's `GH_TOKEN`, with the same routing
+variables around it as the long-lived token (`ZIMMER_GITHUB_DEFAULT_OWNER` pinned to the session's
+owner, every `GH_TOKEN__*` unset, `GH_CONFIG_DIR` at a directory with no login). It is also written
+to a per-session file outside the clone (`~/.zimmer/github-app-credentials/<session id>/token`,
+mode 0600), named by `ZIMMER_GITHUB_APP_CREDENTIAL_FILE`. `GithubAppSessionTokenRefreshJob` rewrites
+that file before the hour is up. `bin/zimmer-git-credential` (git) and `bin/zimmer-gh`, installed as
+`/usr/local/bin/gh` ahead of `/usr/bin/gh`, read the file on every call, so a turn of any length
+stays authenticated. Without the variable, `bin/zimmer-gh` runs the real `gh` with its environment
+untouched.
+
+**Lifecycle.**
+
+- **Spawn.** Every spawn mints a token, at the point the long-lived token used to be applied
+  (`CliSpawnEnv#apply_github_token`), for all three runtimes. A clone whose own env file sets
+  `GH_TOKEN` keeps it, and nothing is minted. A session whose clone is not a github.com repository
+  gets no GitHub credential at all.
+- **Running.** Every 10 minutes, a live session's token with less than 25 minutes left is replaced.
+  The old one is not revoked, since a process may still hold it from spawn, and it expires by itself.
+- **At rest.** When a session leaves `running`, `GithubAppSessionTokenRevokeJob` revokes the token in
+  the file (`DELETE /installation/token`) and deletes the file. An approval wait is skipped, since
+  the process is still alive. The refresh job retries any revoke that failed.
+- **Warm processes.** The [warm process pool](/sessions/spawning/#the-warm-router-process) stands down while the switch is
+  on. A warm process boots before any session exists, so there is no session to mint for.
+
+**A mint that fails while on.**
+
+- `on`: the spawn fails, naming why. The long-lived token is never used.
+- `on_with_fallback`: the turn runs on the long-lived token. Every fallback is reported (fingerprint
+  `github-app-session-token-fallback`) and written as a warning on the session's timeline.
+
+**Seeing what it did.** Every minted token is a `github_app_session_tokens` row: session,
+repository, scope, installation id, a SHA-256 fingerprint of the token (never the token),
+`expires_at`, `ended_at`, `end_reason` (`superseded`, `refreshed`, `revoked_at_rest`,
+`session_gone`, `expired`) and `last_error`. Read them at `/supervisor/github_app_session_tokens`.
+
+**What changes when it is on.** PRs, comments and labels a session makes are authored by the App's
+bot account (`<app-slug>[bot]`), not the account that owns the long-lived token. Commit author and
+committer still come from `ZIMMER_GIT_USER_NAME` / `ZIMMER_GIT_USER_EMAIL`. `gh api user` fails
+under an installation token. See [the limitations](/limitations/#what-short-lived-github-tokens-do-not-cover).
+
 ## A writer identity, for the namespace migration
 
 Everything above describes a Zimmer that **reads** the store. The one thing in

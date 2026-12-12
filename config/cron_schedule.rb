@@ -159,6 +159,12 @@ module CronSchedule
       description: "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned",
       environments: %i[production staging development]
     },
+    github_app_session_token_refresh: {
+      cron: "*/10 * * * *", # Every 10 minutes; one EXISTS query while nothing is minted
+      class: "GithubAppSessionTokenRefreshJob",
+      description: "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone",
+      environments: %i[production staging development]
+    },
     token_usage_backfill: {
       cron: "*/5 * * * *", # Every 5 minutes; a no-op once history has been swept
       class: "TokenUsageBackfillJob",

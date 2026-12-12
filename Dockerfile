@@ -88,6 +88,13 @@ RUN /rails/scripts/assert-extensions-shipped.sh --root /rails
 # would stop every container.
 RUN /rails/bin/migration-version-guard
 
+# `gh` resolves to bin/zimmer-gh, ahead of the real binary at /usr/bin/gh. For a session
+# on a GitHub App installation token it reads the token fresh from the session's
+# credential file (GithubAppSessionTokens); everywhere else it execs /usr/bin/gh with
+# the environment untouched. Fail the build if the real binary is not where the shim
+# expects it.
+RUN test -x /usr/bin/gh && ln -sf /rails/bin/zimmer-gh /usr/local/bin/gh
+
 # Fix ownership of runtime directories for the rails user (user already exists in base)
 RUN mkdir -p db log storage tmp && chown -R rails:rails db log storage tmp
 

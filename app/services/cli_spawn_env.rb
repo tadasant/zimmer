@@ -70,6 +70,9 @@ module CliSpawnEnv
       "store only; a Pi session gets one short-lived key minted from it, never the key itself.",
     "X_OAUTH_CLIENT_SECRET" =>
       "The X app's OAuth client secret. Sessions get minted X tokens, never the client.",
+    "ZIMMER_GITHUB_APP_PRIVATE_KEY" =>
+      "Mints a token for any repository the GitHub App is installed on. GithubAppSessionTokens " \
+      "reads it from the store only; a session gets one short-lived token minted from it.",
     "SLACK_BOT_TOKEN" =>
       "Zimmer's own Slack bot. SessionSecretScope writes it into the .env of a session " \
       "that was given a Slack server, and that .env value still wins here."
@@ -443,6 +446,13 @@ module CliSpawnEnv
   # @param working_dir [String] the session's clone
   # @return [Hash] env_vars with the session's GitHub environment applied
   def apply_github_token(env_vars, working_dir)
+    return env_vars if apply_github_app_session_token(env_vars, working_dir)
+
+    apply_long_lived_github_token(env_vars, working_dir)
+  end
+
+  # The long-lived half of #apply_github_token: the worker's token map, narrowed.
+  def apply_long_lived_github_token(env_vars, working_dir)
     return env_vars unless GithubTokens.routing?
 
     owner = GithubTokens.owner_for_working_directory(working_dir)
@@ -457,6 +467,74 @@ module CliSpawnEnv
   rescue => e
     @logger.warn "Failed to apply the session GitHub token: #{e.message}"
     env_vars
+  end
+
+  # Give the session a GitHub App installation token minted for it, in place of the
+  # long-lived token map (GithubAppSessionTokens).
+  #
+  # With ZIMMER_GITHUB_APP_SESSION_TOKENS off -- the default -- this returns false
+  # before touching anything, and #apply_github_token is exactly the long-lived path.
+  # A clone whose own env file sets GH_TOKEN keeps it and nothing is minted, as that
+  # file wins everywhere else.
+  #
+  # Raises GithubAppSessionTokens::MintError when a mint fails in mode `on`, which
+  # fails the spawn: the long-lived token is never the quiet answer.
+  #
+  # @return [Boolean] true when the session's GitHub environment is now the App's
+  def apply_github_app_session_token(env_vars, working_dir)
+    mode = GithubAppSessionTokens.mode
+    return false if mode == "off"
+    return false if env_vars[GithubTokens::DEFAULT_VARIABLE].present?
+
+    client = GithubAppSessionTokens.client
+    if client.nil?
+      report_github_app_not_configured(mode)
+      return false
+    end
+
+    repository = GithubAppSessionTokens.repository_for_working_directory(working_dir)
+    token = repository && GithubAppSessionTokens.mint_for_spawn!(session_id: @zimmer_session_id,
+                                                                 repository: repository, client: client)
+    GithubAppSessionTokens.session_env(token: token, repository: repository, session_id: @zimmer_session_id)
+                          .each { |key, value| env_vars[key] = value unless env_vars[key].present? }
+    # The token itself is never logged.
+    @logger.info "GitHub App token for session: #{repository ? "minted for #{repository}" : 'no GitHub repository, no token'}"
+    true
+  rescue GithubAppSessionTokens::MintError => e
+    if mode == "on"
+      raise GithubAppSessionTokens::MintError,
+            "Could not mint a GitHub App token for this session (#{e.message}). " \
+            "#{GithubAppSessionTokens::MODE_VARIABLE}=on does not fall back to the long-lived token."
+    end
+
+    report_github_app_fallback(e)
+    false
+  end
+
+  def report_github_app_not_configured(mode)
+    message = "#{GithubAppSessionTokens::MODE_VARIABLE}=#{mode} but #{GithubAppSessionTokens::APP_ID_VARIABLE} is unset " \
+              "or #{GithubAppSessionTokens::PRIVATE_KEY_VARIABLE} could not be read from the Parameter Store; " \
+              "session #{@zimmer_session_id.inspect} runs on the long-lived GitHub token"
+    @logger.error message
+    ErrorReporter.report_message(message, level: :warning, fingerprint: [ "github-app-session-token-not-configured" ],
+                                          context: { source: "CliSpawnEnv", session_id: @zimmer_session_id })
+  rescue StandardError => e
+    @logger.warn "Could not report the unconfigured GitHub App: #{e.class}"
+  end
+
+  def report_github_app_fallback(error)
+    message = "Session #{@zimmer_session_id.inspect} fell back to the long-lived GitHub token: minting a GitHub App " \
+              "token failed (#{error.message})"
+    @logger.error message
+    ErrorReporter.report_message(message, level: :warning, fingerprint: [ "github-app-session-token-fallback" ],
+                                          context: { source: "CliSpawnEnv", session_id: @zimmer_session_id })
+    if @zimmer_session_id.to_s.match?(/\A\d+\z/)
+      Log.create!(session_id: @zimmer_session_id, level: "warning",
+                  content: "[GitHub] Minting a GitHub App token failed (#{error.message}); this turn runs on the " \
+                           "long-lived token because #{GithubAppSessionTokens::MODE_VARIABLE}=on_with_fallback.")
+    end
+  rescue StandardError => e
+    @logger.warn "Could not record the GitHub App token fallback: #{e.class}"
   end
 
   # Point SSH clients at the operator SSH key (SSH_PRIVATE_KEY_PATH).
