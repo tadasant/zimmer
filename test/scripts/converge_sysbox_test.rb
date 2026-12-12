@@ -86,6 +86,9 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
     esac
   SH
 
+  # `ip -4 route show`, from a fixture file. Empty unless a test writes routes.
+  IP_STUB = 'cat "$FAKEROOT/state/routes" 2>/dev/null; exit 0'
+
   MERGED_DAEMON_JSON = {
     "runtimes" => { "sysbox-runc" => { "path" => "/usr/bin/sysbox-runc" } },
     "features" => { "time-namespaces" => false }
@@ -107,6 +110,7 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
       stub("curl", CURL_STUB)
       stub("apt-get", APT_GET_STUB)
       stub("systemctl", SYSTEMCTL_STUB)
+      stub("ip", IP_STUB)
     end
 
     def bin = File.join(@dir, "bin")
@@ -188,6 +192,35 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
       assert_equal false, dj.dig("features", "time-namespaces")
       assert_equal "172.20.0.1/16", dj["bip"]
       assert_equal [ { "base" => "172.25.0.0/16", "size" => 24 } ], dj["default-address-pools"]
+    end
+  end
+
+  test "a stopped sysbox.service is started without restarting docker" do
+    with_host do |host|
+      host.healthy!
+      FileUtils.rm_f(File.join(host.root, "state", "active"))
+
+      code, out = host.converge
+
+      assert_equal 0, code, out
+      assert_match(/systemctl enable --now sysbox.service/, host.log)
+      assert_no_match(/restart docker/, host.log)
+      assert_no_match(/^apt-get /, host.log)
+    end
+  end
+
+  test "refuses to seed docker subnets that overlap a routed network" do
+    with_host do |host|
+      host.broken_like_staging!
+      File.write(File.join(host.root, "state", "routes"), "172.20.0.0/16 dev br-abc proto kernel scope link\n")
+      before = File.read(host.daemon_json_path)
+
+      code, out = host.converge
+
+      assert_equal 1, code, out
+      assert_match(/already routed on this host/, out)
+      assert_no_match(/\.deb$/, host.log.lines.grep(/^apt-get/).join)
+      assert_equal before, File.read(host.daemon_json_path)
     end
   end
 

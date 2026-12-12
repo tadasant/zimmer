@@ -319,7 +319,10 @@ sha256 before installing anything, installs it, merges the runtime and the `time
 flag into `daemon.json`, enables `sysbox.service`, and restarts Docker. The package refuses to
 install while containers exist unless `daemon.json` already carries its `bip` and
 `default-address-pools` keys, so the script writes those first, with the values the package
-itself would write.
+itself would write. If either subnet is already routed on the host, it stops before changing
+anything. Docker is restarted only when the package was installed or `daemon.json` changed; a
+`sysbox.service` that was merely stopped is just started. A checksum mismatch fails the step,
+and with it the deploy.
 
 The version, URL and checksum live in both `cloud-init.yaml.tftpl` and the script, and
 `test/scripts/converge_sysbox_test.rb` fails if they drift apart. Bump them together.

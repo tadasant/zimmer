@@ -73,12 +73,20 @@ daemon_json=/etc/docker/daemon.json
 # the case this script exists for.
 if command -v cloud-init >/dev/null 2>&1; then
   echo "waiting for cloud-init to finish (up to 15 minutes)"
-  cloud_status=$(timeout 900 cloud-init status --wait 2>&1 | tail -1) || true
-  echo "cloud-init: ${cloud_status:-no status}"
+  wait_rc=0
+  timeout 900 cloud-init status --wait >/dev/null 2>&1 || wait_rc=$?
+  if [ "$wait_rc" = 124 ]; then
+    echo "::warning::cloud-init was still running after 15 minutes; converging anyway."
+  fi
+  echo "cloud-init: $(cloud-init status 2>&1 | tail -1)"
 fi
 
 pkg_status=$(dpkg-query -W -f='${Status}' sysbox-ce 2>/dev/null || true)
 repaired=0
+# Restarting Docker restarts every container on the host, so only a change Docker has to
+# re-read earns it: a package install or a daemon.json edit. A unit that was merely
+# stopped is started, nothing more.
+restart_docker=0
 
 # `install ok installed`, or `hold ok installed` if someone held it.
 case "$pkg_status" in
@@ -98,6 +106,8 @@ else
   apt-get -o DPkg::Lock::Timeout=600 install -y fuse3 jq rsync
 
   work=$(mktemp -d)
+  # mktemp -d is 0700, and apt reads a local .deb as the unprivileged _apt user.
+  chmod 755 "$work"
   trap 'rm -rf "$work"' EXIT
   deb="$work/sysbox-ce.deb"
   curl -fsSL --retry 3 -o "$deb" "$SYSBOX_URL"
@@ -112,6 +122,15 @@ else
   # Pre-seed the network keys the postinst would add, ONLY where absent, so the package's
   # config script does not refuse because containers exist. `--indent 4` matters: the
   # config script detects the keys with a regex that expects indented lines.
+  # The postinst skips a subnet that overlaps one already routed on the host; seeding it
+  # blind would make the Docker restart below fail or collide with that network. Refuse
+  # instead, with nothing changed yet.
+  if ip -4 route show 2>/dev/null | grep -E '^172\.(20|25)\.' | grep -vq 'dev docker0'; then
+    echo "::error::172.20.0.0/16 or 172.25.0.0/16 is already routed on this host, so the bip /"
+    echo "::error::default-address-pools values sysbox's installer uses would overlap it."
+    ip -4 route show | grep -E '^172\.(20|25)\.' || true
+    exit 7
+  fi
   mkdir -p "$(dirname "$daemon_json")"
   [ -s "$daemon_json" ] || echo '{}' > "$daemon_json"
   jq --indent 4 '
@@ -124,6 +143,7 @@ else
 
   apt-get -o DPkg::Lock::Timeout=600 install -y "$deb"
   repaired=1
+  restart_docker=1
 fi
 
 # The runtime entry and the time-namespaces workaround (nestybox/sysbox#1011: without it no
@@ -141,6 +161,7 @@ if ! jq -e '.runtimes["sysbox-runc"].path == "/usr/bin/sysbox-runc" and .feature
   mv "${daemon_json}.new" "$daemon_json"
   echo "updated ${daemon_json}"
   repaired=1
+  restart_docker=1
 fi
 
 # Enable the umbrella unit, not sysbox-mgr and sysbox-fs: those two are WantedBy
@@ -153,7 +174,7 @@ if ! systemctl is-enabled --quiet sysbox.service || ! systemctl is-active --quie
   repaired=1
 fi
 
-if [ "$repaired" = 1 ]; then
+if [ "$restart_docker" = 1 ]; then
   # Picks up the runtime, the time-namespaces flag and any network change the postinst
   # made but declined to apply. Containers come back per their restart policy.
   systemctl restart docker
