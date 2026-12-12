@@ -302,6 +302,31 @@ and removing it is tracked in
 For a **new** droplet, cloud-init does the host half. Staging then deploys armed with no
 further action; production needs `ZIMMER_NESTED_DOCKER=1` in the deploy environment.
 
+### Staging installs or repairs sysbox on every deploy
+
+cloud-init's sysbox install is best-effort: a failure there does not stop the boot, and it
+still writes the `sysbox-runc` runtime into `/etc/docker/daemon.json`. So a droplet can come
+up with Docker listing the runtime and `/usr/bin/sysbox-runc` missing, and every sysbox
+container then dies with `fork/exec /usr/bin/sysbox-runc: no such file or directory`. That
+happened on 2026-12-12: the `downloads.nestybox.com` URL cloud-init fetched had started
+redirecting to a release asset name that does not exist, and staging, re-created after an idle
+teardown, booted without sysbox.
+
+`Deploy staging` therefore runs `scripts/converge-sysbox.sh` before its preflight, whenever
+`nested_docker` is on. It waits for cloud-init to finish, and on a healthy host it changes
+nothing. Otherwise it downloads the pinned `.deb` from the GitHub release, verifies its
+sha256 before installing anything, installs it, merges the runtime and the `time-namespaces`
+flag into `daemon.json`, enables `sysbox.service`, and restarts Docker. The package refuses to
+install while containers exist unless `daemon.json` already carries its `bip` and
+`default-address-pools` keys, so the script writes those first, with the values the package
+itself would write. If either subnet is already routed on the host, it stops before changing
+anything. Docker is restarted only when the package was installed or `daemon.json` changed; a
+`sysbox.service` that was merely stopped is just started. A checksum mismatch fails the step,
+and with it the deploy.
+
+The version, URL and checksum live in both `cloud-init.yaml.tftpl` and the script, and
+`test/scripts/converge_sysbox_test.rb` fails if they drift apart. Bump them together.
+
 ### What the staging deploy checks for you
 
 `Deploy staging` refuses to deploy onto a droplet that cannot carry it, rather than letting
@@ -313,6 +338,11 @@ non-identity map (`0 100000 65536`) can only happen if the runtime resolved, the
 ```bash
 docker run --rm --runtime=sysbox-runc alpine head -1 /proc/self/uid_map
 ```
+
+It reads the host uid only from a line shaped like a `uid_map` entry, and refuses the deploy if
+there is none. Before 2026-12-12 it took the first line of output, which was ssh's
+`Warning: Permanently added ...`, so the check read "Permanently" as the uid and passed on every
+deploy. The worker check after the cutover was still real.
 
 **After** the cutover it asserts the properties an agent session actually depends on: the
 container's runtime is `sysbox-runc`, its `uid_map` is non-identity, the host socket is
@@ -453,6 +483,9 @@ runtime without a working user namespace is that every session gets root on the 
 
 ### Installing sysbox on an existing droplet
 
+On **staging** you do not need this: the deploy's converge step (above) installs or repairs
+sysbox itself. The by-hand route below is for any other host.
+
 For an **existing** droplet, cloud-init will not help: `main.tf` sets
 `ignore_changes = [user_data]`, so the template renders once at first boot and editing it
 never touches a running box. The install has to be applied out of band — and the package's
@@ -465,7 +498,8 @@ step, and needs only a daemon restart, which running containers survive:
 ```bash
 apt-get install -y jq fuse3 rsync                 # fuse3 is required and NOT pulled in
 curl -fsSL -o /tmp/sysbox.deb \
-  https://downloads.nestybox.com/sysbox/releases/v0.7.0/sysbox-ce_0.7.0-0.linux_amd64.deb
+  https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
+echo "eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9  /tmp/sysbox.deb" | sha256sum -c -
 dpkg --unpack /tmp/sysbox.deb                     # unpack only; skip the postinst
 useradd -s /bin/false sysbox 2>/dev/null || true
 jq --indent 4 '.runtimes |= (. // {}) + {"sysbox-runc":{"path":"/usr/bin/sysbox-runc"}}
