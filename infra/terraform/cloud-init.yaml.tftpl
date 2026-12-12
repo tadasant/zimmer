@@ -279,7 +279,7 @@ runcmd:
   #    global -- every container on the host loses its own time namespace -- and it
   #    is not surfaced in `docker info`. Removing it is tracked in tadasant/zimmer#421.
   - apt-get install -y jq fuse3 rsync
-  - curl -fsSL -o /tmp/sysbox.deb https://downloads.nestybox.com/sysbox/releases/v0.7.0/sysbox-ce_0.7.0-0.linux_amd64.deb
+  - curl -fsSL -o /tmp/sysbox.deb https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
   - apt-get install -y /tmp/sysbox.deb || true
   - rm -f /tmp/sysbox.deb
   # A BLOCK SCALAR, not a plain one, and that is load-bearing: the jq filter below
