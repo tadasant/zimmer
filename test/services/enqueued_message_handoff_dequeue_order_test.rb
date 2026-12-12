@@ -24,7 +24,7 @@ class EnqueuedMessageHandoffDequeueOrderTest < ActiveSupport::TestCase
       @session.update!(running_job_id: "outgoing-turn")
       @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
 
-      assert EnqueuedMessageProcessorService.new(@session).process_next_message
+      assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
 
       handoff_job_id = @session.reload.metadata.dig(EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY, "job_id")
       assert_equal handoff_job_id, next_agents_row.active_job_id,
@@ -41,7 +41,7 @@ class EnqueuedMessageHandoffDequeueOrderTest < ActiveSupport::TestCase
 
       cap.times do
         @session.reload.update!(status: :running, running_job_id: outgoing)
-        assert EnqueuedMessageProcessorService.new(@session).process_next_message
+        assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
         outgoing = @session.reload.metadata.dig(EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY, "job_id")
         # The worker picks the handoff turn up; take it off the queue the way a run would.
         GoodJob::Job.where(active_job_id: outgoing).update_all(finished_at: Time.current)
@@ -49,7 +49,7 @@ class EnqueuedMessageHandoffDequeueOrderTest < ActiveSupport::TestCase
 
       waiting = AgentSessionJob.enqueue_with_prompt(900_100, "someone else's turn")
       @session.reload.update!(status: :running, running_job_id: outgoing)
-      assert EnqueuedMessageProcessorService.new(@session).process_next_message
+      assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
 
       assert_equal waiting.job_id, next_agents_row.active_job_id,
         "the capped handoff must not jump a turn that was already waiting"

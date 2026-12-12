@@ -4201,7 +4201,8 @@ class AgentSessionJob < ApplicationJob
     processor = EnqueuedMessageProcessorService.new(
       session, log_buffer: log_buffer, broadcast_service: broadcast_service || BroadcastService.new
     )
-    unless processor.process_next_message
+    # This job stands down on its `agents` thread the moment the handoff lands.
+    unless processor.process_next_message(releasing_agents_thread: true)
       log_buffer.add(
         "A queued message was waiting, but the turn could not be handed to it — continuing with the " \
         "recovery nudge instead. Anything still queued goes out at the end of this turn.",
@@ -4810,14 +4811,15 @@ class AgentSessionJob < ApplicationJob
   # Check for and process the next enqueued message if available
   #
   # Delegates to EnqueuedMessageProcessorService for the actual processing.
-  # This method is called after a session transitions to needs_input state.
+  # Called at the end of a turn, before the pause; this job exits on its `agents`
+  # thread as soon as the handoff lands, so the next turn may take that thread.
   #
   # @param session [Session] The session to check for enqueued messages
   # @param log_buffer [LogBuffer] Buffer for logging
   # @return [Boolean] true if a message was processed, false otherwise
   def process_next_enqueued_message_if_available(session, log_buffer)
     processor = EnqueuedMessageProcessorService.new(session, log_buffer: log_buffer, broadcast_service: @broadcast_service)
-    processor.process_next_message
+    processor.process_next_message(releasing_agents_thread: true)
   end
 
   # Hand this job's ending off to a queued message instead of pausing, when one is

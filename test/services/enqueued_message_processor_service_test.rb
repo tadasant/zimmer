@@ -92,7 +92,7 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
     @session.update!(status: :running, running_job_id: "outgoing-job")
     @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
 
-    assert EnqueuedMessageProcessorService.new(@session).process_next_message
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
 
     assert_equal [ EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY ], handoff_job_priorities
     assert_operator EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY, :<, 0
@@ -103,10 +103,49 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
     assert_equal enqueued_jobs.last["job_id"], streak["job_id"]
   end
 
-  test "the post-pause path enqueues at the default priority, since its thread is already gone" do
+  test "a running session whose caller is not releasing a thread enqueues at the default priority" do
+    # SessionContinuation, a recovery sweep or an interrupt can reach the handoff
+    # branch from a job that holds no `agents` thread; jumping the lane there would
+    # take a thread from a turn that was already waiting.
+    @session.update!(status: :running, running_job_id: "outgoing-job")
     @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
 
     assert EnqueuedMessageProcessorService.new(@session).process_next_message
+
+    assert_equal [ nil ], handoff_job_priorities
+    assert_nil @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]
+  end
+
+  test "a handoff whose enqueue returns no job clears the run rather than recording it" do
+    @session.update!(
+      status: :running,
+      running_job_id: "outgoing-job",
+      metadata: @session.metadata.merge(
+        EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY => { "count" => 1, "job_id" => "outgoing-job" }
+      )
+    )
+    @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
+
+    AgentSessionJob.stub(:enqueue_with_prompt, false) do
+      assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
+    end
+
+    assert_nil @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]
+  end
+
+  # AgentSessionJob is the one caller that exits on its `agents` thread right after
+  # the handoff, so it is the one that has to say so.
+  test "AgentSessionJob's end-of-turn handoff tells the processor it is releasing its thread" do
+    EnqueuedMessageProcessorService.any_instance.expects(:process_next_message)
+                                   .with(releasing_agents_thread: true).returns(true)
+
+    assert AgentSessionJob.new.send(:process_next_enqueued_message_if_available, @session, nil)
+  end
+
+  test "the post-pause path enqueues at the default priority, since its thread is already gone" do
+    @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
+
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
 
     assert_equal [ nil ], handoff_job_priorities
     assert_nil @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]
@@ -119,7 +158,7 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
     outgoing = "first-turn"
     (cap + 2).times do
       @session.reload.update!(status: :running, running_job_id: outgoing)
-      assert EnqueuedMessageProcessorService.new(@session).process_next_message
+      assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
       # The turn the handoff enqueued is the one that hands off next.
       outgoing = enqueued_jobs.last["job_id"]
     end
@@ -141,7 +180,7 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
     )
     @session.enqueued_messages.create!(content: "Follow up prompt", position: 1)
 
-    assert EnqueuedMessageProcessorService.new(@session).process_next_message
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message(releasing_agents_thread: true)
 
     assert_equal [ EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY ], handoff_job_priorities
     assert_equal 1, @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]["count"]

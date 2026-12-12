@@ -46,11 +46,17 @@ class EnqueuedMessageProcessorService
   # (https://zimmer.tadasant.com/sessions/33206). At this priority the released thread
   # picks the handoff turn next, so the session keeps the thread it already had.
   #
-  # Only the handoff path gets it. That is the one place where a thread is known to
-  # come free the moment the row lands, so nothing queued loses a thread it would
-  # otherwise have had: it waits for the next one, as it would if the outgoing turn
-  # had simply run longer. The post-pause path enqueues at the default, because by then
-  # the thread is already gone.
+  # Only a caller that says it is releasing an `agents` thread gets it
+  # (`process_next_message(releasing_agents_thread: true)`, which only AgentSessionJob
+  # passes), and only on the handoff branch. That is the one place where a thread is
+  # known to come free the moment the row lands, so nothing queued loses a thread it
+  # would otherwise have had: it waits for the next one, as it would if the outgoing
+  # turn had simply run longer. Every other caller — the post-pause drain, recovery,
+  # an interrupt — enqueues at the default.
+  #
+  # The priority stays on the row for its lifetime, so a `retry_on` re-run of the same
+  # job, or a deploy-interrupted row GoodJob re-runs, keeps its place ahead of the
+  # lane too. Both are rare and each is a single turn.
   HANDOFF_JOB_PRIORITY = -10
 
   # How many handoffs in a row a session may keep its thread across before the next
@@ -106,8 +112,12 @@ class EnqueuedMessageProcessorService
   #    for a worker belongs (the handoff branch writes that state directly)
   # 5. Delete the message and enqueue a new job with the message content
   #
+  # @param releasing_agents_thread [Boolean] true only when the caller is an
+  #   AgentSessionJob that exits on its `agents` thread right after the handoff, so
+  #   the next turn can be queued to take that thread (HANDOFF_JOB_PRIORITY). The
+  #   session being `running` is not proof of that on its own.
   # @return [Boolean] true if a message was processed, false otherwise
-  def process_next_message
+  def process_next_message(releasing_agents_thread: false)
     drop_stale_messages
 
     message = nil
@@ -277,9 +287,11 @@ class EnqueuedMessageProcessorService
           # `waiting` because that is what is true from here until a worker picks
           # the job up below: the outgoing turn's process has exited and the next
           # turn is a row in the `agents` queue. Leaving it `running` across this
-          # window is the handoff half of #1040 — and it is not a short window on a
-          # busy deployment, because the new job joins the BACK of a queue that may
-          # already be deeper than the pool.
+          # window is the handoff half of #1040. The window is usually short, since
+          # the new job is queued to take the thread the outgoing turn releases
+          # (HANDOFF_JOB_PRIORITY), but not always: past the streak cap, or from a
+          # caller that is not releasing a thread, the new job joins the BACK of a
+          # queue that may already be deeper than the pool.
           #
           # `update!` rather than `update_columns` for exactly that reason: the
           # status really changed, so the card has to re-broadcast. It is a direct
@@ -332,7 +344,8 @@ class EnqueuedMessageProcessorService
         #
         # A handoff keeps the worker thread the outgoing turn is about to release
         # (see HANDOFF_JOB_PRIORITY), until the streak cap sends one turn to the back.
-        keep_thread = handoff_from_running && handoff_streak <= MAX_CONSECUTIVE_PRIORITY_HANDOFFS
+        prioritize = releasing_agents_thread && handoff_from_running
+        keep_thread = prioritize && handoff_streak <= MAX_CONSECUTIVE_PRIORITY_HANDOFFS
         job = AgentSessionJob.enqueue_with_prompt(
           session.id,
           message_content,
@@ -340,7 +353,7 @@ class EnqueuedMessageProcessorService
           files: message_files,
           priority: keep_thread ? HANDOFF_JOB_PRIORITY : nil
         )
-        record_handoff_streak(keep_thread ? handoff_streak : nil, job) if handoff_from_running
+        record_handoff_streak(keep_thread ? handoff_streak : nil, job) if prioritize
       end
 
       flush_log_buffer
@@ -379,8 +392,8 @@ class EnqueuedMessageProcessorService
     if count && job_id
       session.merge_metadata!(HANDOFF_STREAK_KEY => { "count" => count, "job_id" => job_id })
       add_log(
-        "Handed the next turn the worker thread this one is releasing " \
-          "(#{count} of #{MAX_CONSECUTIVE_PRIORITY_HANDOFFS} in a row)",
+        "Queued the next turn ahead of the agents lane, so it can take the worker thread this one " \
+          "is releasing (#{count} of #{MAX_CONSECUTIVE_PRIORITY_HANDOFFS} in a row)",
         level: "info"
       )
     else
