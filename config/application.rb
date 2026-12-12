@@ -49,6 +49,12 @@ module Zimmer
     require_relative "../lib/middleware/digested_asset_cache_headers"
     config.middleware.insert_before ActionDispatch::Static, DigestedAssetCacheHeaders
 
+    # Client-sent `Forwarded` and `Client-Ip` headers are dropped before RemoteIp can
+    # read them: no proxy on Zimmer's path sets either, and a forged one makes RemoteIp
+    # raise from the request logger as a bare 500. See StripClientAddressHeaders.
+    require_relative "../lib/middleware/strip_client_address_headers"
+    config.middleware.insert_before ActionDispatch::RemoteIp, StripClientAddressHeaders
+
     # Outermost, so its total covers everything this process does for the request.
     require_relative "../lib/middleware/slow_mcp_request_log"
     config.middleware.insert_before 0, SlowMcpRequestLog

@@ -85,6 +85,8 @@ class SessionsControllerPrefetchTest < ActionDispatch::IntegrationTest
     assert_includes response.headers["Cache-Control"], "max-age=0"
     assert_includes response.headers["Cache-Control"], "private"
     assert_not_includes response.body, ACTIVATION_MARKER
+    assert_includes response.headers["Vary"].to_s, "Accept",
+      "only a prefetch drops Rails' Vary: Accept; every other response keeps it"
   end
 
   test "the dashboard's session links are prefetch targets carrying the drawer url" do

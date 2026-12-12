@@ -214,6 +214,13 @@ publishes `:8080` on every interface, so a tailnet peer can skip Caddy and forge
 itself. That has always been true. It reaches only the tailnet, and Tailscale ACLs decide who that is. `test/integration/client_ip_behind_cloudflare_test.rb`
 pins all three cases.
 
+**A client-sent `Forwarded` or `Client-Ip` header is dropped before Rails reads it.** No proxy on
+either path sets one. `ActionDispatch::RemoteIp` cross-checks both against `X-Forwarded-For`, and
+since Rails 8.1.4.1 that includes `Forwarded`. When they disagree it raises `IpSpoofAttackError`, and
+it does so from the request logger, outside `ShowExceptions`, so a forged header would turn any
+request into a bare 500. The `StripClientAddressHeaders` middleware, which sits before `RemoteIp`,
+deletes both headers. The address is then always the one the proxies appended to `X-Forwarded-For`.
+
 ### 3. Keep the box's own traffic on the box: `ZIMMER_PIN_DOMAIN_TO_HOST`
 
 Agent sessions call Zimmer at `https://<domain>/mcp`. Once public DNS points the domain at Cloudflare,

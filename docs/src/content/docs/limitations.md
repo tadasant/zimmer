@@ -1662,7 +1662,9 @@ exit each emit their own page, and the TTL auto-exits. The one thing to know is 
 ### `/health/export_diagnostics` trusts the request's origin, not a credential
 
 🟡 With web sign-in on, `GET /health/export_diagnostics` still answers without a cookie when the
-request's `remote_ip` is the host's loopback and it carries no `Forwarded` header. The
+request's `remote_ip` is the host's loopback. A client-sent `Forwarded` header, which could
+otherwise name it, is dropped before Rails reads the address
+([StripClientAddressHeaders](/operate/deploying/)). The
 fleet-telemetry collector runs on the host as a systemd unit, holds no Zimmer credential, and the
 production deploy fails if it cannot parse this endpoint (#1251). The public edge cannot pass as
 the host, because the Cloudflare edge appends the client's public address, which is the one Rails
