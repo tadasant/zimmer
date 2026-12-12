@@ -98,6 +98,23 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     post(ts, thread_ts: @parent_ts, **options)
   end
 
+  # One real poller pass over the participating thread, as if conversations.replies returned
+  # +replies+ ([ts, text] pairs, all from ALICE) from the thread's stored cursor.
+  def poll_thread(replies)
+    SlackService.stubs(:get_messages_since).returns([])
+    SlackService.stubs(:get_channel_history).with(CHANNEL, limit: 50).returns([
+      OpenStruct.new(ts: @parent_ts, reply_count: replies.size, latest_reply: replies.map(&:first).max, user: ALICE,
+                     thread_ts: nil, bot_id: nil)
+    ])
+    SlackService.stubs(:get_thread_replies).with(CHANNEL, @parent_ts, oldest: @thread.reload.thread_timestamps[@thread_key])
+      .returns(replies.map { |ts, text| OpenStruct.new(ts: ts, text: text, user: ALICE, bot_id: nil, thread_ts: @parent_ts) })
+    SlackTriggerPollerJob.new.send(:process_condition, @thread.reload)
+  end
+
+  def fired_ts(session)
+    session.metadata["slack_message_ts"]
+  end
+
   # ── threads ────────────────────────────────────────────────────────────────
 
   test "a reply in a participating thread fires one session with the passive prompt, and the poller then finds it claimed" do
@@ -155,15 +172,80 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     end
   end
 
-  test "the push and the poller racing on one reply fire it once" do
+  test "a push that arrives after the poller fired the reply, before its cursor was written, finds the claim" do
     ts = slack_ts(5.seconds)
-    occurrence = reply(ts)
-    # The poller claimed it first, its cursor not yet written.
-    TriggerEventClaim.claim!(@thread, [ "slack:#{CHANNEL}:#{ts}" ], via: "poll_record")
+    occurrence = reply(ts, text: "it regressed")
+    poll_thread([ [ ts, "it regressed" ] ])
+    assert_equal 1, spawned.count
+    # The poller's pass is still under way: its claim has committed, its cursor not yet.
+    @thread.update_columns(configuration: @thread.configuration.merge("thread_timestamps" => { @thread_key => @thread_cursor }))
 
     assert_no_difference -> { spawned.count } do
       push(occurrence)
     end
+    assert_equal [ "poll_record" ], TriggerEventClaim.pluck(:claimed_via)
+  end
+
+  test "the poller skips a reply the push claimed while its batch was behind, and still fires the rest and moves its cursor" do
+    # Apart by more than the coalescing window, so each is its own fire.
+    first = slack_ts(200.seconds)
+    middle = slack_ts(120.seconds)
+    last = slack_ts(30.seconds)
+    push(reply(middle, text: "pushed"))
+    assert_equal [ middle ], spawned.map { |session| fired_ts(session) }
+
+    # The poller's cursor is still behind all three, so its batch holds the pushed reply too.
+    assert_equal @thread_cursor, @thread.reload.thread_timestamps[@thread_key]
+    poll_thread([ [ first, "missed by the push" ], [ middle, "pushed" ], [ last, "also polled" ] ])
+
+    assert_equal [ middle, first, last ], spawned.map { |session| fired_ts(session) }
+    assert_equal({ middle => "mcp_event_passive", first => "poll_record", last => "poll_record" },
+      TriggerEventClaim.all.to_h { |claim| [ claim.event_key.split(":").last, claim.claimed_via ] })
+    assert_equal last, @thread.reload.thread_timestamps[@thread_key]
+  end
+
+  test "a burst the poller reads as one group, partly claimed by the push, fires each message once" do
+    head = slack_ts(10.seconds)
+    tail = slack_ts(8.seconds)
+    push(reply(head, text: "first"))
+
+    poll_thread([ [ head, "first" ], [ tail, "second" ] ])
+
+    # The poller fires only what it won, so the tail is a session of its own: the edge
+    # limitations.md names. Neither message fires twice.
+    assert_equal [ head, tail ], spawned.map { |session| fired_ts(session) }
+    refute_includes spawned.last.prompt, "first"
+    assert_equal 2, TriggerEventClaim.count
+    assert_equal spawned.map(&:id), TriggerEventClaim.order(:event_key).pluck(:session_id)
+  end
+
+  test "a push that spawns nothing gives its claim back, and the poller then fires the message" do
+    ts = slack_ts(5.seconds)
+    Trigger.any_instance.stubs(:create_session!).returns(nil)
+    push(reply(ts, text: "held back"))
+    Trigger.any_instance.unstub(:create_session!)
+
+    assert_equal 0, spawned.count
+    assert_equal 0, TriggerEventClaim.count, "the claim was given back"
+
+    poll_thread([ [ ts, "held back" ] ])
+    assert_equal [ ts ], spawned.map { |session| fired_ts(session) }
+    assert_equal "poll_record", TriggerEventClaim.sole.claimed_via
+  end
+
+  test "a push held by skip_if_pending_session is left to the poller" do
+    @trigger.update!(skip_if_pending_session: true)
+    push(reply(slack_ts(20.minutes.to_i), text: "opens a session"))
+    pending = spawned.sole
+
+    held = slack_ts(5.seconds)
+    push(reply(held, text: "held behind it"))
+    assert_equal 1, spawned.count
+    assert_equal 1, TriggerEventClaim.count, "only the fired reply keeps a claim"
+
+    pending.update_columns(status: "archived")
+    poll_thread([ [ held, "held behind it" ] ])
+    assert_equal held, fired_ts(spawned.last)
   end
 
   test "a reply in a thread with no participation record fires nothing and is left to the poller" do
@@ -282,7 +364,7 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
 
   test "an mcp_event condition that does not serve slack_passive fires one session per event, as before" do
     ENV[McpEvents::SlackMessage::SERVERS_ENV] = ""
-    @feed.update_columns(configuration: @feed.configuration.except("serves"))
+    @feed.update!(configuration: @feed.configuration.except("serves").merge("arguments" => { "addressed_to_bot" => true }))
     McpEvents::SlackPassive.expects(:serve).never
 
     ts = slack_ts(5.seconds)
@@ -298,8 +380,29 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     @feed.configuration = @feed.configuration.merge("serves" => "everything")
     assert_not @feed.valid?
 
-    @feed.configuration = @feed.configuration.merge("serves" => " ")
+    @feed.configuration = @feed.configuration.merge("serves" => " ", "arguments" => { "addressed_to_bot" => true })
     assert @feed.valid?
     assert_not @feed.serves_slack_passive?
+  end
+
+  test "every Slack message without serves slack_passive is refused, whatever path saves it" do
+    @feed.configuration = @feed.configuration.except("serves")
+    assert_not @feed.valid?
+    assert_includes @feed.errors[:configuration].join, "addressed_to_bot: false subscribes to every Slack message"
+
+    # `"serves": null` through action_trigger or the API, and the form's empty choice.
+    [ nil, "" ].each do |value|
+      @feed.configuration = @feed.configuration.merge("serves" => value)
+      assert_not @feed.valid?, value.inspect
+    end
+
+    # The same events addressed to the bot are the mention listener's ordinary shape.
+    @feed.configuration = @feed.configuration.except("serves").merge("arguments" => { "addressed_to_bot" => true })
+    assert @feed.valid?
+
+    # Decided whether or not the deployment named the server.
+    ENV[McpEvents::SlackMessage::SERVERS_ENV] = ""
+    @feed.configuration = @feed.configuration.merge("arguments" => { "addressed_to_bot" => false })
+    assert_not @feed.valid?
   end
 end

@@ -1682,6 +1682,17 @@ class TriggerCondition < ApplicationRecord
       # coalesce key would never be read.
       errors.add(:configuration, "coalesce_key does nothing on a condition that serves slack_passive; leave it out")
     end
+
+    # `addressed_to_bot: false` is every message in every channel the bot is in. As an ordinary
+    # condition that is a session per Slack message, and a backlog of them from the kept cursor, so
+    # only a feed for passive listening may ask for it.
+    if McpEvents::SlackMessage.message_posted?(server, name) && mcp_event_arguments["addressed_to_bot"] == false &&
+       !serves_slack_passive?
+      errors.add(:configuration, "arguments addressed_to_bot: false subscribes to every Slack message in every channel " \
+                                 "the bot is in, so this condition would start a session per message. Set serves to " \
+                                 "slack_passive (on the trigger with the passive-listening Slack conditions), or set " \
+                                 "addressed_to_bot to true")
+    end
   end
 
   def validate_system_event_configuration

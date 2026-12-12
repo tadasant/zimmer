@@ -6253,9 +6253,10 @@ Three smaller edges:
 - **Every pushed candidate costs one Slack read.** Zimmer reads the message back with its own token
   before firing, as `McpEvents::SlackMessage` does. The payload filter and the participation check
   run first, so only a reply in a participating thread or a message in an engaged channel costs one.
-- **A passive message a burst cap dropped now leaves a claim with no session.** The poller claims
-  passive messages before it spawns, so `compare_trigger_fires` lists such a message as a fire with
-  no session. A message dropped that way was never retried, before or after.
+- **A passive message the poller's burst cap dropped leaves a claim with no session.** The poller
+  claims passive messages before it spawns, so `compare_trigger_fires` lists such a message as a fire
+  with no session. The poller never retried a message dropped that way, before or after. A push that
+  spawns nothing gives its claim back instead, so the poller still gets its turn.
 
 ### Passive listening decides restraint in the prompt, not in the poller
 

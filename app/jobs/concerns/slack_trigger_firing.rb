@@ -375,6 +375,13 @@ module SlackTriggerFiring
               via: "poll_record", group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts, session_id: session.id
             )
           end
+        elsif releases_unspawned_claims?(via)
+          # Nothing was spawned, so the push gives its claims back and the poller, which owns the
+          # cursors and has not passed these messages yet, decides on them at its next pass.
+          TriggerEventClaim.where(
+            trigger_condition_id: condition.id,
+            event_key: fired.map { |fired_message| TriggerEventClaim.slack_event_key(channel_id, fired_message.ts) }
+          ).delete_all
         end
       end
     end
@@ -397,9 +404,14 @@ module SlackTriggerFiring
     # `skip_if_pending_session` drops the message the same way and for the same
     # reason: a session this trigger already spawned is still queued, so the
     # message it would have spawned a second session for is covered by that one.
+    #
+    # The MCP-event push for passive listening is the exception (#releases_unspawned_claims?): it
+    # runs ahead of the poller, so it gives the message back rather than dropping it, and the
+    # poller's own fire, which asks burst control and the pending session again, decides.
     if session.nil?
       reason = trigger.last_fire_skipped_for_pending_session? ? "session #{trigger.last_fire_pending_session.id} is still pending" : "burst-suppressed"
-      Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — dropping it"
+      outcome = releases_unspawned_claims?(via) ? "leaving it to the poller" : "dropping it"
+      Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — #{outcome}"
       return nil
     end
 
@@ -408,6 +420,15 @@ module SlackTriggerFiring
     coalesced = folded_count.positive? ? " (coalescing #{folded_count} further message(s) that landed within #{trigger.effective_coalesce_window_seconds}s)" : ""
     Rails.logger.info "#{slack_log_tag} Created session #{session.id} for trigger #{trigger.id} from #{dm ? 'DM' : 'channel'} message #{head.ts}#{coalesced}"
     session
+  end
+
+  # Whether a fire through +via+ that spawned nothing gives its claims back. Only the passive push
+  # (McpEvents::SlackPassive) does: the poller has not reached its messages yet, so keeping the claim
+  # would lose a message the poller would have fired. The Slack webhook keeps its claim: it is built
+  # to replace the poller (webhook_with_poll_fallback is the step before `webhook`, where no poller
+  # runs), so its decision is final and a burst it dropped is not replayed one pass later.
+  def releases_unspawned_claims?(via)
+    via == McpEvents::SlackPassive::CLAIM_VIA
   end
 
   # What the Slack fast route needs of +message+, read off the render that already resolved its link

@@ -31,7 +31,9 @@ module McpEvents
   # message in TriggerEventClaim under `slack:<channel>:<ts>` for the passive condition, in the
   # transaction that spawns. The poller claims the same key for the same condition on every passive
   # fire (SlackTriggerFiring#fire_slack_event), so whichever path comes second finds the claim and
-  # fires nothing. A fire that raises rolls its claim back, and the poller fires the message.
+  # fires nothing. A fire that raises rolls its claim back, and one that spawns nothing (burst
+  # control, skip_if_pending_session) gives it back (SlackTriggerFiring#releases_unspawned_claims?),
+  # so the poller decides on the message at its next pass.
   class SlackPassive
     include SlackTriggerFiring
 

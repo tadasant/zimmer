@@ -59,7 +59,13 @@ module McpEvents
       end
 
       def source?(server, event_name)
-        servers.include?(server.to_s) && [ EVENT_NAME, "#{server}__#{EVENT_NAME}" ].include?(event_name.to_s)
+        servers.include?(server.to_s) && message_posted?(server, event_name)
+      end
+
+      # Whether +event_name+ is a Slack message event of +server+, whether or not the deployment named
+      # the server. What TriggerCondition's validation keys on, which must not depend on a setting.
+      def message_posted?(server, event_name)
+        [ EVENT_NAME, "#{server}__#{EVENT_NAME}" ].include?(event_name.to_s)
       end
 
       private

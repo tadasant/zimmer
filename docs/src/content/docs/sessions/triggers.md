@@ -385,6 +385,9 @@ events instead, a few seconds after the message is posted:
 the ones addressed to it. The `user_id` filter should list the same people as the passive conditions'
 allow-list. It runs first, so nobody else's message costs a Slack read. Leave out `coalesce_key`:
 passive fires coalesce by Slack's own rule, conversation and author, and saving refuses the key here.
+Saving also refuses `addressed_to_bot: false` on a Slack `message_posted` condition without
+`serves: slack_passive`, from the form, the API and `action_trigger` alike. As an ordinary condition
+it would start a session for every message in every channel the bot is in.
 
 Such a condition fires no session of its own. Every event it receives, by webhook or by catch-up poll,
 goes to `McpEvents::SlackPassive`, which fires the trigger's passive conditions by the poller's rules:
@@ -409,7 +412,9 @@ goes to `McpEvents::SlackPassive`, which fires the trigger's passive conditions 
 It reads the poller's state and never writes it. Participation and engagement are learned only by the
 poller, and every cursor stays the poller's. So whatever the push cannot decide, the poller still
 does, on its next pass, as before. That covers a reply in a thread Zimmer joined since the last pass,
-a channel Zimmer has just posted in, a Slack read that failed, and a fire that raised.
+a channel Zimmer has just posted in, a Slack read that failed, and a fire that raised. A push that
+spawns nothing, because burst control or `skip_if_pending_session` held it, gives its claim back, and
+the poller decides on the message at its next pass.
 
 Both paths claim `slack:<channel>:<ts>` for the passive condition in `trigger_event_claims`, inside
 the transaction that spawns. The push claims as `mcp_event_passive`. The poller always claims a
