@@ -131,6 +131,17 @@ class McpControllerTest < ActionDispatch::IntegrationTest
 
   # --- Tool listing and scoping ---
 
+  # A client runs read-only calls side by side and may repeat them, so the set is named here:
+  # a tool that writes must never join it by accident.
+  test "tools/list marks exactly the session and trigger lookups read-only" do
+    tools = rpc("tools/list", path: "/mcp?tool_groups=sessions,triggers")["result"]["tools"]
+    read_only = tools.select { |tool| tool.dig("annotations", "readOnlyHint") }
+
+    assert_equal %w[get_configs get_cycle_time get_session get_session_provenance quick_search_sessions search_triggers],
+      read_only.map { |tool| tool["name"] }.sort
+    assert(read_only.none? { |tool| tool.dig("annotations", "destructiveHint") })
+  end
+
   test "tools/list returns the base-group surface by default" do
     tools = rpc("tools/list")["result"]["tools"].map { |t| t["name"] }
     assert_equal Mcp::Registry.tools_for(Mcp::Registry::BASE_GROUPS).size, tools.size

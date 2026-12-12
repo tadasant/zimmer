@@ -10,9 +10,10 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_100100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+  enable_extension "pg_trgm"
 
   create_table "account_rotation_events", force: :cascade do |t|
     t.datetime "created_at", null: false
@@ -151,6 +152,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.boolean "quota_pool_available"
     t.datetime "quota_pool_available_changed_at"
     t.boolean "session_scoped_credentials_enabled", default: false, null: false
+    t.boolean "slack_fast_route_deliver_enabled", default: false, null: false
+    t.boolean "slack_fast_route_shadow_enabled", default: false, null: false
     t.boolean "spot_gating_enabled", default: false, null: false
     t.integer "spot_max_concurrent_sessions", default: 10, null: false
     t.boolean "spot_preemption_enabled", default: true, null: false
@@ -160,7 +163,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.integer "uncategorized_position", default: 0, null: false
     t.datetime "updated_at", null: false
     t.boolean "warm_clone_pool_active_roots_enabled", default: false, null: false
+    t.integer "warm_clone_pool_max_clones"
+    t.integer "warm_clone_pool_size"
     t.boolean "warm_router_process_enabled", default: false, null: false
+    t.integer "warm_router_processes"
   end
 
   create_table "board_categories", force: :cascade do |t|
@@ -1197,6 +1203,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.index ["version"], name: "index_post_deploy_task_runs_on_version", unique: true
   end
 
+  create_table "prewarming_decisions", force: :cascade do |t|
+    t.string "actor", null: false
+    t.datetime "created_at", null: false
+    t.integer "from_value"
+    t.string "knob"
+    t.jsonb "metrics", default: {}, null: false
+    t.text "reason", null: false
+    t.integer "to_value"
+    t.index ["created_at"], name: "index_prewarming_decisions_on_created_at"
+    t.index ["knob", "created_at"], name: "index_prewarming_decisions_on_knob_and_created_at"
+  end
+
   create_table "push_subscriptions", force: :cascade do |t|
     t.string "auth_key", null: false
     t.datetime "created_at", null: false
@@ -1431,8 +1449,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.index "((custom_metadata ->> 'github_pull_request_urls'::text))", name: "index_sessions_on_custom_metadata_pr_urls", where: "((custom_metadata ->> 'github_pull_request_urls'::text) IS NOT NULL)"
     t.index "((custom_metadata ->> 'replaces_session'::text))", name: "index_sessions_on_replaces_session", where: "((custom_metadata ->> 'replaces_session'::text) IS NOT NULL)"
     t.index "((custom_metadata ->> 'router_session_id'::text))", name: "index_sessions_on_router_session_id"
+    t.index "((custom_metadata)::text) gin_trgm_ops", name: "index_sessions_on_custom_metadata_text_trgm", using: :gin
     t.index "((metadata ->> 'agent_root_key'::text))", name: "index_sessions_on_agent_root_key"
     t.index "((metadata ->> 'trigger_id'::text))", name: "index_sessions_on_trigger_id", where: "((metadata ->> 'trigger_id'::text) IS NOT NULL)"
+    t.index "((metadata)::text) gin_trgm_ops", name: "index_sessions_on_metadata_text_trgm", using: :gin
     t.index "status, ((metadata ->> 'clone_path'::text))", name: "index_sessions_on_status_clone_path_expression", where: "((metadata ->> 'clone_path'::text) IS NOT NULL)"
     t.index ["agent_runtime"], name: "index_sessions_on_agent_runtime"
     t.index ["agent_uid"], name: "index_sessions_on_agent_uid", unique: true, where: "(agent_uid IS NOT NULL)"
@@ -1463,8 +1483,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
     t.index ["status", "updated_at", "id"], name: "index_sessions_on_failed_stale_clone_candidates", where: "((metadata ->> 'clone_path'::text) IS NOT NULL)"
     t.index ["status", "updated_at", "id"], name: "index_sessions_on_legacy_archived_stale_clone_candidates", where: "((trash_after IS NULL) AND (archived_at IS NULL) AND ((metadata ->> 'clone_path'::text) IS NOT NULL))"
     t.index ["status"], name: "index_sessions_on_status"
+    t.index ["title"], name: "index_sessions_on_title_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["trash_after"], name: "index_sessions_on_trash_after", where: "(trash_after IS NOT NULL)"
     t.index ["visibility", "snoozed_until"], name: "index_sessions_on_visibility_and_snoozed_until"
+  end
+
+  create_table "slack_fast_route_decisions", force: :cascade do |t|
+    t.jsonb "candidate_ids", default: [], null: false
+    t.string "channel_id", null: false
+    t.bigint "chosen_session_id"
+    t.decimal "confidence", precision: 4, scale: 3
+    t.bigint "corrected_session_id"
+    t.datetime "created_at", null: false
+    t.text "error"
+    t.integer "latency_ms"
+    t.string "message_ts", null: false
+    t.string "mode", null: false
+    t.string "model"
+    t.string "outcome", null: false
+    t.text "reason"
+    t.bigint "router_session_id"
+    t.jsonb "router_target_ids"
+    t.string "thread_ts", null: false
+    t.bigint "trigger_id"
+    t.datetime "updated_at", null: false
+    t.string "verdict"
+    t.datetime "verdict_at"
+    t.text "verdict_note"
+    t.string "verdict_source"
+    t.index ["channel_id", "message_ts"], name: "index_slack_fast_route_decisions_on_channel_id_and_message_ts"
+    t.index ["channel_id", "message_ts"], name: "index_slack_fast_route_decisions_one_delivery", unique: true, where: "((outcome)::text = 'delivered'::text)"
+    t.index ["chosen_session_id"], name: "index_slack_fast_route_decisions_on_chosen_session_id"
+    t.index ["corrected_session_id"], name: "index_slack_fast_route_decisions_on_corrected_session_id"
+    t.index ["created_at"], name: "index_slack_fast_route_decisions_on_created_at"
+    t.index ["router_session_id"], name: "index_slack_fast_route_decisions_on_router_session_id"
+    t.index ["trigger_id"], name: "index_slack_fast_route_decisions_on_trigger_id"
   end
 
   create_table "subagent_transcripts", force: :cascade do |t|
@@ -1864,6 +1917,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_120000) do
   add_foreign_key "sessions", "board_categories", on_delete: :nullify
   add_foreign_key "sessions", "categories", on_delete: :nullify
   add_foreign_key "sessions", "sessions", column: "parent_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "sessions", column: "chosen_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "sessions", column: "corrected_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "sessions", column: "router_session_id", on_delete: :nullify
+  add_foreign_key "slack_fast_route_decisions", "triggers", on_delete: :nullify
   add_foreign_key "subagent_transcripts", "sessions", on_delete: :cascade
   add_foreign_key "token_usage_features", "session_token_usages", column: "request_id", primary_key: "request_id", on_delete: :cascade
   add_foreign_key "token_usage_features", "sessions", on_delete: :nullify

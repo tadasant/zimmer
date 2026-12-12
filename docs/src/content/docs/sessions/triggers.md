@@ -29,7 +29,7 @@ flowchart LR
         ME["mcp_event<br/>server + event_name<br/>+ arguments + payload_filters<br/>+ coalesce_key"]
     end
 
-    SL -->|"SlackTriggerPollerJob<br/>(cron, every minute)"| T["Trigger"]
+    SL -->|"SlackTriggerPollerJob<br/>(cron, every 20 seconds)"| T["Trigger"]
     SC -->|"ScheduleTriggerJob<br/>(cron, every minute)"| T
     AO -->|"AoEventTriggerJob<br/>(enqueued from state machine callbacks)"| T
     SE -->|"SystemEventTriggerJob<br/>(enqueued from QuotaAvailabilityMonitor<br/>or FleetIdleMonitor)"| T
@@ -238,7 +238,7 @@ Both sweep channels exactly like `bot_mention` — one channel if `channel_id` i
 channel the bot is a member of — and keep the same cursors: per-channel in `channel_timestamps`,
 per-thread in `thread_timestamps` (`"channel_id:thread_ts" => last_reply_ts`), advanced for
 everything fetched whether or not it fired, so a quiet spell never replays as a burst. Aged-out
-threads are re-visited under the same `MAX_TRACKED_THREAD_RECHECKS` (20 per channel per poll)
+threads are re-visited under the same `MAX_TRACKED_THREAD_RECHECKS` (20 per channel per full pass)
 budget, reading only the tail since each thread's cursor. What changes is the filter: participation
 instead of mention.
 
@@ -246,6 +246,16 @@ A `passive_listen_channel` condition never reads threads at all, and a `passive_
 condition never reads or writes the channel-engagement signal. Each pays only for the thread and
 history calls its own signal needs — both still sweep top-level messages per channel per poll, since
 that cursor is what a first-sight thread falls back to.
+
+A trigger carrying both conditions does not pay for that sweep twice. Within one poll, the channel
+list and each channel's last 50 top-level messages are read once and shared. Each passive condition
+takes its new messages from that slice when the slice reaches back to its cursor, so a channel costs
+one `conversations.history` call per poll, and the second condition none. When the slice does not
+reach that far — the condition's cursor is more than 50 messages behind — the condition reads its
+new messages with a separate call and then reads the slice again, so the slice is never older than
+the new messages. bot_mention conditions reuse the channel list but always read history fresh, and
+twice per channel: their thread scan and their channel cursor have to come from reads in the right
+order, and a slice taken earlier in the poll would break that.
 
 Participation is answered without ever re-reading a thread's history. The first time a thread is
 seen there is no cursor, so the read returns the whole thread — that read decides participation.
@@ -355,6 +365,108 @@ unscoped `bot_mention`: the condition fans out across many channels, each with i
 single "newest message" to compare against.
 :::
 
+#### Passive listening from pushed events
+
+The poller finds a passive reply at its next pass, every 20 seconds at best. An `mcp_event` condition
+on the **same trigger** as the passive conditions, with `"serves": "slack_passive"`, fires them from
+events instead, a few seconds after the message is posted:
+
+```json
+{
+  "server": "slack-zimmer",
+  "event_name": "slack-zimmer__message_posted",
+  "serves": "slack_passive",
+  "arguments": { "addressed_to_bot": false, "include_dms": false },
+  "payload_filters": { "user_id": ["U0123ABCD", "U0456EFGH"] }
+}
+```
+
+`addressed_to_bot: false` asks the server for every message in the channels the bot is in, not only
+the ones addressed to it. The `user_id` filter should list the same people as the passive conditions'
+allow-list. It runs first, so nobody else's message costs a Slack read. Leave out `coalesce_key`:
+passive fires coalesce by Slack's own rule, conversation and author, and saving refuses the key here.
+Saving also refuses `addressed_to_bot: false` on a Slack `message_posted` condition without
+`serves: slack_passive`, from the form, the API and `action_trigger` alike. As an ordinary condition
+it would start a session for every message in every channel the bot is in.
+
+Such a condition fires no session of its own. Every event it receives, by webhook or by catch-up poll,
+goes to `McpEvents::SlackPassive`, which fires the trigger's passive conditions by the poller's rules:
+
+1. It takes only the pointer from the payload: channel, `ts` and `thread_ts`. The server must be named
+   in `MCP_EVENT_SLACK_SERVERS`, and the event id must be `slack:<channel>:<ts>`. A DM, a group DM, or
+   a payload with `mentions_bot: true` stops here.
+2. A reply goes to each `passive_listen_thread` condition that has the thread in
+   `participating_threads`. A top-level message goes to each `passive_listen_channel` condition whose
+   `bot_activity_timestamps` puts the channel inside the engagement window. The alert channel is
+   excluded, as it is for the poller. Either way the message must be newer than that condition's
+   cursor for the thread or channel. A message at or behind the cursor has already been decided by
+   the poller.
+3. Zimmer reads the message back from Slack with its own token. Slack's answer is what the
+   [candidate rules](#passive-listening-passive_listen_thread-passive_listen_channel) run on: no bot
+   authors, no ignored subtypes, no @mention of Zimmer, and the author on the allow-list.
+4. It fires through the poller's code, so the session is the one the poller would have started: the
+   same prompt, the same `slack_*` metadata, and one more key, `slack_fire_path: "mcp_event"`. A
+   message from the same author in the same conversation, inside the coalescing window, is folded
+   into the session its burst already started.
+
+It reads the poller's state and never writes it. Participation and engagement are learned only by the
+poller, and every cursor stays the poller's. So whatever the push cannot decide, the poller still
+does, on its next pass, as before. That covers a reply in a thread Zimmer joined since the last pass,
+a channel Zimmer has just posted in, a Slack read that failed, and a fire that raised. A push that
+spawns nothing, because burst control or `skip_if_pending_session` held it, gives its claim back, and
+the poller decides on the message at its next pass.
+
+Both paths claim `slack:<channel>:<ts>` for the passive condition in `trigger_event_claims`, inside
+the transaction that spawns. The push claims as `mcp_event_passive`. The poller always claims a
+passive fire before it spawns, whatever Slack's ingest mode, as `poll_record` on `poll`. Whichever
+comes second fires nothing.
+
+The *Webhook Ingest* panel on `/health` ([Slack Events API delivery](#slack-events-api-delivery)) shows the split while a feed exists: messages the
+passive conditions answered in the last 24 hours, pushed and by the poller. The same reading is
+`inbound_event_health.slack_passive` in `GET /api/v1/health`, and a line in `get_system_health`. Each
+event also writes one log line, `Slack passive feed <id>: event <event id> <outcome>`.
+
+#### How often Slack is polled
+
+`SlackTriggerPollerJob` runs three passes a minute, from two cron entries on the same class:
+
+- **The full pass**, at :00 (`slack_trigger_poller`). Everything on this page.
+- **The fresh pass**, at :20 and :40 (`slack_trigger_poller_fresh`). Everything except re-checking
+  tracked threads whose parent has aged out of the last 50 top-level messages (below). It reads new
+  top-level messages, the recent-history slice, replies in threads from that slice whose
+  `latest_reply` moved past their cursor, DMs, and thread-scoped conditions. It writes no rotation
+  cursor.
+
+So a new message, a reply in a recent thread, or a DM waits about 10 seconds on average for the next
+pass rather than 30. A reply in an aged-out thread still waits for a full pass. Nothing is lost by
+that: the thread's own cursor only moves when the thread is read, so the full pass fetches from where
+it left off.
+
+The two entries share the poller's singleton key, so they never overlap: a tick that lands while the
+other pass runs is a no-op. A slow fresh pass can therefore take a full pass's :00 tick. To keep a run
+of them from taking every one, a fresh pass that finds no full pass has started in the last 2 minutes
+(`FULL_PASS_MAX_AGE`) runs as a full pass instead. A fresh pass also runs as a full one while an
+aged-out catch-up is owed (see [below](#re-checking-more-threads-than-one-poll-can-afford)). A
+deferred pass (see the caution under [Everything is polled](#everything-is-polled)) comes back as
+the same kind of pass.
+
+The Slack rate limits this is sized against are Tier 3, about 50 calls a minute per method. For *N*
+member channels walked by passive listening and *D* DM conversations polled:
+
+| Per pass | Fresh | Full |
+| --- | --- | --- |
+| `conversations.history` | *N* + *D*, plus one per channel-scoped `new_message` condition | the same |
+| `conversations.replies` | one per thread whose `latest_reply` moved, one per thread-scoped condition | the same, plus up to `MAX_TRACKED_THREAD_RECHECKS` (20) per channel per thread-walking condition |
+
+`conversations.history` runs three times a minute, so 3(*N* + *D*) a minute, which leaves room for
+about 16 channels with no DM polling. That depends on each channel costing one history call a pass,
+which it does when the slice reaches back to the condition's cursor (fewer than 50 top-level
+messages since the last pass). An unscoped `bot_mention` condition reads each channel twice, adding
+3*N* a minute. A thread reply is fetched by whichever pass sees it first, so more passes spread the
+`conversations.replies` calls for moved threads rather than multiplying them. The aged-out re-checks
+are the replies cost that grows with tracked threads, and they stay at once a minute, except while a
+catch-up is owed after a rate limit (below).
+
 #### Re-checking more threads than one poll can afford
 
 A thread whose parent has scrolled past the last 50 top-level messages is only reachable through its
@@ -372,17 +484,43 @@ activity, and a reply nobody fetches never advances a tracked timestamp
 
 The budget is instead split, per channel:
 
-- `HOT_TRACKED_THREAD_RECHECKS` (10) go to the most-recently-active tracked threads, **every poll**.
-  A conversation that is actually live answers at the poll cadence.
-- The remaining 10 walk everything else in a stable order, resuming from where the previous poll
-  stopped — the position is remembered per channel in `thread_recheck_cursors`.
+- `HOT_TRACKED_THREAD_RECHECKS` (10) go to the most-recently-active tracked threads, **every full
+  pass**. A conversation that is actually live answers once a minute.
+- The remaining 10 walk everything else in a stable order, resuming from where the previous full
+  pass stopped — the position is remembered per channel in `thread_recheck_cursors`.
 
-So a channel with *n* eligible tracked threads sweeps all of them every `ceil((n - 10) / 10)` polls
-— 17 minutes for 172 threads at the one-minute cadence — while re-checking the same number of
-threads per poll as a truncation would. The wait is latency, not loss: a thread's cursor is
+So a channel with *n* eligible tracked threads sweeps all of them every `ceil((n - 10) / 10)` full
+passes — 17 minutes for 172 threads at the one-minute cadence — while re-checking the same number of
+threads per pass as a truncation would. The wait is latency, not loss: a thread's cursor is
 untouched while it waits its turn, so when its slot comes up the fetch still starts from the last
 reply Zimmer saw. A channel tracking fewer threads than the budget rotates nothing and writes no
 cursor.
+
+The aged-out re-checks, hot band and rotation alike, are also the first thing a poll gives up under
+a rate limit. When Slack answers one with a 429, the poll stops aged-out re-checks for the rest of
+that pass, in every channel and condition, and logs one WARN saying where and how many it skipped.
+It does **not** defer the poll: a deferral holds the singleton slot for 30 seconds or more, which
+stops every Slack trigger's polling, fresh passes included, and that is too much to pay for a
+re-check of a thread whose parent is weeks old. The channel where the 429 landed had already
+advanced its rotation cursor, so its skipped rotating threads lose that turn. Channels met after it
+keep their cursor, so their threads get the turn later. No reply is lost either way, because a
+skipped thread's own cursor does not move. A 429 on a thread found in recent history, or on a
+channel read, still defers the poll as below.
+
+A pass that yields owes a catch-up, recorded in the Rails cache
+(`slack_trigger_poller:aged_out_catch_up_owed`) with the condition and channel it yielded in. The
+next pass, even a fresh one at :20 or :40, runs as a full pass and walks the conditions and the
+member channels starting from that spot, wrapping round. So the work the yield skipped gets the
+`conversations.replies` budget before anything else's aged-out work, and a channel late in Slack's
+order cannot be skipped every pass under sustained pressure: each pass resumes the walk where the
+last one stopped. A full pass whose aged-out re-checks all run without a 429 clears the record. If
+the cache cannot be read or written, the pass runs as its cron entry asked, in the ordinary order,
+and still yields rather than defers.
+
+Under sustained rate limiting every pass yields, so every pass runs as a full one. That costs no more
+than Slack allows, because the first 429 on an aged-out re-check ends them for the pass. Cron health
+reads ticks by cron key, so a `slack_trigger_poller_fresh` tick that ran as a full pass is still
+just a tick of that key.
 
 Two things the budget does *not* bound, both of which matter when a thread is reached across a long
 gap rather than at the ordinary cadence. `conversations.replies` paginates at 100, so a thread with
@@ -431,6 +569,13 @@ If you are responding: FIRST add an :eyes: reaction to the message, so the human
 know you have picked it up. The reaction is a commitment to reply — never add it
 before you have decided to. Then do the work and reply in the thread.
 ```
+
+#### The fast route for thread replies
+
+With a fast-route switch on under Settings → Experimental, a reply in a thread that live sessions are
+already working in can be queued straight into the one it is for, picked by a fast model, while the
+router this trigger starts checks the choice. Only a trigger on the router root that starts a fresh
+session per message takes part. See [The Slack fast route](/sessions/slack-fast-route/).
 
 #### When the model is unreachable: the outage marker
 
@@ -577,8 +722,9 @@ only records where it is. The exception is the @mention that gets the bot invite
 before the bot was a member, so Slack sends it as an `app_mention` only, which this job ignores. The
 poller [catches it](#a-channel-the-bot-was-just-added-to).
 
-Passive listening is not served. Those conditions stay on the poller in every mode, because whether
-a reply continues a conversation Zimmer is in depends on state only the poller learns.
+Passive listening is not served. Whether a reply continues a conversation Zimmer is in depends on
+state only the poller learns. Its push path is an `mcp_event` condition, see
+[Passive listening from pushed events](#passive-listening-from-pushed-events).
 
 **The poller keeps running.** In `webhook_with_poll_fallback` it polls exactly as before, and it is
 what catches a message Slack never delivered. The two paths share `trigger_event_claims`: before
@@ -643,7 +789,9 @@ claim is one message for one trigger condition, so a coalesced burst counts once
 A poll claim on a condition the webhook serves is a message the webhook did not deliver first. On
 `poll` the poller records what it fired as `poll_record` claims instead, which the panel never
 counts. Passive listening is left out of the counts:
-the webhook never serves it, so the poller claims every one of those messages by design.
+the webhook never serves it. While a trigger has an `mcp_event` condition that
+[serves passive listening](#passive-listening-from-pushed-events), the panel adds one more reading:
+passive messages fired from pushed events against those the poller fired.
 
 The panel reads *warning* in three cases: a switched-on source has poll claims in the window, a
 source is switched on with no signing secret, or an accepting source received no delivery at all in
@@ -675,6 +823,7 @@ URL with `Bearer ${STRAD_API_KEY}`, resolved by `McpServerEndpoint` exactly as f
 | `arguments` | no | An object sent with every `events/poll`. The event type's `inputSchema` says what it takes. At most 4 KB of JSON |
 | `payload_filters` | no | Payload field => the values allowed to fire. Zimmer checks it on every event's top-level `data`. A field the payload does not carry fails the filter |
 | `coalesce_key` | no | A top-level payload field. Events with the same value for it, within the trigger's [coalescing window](#coalescing-a-burst-of-mcp-events), fire one session. Without it, every event fires its own |
+| `serves` | no | `slack_passive`: fire no session per event, and hand each Slack message to the trigger's passive-listening conditions instead. See [Passive listening from pushed events](#passive-listening-from-pushed-events) |
 
 The form takes `arguments` and `payload_filters` as JSON text; the API and `action_trigger` take
 objects. `action_trigger` refuses an update whose `configuration` leaves out a `coalesce_key` the
@@ -2705,8 +2854,17 @@ exactly this intent and runs when the session next takes a turn.
 
 **Only a purely recurring trigger is coalesced** — one where no condition is a one-time schedule or a
 session-scoped ao_event. A wake is a one-shot signal that has to survive the race between "the watched
-session transitioned" and "the requester's turn ended", so it keeps the narrower guard on the
-`running?` branch, which treats an existing pending message as already representing the event.
+session transitioned" and "the requester's turn ended". When it fires onto a requester with a turn
+underway it is queued even if something else is already pending, so its prompt and its list of the
+wakes it retires reach the agent. The one pending message that does stand in for it is one its own
+wake group put there: a sibling that fired first has already queued or delivered a wake prompt and
+stamped the group `wake_held_at` under the requester's lock, and that prompt lists this wake as retired
+(`Trigger#wake_owed_its_own_message?`).
+
+Skipping on *any* pending message would lose the wake. The group is still held, so the next pause
+retires the deadline backstop, and the agent never sees the notice saying so. That is how router
+session 29423 came to promise a check-in from a backstop that no longer existed, and sat in
+`needs_input` ([#1700](https://github.com/tadasant/zimmer/pull/1700)).
 
 The test is `Trigger#purely_recurring?` rather than the negation of `#one_time_reuse_trigger?`, and
 the difference matters for a trigger that *mixes* the two. `#one_time_reuse_trigger?` demands that
@@ -3417,7 +3575,7 @@ offer; polling needs nothing but the outbound `gh` credential that is already th
 
 | Job | Cadence |
 | --- | --- |
-| `SlackTriggerPollerJob` | every minute |
+| `SlackTriggerPollerJob` | every 20 seconds; aged-out thread re-checks every minute (see [How often Slack is polled](#how-often-slack-is-polled)) |
 | `ScheduleTriggerJob` | every minute |
 | `GithubTriggerPollerJob` | every minute |
 | `GithubPrPollPassJob` | every 30 seconds (the merge-conflict evaluator inside it, every 2 minutes) |
@@ -3440,7 +3598,11 @@ in a `sleep`.
 Nothing is lost — `last_message_ts` is a cursor, so the next successful poll still sees the messages
 — but a trigger can fire minutes after the message that should have fired it. A throttle absorbed
 this way logs at WARN, precisely because nothing was lost. After five deferrals the job logs at
-ERROR, alerts, and the ordinary once-a-minute cadence takes over.
+ERROR, alerts, and the ordinary cron cadence takes over.
+
+One 429 does not defer: a rate limit on a re-check of an aged-out thread, hot band or rotating, ends
+that poll's aged-out re-checks instead, the poll carries on, and the next pass catches them up. See
+[Re-checking more threads than one poll can afford](#re-checking-more-threads-than-one-poll-can-afford).
 :::
 
 :::note[Triggers have no input validation — this is a known design gap]

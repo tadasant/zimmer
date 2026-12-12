@@ -10,6 +10,16 @@
 # targeting macOS arm64 runners may experience longer queue times". Re-running the failed jobs
 # is the whole fix, once the shortage eases.
 #
+# A hosted runner GitHub loses mid-job is the same kind of failure: the job concludes `failure`
+# with the annotation "The hosted runner lost communication with the server", no step finishes,
+# and no log or artifact survives, so there is nothing a test could have said. It did that to
+# the `operations` shard of `ios-ui-tests.yml` 62 minutes into run 47758280816 on 2026-12-07,
+# inside the shard's 75-minute timeout. It counts only when that annotation is the job's only
+# failure-level one: a step that failed for real before the runner went pages as a failure.
+# Such a job is re-run from attempt 1 only, and a runner lost mid-job on any re-run pages: the
+# annotation also covers a job that starves its own runner of memory or CPU, and a second loss
+# in a row is more likely that than bad luck.
+#
 # It waits on the re-run here rather than leaving each attempt to page on its own. Whether a
 # re-run requested with GITHUB_TOKEN fires `workflow_run` when it completes has varied: none
 # did on 2026-10-29, and one did on 2026-11-17 (run 44137247444, attempt 2). So the listener
@@ -17,7 +27,7 @@
 # quiet and leaves it to that owner.
 #
 # From attempt 1 only, and again for as long as every job that did not pass on the newest
-# attempt is a lost runner, up to MAX_RERUNS re-runs inside the WAIT_MINUTES budget. A shortage
+# attempt is one GitHub gave no runner to, up to MAX_RERUNS re-runs inside the WAIT_MINUTES budget. A shortage
 # outlasts one wait for a runner: on run 44137247444 it outlasted two. `gh run rerun --failed`
 # re-runs every failed and cancelled job, so a real failure sitting beside the lost one runs
 # once more and pages if it fails again; a run where any job ran and failed is never re-run a
@@ -82,6 +92,9 @@ POLL_SECONDS="${POLL_SECONDS:-60}"
 # Per API call: one stalled request is a transient error, not the whole wait.
 API_TIMEOUT="${API_TIMEOUT:-60}"
 MARKER="was not acquired by Runner"
+# GitHub's wording for a hosted runner; a self-hosted one reads "The self-hosted runner: <name>
+# lost communication with the server", which this does not match.
+DROPPED_MARKER="The hosted runner lost communication with the server"
 GATE_JOB="all-checks-pass"
 
 api() { timeout "$API_TIMEOUT" gh api "$@"; }
@@ -161,8 +174,9 @@ await_newest() {
 
 deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
 
-# Sort attempt $1's unfinished jobs into `unacquired` (no runner ever picked it up), `others`
-# (anything else that did not pass, bar the gate job) and `must_run` (every one of them).
+# Sort attempt $1's unfinished jobs into `unacquired` (no runner ever picked it up), `dropped`
+# (its runner was lost mid-job), `others` (anything else that did not pass, bar the gate job)
+# and `must_run` (every one of them).
 classify() {
   local attempt="$1" unfinished id conclusion name messages
   if ! unfinished="$(api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs" \
@@ -170,24 +184,43 @@ classify() {
     verdict true "Could not list attempt ${attempt}'s jobs to check for a lost runner."
   fi
   unacquired=""
+  dropped=""
   others=""
   must_run=""
   while read -r id conclusion name; do
     [ -n "$id" ] || continue
     must_run="${must_run}${name}"$'\n'
-    if [ "$conclusion" != "cancelled" ]; then
-      [ "$name" = "$GATE_JOB" ] || others="${others}${others:+, }${name}"
+    if [ "$name" = "$GATE_JOB" ] && [ "$conclusion" != "cancelled" ]; then
       continue
     fi
-    if ! messages="$(api "repos/${REPO}/check-runs/${id}/annotations" --jq '.[].message')"; then
+    if [ "$conclusion" != "cancelled" ] && [ "$conclusion" != "failure" ]; then
+      others="${others}${others:+, }${name}"
+      continue
+    fi
+    # A failed job is read for failure-level annotations only: its warnings say nothing about
+    # why it failed, and every failure-level one must be the lost runner for it to count.
+    filter='.[].message'
+    [ "$conclusion" = "failure" ] && filter='.[] | select(.annotation_level == "failure") | .message'
+    if ! messages="$(api --paginate "repos/${REPO}/check-runs/${id}/annotations" --jq "$filter")"; then
       verdict true "Could not read job ${name}'s annotations to check for a lost runner."
     fi
-    if grep -qF "$MARKER" <<<"$messages"; then
+    if [ "$conclusion" = "cancelled" ] && grep -qF "$MARKER" <<<"$messages"; then
       unacquired="${unacquired}${unacquired:+, }${name}"
+    elif [ "$conclusion" = "failure" ] && grep -qF "$DROPPED_MARKER" <<<"$messages" \
+        && ! grep -vF "$DROPPED_MARKER" <<<"$messages" | grep -q .; then
+      dropped="${dropped}${dropped:+, }${name}"
     else
       others="${others}${others:+, }${name}"
     fi
   done <<<"$unfinished"
+}
+
+# What attempt-1-style losses the last `classify` found, as one clause.
+describe_lost() {
+  local said=""
+  [ -n "$unacquired" ] && said="GitHub gave no runner to ${unacquired}"
+  [ -n "$dropped" ] && said="${said}${said:+, and }GitHub lost the runner of ${dropped} mid-job"
+  echo "$said"
 }
 
 if [ "$RUN_ATTEMPT" != "1" ]; then
@@ -211,18 +244,18 @@ if [ "$RUN_ATTEMPT" != "1" ]; then
 fi
 
 classify 1
-if [ -z "$unacquired" ]; then
+if [ -z "$unacquired" ] && [ -z "$dropped" ]; then
   verdict true ""
 fi
-first_lost="$unacquired"
+first_lost="$(describe_lost)"
 
 attempt=1
 reruns=0
 while :; do
   if [ "$reruns" -eq 0 ]; then
-    lost="GitHub gave no runner to ${unacquired}"
+    lost="$first_lost"
   else
-    lost="GitHub gave no runner to ${first_lost} on attempt 1, nor to ${unacquired} on attempt ${attempt}"
+    lost="${first_lost} on attempt 1, and gave no runner to ${unacquired} on attempt ${attempt}"
   fi
 
   # A real failure gets the one re-run it shares with the lost runner, and pages if it fails
@@ -291,10 +324,14 @@ while :; do
       fi
       await_newest "${lost}; the re-run was ${conclusion}" ;;
     failure)
-      # Lost runners again, and nothing else: go round. Anything else pages above.
+      # Only jobs GitHub gave no runner to, and nothing else: go round. Anything else pages,
+      # here or at the top of the loop.
       classify "$attempt"
+      if [ -n "$dropped" ]; then
+        verdict true "${first_lost} on attempt 1; on automatic re-run ${reruns} GitHub lost the runner of ${dropped} mid-job${others:+, and ${others} did not pass}, which is re-run only from attempt 1: a runner lost on a re-run may be one the job is starving."
+      fi
       if [ -z "$unacquired" ]; then
-        verdict true "GitHub gave no runner to ${first_lost} on attempt 1; automatic re-run ${reruns} got one and then ${others:-the run} failed."
+        verdict true "${first_lost} on attempt 1; automatic re-run ${reruns} got a runner and then ${others:-the run} failed."
       fi ;;
     *)
       verdict true "${lost}; automatic re-run ${reruns} then concluded ${conclusion}." ;;

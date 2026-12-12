@@ -29,7 +29,7 @@ extension FakeZimmerAPI {
         /// Rescheduled rows: still enqueued, so a maintenance call still counts them, but
         /// scheduled rather than ready, so the backlog breakdown no longer lists them.
         var rescheduledJobs: [(jobClass: String, queue: String, count: Int)] = []
-        /// When each cooled-down action last ran, for the thirty-second refusal.
+        /// When each cooled-down action last ran, for the refusal `cooledDown` gives.
         var lastActions: [String: Date] = [:]
 
         init(degraded: Bool, now: Date = Date()) {

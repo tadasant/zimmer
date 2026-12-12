@@ -64,6 +64,13 @@ private struct ObservedWorkspaceWindow: View {
                     .environmentObject(workspaces)
             }
             .tint(Theme.accent)
+            // `zimmer://` links from other apps (`CFBundleURLTypes` in Info.plist), and universal
+            // links: a tapped https link to a page the deployment's apple-app-site-association
+            // claims, on the host the associated-domains entitlement names. SwiftUI delivers both
+            // here, the second as the https URL itself; `ExternalLink` reads either.
+            .onOpenURL { url in
+                Task { await workspaces.openFromElsewhere(url) }
+            }
             .task(id: ObjectIdentifier(workspaces.model)) {
                 let model = workspaces.model
                 PushCoordinator.shared.model = model

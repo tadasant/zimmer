@@ -291,6 +291,15 @@ class AgentSessionJob < ApplicationJob
     job_id.present? && LIVE_EXECUTIONS.include?(job_id)
   end
 
+  # When this turn became due, for SessionStartupStages: the later of the enqueue and the
+  # time it was scheduled for, so a deliberate delay (a timed wake) is not read as a
+  # queue wait. nil when neither was recorded, so a missing value never reads as zero.
+  def startup_queued_since
+    [ enqueued_at, scheduled_at ].filter_map { |t| t.is_a?(String) ? Time.iso8601(t) : t }.max
+  rescue ArgumentError
+    nil
+  end
+
   # Register this job's execution for as long as it is on a thread here.
   #
   # Declared on this class rather than on ApplicationJob because it only means
@@ -535,6 +544,7 @@ class AgentSessionJob < ApplicationJob
     handed_off_process = false
     log_buffer = LogBuffer.new(session)
     lifecycle_manager = create_lifecycle_manager(session, log_buffer)
+    @startup_stages = SessionStartupStages.new(session_id: session.id, queued_since: startup_queued_since)
 
     # Human-readable runtime label (e.g. "Claude Code", "Codex") for operator-facing
     # log lines. Hardcoding "Claude CLI" here previously sent operators debugging
@@ -1228,6 +1238,7 @@ class AgentSessionJob < ApplicationJob
           )
           air_service.ensure_baseline_mcp_config!
         end
+        @startup_stages.mark(:prepare)
         store_injected_mcp_servers(session, air_service.injected_mcp_servers)
 
         # Surface any narrowing of the session's toolset into the session's own
@@ -1288,6 +1299,7 @@ class AgentSessionJob < ApplicationJob
           # `.env` would otherwise never be written — a clone created before
           # scoping would keep the whole bundle across every retry.
           inject_secrets_to_env_file(session, working_directory, log_buffer)
+          @startup_stages.mark(:prepare)
 
           # Re-inject OAuth credentials before spawning into the reused clone.
           # The reused-clone path is taken after a job retry AND after the user
@@ -1369,6 +1381,7 @@ class AgentSessionJob < ApplicationJob
               "[DIAGNOSTIC] GitCloneService.create_clone returned successfully",
               level: "debug"
             )
+            @startup_stages.mark(:clone)
           rescue GitCloneService::GitError => e
             # A transient failure whose in-process retries were exhausted surfaces
             # as TransientGitError. Rather than hard-fail the session (forcing a
@@ -1511,6 +1524,7 @@ class AgentSessionJob < ApplicationJob
           else
             air_service.ensure_baseline_mcp_config!
           end
+          @startup_stages.mark(:prepare)
           store_injected_mcp_servers(session, air_service.injected_mcp_servers)
 
           # Check for OAuth requirements and inject credentials after .mcp.json is written
@@ -1859,6 +1873,8 @@ class AgentSessionJob < ApplicationJob
           return
         end
 
+        @startup_stages.mark(:context)
+
         # A claimed warm process takes the prompt instead of a new process being
         # spawned; any refusal there falls through to the ordinary spawn below.
         if @warm_process
@@ -1920,6 +1936,9 @@ class AgentSessionJob < ApplicationJob
 
         process_pid = spawn_result.pid
         stderr_log_path = spawn_result.stderr_log_path
+        @startup_stages.mark(:spawn)
+        @startup_stages.report(log_buffer, warm_process: session.metadata&.dig("warm_process"),
+                                           warm_clone: session.metadata&.dig("warm_clone"))
 
         # Log a concise, runtime-correct summary of the spawned command (for
         # debugging). The adapter owns this string so it names the real binary and

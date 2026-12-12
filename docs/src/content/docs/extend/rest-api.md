@@ -60,7 +60,7 @@ when it names none), and only when the token's grant belongs to the built-in cli
 | `GET /api/v1/sessions/:id/elicitations`, `PATCH /api/v1/elicitations/:id/respond` | list a session's open prompts; answer one only on a grant that acts as you (403 otherwise) — not create or poll |
 | `GET /api/v1/configs`, `/mcp_servers`, `/skills`, `/hooks`, `/plugins`, `/model_catalog_entries` | read the catalogs |
 | `GET /api/v1/me`, `/api/v1/oauth_grants`, `/api/v1/api_keys`, `POST /api/v1/sign_out_everywhere` | read who it is and both lists on any grant; revoke or re-level a connection, mint, revoke or restore a key, and sign out everywhere only on a grant that acts as you — an API key is refused every write ([the auth boundary](#the-auth-boundary-who-you-are-connections-and-keys)) |
-| `/api/v1/app_settings` | read, and write the session defaults and the experimental toggles; the MCP Apps switch and its allowlist only on a grant that acts as you (403 otherwise) |
+| `/api/v1/app_settings` | read, and write the session defaults, the experimental toggles and the pre-warming sizes (bounded unless the grant acts as you); the MCP Apps switch and its allowlist only on a grant that acts as you (403 otherwise) |
 
 A token issued to any other OAuth client, the app's token on an action its controller does not name,
 or on any other controller, gets the same 401 as a bad key. The
@@ -223,6 +223,7 @@ and the model refuses to write one, answering `422`.
 | `POST` | `/sessions/:id/fork` | `message_index` required → 201. It counts the transcript's events (one per line, blank and unparseable lines skipped), not its user and assistant messages; take it from a message's `transcript_index` in `/conversation` |
 | `POST` | `/sessions/:id/regenerate_status_summary` | → 202. Queues a forced rewrite of the [Status summary](/sessions/status-summary/); it forks the session and spends an agent turn, so it is asynchronous and must not be polled. 422 with the reason, rather than a 202 for work that cannot run, when there is nothing to summarize: no transcript, or a session that is itself a summary fork. An archived session is a normal candidate however long ago it was archived — the fork answers from the conversation, and gets an empty working directory when Zimmer has already reclaimed the clone |
 | `POST` | `/sessions/:id/refresh` | re-read transcript from disk. A shorter filesystem transcript never overwrites a longer stored one — that happens when the clone was recreated at a new path, and the stored history wins. The write is retried on a dropped database connection, and 503 if it stays down |
+| `GET` | `/.well-known/apple-app-site-association` (outside `/api/v1`, no auth) | the iOS app's [universal-link](/extend/ios-app/#deployments) association file: the app id and the page paths the app opens. `404` until `ZIMMER_IOS_APPLE_TEAM_ID` is set |
 | `GET` | `/.well-known/merge-attestation-jwks.json` (outside `/api/v1`, no auth) | this Zimmer's public key for [signed merge approvals](/auth/merge-attestations/), `{issuer, keys}`; `keys` is empty when no signing key is configured |
 | `POST` | `/sessions/:id/authorize_merge` | *Merge*, from the [iOS app](/extend/ios-app/) only: a person's sign-off that the session may merge its PR ([Authorizing a merge](/sessions/hierarchy-and-human-messages/#authorizing-a-merge)). The web UI has no Merge button and no web route for it. → `{outcome, message, pr_url}`, `outcome` `sent` or `already_sent`; 422 (`error: "Cannot merge"`, with `outcome` `not_mergeable` or `undeliverable`) when the PR is not open and green (the message says which) or the session cannot take the message. 403 before the lookup, so an unknown id is refused the same way. Recorded as your message. **403 for an API key and for a relay-only app grant**: an API key is the fleet's, and an agent authorizing its own merge is what the button exists to prevent |
 | `POST` | `/sessions/refresh_all` | → `{message, refreshed, restarted, continued, errors}`. Max 50 restarts/continues. A byte-identical transcript is not counted as refreshed; a transcript write the database keeps refusing counts under `errors` |
@@ -400,6 +401,20 @@ any one of them is not a match. The scan stays bounded and resumable exactly as 
 one more pass over a session's transcript, so an all-words scan can cover fewer sessions per call
 than a phrase scan of the same query. `quick_search_sessions` takes the same `match` parameter, and
 the response echoes `match`.
+
+**A title and metadata search is indexed.** Three `pg_trgm` GIN indexes on `sessions` (the title, and
+`metadata` and `custom_metadata` as text) serve the substring match, so a lookup by an issue URL, a PR
+URL or a message timestamp does not read the whole table. A query shorter than three characters has no
+trigram to look up and still scans. On a large install the indexes are built after the deploy rather
+than during it, by `db/post_deploy/20261211160100_build_session_metadata_search_indexes.rb`; `/health`
+shows when each finished and its size. Transcript search does not use them.
+
+They make writes to `sessions` slower. Nearly every update pays, not only one that changes `metadata`,
+because `updated_at` is indexed too. On a synthetic table of 31,000 sessions a typical update went from
+about 2ms to 5ms, and roughly one in a hundred took 0.3s or more while Postgres merged pending index
+entries. Postgres also underrates the indexes for a long query, so `quick_search_sessions` steers its
+title and metadata search onto them. This endpoint and the dashboard do not, and a query the length of a
+Slack permalink can still scan there.
 
 **The JSON columns are matched in Postgres's canonical spelling, and both spellings of a query
 work.** `metadata` is a `jsonb` column, so Postgres stores one normalised form of the document and
@@ -1891,15 +1906,15 @@ identifier, 422 when the elicitation is already resolved or `action_type` is not
 
 ## App settings
 
-The Settings page's row: the global session defaults, every Settings → Experimental toggle, and
-the MCP Apps switch with its per-server allowlist. The page's forms, the `get_app_settings` and
+The Settings page's row: the global session defaults, every Settings → Experimental toggle, the
+MCP Apps switch with its per-server allowlist, and the pre-warming pool sizes. The page's forms, the `get_app_settings` and
 `action_app_settings` MCP tools and these two endpoints all write the same `AppSetting`; a change
 applies to sessions created or spawned from then on. The spot gate and the backlog top-up share the
 row but are the fleet's quota posture, read with `get_spot_policy`.
 
 | Endpoint | |
 | --- | --- |
-| `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps}}` |
+| `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps, prewarming}}` |
 | `PATCH /app_settings` | Change any subset; only the keys sent are touched. Answers as `GET` does, after the save |
 
 `session_defaults` is `{runtime, model, runtime_overridden, model_overridden, built_in: {runtime,
@@ -1908,7 +1923,9 @@ empty value falls back to. `runtimes` lists each runtime with `label`, `default_
 `models`. `experimental` is one `{key, title, description, enabled, default_enabled, extension}` per
 toggle, in the page's order. `mcp_apps` is `{enabled, allowed_servers, eligible_servers: [{name,
 title}]}`; the allowlist can only name an eligible server, and anything else sent is dropped rather
-than refused, as the page drops it.
+than refused, as the page drops it. `prewarming` is `{knobs, recent_decisions}`: one `{key, label,
+value, source, stored, env, env_value, default, min, max}` per knob (`source` is `setting`, `env` or
+`default`), and the five newest rows of the pre-warming decision ledger.
 
 The `PATCH` body is `{app_settings: {default_runtime, default_model, experimental: {"<key>": bool},
 mcp_apps_enabled, mcp_apps_allowed_servers: [names]}}`, every key optional. An empty
@@ -1921,6 +1938,16 @@ model pair the catalog does not allow is a 422 (`error: "Settings not saved"`), 
 iOS app's token on a grant that acts as you. An API key, or a relay-only grant, gets a 403 before
 anything is read. The audit line names the writer: `ios-app:/settings` or `api:/app_settings`,
 beside the page's `web:/settings`.
+
+`prewarming: {"<knob>": integer|null, ..., "reason": "why"}` changes the [pre-warming
+sizes](/sessions/spawning/#tuning-the-pool-sizes). It is applied first and on its own, and every
+knob it moves writes a ledger row naming the writer. A reason is required for any change; `null`
+clears a Settings value back to ENV or the default. Under an API key it is held to the rules
+`set_prewarming_knobs` is (at most 1 per knob per call, one change per knob per 20 hours, never to or from 0 for
+`warm_router_processes` or `warm_clone_pool_size`, no raising the process count while its toggle is
+off, no clearing), because every agent holds that key. The iOS app's token on a grant that acts as
+you may set any value in bounds. A refusal is a 422 (`error: "Pre-warming not saved"`) and nothing
+in the request is saved.
 
 ```bash
 curl -X PATCH "$BASE_URL/app_settings" \

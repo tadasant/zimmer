@@ -41,6 +41,7 @@ module Mcp
       COMPACT_OMITTED_FIELDS = [ "Slug", "Repository", "Branch", "Prompt", "MCP Servers" ].freeze
 
       tool_name "quick_search_sessions"
+      annotations(**READ_ONLY)
 
       description <<~DESC
         Search for agent sessions in Zimmer, by identity or by what was said in them.
@@ -81,7 +82,7 @@ module Mcp
         **Session statuses:**
         - waiting: Not executing. Either its turn has been handed over and is queued for one of Zimmer's agent worker threads (it starts on its own, usually within minutes), or it is dormant — held at the spot gate, paused for quota headroom, parked on an auth outage, or asleep on a wake it armed. `get_session` names which. A `waiting` session is still in flight; it is not waiting on you.
         - running: An agent worker thread is executing a turn — the process is alive
-        - needs_input: The agent's turn ended and the session is idle. Agents are instructed to archive themselves when they run to completion, so a session resting here is meant to be one that needs a human — it lacked the scope or tools to finish, it is holding a PR whose merge disposition is unsettled, a human invoked it to explore or ask something, or it hit a dangerous irreversible ambiguity. Check the session transcript, since a session can also land here having simply stopped.
+        - needs_input: The agent's turn ended and the session is idle. Agents are instructed to archive themselves when they run to completion, so a session resting here is meant to be one that needs a human — it lacked the scope or tools to finish, it is holding a PR whose merge disposition is unsettled, a human invoked it to explore or ask something, or it hit a dangerous irreversible ambiguity, or the human still has to act on its deliverable outside Zimmer. Check the session transcript, since a session can also land here having simply stopped.
         - failed: Session encountered an error
         - archived: Session completed and archived
       DESC
@@ -195,12 +196,23 @@ module Mcp
           return content_search(args, scope, query, match, per_page, verbose)
         end
 
-        scope = apply_query(scope, query, match) if query.present?
-
-        total_count = scope.count
+        if query.present?
+          # Every match's id, in order, from one search: the page and the total both come out of it,
+          # and with no LIMIT the planner has no shortcut to mistake for a cheaper plan.
+          scope = apply_query(scope, query, match)
+          matched_ids, notes = SessionSearchable.through_indexes(query) do
+            ids = scope.pluck(:id)
+            [ ids, narrowing_notes(args, query, match, ids.size) ]
+          end
+          page_ids = matched_ids.slice((page - 1) * per_page, per_page) || []
+          sessions = Session.where(id: page_ids).in_order_of(:id, page_ids).to_a
+          total_count = matched_ids.size
+        else
+          sessions = scope.limit(per_page).offset((page - 1) * per_page).to_a
+          total_count = scope.count
+          notes = []
+        end
         total_pages = (total_count.to_f / per_page).ceil
-        sessions = scope.limit(per_page).offset((page - 1) * per_page)
-        notes = query.present? ? narrowing_notes(args, query, match, total_count) : []
 
         if sessions.empty?
           return [ "No sessions found matching the specified criteria.", *notes ].join("\n\n")
@@ -238,7 +250,26 @@ module Mcp
       # The transcript-searching half. Ordered newest-first and reported with its own
       # scan footer rather than a page count, because a bounded scan cannot honestly
       # produce either a total or a stable page number — see SessionContentSearch.
-      def content_search(args, scope, query, match, per_page, verbose)
+      # A transcript search holds a Puma thread for up to its time budget, and production's web has
+      # three. The read-only hint invites a client to send several at once, so one is always kept free.
+      MAX_CONCURRENT_CONTENT_SEARCHES = 2
+      CONTENT_SEARCHES = Concurrent::Semaphore.new(MAX_CONCURRENT_CONTENT_SEARCHES)
+      private_constant :CONTENT_SEARCHES
+
+      def content_search(...)
+        unless CONTENT_SEARCHES.try_acquire
+          raise ToolError, "#{MAX_CONCURRENT_CONTENT_SEARCHES} transcript searches are already running, which is the " \
+                           "most this server runs at once. Nothing was searched. Send this one again when they finish."
+        end
+
+        begin
+          run_content_search(...)
+        ensure
+          CONTENT_SEARCHES.release
+        end
+      end
+
+      def run_content_search(args, scope, query, match, per_page, verbose)
         matches, scan = search_sessions_by_content(
           scope, query, limit: per_page, cursor: args["scan_cursor"], all_words: match == MATCH_ALL_WORDS
         )

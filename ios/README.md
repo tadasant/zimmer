@@ -376,9 +376,19 @@ Each unblocks the next:
 6. On the server, set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag (Terraform's
    `native_app_access_aud`).
 7. After the first build processes, add internal testers in TestFlight.
+8. For universal links (a tapped `https://<zimmer>/…` link opening the app): tick Associated
+   Domains on the App ID, then set the `testflight` environment variable
+   `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` to `1`. That build signs in
+   `applinks:<host of ZIMMER_IOS_WEB_BASE_URL>`. On the server, set `ZIMMER_IOS_APPLE_TEAM_ID` to the
+   same Team ID as `APPLE_TEAM_ID`, so `/.well-known/apple-app-site-association` answers, and let that
+   path through any edge that gates the host. Check it on the phone: long-press a Zimmer link in
+   Notes or Messages and the menu says *Open in “Zimmer”*.
 
 ## What is not verified
 
+- **The *Ask Zimmer* shortcut on a device** (`App/Zimmer/Intents/AskZimmerIntent.swift`): CI compiles
+  it, and the start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux. It
+  has not been run from Shortcuts, the Action Button or Siri, and no UI test can drive Shortcuts.
 - **Two deployments signed in on one real phone**: the switcher, the add flow and per-deployment
   isolation are driven against the fixture; the Keychain items per deployment and a push tapped
   from the deployment behind the one in front have not run on a device.

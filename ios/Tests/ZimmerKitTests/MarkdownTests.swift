@@ -161,4 +161,44 @@ final class MarkdownTests: XCTestCase {
                        "offsets count characters, as an AttributedString's do")
         XCTAssertEqual(MarkdownAutolink.matches(in: "no links, just https:// alone"), [])
     }
+
+    // MARK: - Copying one block
+
+    /// A drafted reply in a quote, as an agent writes one to be pasted into another app: Copy
+    /// Quote gives the words without the `>`s, a blank line between its paragraphs.
+    func testAQuoteCopiesWithoutItsMarkers() {
+        let message = blocks("Here is a draft:\n\n> Hey Sam — Thursday works.\n>\n> See you **then**.\n\nWant changes?")
+        XCTAssertEqual(message[1].copyNoun, "Quote")
+        XCTAssertEqual(message[1].copyText(), "Hey Sam — Thursday works.\n\nSee you **then**.")
+        XCTAssertEqual(message[1].copyText(inline: { $0.replacingOccurrences(of: "**", with: "") }), "Hey Sam — Thursday works.\n\nSee you then.",
+                       "inline markdown is read by the screen's renderer")
+    }
+
+    func testCodeCopiesWithoutItsFencesAndAHeadingWithoutItsHashes() {
+        let message = blocks("## Draft reply\n\n```text\nHey Sam,\n\nThursday works.\n```")
+        XCTAssertEqual(message.map(\.copyNoun), ["Heading", "Code"])
+        XCTAssertEqual(message[0].copyText(), "Draft reply")
+        XCTAssertEqual(message[1].copyText(), "Hey Sam,\n\nThursday works.")
+    }
+
+    /// A list copies with the markers the screen draws, nested items hung under their parent's
+    /// words; one item copies alone, without its marker but with what is nested under it.
+    func testAListCopiesWithItsMarkersAndAnItemWithoutIts() {
+        guard case let .list(list) = blocks("1. Lift it\n   - above the safe area\n   - as the web does\n2. Re-shoot")[0] else {
+            return XCTFail("a list")
+        }
+        XCTAssertEqual(MarkdownBlock.list(list).copyText(), "1. Lift it\n   ◦ above the safe area\n   ◦ as the web does\n2. Re-shoot")
+        XCTAssertEqual(list.itemCopyText(at: 0), "Lift it\n◦ above the safe area\n◦ as the web does")
+        XCTAssertEqual(list.itemCopyText(at: 1), "Re-shoot")
+        XCTAssertEqual(list.itemCopyText(at: 2), "", "past the end is nothing")
+        guard case let .list(bullets) = blocks("- one\n- two")[0] else { return XCTFail("a list") }
+        XCTAssertEqual(bullets.copyText(), "• one\n• two")
+    }
+
+    func testATableCopiesAsTabbedRowsAndARuleAsNothing() {
+        let message = blocks("| Check | Result |\n| --- | --- |\n| Build | `pass` |\n\n---\n\nAfter")
+        XCTAssertEqual(message[0].copyText(inline: { $0.replacingOccurrences(of: "`", with: "") }), "Check\tResult\nBuild\tpass")
+        XCTAssertEqual(message[1].copyText(), "")
+        XCTAssertEqual(message.copyText(), "Check\tResult\nBuild\t`pass`\n\nAfter", "a rule leaves no gap of its own")
+    }
 }

@@ -238,7 +238,7 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
     assert_includes prompt, "goal or a skill gives you explicit archiving instructions, follow those"
   end
 
-  test "session lifecycle principle enumerates the four sanctioned needs_input reasons" do
+  test "session lifecycle principle enumerates the five sanctioned needs_input reasons" do
     prompt = OrchestratorSystemPromptBuilder.build(session: @session)
 
     assert_includes prompt, "You lacked the authorization scope or the tools to finish the job"
@@ -246,6 +246,30 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
     assert_includes prompt, "A human invoked this session — or the router above it — specifically to explore something or answer a question"
     assert_includes prompt, "RARE — you hit an ambiguity that is both too dangerous and too irreversible"
     assert_includes prompt, "It is not an escape hatch for \"I wasn't sure.\""
+    assert_includes prompt, "The human still has to act on your deliverable outside Zimmer"
+  end
+
+  # A session built a document the operator had to send on, then archived
+  # straight after a tool call without posting its report: nothing was left on
+  # the action queue to remind them. A deliverable the human must act on outside
+  # Zimmer is a reason to rest in needs_input; one they only need to read is not.
+  test "a deliverable the human must act on outside Zimmer is a sanctioned needs_input reason" do
+    prompt = OrchestratorSystemPromptBuilder.build(session: @session)
+    reason_five = prompt[/^5\. \*\*The human still has to act on your deliverable outside Zimmer\.\*\*.*?$/]
+
+    assert reason_five.present?, "could not isolate reason 5 from the lifecycle section"
+    assert_includes reason_five, "stay in `needs_input`"
+    assert_includes reason_five, "an archived session reminds nobody"
+    assert_includes reason_five, "which is still not a reason"
+    assert_includes prompt, "\"The user will want to read this\" is not a reason to stay in `needs_input`"
+    assert_includes prompt, "A deliverable the human still has to act on is not read-only; that is reason 5."
+  end
+
+  test "self-archive requires posting the final report first" do
+    prompt = OrchestratorSystemPromptBuilder.build(session: @session)
+
+    assert_includes prompt, "Post your final report before you archive."
+    assert_includes prompt, "never archive straight after a tool call with nothing said"
   end
 
   # A session rested in needs_input saying "nothing else is left to wait on" while

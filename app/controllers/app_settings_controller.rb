@@ -15,6 +15,8 @@ class AppSettingsController < ApplicationController
   CHANGE_SOURCE = "web:/settings"
 
   def update
+    return update_prewarming if params.key?(:prewarming)
+
     setting = AppSetting.editable
     setting.policy_change_source = CHANGE_SOURCE
     app_params = params[:app_setting] || {}
@@ -75,5 +77,31 @@ class AppSettingsController < ApplicationController
     else
       redirect_to settings_path, alert: "Settings not saved: #{setting.errors.full_messages.join(", ")}"
     end
+  end
+
+  private
+
+  # The Pre-warming form: the three pool sizes (PrewarmingKnobs) and why. A
+  # person here is not held to the bounded rules an agent is — any value in
+  # bounds, 0 included, and a blank clears the setting back to ENV or the
+  # default — but every change is still a PrewarmingDecision, so the reason is
+  # required.
+  def update_prewarming
+    submitted = params.require(:prewarming)
+    changes = PrewarmingKnobs::KEYS.select { |key| submitted.key?(key) }.index_with { |key| submitted[key].presence }
+    applied = PrewarmingKnobs.apply!(
+      changes: changes, reason: submitted[:reason], actor: prewarming_actor, bounded: false,
+      metrics: -> { PrewarmingReport.new.metrics }
+    )
+    notice = applied.empty? ? "Pre-warming unchanged." : "Pre-warming updated: #{applied.map { |c| "#{c[:key]} #{c[:from]} → #{c[:to]}" }.join(', ')}."
+    redirect_to settings_path(anchor: "prewarming-settings"), notice: notice
+  rescue PrewarmingKnobs::Refused => e
+    redirect_to settings_path(anchor: "prewarming-settings"), alert: "Pre-warming not saved: #{e.message}"
+  end
+
+  # The ledger's `actor`: this page, and who was signed in when there is a sign-in.
+  def prewarming_actor
+    email = respond_to?(:current_web_identity, true) ? current_web_identity&.email : nil
+    email.present? ? "#{CHANGE_SOURCE} (#{email})" : CHANGE_SOURCE
   end
 end

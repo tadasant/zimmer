@@ -286,6 +286,22 @@ stop until it is opened again.
 A push also reaches the phone only from a deployment whose APNs key belongs to the team that signs
 the app. Every deployment the app adds must be configured with such a key, or it sends nothing.
 
+### Universal links have not opened the app on a real phone
+
+The server half (`/.well-known/apple-app-site-association`) and the build half (the
+`associated-domains` entitlement) are built and tested
+([Universal links](/extend/ios-app/#deployments)), and both are off until a human ticks
+Associated Domains on the App ID and sets `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` and
+`ZIMMER_IOS_APPLE_TEAM_ID`. Until then a plain `https://<zimmer>/sessions/<id>` link opens Safari.
+No device has fetched the file through Apple's CDN yet, and no CI job can: the CDN fetches only
+for a signed build on a phone. An edge such as Cloudflare Access that gates the whole host blocks
+that fetch unless `/.well-known/apple-app-site-association` is let through.
+
+When the app is handed a link it cannot open itself (its deployment is not on the phone, or is
+signed out), it gives the URL back to iOS for the browser. Apple's documented behaviour is that an
+app opening a link to its own associated domain goes to Safari, not back to the app, but that has
+not been watched on a device either.
+
 ### An iOS deployment's app host can't be added after the fact
 
 The iOS app matches a deployment by its server address alone. Adding a server that is already on the
@@ -294,6 +310,15 @@ host, whose web origin later goes behind Cloudflare Access, keeps showing "It li
 host". The only way to give it one is to remove it and add it again with the App host filled in,
 which drops its drafts and settings on the phone. A first add that is refused this way is never put
 on the list, so trying again with the App host works.
+
+### The Ask Zimmer shortcut has not run on a phone
+
+The iOS app's *Ask Zimmer* App Intent (`ios/App/Zimmer/Intents/AskZimmerIntent.swift`) is compiled
+by CI, and its start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux
+against scripted refusals. It has not been run from Shortcuts, the Action Button or Siri on a device,
+and no UI test can drive Shortcuts. How Shortcuts passes an empty text variable, whether Siri
+matches "Ask Zimmer" ahead of its own handling, and the unlock prompt it requires on a locked phone
+are unobserved.
 
 ### A phone used only from the car must be opened once a month
 
@@ -307,7 +332,8 @@ refused too. The app schedules a notification for an hour into that last week to
 notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
 asks for the renewal once each time Zimmer comes to the front, so a sheet closed unfinished is asked
 for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
-opening Zimmer on the phone renews it.
+opening Zimmer on the phone renews it. The *Ask Zimmer* shortcut is refused the same way, and says to
+open the app and sign in.
 
 This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
 reached production, and two code reads found nothing in the Live changes of the days before that could
@@ -374,6 +400,17 @@ the link-menu tests in `TranscriptParityUITests` and `InAppLinksUITests` use it.
 place still have one try, so the same loss there still fails its test, and a menu that never came
 behind a press that succeeded means a re-run first.
 
+### The iOS fixture holds a Health action's cooldown for fifteen minutes, not thirty seconds
+
+The server refuses a second cleanup, retry or trash within 30 seconds (`HealthActionCooldown`), and
+the iOS fixture quotes the API's refusal word for word. It does not enforce the same window. On
+[run 47758280816](https://github.com/tadasant/zimmer/actions/runs/47758280816) (operations shard,
+attempt 2), the app went a minute without idling after `test_a_cooldown_refusal_is_shown_in_place`
+tapped Trash a second time, and the second confirmation landed 165 seconds after the first. By
+then the 30-second window had expired, the fixture ran the trash again, and the test failed without
+seeing the refusal. So `FakeZimmerAPI.fixtureCooldownSeconds` holds the refusal for 15 minutes.
+A fixture test cannot see the cooldown expire and the action run again, and no test tries to.
+
 ### A wait in the iOS UI tests slows the app it waits on
 
 `waitForExistence` queries the app's accessibility tree again and again until it finds its element,
@@ -401,7 +438,7 @@ believe only an answer that came inside the clock, and look once more after it e
 waiter, where the query has XCTest's own, longer limit. Every shared helper that waits on a predicate
 uses them.
 
-Nineteen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
+Seventeen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
 are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
 time because a pull request runs every UI test class it touches, and all of them do not fit in the
 `ios` job's budget.
@@ -426,7 +463,7 @@ So no menu item in the app sets an identifier, and a UI test finds one by its la
 
 An iOS 27.0 simulator cannot show *Allow Paste*, the prompt iOS puts up when an app reads what another app copied. Its pasteboard daemon logs `Paste requires user authorization. Prompting...`, SpringBoard refuses the alert (`Entitlement "com.apple.springboard.CFUserNotification" is required to access this resource`), and the read comes back empty. *Paste Image* then says *Paste not allowed.*, as it does for a person who refuses. In [run 45136122476](https://github.com/tadasant/zimmer/actions/runs/45136122476) the paste test failed 2 of 2 without the permission, passed 3 of 3 with it, and failed 2 of 2 once it was taken away.
 
-So `ios/bin/ui-test` sets *Paste from Other Apps* to Allow for Zimmer, in the simulator's TCC database, before any test (not for the CarPlay drill, which pastes nothing). The test drives the paste itself, and no test drives the prompt, nor a refusal. Nothing here was measured on a real device: that an iOS 27 phone shows the prompt is inferred from the simulator trying to.
+So `ios/bin/ui-test` sets *Paste from Other Apps* to Allow for Zimmer, in the simulator's TCC database, before any test (not for the CarPlay drill, which pastes nothing). A just-booted simulator's `tccd` can hold that database locked for longer than one busy timeout, so the write is retried for about two minutes, and the shard fails only if it never lands. The test drives the paste itself, and no test drives the prompt, nor a refusal. Nothing here was measured on a real device: that an iOS 27 phone shows the prompt is inferred from the simulator trying to.
 
 ### A switch on iOS 26 can lose a very short touch
 
@@ -456,16 +493,21 @@ On GitHub's macOS runners, CarPlay's host process (`CarPlayTemplateUIHost`) some
 
 - **Right after the car is plugged back in**, the drill asks only the car's dashboard for the home button and Zimmer's icon, and asks the host nothing until the icon is tapped. Twice a look at the host there ([run 43321204934](https://github.com/tadasant/zimmer/actions/runs/43321204934), [run 43355109091](https://github.com/tadasant/zimmer/actions/runs/43355109091)) hung XCUITest's query for 90 seconds and failed the drill with `Failed to get matching snapshots`. That look never found anything: in all 12 green drills sampled, the scene came back only from the icon. Whether the host still stalls when it is left alone in those seconds is not known. If it does, the next step's query fails the same way.
 - **The gear's panel.** The fixture runs the gear's closure 25 seconds after the call screen goes up, on its own clock, so the drill's wait for the panel runs to 45 seconds past that press. In [run 43346062519](https://github.com/tadasant/zimmer/actions/runs/43346062519) the closure ran on time, the host answered nothing for 30 seconds, and the panel came up 33 seconds after the press, about 26 seconds after a 20-second wait would have run out.
+- **The call screen after Continue.** The gear is the Continue tap's answer, so a tap Zimmer heard gets 45 seconds past the 15-second look for it. In [run 48126264435, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48126264435/attempts/2) the host selected Continue at once and Zimmer heard it, then the host went silent for 35 seconds, a snapshot of it hung for 17.6, and the gear came up 52 seconds after the tap, past a 20-second wait for the gear alone. A stall at least about 8 seconds longer than that one still fails the drill.
 
 The host can also drop a tap without stalling. In [run 44225446120](https://github.com/tadasant/zimmer/actions/runs/44225446120) on New, and in [run 45551203903, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45551203903/attempts/1) on Voice settings, its window got the touch down and up, but the host never logged its `button selected`, so Zimmer's handler never ran. In the second the touch down took 450 ms to reach the window and the up came 7 ms after it, where a tap that works takes about 2 ms and 70 ms. So the drill's build of Zimmer writes a line to `carplay-drill-record.txt` for each handler CarPlay runs and each redraw of the tiles or the voice settings (`CarPlayDrillRecord`, compiled under `DEBUG`, as the drill's Staging build is). A tap on a tile or a row that has changed nothing after 15 seconds is made again, up to three taps, if that record shows Zimmer did nothing since the first. Any line there means the tap is Zimmer's to answer: it gets 45 seconds more, for a stalled host, and then the drill fails. The record cannot see a tap the host selected and CarPlay's code in the app then lost before any handler ran; `button selected` in the host's log is what tells that apart, and `carplay-host-log.txt` keeps it. Each tap that went unanswered is kept in the result bundle with what Zimmer did.
 
 A stall can also make a tap Zimmer took look lost. In [run 45543521487, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45543521487/attempts/1) the host selected Continue, the app's next redraw reached it 17 seconds later, and the drill's second tap found the tile gone and failed. Why that took 17 seconds is not known. The drill waits for both the host and the app to answer XCUITest, and then up to 5 seconds for a line in the record, before it taps again. A tap held up for longer than that between the two, while both still answer XCUITest, can still fail the drill. A host that drops the same tap three times still fails the drill, and so does a drop of a tap the drill makes on the car's dashboard or the phone, which have no such record.
+
+The car's dashboard can take Zimmer's icon away after the drill has found it. In [run 48184539800, attempt 1](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/1), at launch, the drill's press of Home waited 7.7 seconds for the dashboard to idle, and a look that took 3.8 seconds found the icon. Half a second later the tap could not find it: the app grid had left the tree, and the windows left behind were empty, with no labels in them. What replaced the grid, and why, is not known. One suspect is Home itself, which switches between the app grid and the Dashboard, so a press over the grid takes the icon away. So the drill presses Home only when the icon is not up, and taps the icon only if it is still there 3 seconds after it was found. An icon that leaves in that time is photographed (`carplay-dashboard-icon-left-N`), the dashboard's tree is kept with the run, and the drill looks again, pressing Home at most three times in five looks. An icon that goes away after that second look and before the tap still fails the drill.
 
 The car can also stay connected after the drill unplugs it. In [run 44560053511, attempt 1](https://github.com/tadasant/zimmer/actions/runs/44560053511/attempts/1) the External Displays menu was clicked to Disabled with the call up, but the app logged no `carplay scene disconnected` and the phone stayed on the session list, so `the phone goes to the call` failed. The host had logged nothing since 16 seconds before the click, and logged nothing again until after the test ended, so whether the Simulator ignored the click or the host stalled through it is not known. A phone not on the call 20 seconds after the unplug gets the menu clicked again. The host can also hold up a disconnect the click did make: in [run 44939231478](https://github.com/tadasant/zimmer/actions/runs/44939231478) the host logged nothing after the drill asked for the first unplug, the app logged `carplay scene disconnected` about 65 seconds after that click went in, and the phone landed on the call `LiveHandover.settle` (3 seconds) and one half-second look later, about a second after the drill had stopped waiting. So the drill gives the phone 90 seconds from asking for the first unplug to land, whichever click took. A stall longer than that still fails the drill.
 
 The fixture holds the drill's first call on Connecting… for 600 seconds, the drill's whole time allowance, and the gear is what ends it. With a hold of 120 seconds a slow unplug and replug outlasted it: in [run 45103157432](https://github.com/tadasant/zimmer/actions/runs/45103157432) the call failed at 03:31:49, some 10 seconds before the gear was due. The drill then failed on the gear's panel with an empty car, because Zimmer had aborted playing the cue for that failure ("A stalled audio server can end the app during a call", below). A failure message that shows the car says when Zimmer is not running.
 
 Apart from a tap's wait for its answer, above, and the retries' 30 and 90, the other steps wait 20 seconds or less. A stall longer than that at another step fails the drill, and is the drill's timing, not the app: the job log's app and host lines say which. A wait for something to go looks once more after its time, so there a stall that ends during that look passes. Before the gear, a stall of about 12 seconds fails it with `Send now's state goes up` or `a Send now with nothing to send leaves the screen as it is`, and the voice settings in the dump.
+
+A Back on the phone can leave no mark at all. In [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2) the drill's Back on Live's thread came about two seconds after the thread had followed New's conversation, by an animated push. The screen recording shows no pop from the tap to the failure 22 seconds later, and the tree XCUITest read for the tap still held the thread that had been replaced. That fits UIKit dropping a Back while a push is still finishing, but nothing logged the push's end, so it is not proven. A thread that is replaced (New conversation, its call moving, or its conversation ending) is replaced in place, with no push. Live's screen writes each move of its path to the app log and the drill's record (`live path [old] -> [new]`), and the drill makes its Back again only when Live never went to its list.
 
 ### Send now in the car has never ended a real turn
 
@@ -1359,13 +1401,20 @@ shows red, and for TestFlight no build ships. On a pull request nothing re-runs 
 `gh run rerun <id> --failed`. A flaky real failure that happens to sit beside a lost runner gets
 one free retry and may never page.
 
+A runner GitHub loses mid-job ("The hosted runner lost communication with the server") takes the
+job's log and artifacts with it, so nothing says what the job was doing when it went. The listener
+re-runs it once; a second loss pages without saying why either. GitHub's annotation reads the same
+whether its host failed or the job starved the runner of memory or CPU, so a change that makes a job
+starve its runner only some of the time gets the same free retry and may never page.
+
 ### An `xcode-27` image can lose its simulator runtime
 
 Image `20261112.0361` unmounted the iOS simulator runtime while a simulator booted
 ([runner-images#15334](https://github.com/actions/runner-images/issues/15334)); GitHub rolled it back
 on 2026-11-16. The same host OS is back in `20261119.0378`, which GitHub expects to be fixed. For an
 `ios` job or UI shard that dies at boot with a missing runtime, check the `Image:` version in its log
-first: `alert-ci-failure.yml` re-runs only jobs that never got a runner.
+first: `alert-ci-failure.yml` re-runs only jobs that never got a runner, or whose runner GitHub lost
+mid-job.
 
 ### The trigger-poll liveness alarm depends on Redis, and fails quiet
 
@@ -1725,9 +1774,16 @@ can be asked to report what it read.
 **A native app cannot get past Cloudflare Access on its own.** Behind the
 [Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Access refuses a quick-router-only
 app's discovery, token and `/mcp` calls with a `401` before Zimmer sees them. Only Zimmer's own iOS app
-has an edge sign-in. The deployment has to open those paths in Access, or resolve the domain to the
-tailnet on the phone. See
-[Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+has an edge sign-in. The deployment has to open a way through at the edge. Tadas's deployment opens the
+sign-in paths, and serves `/mcp` on a separate hostname that admits only a pinned device certificate.
+The alternatives are opening `/mcp` in Access too, or resolving the domain to the tailnet on the phone.
+See [Reaching Zimmer](/extend/native-app-quick-router/#reaching-zimmer).
+
+**A shortcut or script cannot use the native app's route.** The certificate's private key lives in the
+phone's Secure Enclave, and only the app that made it can use it. An iOS Shortcut's *Get Contents of
+URL* cannot present a client certificate, so the MCP hostname refuses it. To call Zimmer from a Shortcut
+through that route, the app that holds the certificate has to expose an App Intent and make the call
+itself.
 
 **A native app's screen contents leave the phone as the app captured them.** `screen_context` is
 fenced and marked as data in the router's prompt, but Zimmer does not redact it: whatever the screen
@@ -1833,6 +1889,14 @@ gap is worth naming precisely:
   through. A base32 or alphanumeric key grouped with `_` (`JBSE_Y3DP_EHPK_3PXP`), hyphen-joined
   capital groups (`ABCD-EFGH-IJKL-MNOP`), upper-case hex (`DEAD_BEEF_CAFE_FACE`), and an upper-case
   run anywhere but the end still redact.
+- **A credential stored under a username-, login- or email-style name is not redacted by value.**
+  Tier 1 skips a single-token value (letters, digits, `.` `_` `+` `-` `@`) under a variable named, or
+  ending in `_` and, `USER`, `USERNAME`, `USER_NAME`, `USER_ID`, `LOGIN`, `LOGIN_NAME`, `EMAIL`,
+  `EMAIL_ADDRESS` or `ACCOUNT_ID`, because those name *who* signs in and redacting them cut a typed
+  username out of a message ([session 31960](https://zimmer.tadasant.com/sessions/31960)). A variable
+  misnamed that way that actually holds a short or lowercase secret passes through tier 1; the shape
+  patterns still apply to it. A credential-named variable is never exempt, and a `user:password` pair,
+  a URL, a base64 value, or a long mixed-case-and-digit value under an identifier name is still redacted.
 - **A password shaped like a placeholder is not redacted.** A value-capturing rule skips a value that
   is wholly a name in placeholder delimiters (`<…>`, `${VAR}`, a single-case `$VAR`, `{{var}}`,
   uppercase `%VAR%`) or one repeated character, because agents write those as fill-in-the-blanks for
@@ -2271,7 +2335,14 @@ So a session holding a watcher on a child *and* an unrelated 18:00 CI wake loses
 the watcher fires, unless the woken turn re-arms it.
 
 The woken prompt ends with a list of the wakes the fire will retire and the ones still armed, so
-the loss is not silent. But it depends on the agent reading the list. A turn that ignores it and
+the loss is not silent. That holds for a wake queued behind a turn already underway too: it is queued
+even when another message is pending ahead of it, and its list says the wakes it retires may already be
+gone by the time it is read.
+
+What a second wake of the same group does **not** get is its own prompt. If the deadline backstop fires
+first and the watcher's child then archives while that wake's turn is still underway, the watcher's
+fire is absorbed: the backstop's prompt already listed it as retired, so the turn knows to re-poll the
+child, but nothing tells it that the child's event actually happened. But it depends on the agent reading the list. A turn that ignores it and
 arms nothing comes to rest in `needs_input` rather than sleeping on nothing (#1172), which puts it
 in front of the operator. Recording which wakes belong to one wait at arm time is the fix this
 would need.
@@ -6186,7 +6257,28 @@ What that fixes is the dropped ticks: the run is no longer parked in a `sleep` r
 tick that lands. What it does not fix is the delay. A `last_message_ts` cursor means nothing is
 *lost* — the next successful poll still sees the messages — but a trigger can fire minutes after the
 message that should have fired it. After five deferrals (about fifteen minutes) the job stops
-deferring, alerts, and lets the ordinary once-a-minute cron take over.
+deferring, alerts, and lets the ordinary cron cadence take over.
+
+A 429 on a re-check of an aged-out thread, hot band or rotation, is the exception: it ends that
+poll's aged-out re-checks and does not defer the poll. The next pass runs as a full one and starts
+its walk in the channel where the poll yielded, so the skipped threads go first. Under sustained rate
+limiting that still costs latency. A reply in an aged-out thread can wait several passes instead of
+one, a rotating thread can lose its turn and wait one rotation longer, and every pass, :20 and :40
+included, runs as a full one until a full pass gets through its aged-out re-checks without a 429. A
+live thread whose parent is still in the last 50 top-level messages is not affected: a 429 there
+still defers.
+
+A deferred pass keeps its kind, so a fresh pass deferred at :40 holds the slot through the :00 tick
+of the full pass behind it, and that minute's aged-out re-checks wait. The next fresh pass after the
+chain lets go runs as a full one if no full pass has started for 2 minutes.
+
+### The Slack poller's fresh pass is not judged by cron freshness
+
+`slack_trigger_poller_fresh` fires at seconds 20 and 40, and no other cron key fires on those
+seconds. `CronFreshness` only counts a tick as owed if another key's row has the same fire time, so
+every tick this key owes is excused and it never reads stale, even if cron stops enqueuing it. What
+that would cost is latency, not messages: the full pass at :00 still polls everything, and
+`slack_trigger_poller` is judged like any other key. The Slack poller heartbeat is stamped by both.
 
 Fixed in [#77](https://github.com/tadasant/zimmer/issues/77). The delay above is what that fix traded
 the dropped ticks for.
@@ -6219,9 +6311,10 @@ channel the bot has just joined, so the @mention that got it invited fires. Four
 
 Slack messages that land close together are folded into [one
 session](/sessions/triggers/#coalescing-a-burst-of-slack-messages) rather than one each. The grouping
-happens inside a single poll pass: `SlackTriggerPollerJob` ticks once a minute, and each pass groups
-the messages *it* fetched. A burst whose messages fall either side of a tick boundary is two groups
-and two sessions — not the seven the defect produced, but not one either.
+happens inside a single poll pass: `SlackTriggerPollerJob` runs a pass every 20 seconds, and each
+pass groups the messages *it* fetched. A burst whose messages fall either side of a pass boundary is
+two groups and two sessions — not the seven the defect produced, but not one either. With three
+passes a minute, a burst spread across the 60-second window can be split up to three ways.
 
 Closing that would mean either holding a fire back until the channel has been quiet for the window
 (which adds up to a poll cycle of latency to every alert, including the lone ones) or folding into a
@@ -6233,6 +6326,31 @@ One smaller edge follows from the same choice: a group's prompt names the messag
 but nothing tells that session a sibling group was coalesced in the pass before it. The router prompt
 already asks a session to check the channel for an investigation already under way, which is what
 covers it.
+
+### Pushed passive listening only reads what the poller learned
+
+An `mcp_event` condition that [serves passive listening](/sessions/triggers/#passive-listening-from-pushed-events)
+fires a passive reply within seconds only when the poller has already recorded the conversation: the
+thread in `participating_threads`, or the channel's engagement in `bot_activity_timestamps`. It never
+learns either itself. The common case it misses is the first reply after Zimmer joins a thread: if
+the reply lands before the poller's next pass (20 seconds at most) has seen Zimmer's own message,
+the push leaves it, and the poller fires it on that pass, at the old latency. Learning participation
+from the push as well would need Zimmer's own messages in the feed, and a second writer of the
+poller's state.
+
+Three smaller edges:
+
+- **A burst split across both paths can start two sessions.** The push fires a burst's first
+  message, and a later message folds into that session. But if a poller pass reads the burst
+  between one message's post and its push, the poller fires a fresh session for the messages it
+  wins, rather than folding them. Each message still fires once. The webhook path has the same edge.
+- **Every pushed candidate costs one Slack read.** Zimmer reads the message back with its own token
+  before firing, as `McpEvents::SlackMessage` does. The payload filter and the participation check
+  run first, so only a reply in a participating thread or a message in an engaged channel costs one.
+- **A passive message the poller's burst cap dropped leaves a claim with no session.** The poller
+  claims passive messages before it spawns, so `compare_trigger_fires` lists such a message as a fire
+  with no session. The poller never retried a message dropped that way, before or after. A push that
+  spawns nothing gives its claim back instead, so the poller still gets its turn.
 
 ### Passive listening decides restraint in the prompt, not in the poller
 
@@ -6256,13 +6374,14 @@ Three bounds worth knowing:
   passive condition meeting a busy old thread for the first time can spawn several sessions at once,
   bounded only by the trigger's `max_sessions_per_minute` burst cap (above which the rest are
   *dropped*).
-- **A quiet tracked thread can wait several polls to be noticed.** A thread whose parent has scrolled
+- **A quiet tracked thread can wait several minutes to be noticed.** A thread whose parent has scrolled
   out of the last 50 top-level messages costs a `conversations.replies` call to re-check, so the
-  poller spends a fixed budget of `MAX_TRACKED_THREAD_RECHECKS` (20) of them per channel per poll:
+  poller spends a fixed budget of `MAX_TRACKED_THREAD_RECHECKS` (20) of them per channel per full
+  pass, once a minute (the fresh passes between re-check none of them):
   10 on the most-recently-active threads and 10 rotating through the rest. Everything inside
   `RECHECK_HORIZON` is visited — that is the fix for
   [#518](https://github.com/tadasant/zimmer/issues/518) — but the *first* reply in a thread that had
-  gone quiet can sit for up to `ceil((n - 10) / 10)` polls before Zimmer sees it, which is about 17
+  gone quiet can sit for up to `ceil((n - 10) / 10)` full passes before Zimmer sees it, which is about 17
   minutes on a channel tracking 172 threads. Once it is seen the thread joins the always-checked
   band, so the rest of the conversation answers at the ordinary one-minute cadence. With
   [Slack Events API delivery](/sessions/triggers/#slack-events-api-delivery) switched on, an
@@ -7370,7 +7489,15 @@ Heuristics have two failure directions and neither announces itself:
 - **Too tight** and a session's own PR is never recorded, so `Github::PrPollPass` and all three of
   its evaluators quietly do nothing for it. A PR
   opened through a path the hook can't see — the web UI, a wrapper script, an MCP tool whose name is
-  not `create_pull_request` — and never mentioned in the agent's prose lands here. The shapes are
+  not `create_pull_request` — and never mentioned in the agent's prose lands here, unless
+  `Github::SessionPrReconciler` finds it on GitHub by branch (see
+  [transcript hooks](/extend/transcript-hooks/)). That lookup runs when a recognised create printed no
+  URL, and at rest for a session whose goal asks for a PR. Some cases are still missed:
+  - a session that has neither;
+  - a session whose clone is already cleaned up (archive), or is on a different branch, by the time
+    the rest-time pass runs;
+  - a PR opened from a fork;
+  - a PR opened from a branch the session did not create from the base itself. The shapes are
   enumerated, so each new one costs a session before it is recognised: the REST fallback agents reach
   for when GitHub's GraphQL API is down took session
   [5679](https://zimmer.tadasant.com/sessions/5679) to discover, and the GitHub MCP route was
@@ -8416,8 +8543,11 @@ ways to not fire.
 `TranscriptHooks::GithubPrUrlHook` — a deliberately tight heuristic over the transcript. A PR
 opened through a wrapper script, a subagent whose tool calls do not reach the main transcript, an
 MCP tool on a Pi session (where every server is called through one proxy tool), or against a
-different repository than the session's own (the `same_repo?` gate) records nothing. `warn_if_pr_goal_captured_no_url` notices and writes a
-session-timeline warning, but nothing the agent reads. The prompt and the goal text both tell the
+different repository than the session's own (the `same_repo?` gate) records nothing from the
+transcript. `warn_if_pr_goal_captured_no_url` then asks GitHub for a PR on the session's branch and
+links it if one was opened after the session started (`Github::SessionPrReconciler`), so a PR on the
+session's own repo and branch is linked at the first rest. What it cannot find — another repository,
+a branch already switched away from — gets a session-timeline warning, but nothing the agent reads. The prompt and the goal text both tell the
 agent to check `get_session` and archive if no URL was recorded, which is an instruction, not a
 guarantee.
 
@@ -9872,7 +10002,7 @@ record stays.
 `WarmClonePool` (`app/services/warm_clone_pool.rb`) keeps one ready clone per pooled key by default.
 Under the `active` scope, a key with 150 or more starts a week gets two. Two Quick Router requests a few seconds apart get one warm start and one cold
 one, because the refill `WarmClonePoolReplenishJob` enqueues on the claim takes about as long as the
-clone it replaces. Raising `QUICK_ROUTER_WARM_CLONES` trades disk (about 160 MB per clone of
+clone it replaces. Raising `warm_clone_pool_size` trades disk (about 160 MB per clone of
 tadasant-internal) for that case. The refill also runs on the `maintenance` lane, so a backed-up
 `maintenance` queue delays it, and requests clone cold until it drains. A volume short of space skips the build, so the pool is empty exactly when a disk is filling.
 
@@ -9893,7 +10023,7 @@ it:
 - **Clones from GitHub.** Every pooled clone is rebuilt about every 45 minutes whether or not anyone
   claims it, so each one is about 32 clones a day. With ten clones of a repository the size of
   tadasant-internal, that is roughly 50 GB a day of clone traffic for the pool alone. `MIN_STARTS` (7 a week) keeps
-  rarely used keys out, and `WARM_CLONE_POOL_MAX_CLONES` bounds the total.
+  rarely used keys out, and `warm_clone_pool_max_clones` bounds the total.
 - **Roots that share a repository share its clone.** Under `active`, every root on the router's key
   claims from the router's pool. The key is sized for all of them, but a burst of other roots'
   starts can still leave a Quick Router request to clone cold.
@@ -9917,9 +10047,12 @@ transcript. The development server's MCP endpoint is slower to connect than prod
 slows both paths. The production win is a projection from those numbers. `metadata["warm_process"]` on every router session, and the Warm Router Process card on
 `/health`, are how it gets measured once it is on. The edges it ships with, all deliberate for now:
 
-- **One request at a time.** With one process, the second of two requests a few seconds apart
-  spawns cold, while the refill boots a replacement. `WARM_ROUTER_PROCESSES=2` buys a second at about
-  250 MB of RAM.
+- **One request at a time per configuration.** The second of two requests for the same configuration a
+  few seconds apart spawns cold, while the refill boots a replacement. `warm_router_processes` adds
+  configurations, not spares.
+- **A changed trigger starts cold for a while.** The pool learns a configuration from the sessions that
+  used it, so after a trigger's servers or skills change, its sessions spawn cold until the new
+  configuration is among the busiest of the last 24 hours.
 - **It lives in one worker's memory.** The worker holds each process's stdin, so only that worker's
   agent jobs can claim it, and a deploy or worker restart ends it. A request in the minute after a
   deploy spawns cold.
@@ -9948,8 +10081,52 @@ slows both paths. The production win is a projection from those numbers. `metada
 - **Its boot memory stays charged to its own cgroup.** Moving a process between cgroups does not move
   memory it already charged, so about 250 MB of boot memory is counted against the warm process's
   cgroup, not the session's bound. Both sit under the sessions pool.
-- **A non-default effort, or any artifact selection other than the root's defaults, starts cold.**
+- **A non-default effort, or an artifact selection the pool does not keep, starts cold.** So does any
+  session whose MCP servers need OAuth credentials Zimmer injects.
   So does a request that arrives while the account or its token has just rotated.
+
+## Bounded pre-warming tuning has rough edges
+
+`set_prewarming_knobs` (the `prewarming` MCP group) moves the pool sizes by one step at a time, at
+most once per knob per 20 hours. The edges, all deliberate for now:
+
+- **A person's change resets the agent's clock.** The 20-hour spacing counts changes from every
+  surface, so an agent cannot undo a change made on the Settings page the same day, and has to wait
+  as long after it as after its own.
+- **The held configurations are the worker's last word.** The report reads which configurations the
+  process pool wants from the state the worker last published to the Rails cache. Until the first
+  refill after a deploy it shows none, and a stale state is marked as stale.
+- **Free disk is measured, the clone requirement is not.** The report shows the clones volume's free
+  space and the rule the guard applies, not the guard's per-repository figure, which would mean
+  measuring a recent clone on every read.
+- **The memory figure is a constant.** About 250 MB per warm process is a measurement from
+  development, not a reading of the box.
+- **The ledger is not a lock on ENV.** A knob with no Settings value follows its ENV variable, and an
+  ENV change at a deploy moves the effective value without a ledger row.
+
+## The Slack fast route has not run against a real Slack thread
+
+The [Slack fast route](/sessions/slack-fast-route/) ships with both switches off, and its tests run
+against a stubbed model. Nothing has yet measured how often the model picks right, how long it takes
+in production, or how a router behaves when its prompt says the message was already delivered. Shadow
+mode exists to answer the first two before deliver is turned on.
+
+Other edges, known and left:
+
+- **The model's view is only as fresh as the sessions' summaries.** A session that has been running for
+  an hour without coming to rest is described by its last prompt and an older summary.
+- **A thread is found by the keys routers record.** A child a router started without `slack_thread_ts`
+  or the thread's URL in its metadata is invisible to the fast route, as it is to the router's own
+  search 0.
+- **A misroute can still be acted on.** The router interrupts the wrong session and says so in the
+  thread, but a reply that session already posted stays posted.
+- **The scorer reads intent from lineage.** A shadow pick is `right` only when the router (or the owner
+  router it handed to, within 15 minutes) followed up or started the chosen session. A forward through
+  an uncle link that already existed leaves no new record, and such a pick stays unjudged.
+- **Top-level messages and a DM's opening line never take the fast route**, because they have no
+  thread with sessions in it. Neither do passive-listener replies, which keep the router's silence test.
+- **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model
+  changes the fast route's too, unless `SLACK_FAST_ROUTE_MODEL` pins one.
 
 ## The Prewarming page's latency is observational
 

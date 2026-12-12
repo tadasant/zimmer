@@ -52,6 +52,20 @@ requests, so that is what the log exporter is shaped around. It ships two kinds 
 - **`rails.logger`** — every WARN/ERROR/FATAL line, broadcast off `Rails.logger`. The
   catch-all, so a plain `Rails.logger.error` from anywhere in the app still lands.
 
+### Slow MCP requests
+
+A `/mcp` request that takes over a second logs one WARN line, `[SlowMcpRequest]`, with the tool's name and
+where the time went: `body_wait` (reading the request), `before_controller` (middleware), `connection`
+(getting a live database connection) and `db` (inside queries). The rest is Ruby work or an outside call.
+`SlowMcpRequestLog` writes it. The slow-query lines cannot show this on their own, because opening a
+connection is not a query. Time spent queued for a Puma thread is not in the total, so a client that
+waited far longer than the line says was waiting for a thread. `sync=true` marks a call that is meant to
+wait.
+
+```logsql
+{service.name="zimmer"} "[SlowMcpRequest]" _time:1d
+```
+
 ### The iOS app's call log
 
 A third kind of record comes from the phone. The iOS app logs every step of its Live voice calls
@@ -274,6 +288,7 @@ actually happened to the work.**
 | What happened to the work | Level | In `SlackTriggerPollerJob` |
 | --- | --- | --- |
 | Slack threw a fetch away before its cursor moved, so the deferred poll re-reads it | WARN | the per-channel / per-thread / per-DM rescues, and each deferral |
+| Slack rate-limited a re-check of an aged-out thread (hot band or rotation), so the pass skipped the rest of its aged-out re-checks without deferring, and the next pass runs as a full one starting in that channel | WARN | one line per pass, with the channel and the number skipped |
 | The retry budget is spent — five deferrals, ~15 minutes of unavailability | ERROR | the give-up line, alongside its GlitchTip report |
 | The failure loses work the deferral cannot bring back | ERROR | `#process_message`, whose caller advances the cursor past that message either way |
 | Slack said `not_in_channel` or `channel_not_found`, and that started less than 15 minutes ago with no successful read in the channel since | WARN | the same rescues, while the channel's first-seen marker is younger than `CHANNEL_ACCESS_ERROR_GRACE` |

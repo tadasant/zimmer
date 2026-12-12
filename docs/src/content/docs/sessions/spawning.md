@@ -485,13 +485,19 @@ Claude Code's boot and MCP handshake took about 2 seconds, and the first model t
 `<clones base>/.warm-clones/<key>/`, one directory per (repository, branch) key. On a fresh start, a
 session the pool serves passes `warm: true` to `GitCloneService.create_clone`, which:
 
-1. **Claims** the newest ready clone by renaming it onto the session's own generated clone path.
+1. **Claims** the newest ready clone by renaming it to a private name inside the pool.
    `rename` is atomic, so of two requests racing for one clone exactly one gets it.
 2. **Catches it up** with `git fetch origin <branch>` and `git reset --hard FETCH_HEAD`, so the
-   claimed clone is as fresh as a cold one. That is well under a second for a clone at most an hour
-   old.
+   claimed clone is as fresh as a cold one, then renames it onto the session's clone path. That is
+   well under a second for a clone at most an hour old, and the session's path never holds a
+   half-updated tree.
 3. Carries on exactly as the cold path does: subdirectory resolution, `.env`, `air prepare` for the
    session's own runtime and artifacts, OAuth, the system prompt, the spawn.
+
+Reopening an archived session claims from the pool too. Its clone was deleted when it was archived, and
+the rebuilt one has to sit at the old path, because the runtime files its transcript under that path. So
+the claim renames the pooled clone there instead of onto a generated path. An occupied path is never
+written over: the session gets a generated one, as it does without the pool.
 
 Nothing in the clone depends on the request. The model, the runtime, the spot class, attachments and
 the human-message record are all applied after the claim, the same as on a cold start. The pool has
@@ -506,7 +512,7 @@ Settings → Experimental (`AppSetting#warm_clone_pool_active_roots_enabled`, al
 `action_app_settings`):
 
 - **`router`** (off, the default): one key, the router root's repository and default branch, at
-  `QUICK_ROUTER_WARM_CLONES` clones. Only router sessions claim it, and only when they are on that
+  `warm_clone_pool_size` clones. Only router sessions claim it, and only when they are on that
   repository and branch. A router session started on another branch clones cold without recording a
   miss. On a deployment where other roots live in the router's repository, as about twenty do in
   tadasant-internal, they still clone cold, so they cannot take the router's one clone. The plan
@@ -518,7 +524,7 @@ Settings → Experimental (`AppSetting#warm_clone_pool_active_roots_enabled`, al
   counts toward nothing. Keys are ranked by starts weighted with a two-day half-life. The router's key
   always comes first, so it is never served worse than under `router`. A key with 150 or more starts
   in the window (about one an hour) gets a second clone. Keys are added in rank order until the next
-  one would take the total past `WARM_CLONE_POOL_MAX_CLONES` clones (default 10). A key that is
+  one would take the total past `warm_clone_pool_max_clones` clones (default 10). A key that is
   already pooled keeps its place down to 4 starts, and ranks as though its score were a quarter
   higher. Without that margin, a key sitting at the floor or the cap would drop in and out as the
   window slides, and every drop deletes clones that the next rise rebuilds.
@@ -557,9 +563,11 @@ claimed clone's mtime is restamped so that age-based sweeps date it from its ses
 
 | Knob | Default | What it does |
 | --- | --- | --- |
-| `QUICK_ROUTER_WARM_CLONES` | `1` in production and staging, `0` elsewhere | Ready clones to keep per key (clamped to 0–5); a busy key under `active` gets at least 2. `0` turns the whole pool off: nothing is built and nothing is claimed |
+| `warm_clone_pool_size` (Settings → Pre-warming, else `QUICK_ROUTER_WARM_CLONES`) | `1` in production and staging, `0` elsewhere | Ready clones to keep per key (0–5); a busy key under `active` gets at least 2. `0` turns the whole pool off: nothing is built and nothing is claimed |
 | Warm clones for every active root (Settings → Experimental) | off | The scope: off is `router`, on is `active` |
-| `WARM_CLONE_POOL_MAX_CLONES` | `10` | The most clones `active` keeps across every key (clamped to 1–30) |
+| `warm_clone_pool_max_clones` (Settings → Pre-warming, else `WARM_CLONE_POOL_MAX_CLONES`) | `10` | The most clones `active` keeps across every key (1–30) |
+
+The sizes are runtime settings. See [Tuning the pool sizes](#tuning-the-pool-sizes).
 
 With a pool of one, the second of two requests a few seconds apart clones cold, because the refill
 takes about as long as a clone. Under `router` the cost is one clone's worth of disk, about 160 MB
@@ -598,6 +606,22 @@ by the CLI itself, without a model call.
 
 The session's own prompt is the first message the process is ever sent, so it is the first `user`
 turn in the transcript, exactly as on a cold start. Nothing is said to the process before it.
+
+### Which configurations it keeps
+
+A process reads its skills, hooks and servers at boot, so it fits only a session with the same ones. The
+pool keeps one process per configuration, up to `warm_router_processes`:
+
+- the router root's defaults, always, which is what the Quick Router asks for;
+- in the slots left over, the configurations router sessions started with most in the last 24 hours, if
+  a configuration was used at least three times.
+
+A configuration that has a process keeps its slot until another is used half again as often, so two
+triggers with similar traffic do not keep evicting each other.
+
+The second kind is learned from the session rows. A trigger names its own servers and skills, so without
+it no triggered session could ever match: on the Tadasant deployment 46 of 51 router starts in one day
+were `config_mismatch`.
 
 ### What a claim does
 
@@ -638,7 +662,7 @@ reason it started cold (`config_mismatch`, `boot_context_changed`, `workspace_ch
 `session_config_dir_exists`, `resume`, `fetch_failed`, `stale`, `claim_error`, `not_started`).
 
 **What starts cold.** A session whose runtime, effort, MCP servers, skills, hooks, plugins,
-branch or subdirectory differ from the router root's defaults. A non-default effort is a CLI flag
+branch or subdirectory match none of the kept configurations. A non-default effort is a CLI flag
 with no control request to change it, so it takes the cold path. A different model is patched with
 `set_model` and stays warm.
 
@@ -651,10 +675,11 @@ exits, and the next refill builds a replacement and sweeps what the old worker l
 `WarmProcessPoolReplenishJob` runs every minute and after every claim. It replaces a process that
 has exited, is older than 60 minutes, booted on an account, token, CLI binary, router configuration
 or catalog that has since changed, reports a failed MCP server, or does not answer its probe; then
-it builds up to the pool size. After a failed build it waits five minutes before trying again,
+it builds one process for each kept configuration that has none. A configuration whose build fails waits
+five minutes before it is tried again, and the next busiest has its slot meanwhile,
 since each attempt takes a warm clone from cold router starts. Each process is probed on its own,
 so one that errors is recycled without stranding the others. A build claims a
-warm clone when there is one, runs `air prepare` for the router root's defaults, drops the servers
+warm clone when there is one, runs `air prepare` for its configuration, drops the servers
 `air prepare` injects per session (they have no session yet), spawns, and waits up to 60 seconds
 for every MCP server to connect.
 
@@ -671,10 +696,10 @@ process, never its clone.
 | Knob | Default | What it does |
 | --- | --- | --- |
 | Warm Quick Router process (Settings → Experimental) | off | Keep warm router processes at all |
-| `WARM_ROUTER_PROCESSES` | `1` | How many to keep (clamped to 0–2); `0` turns the pool off whatever the toggle says |
+| `warm_router_processes` (Settings → Pre-warming, else `WARM_ROUTER_PROCESSES`) | `2` | The most to keep, each for a different configuration (0–3), at about 250 MB of RAM apiece; `0` turns the pool off whatever the toggle says |
 
-Each idle process costs about 250 MB of RAM. With one process, the second of two requests a few
-seconds apart spawns cold.
+Each idle process costs about 250 MB of RAM. The second of two requests for the same configuration a
+few seconds apart spawns cold.
 
 **Seeing it.** `/health` has a Warm Router Process card: whether a process is ready, its age, model
 and account, the last refill and what it recycled, and how many router starts in the last 24 hours
@@ -682,7 +707,49 @@ claimed it, missed it, or started cold and why. It turns to a warning when the w
 republished its state for three minutes, since the entries it lists may then be gone. `GET /api/v1/health` and `get_system_health` carry
 the same object as `warm_process_pool_health`. It is not part of `overall_status`. The processes
 live in the worker, so the worker publishes their state to the Rails cache for the web container to
-read.
+read. The published state also lists the configurations the pool wants, in build order, each with a
+label naming the triggers behind it and its demand over the last 24 hours; `get_prewarming_report`
+shows them.
+
+## Tuning the pool sizes
+
+The three sizes are runtime settings, so changing one needs no deploy and no shell on the box. Each
+resolves the same way (`PrewarmingKnobs`), first answer wins, then the bound is applied:
+
+1. the value on the Settings page's **Pre-warming** section (a nullable `app_settings` column);
+2. the ENV variable that sized it before: `WARM_ROUTER_PROCESSES`, `QUICK_ROUTER_WARM_CLONES`,
+   `WARM_CLONE_POOL_MAX_CLONES`;
+3. the shipped default.
+
+| Knob | Bounds | Default |
+| --- | --- | --- |
+| `warm_router_processes` | 0–3 | 2 |
+| `warm_clone_pool_size` | 0–5 | 1 in production and staging, 0 elsewhere |
+| `warm_clone_pool_max_clones` | 1–30 | 10 |
+
+A blank field leaves the knob to ENV or its default, and a value equal to what the knob already
+resolves to, with nothing stored, is no change: nothing is stored and nothing is recorded. The pools read their size on every refill, so a
+change lands within a minute. Every change, from any surface, writes a row to the pre-warming
+decision ledger (`PrewarmingDecision`): the knob, its effective value before and after, the reason,
+who made it, and a snapshot of the report's numbers. The Settings section shows the latest five;
+`/supervisor/prewarming_decisions` has all of them.
+
+**Bounded tuning by an agent.** The opt-in `prewarming` MCP tool group (catalog entry
+`zimmer-prewarming`) gives a scheduled session exactly two tools: `get_prewarming_report` to read,
+and `set_prewarming_knobs` to change. The write is held to rules a person on the Settings page is not:
+
+- each knob moves at most 1, up or down, per call;
+- each knob changes at most once per 20 hours, counting changes from every surface, judged from the
+  ledger;
+- `warm_router_processes` and `warm_clone_pool_size` are never set to 0, nor moved from 0 (stored or
+  from ENV): turning a pool off, or back on, is a person's decision;
+- `warm_router_processes` is not raised while the Warm Quick Router process toggle is off;
+- a reason is required.
+
+A call that breaks any rule is refused whole and changes nothing. A call with `changes: {}` records a
+review that changed nothing, so the ledger shows the agent looked. `PATCH /api/v1/app_settings`
+under an API key is held to the same rules, since every agent holds that key; the iOS app acting as
+you is not.
 
 ## The Prewarming page
 

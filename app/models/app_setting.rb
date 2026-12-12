@@ -62,6 +62,12 @@ class AppSetting < ApplicationRecord
   # turned on once its claimed/missed numbers can be read on /health.
   DEFAULT_WARM_ROUTER_PROCESS_ENABLED = false
 
+  # The two Slack fast route switches (SlackFastRoute). Both OFF by default: shadow asks a model
+  # about every Slack thread reply a router trigger fires on, and deliver lets that model's answer
+  # put a message into a live session before a router has looked at it.
+  DEFAULT_SLACK_FAST_ROUTE_SHADOW_ENABLED = false
+  DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED = false
+
   # How many sessions may run at once. The gate admits spot work in parallel up to
   # the concurrency the quota can carry, and this is the brake on that — 10 is the
   # number Tadas named. Every running session counts against it, priority included;
@@ -178,6 +184,11 @@ class AppSetting < ApplicationRecord
     mcp_tool_search_enabled
     warm_clone_pool_active_roots_enabled
     warm_router_process_enabled
+    warm_router_processes
+    warm_clone_pool_size
+    warm_clone_pool_max_clones
+    slack_fast_route_shadow_enabled
+    slack_fast_route_deliver_enabled
     extension_states
     mcp_apps_enabled
     mcp_apps_allowed_servers
@@ -297,6 +308,17 @@ class AppSetting < ApplicationRecord
     end
     alias_method :warm_router_process_enabled?, :warm_router_process_enabled
 
+    # No persisted row exists, so the Slack fast route is off.
+    def slack_fast_route_shadow_enabled
+      DEFAULT_SLACK_FAST_ROUTE_SHADOW_ENABLED
+    end
+    alias_method :slack_fast_route_shadow_enabled?, :slack_fast_route_shadow_enabled
+
+    def slack_fast_route_deliver_enabled
+      DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED
+    end
+    alias_method :slack_fast_route_deliver_enabled?, :slack_fast_route_deliver_enabled
+
     # No persisted row exists, so MCP Apps resolves to off with nothing opted in
     # — the same answer a fresh row gives, and the only one a settings read that
     # FAILED may give. A feature that renders third-party HTML must not turn
@@ -347,6 +369,14 @@ class AppSetting < ApplicationRecord
   validates :fleet_idle_quiet_backlog_interval_minutes,
     numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 10_080 }
   validate :genesis_class_overrides_well_formed
+  # The pre-warming pool sizes (PrewarmingKnobs). NULL means "not set here": the
+  # knob falls back to its ENV variable, then its shipped default. The bounds are
+  # the clamps the pools applied to the ENV variables.
+  PrewarmingKnobs::KNOBS.each_value do |knob|
+    validates knob.key.to_sym,
+      numericality: { only_integer: true, greater_than_or_equal_to: knob.min, less_than_or_equal_to: knob.max },
+      allow_nil: true
+  end
 
   # Which surface is making this write, for the audit lines below — both of them,
   # since a surface is a surface whichever half of the row it moves. Set by the
@@ -489,6 +519,22 @@ class AppSetting < ApplicationRecord
     return DEFAULT_WARM_ROUTER_PROCESS_ENABLED unless has_attribute?(:warm_router_process_enabled)
 
     !!self[:warm_router_process_enabled]
+  end
+
+  # Whether the Slack fast route records its choices on this row. The shipped default when the
+  # column isn't present yet, as above.
+  def slack_fast_route_shadow_enabled?
+    return DEFAULT_SLACK_FAST_ROUTE_SHADOW_ENABLED unless has_attribute?(:slack_fast_route_shadow_enabled)
+
+    !!self[:slack_fast_route_shadow_enabled]
+  end
+
+  # Whether the Slack fast route delivers on this row. The shipped default when the column isn't
+  # present yet, as above.
+  def slack_fast_route_deliver_enabled?
+    return DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED unless has_attribute?(:slack_fast_route_deliver_enabled)
+
+    !!self[:slack_fast_route_deliver_enabled]
   end
 
   # Whether session-scoped credentials are on for this row. Returns the shipped

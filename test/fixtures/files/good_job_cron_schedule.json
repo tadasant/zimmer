@@ -85,6 +85,14 @@
       "class": "SlackTriggerPollerJob",
       "description": "Poll Slack channels for triggers and create sessions"
     },
+    "slack_trigger_poller_fresh": {
+      "cron": "20,40 * * * * *",
+      "class": "SlackTriggerPollerJob",
+      "description": "Poll Slack for new messages and replies in recent threads, between the full passes",
+      "args": [
+        "fresh"
+      ]
+    },
     "schedule_reachability_probe": {
       "cron": "* * * * *",
       "class": "ScheduleReachabilityProbeJob",
@@ -238,7 +246,12 @@
     "warm_process_pool_replenish": {
       "cron": "* * * * *",
       "class": "WarmProcessPoolReplenishJob",
-      "description": "Keep an idle Claude Code process booted for the router root (when Settings → Experimental turns it on) so a Quick Router request skips process boot"
+      "description": "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot"
+    },
+    "slack_fast_route_scoring": {
+      "cron": "*/10 * * * *",
+      "class": "SlackFastRouteScoringJob",
+      "description": "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message"
     },
     "spot_ceiling_sweep": {
       "cron": "*/5 * * * *",
@@ -447,6 +460,14 @@
       "class": "SlackTriggerPollerJob",
       "description": "Poll Slack channels for triggers and create sessions"
     },
+    "slack_trigger_poller_fresh": {
+      "cron": "20,40 * * * * *",
+      "class": "SlackTriggerPollerJob",
+      "description": "Poll Slack for new messages and replies in recent threads, between the full passes",
+      "args": [
+        "fresh"
+      ]
+    },
     "schedule_reachability_probe": {
       "cron": "* * * * *",
       "class": "ScheduleReachabilityProbeJob",
@@ -600,7 +621,12 @@
     "warm_process_pool_replenish": {
       "cron": "* * * * *",
       "class": "WarmProcessPoolReplenishJob",
-      "description": "Keep an idle Claude Code process booted for the router root (when Settings → Experimental turns it on) so a Quick Router request skips process boot"
+      "description": "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot"
+    },
+    "slack_fast_route_scoring": {
+      "cron": "*/10 * * * *",
+      "class": "SlackFastRouteScoringJob",
+      "description": "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message"
     },
     "spot_ceiling_sweep": {
       "cron": "*/5 * * * *",
@@ -793,6 +819,14 @@
       "cron": "* * * * *",
       "class": "SlackTriggerPollerJob",
       "description": "Poll Slack channels for triggers and create sessions"
+    },
+    "slack_trigger_poller_fresh": {
+      "cron": "20,40 * * * * *",
+      "class": "SlackTriggerPollerJob",
+      "description": "Poll Slack for new messages and replies in recent threads, between the full passes",
+      "args": [
+        "fresh"
+      ]
     },
     "schedule_reachability_probe": {
       "cron": "* * * * *",

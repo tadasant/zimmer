@@ -94,6 +94,12 @@ Rails.application.routes.draw do
     # is hand-authored, and an edited or deleted claim would re-fire a message the other path
     # already answered.
     resources :trigger_event_claims, only: [ :index, :show ]
+    # The Slack fast route's decisions (SlackFastRoute). Read-only apart from the verdict, which a
+    # person may record or correct here as a router does with `fast_route_verdict`.
+    resources :slack_fast_route_decisions, only: [ :index, :show, :edit, :update ]
+    # The pre-warming decision ledger (PrewarmingDecision). Read-only: rows are
+    # appended by the Settings page, REST and `set_prewarming_knobs`.
+    resources :prewarming_decisions, only: [ :index, :show ]
     resources :webhook_deliveries, only: [ :index, :show ]
     # Read-only: what Zimmer's MCP server publishes as MCP Events, and who hears it (SessionEvents).
     resources :session_events, only: [ :index, :show ]
@@ -234,6 +240,10 @@ Rails.application.routes.draw do
   # This Zimmer's public key for signed cross-deployment merge approvals
   # (MergeAttestations). Receivers pin it from here; see MergeAttestationKeysController.
   get ".well-known/merge-attestation-jwks.json", to: "merge_attestation_keys#show", as: :merge_attestation_jwks
+  # Universal links for the iOS app (IosAppLinks): Apple fetches this to learn
+  # which pages the app opens. A 404 until ZIMMER_IOS_APPLE_TEAM_ID is set.
+  get ".well-known/apple-app-site-association", to: "apple_app_site_associations#show",
+    as: :apple_app_site_association, format: false, defaults: { format: "json" }
   # The iOS app's edge sign-in: hands the app the Cloudflare Access assertion its
   # sign-in sheet earned on the app hostname. See NativeAccessHandoffsController.
   get "native/access-handoff", to: "native_access_handoffs#show", as: :native_access_handoff

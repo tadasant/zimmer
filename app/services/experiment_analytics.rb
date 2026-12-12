@@ -73,6 +73,11 @@ class ExperimentAnalytics
 
   attr_reader :per_session
 
+  # One settings read for every setting's current value.
+  def app_setting
+    @app_setting ||= AppSetting.current(context: "ExperimentAnalytics")
+  end
+
   def report_for(setting, cohort_of, tagging)
     cohorts = cohort_totals(cohort_of)
 
@@ -80,7 +85,7 @@ class ExperimentAnalytics
       key: setting.key,
       title: setting.title,
       description: setting.description,
-      current_value: setting.current_value,
+      current_value: setting.current_value(app_setting),
       landed_at: setting.landed_at,
       backfilled: setting.backfillable?,
       tagged_sessions: tagging.values.sum,

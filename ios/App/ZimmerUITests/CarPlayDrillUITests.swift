@@ -38,6 +38,10 @@ final class CarPlayDrillUITests: XCTestCase {
     /// app answers a tap it takes within a fraction of a second, though the host can stall longer
     /// before it draws the answer (`hostStall`).
     private static let lostTap: TimeInterval = 15
+    /// How long after finding Zimmer's icon on the CarPlay home screen the drill looks for it again
+    /// before tapping it: a grid on its way out can still be in the tree when the icon is found
+    /// (`openInTheCar`).
+    private static let iconSettles: TimeInterval = 3
     /// How long the phone may take to land on the call, counted from when the drill asks for the
     /// first unplug. The host can stall the disconnect itself for over a minute: in
     /// [run 44939231478](https://github.com/tadasant/zimmer/actions/runs/44939231478) the app
@@ -123,15 +127,18 @@ final class CarPlayDrillUITests: XCTestCase {
         assertAlive("after the voice settings from the home")
 
         // Continue: one tap to the call screen, where the gear is, on a call held on Connecting….
-        tapTile(Self.continueTitles[0], or: Self.continueTitles[1])
         // The gear says the call screen is up, and the words cannot: the tile says Connecting…
-        // while the tap finds its conversation, and on a stalled run that outlasts one look.
-        // The screen also comes up wearing CarPlay's own Cancel, so the gear takes a wait of its
-        // own. The photo and the tree come before the assertion, to be kept if it fails.
-        let gearIsUp = car.buttons["gearshape.fill"].waitForExistence(timeout: timeout)
+        // while the tap finds its conversation, and on a stalled run that outlasts one look. The
+        // screen also comes up wearing CarPlay's own Cancel. So the gear is the tap's answer, and
+        // a tap Zimmer heard gets `hostStall` past `lostTap` for it: in
+        // [run 48126264435, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48126264435/attempts/2)
+        // the host selected Continue at once, Zimmer heard it, and the host then went silent for
+        // 35 seconds and drew the gear 52 seconds after the tap, past a 20-second wait for the gear alone.
+        let gear = car.buttons["gearshape.fill"]
+        // A tap that fails keeps the car's tree from `tap`'s own record of each unanswered tap.
+        tapTile(Self.continueTitles[0], or: Self.continueTitles[1], until: gear)
         photograph("carplay-call-screen-gear")
         record("the call screen", car.debugDescription)
-        XCTAssertTrue(gearIsUp, "no gear on the call screen; \(whatTheCarShowed)")
         XCTAssertTrue(text("Connecting…").waitForExistence(timeout: timeout), "the call is held on Connecting…; \(whatTheCarShowed)")
 
         // The car goes away with the call up, by the Simulator's own menu: the scene really
@@ -264,21 +271,55 @@ final class CarPlayDrillUITests: XCTestCase {
 
     // MARK: - Getting there
 
-    /// Zimmer's CarPlay scene, from the CarPlay home screen: home first, in case the car is on
-    /// another app, then Zimmer's icon. `callIsUp`: the scene opens on the call, not the tiles.
+    /// Zimmer's CarPlay scene, from the CarPlay home screen: its icon, with Home pressed only while
+    /// the icon is not up. `callIsUp`: the scene opens on the call, not the tiles.
     ///
     /// Nothing asks CarPlay's host (`car`) before the icon is tapped: only the dashboard. Just after
     /// the car is plugged back in, the host can stop answering XCUITest, and a query there fails
     /// the drill with `Failed to get matching snapshots` once its three 30-second tries run out.
     /// A look there first would find nothing anyway: the scene comes up from the icon, at launch
     /// and after the plug.
+    ///
+    /// The icon is tapped only if it is still there `iconSettles` after it was found: found is
+    /// not the same as still there. In
+    /// [run 48184539800, attempt 1](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/1),
+    /// at launch, the drill's press of Home waited 7.7 seconds for the dashboard to idle, and a
+    /// single look took 3.8 seconds to find the icon. Half a second later the tap's own three tries
+    /// found nothing: the grid had left the tree, and its windows were empty, with no label in
+    /// them. An icon that leaves in its settling time is photographed and its replacement
+    /// recorded, and the drill looks again. Home is pressed only while the icon is not up. It
+    /// switches between the app grid and the Dashboard (identifier `CARStatusBarHomeButton`,
+    /// label `CarStatusBarDashboardHomeButton`), so a press over the grid can take the icon away.
+    /// An icon in the dashboard's tree is taken to be on screen: the run above's tree, with the
+    /// grid gone, kept no hidden copy of it.
     private func openInTheCar(callIsUp: Bool = false) {
         let home = dashboard.descendants(matching: .any)["CARStatusBarHomeButton"]
-        if home.waitForExistence(timeout: 5) {
-            home.tap()
-        }
         let icon = dashboard.descendants(matching: .any).matching(NSPredicate(format: "label == 'Zimmer'")).firstMatch
-        XCTAssertTrue(icon.waitForExistence(timeout: timeout), "Zimmer is on the CarPlay home screen; it showed:\n\(dashboard.debugDescription)")
+        var looks = 0
+        var presses = 0
+        var settled = false
+        // Two presses of Home show both the grid and the Dashboard, from wherever the car was, and
+        // a third covers one the host dropped. Five looks: one before and after each press, or
+        // fewer presses and room for an icon that leaves.
+        while !settled, looks < 5 {
+            looks += 1
+            // The first look is short: the car may be on the Dashboard or in another app, where
+            // Home is the way to the icon. After a press, or a grid that left, the full timeout.
+            if icon.waitForExistence(timeout: looks == 1 ? 5 : timeout) {
+                settled = !waitForDisappearance(icon, timeout: Self.iconSettles)
+                if !settled {
+                    photograph("carplay-dashboard-icon-left-\(looks)")
+                    record("the dashboard after Zimmer's icon left (look \(looks))", dashboard.debugDescription)
+                }
+                continue
+            }
+            guard presses < 3 else { break }
+            if home.waitForExistence(timeout: 5) {
+                home.tap()
+                presses += 1
+            }
+        }
+        XCTAssertTrue(settled, "Zimmer's icon stays up on the CarPlay home screen (\(looks) looks, Home pressed \(presses)x); it showed:\n\(dashboard.debugDescription)")
         icon.tap()
         guard !callIsUp else { return }
         XCTAssertTrue(waitFor(anyOf: Self.newTitles, seconds: Int(timeout)), "Zimmer's CarPlay scene connected; \(whatTheCarShowed)")
@@ -299,14 +340,14 @@ final class CarPlayDrillUITests: XCTestCase {
     /// End the open conversation from the phone's own Live screen, in this same process. The
     /// fixture lands there with voice on and starts no call.
     private func endTheConversationOnThePhone() {
-        // The phone is still on the thread it landed on when the car left, and that is the
-        // conversation New ended: back out, and in again to the one that is open.
+        // The phone is on a Live thread: the one it landed on when the car left, which New ended,
+        // or, once that thread has seen it end, the one New made. New ends the old conversation
+        // only when Zimmer answers it, at the end of the fixture's hold, so this Back can land just
+        // as the thread follows. Back out to the list, and in again to the one that is open.
         let thread = zimmer.navigationBars["Live Mode"]
         if thread.waitForExistence(timeout: 3) {
-            thread.buttons.element(boundBy: 0).tap()
-            let done = zimmer.buttons["live.done"]
-            XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list; the phone showed:\n\(zimmer.debugDescription)")
-            done.tap()
+            backToTheList(from: thread)
+            zimmer.buttons["live.done"].tap()
         }
         let open = zimmer.buttons["live.open"]
         XCTAssertTrue(open.waitForExistence(timeout: timeout), "the waveform button is on the phone's session list")
@@ -318,6 +359,38 @@ final class CarPlayDrillUITests: XCTestCase {
         XCTAssertTrue(end.waitForExistence(timeout: timeout), "the menu offers End conversation")
         end.tap()
         XCTAssertTrue(waitForDisappearance(menu), "the conversation ended on the phone")
+    }
+
+    /// Back from a Live thread to Live's list, made again only when Zimmer's record says Live's
+    /// screen never went to the list since the first Back (`live path … -> []`).
+    ///
+    /// In [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2)
+    /// the thread followed New's conversation about two seconds before the Back, and the Back left
+    /// no mark: the screen recording shows no pop from the tap to the failure 22 seconds later,
+    /// and the tree XCUITest read for the tap was still the thread that had been replaced. The app
+    /// replaces a thread in place, with no push for a Back to land in; this is for a Back the
+    /// app never hears. A Back that did reach the list and was covered again is the app's
+    /// bug, and fails with the path's moves as the evidence.
+    private func backToTheList(from thread: XCUIElement) {
+        let done = zimmer.buttons["live.done"]
+        let before = whatLiveDid().count
+        for number in 1...3 {
+            // A Back that worked before the app wrote its line has no bar left to tap.
+            guard number == 1 || thread.exists else {
+                XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list; the phone showed:\n\(zimmer.debugDescription)")
+                return
+            }
+            thread.buttons["BackButton"].tap()
+            if done.waitForExistence(timeout: Self.lostTap) { return }
+            let moves = Array(whatLiveDid().dropFirst(before))
+            record("Back \(number): no list in \(Int(Self.lostTap)) seconds",
+                   (moves.isEmpty ? "Live's screen did not move" : moves.joined(separator: "\n")) + "\n\n" + zimmer.debugDescription)
+            guard !moves.contains(where: { $0.hasSuffix("-> []") }) else {
+                XCTAssertTrue(done.waitForExistence(timeout: timeout), "Back leads to the Live list, and stays there (\(moves.joined(separator: ", "))); the phone showed:\n\(zimmer.debugDescription)")
+                return
+            }
+        }
+        XCTFail("three Backs never took Live's screen to the list (\(Array(whatLiveDid().dropFirst(before)).joined(separator: ", "))); the phone showed:\n\(zimmer.debugDescription)")
     }
 
     /// The tile's words, longest first: CarPlay chooses among them by the width it has.
@@ -416,7 +489,20 @@ final class CarPlayDrillUITests: XCTestCase {
 
     /// What Zimmer has done in the car so far, oldest first. A record that cannot be read fails the
     /// drill, because it would read as a Zimmer that heard nothing.
+    /// The phone's Live screen moving (`live path …`) is not the car's, and is left out.
     private func whatZimmerDid() -> [String] {
+        theRecord().filter { !$0.hasPrefix(Self.livePath) }
+    }
+
+    /// Every move of the phone's Live screen so far, oldest first: `live path [old] -> [new]`, by
+    /// conversation id, `[]` for the list.
+    private func whatLiveDid() -> [String] {
+        theRecord().filter { $0.hasPrefix(Self.livePath) }
+    }
+
+    private static let livePath = "live path "
+
+    private func theRecord() -> [String] {
         guard let text = try? String(contentsOf: zimmerRecord, encoding: .utf8) else {
             XCTFail("Zimmer keeps no record for the drill at \(zimmerRecord.path)")
             return []

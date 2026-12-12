@@ -142,7 +142,8 @@ class TurnSourceTest < ActiveSupport::TestCase
   # a scope or a spend may be one. Sessions::RecordCarplayEngagement reads the
   # surface to write a CarPlay-fit mark, which is presentation and triage only.
   # McpEvents::Firing writes the trigger's source onto an event it folds into a session,
-  # as SlackEventJob does for a folded Slack message.
+  # as SlackEventJob does for a folded Slack message. SlackFastRoute::Delivery writes the Slack
+  # source onto the message it queues into the session a thread reply is for, the same way.
   READERS = %w[
     app/controllers/api/base_controller.rb
     app/controllers/api/v1/enqueued_messages_controller.rb
@@ -159,7 +160,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/dashboards/live_conversation_dashboard.rb
     app/dashboards/session_dashboard.rb
     app/jobs/agent_session_job.rb
-    app/jobs/slack_event_job.rb
+    app/jobs/concerns/slack_trigger_firing.rb
     app/models/enqueued_message.rb
     app/models/live_conversation.rb
     app/models/session.rb
@@ -190,6 +191,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/services/sessions/message_parent.rb
     app/services/sessions/queue_follow_up.rb
     app/services/sessions/record_carplay_engagement.rb
+    app/services/slack_fast_route/delivery.rb
     app/views/sessions/_session_metadata.html.erb
     app/services/process_lifecycle_manager.rb
     app/services/sigterm_retry_service.rb

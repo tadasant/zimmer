@@ -63,8 +63,7 @@ final class LiveUITests: XCTestCase {
         openLive(app)
         let spoken = labelled(app, "Is the flaky poller test still failing on main?")
         XCTAssertTrue(spoken.waitForExistence(timeout: timeout))
-        app.buttons["live.conversation.menu"].tap()
-        app.buttons["End conversation"].tap()
+        endConversation(app)
         XCTAssertTrue(waitForGone(app.buttons["live.voice.disable"]), "an ended conversation has no call controls")
         closeLive(app)
 
@@ -81,14 +80,14 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(element(app, "live.mode.voice").waitForExistence(timeout: timeout))
         back(app)
 
-        XCTAssertTrue(app.descendants(matching: .any)["live.mode"].waitForExistence(timeout: timeout), "Back leads to one Live Mode")
+        XCTAssertTrue(element(app, "live.mode").waitForExistence(timeout: timeout), "Back leads to one Live Mode")
         XCTAssertFalse(labelled(app, "Live Voice").exists, "no separate Live Voice")
-        XCTAssertTrue(app.descendants(matching: .any)["live.resume"].exists, "the open conversation can be resumed")
+        XCTAssertTrue(element(app, "live.resume").exists, "the open conversation can be resumed")
         attachScreenshot(app, named: "live-home")
 
-        let start = app.descendants(matching: .any)["live.start"].firstMatch
+        let start = element(app, "live.start")
         start.tap()
-        let composer = app.descendants(matching: .any)["live.composer"].firstMatch
+        let composer = element(app, "live.composer")
         XCTAssertTrue(composer.waitForExistence(timeout: timeout), "a new conversation opens typed, with its composer")
         XCTAssertTrue(app.buttons["live.voice.enable"].exists, "voice is turned on from inside the conversation")
         composer.tap()
@@ -106,9 +105,8 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(labelled(app, "Started a session on that").waitForExistence(timeout: timeout))
         attachScreenshot(app, named: "live-mode-thread")
 
-        app.buttons["live.conversation.menu"].tap()
-        app.buttons["End conversation"].tap()
-        XCTAssertTrue(waitForGone(app.descendants(matching: .any)["live.composer"].firstMatch), "an ended conversation takes no more messages")
+        endConversation(app)
+        XCTAssertTrue(waitForGone(element(app, "live.composer")), "an ended conversation takes no more messages")
     }
 
     func test_a_thread_with_voice_on_shows_what_was_said_the_call_controls_and_type_instead() throws {
@@ -119,7 +117,7 @@ final class LiveUITests: XCTestCase {
         attachScreenshot(app, named: "live-voice-thread")
 
         tapWhenEnabled(app.buttons["live.voice.disable"])
-        let composer = app.descendants(matching: .any)["live.composer"].firstMatch
+        let composer = element(app, "live.composer")
         XCTAssertTrue(composer.waitForExistence(timeout: timeout), "Type instead turns the same thread back to typing")
         XCTAssertTrue(labelled(app, "Is the flaky poller test still failing on main?").exists, "the spoken turns stay in the thread")
         XCTAssertTrue(app.buttons["live.voice.enable"].exists)
@@ -132,19 +130,19 @@ final class LiveUITests: XCTestCase {
         XCTAssertTrue(gear.waitForExistence(timeout: timeout), "the gear is on the conversation's toolbar")
         gear.tap()
 
-        XCTAssertTrue(app.descendants(matching: .any)["live-settings-view"].firstMatch.waitForExistence(timeout: timeout))
+        XCTAssertTrue(element(app, "live-settings-view").waitForExistence(timeout: timeout))
         XCTAssertTrue(labelled(app, "Speaking speed").waitForExistence(timeout: timeout), "each field is listed")
         attachScreenshot(app, named: "live-settings")
 
         // The voice engine: GPT-Live with Claude behind it is chosen here, as on the web.
-        let engine = app.descendants(matching: .any)["live-settings.field.voice_engine"].firstMatch
+        let engine = element(app, "live-settings.field.voice_engine")
         for _ in 0..<8 where !(engine.exists && engine.isHittable) { app.swipeUp() }
         XCTAssertTrue(engine.waitForExistence(timeout: timeout), "the Voice engine section lists the engine")
-        XCTAssertTrue(app.descendants(matching: .any)["live-settings.field.voice_claude_model"].firstMatch.exists, "and the Claude model")
+        XCTAssertTrue(element(app, "live-settings.field.voice_claude_model").exists, "and the Claude model")
         attachScreenshot(app, named: "live-settings-voice-engine")
 
         app.buttons["live-settings.done"].tap()
-        XCTAssertTrue(waitForGone(app.descendants(matching: .any)["live-settings-view"].firstMatch))
+        XCTAssertTrue(waitForGone(element(app, "live-settings-view")))
     }
 
     /// The Live settings without entering Live Mode: the board's gear, then Live settings. The
@@ -214,8 +212,16 @@ final class LiveUITests: XCTestCase {
         button.tap()
     }
 
+    /// The first element with this accessibility identifier, whatever kind of element SwiftUI made it.
+    ///
+    /// The comparison is against `identifier` alone. A subscript (`[identifier]`) asks for
+    /// `identifier IN identifiers`, which also reads each element's label and placeholder. Over
+    /// `.any` that is several accessibility round trips for every element on screen, and on a
+    /// loaded runner one evaluation outlasted XCUITest's 30 s limit three times in a row.
+    /// That failed the test with `Timed out while evaluating UI query` in run 47748087343, while
+    /// the app sat idle.
     private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any)[identifier].firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", identifier)).firstMatch
     }
 
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
@@ -235,9 +241,38 @@ final class LiveUITests: XCTestCase {
         return XCTWaiter().wait(for: [holds], timeout: timeout) == .completed
     }
 
-    private func waitForGone(_ element: XCUIElement) -> Bool {
+    private func waitForGone(_ element: XCUIElement, timeout: TimeInterval? = nil) -> Bool {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
-        return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
+        return XCTWaiter().wait(for: [gone], timeout: timeout ?? self.timeout) == .completed
+    }
+
+    /// The conversation menu's *End conversation*, tapped again while the menu is still up.
+    ///
+    /// A tap that lands while the menu is still opening can be lost. In
+    /// [run 48213183236, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48213183236/attempts/2)
+    /// XCUITest tapped the item about a second after it appeared, and the screen recording shows
+    /// the menu still open, with the item in it, for the 20 seconds until the test failed. The app
+    /// log shows Live's path unchanged over that time, so nothing in the app took the tap away.
+    /// The item is there only while the menu is open, and a chosen item closes the menu, so a
+    /// further tap is made only on a menu whose first tap did nothing: it cannot end a second
+    /// conversation. A menu that closes without ending the conversation still fails at the
+    /// caller, which checks the conversation, not the menu.
+    private func endConversation(_ app: XCUIApplication) {
+        let menu = app.buttons["live.conversation.menu"]
+        let end = app.buttons["End conversation"]
+        XCTAssertTrue(menu.waitForExistence(timeout: timeout), "the conversation has its menu")
+        menu.tap()
+        XCTAssertTrue(end.waitForExistence(timeout: timeout), "the menu offers End conversation")
+        for attempt in 1...3 {
+            // A menu that closed after the last wait ran out has taken its tap: tap nothing more.
+            guard attempt == 1 || end.exists else { return }
+            end.tap()
+            if waitForGone(end, timeout: 5) { return }
+            XCTContext.runActivity(named: "End conversation is still in the open menu after tap \(attempt)") { activity in
+                activity.add(XCTAttachment(screenshot: app.screenshot()))
+            }
+        }
+        XCTFail("End conversation stayed in the open menu after 3 taps")
     }
 
     private func attachScreenshot(_ app: XCUIApplication, named name: String) {

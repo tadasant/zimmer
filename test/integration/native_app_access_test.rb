@@ -528,6 +528,33 @@ class NativeAppAccessTest < ActionDispatch::IntegrationTest
     assert_equal true, AppSetting.current.mcp_apps_enabled?
   end
 
+  # Pre-warming over REST: an API key (which every agent holds) is held to the
+  # bounded rules `set_prewarming_knobs` is; the app acting as you is not.
+  test "pre-warming knobs are bounded over an API key and free to a person's sign-in" do
+    PrewarmingDecision.delete_all
+    get "/api/v1/app_settings", headers: { "X-API-Key" => API_KEY }
+    knob = JSON.parse(response.body).dig("app_settings", "prewarming", "knobs").find { |k| k["key"] == "warm_clone_pool_max_clones" }
+    assert_equal({ "value" => 10, "source" => "default", "min" => 1, "max" => 30 }, knob.slice("value", "source", "min", "max"))
+
+    patch "/api/v1/app_settings", params: { app_settings: { prewarming: { warm_clone_pool_max_clones: 13, reason: "jump" } } },
+      headers: { "X-API-Key" => API_KEY }, as: :json
+    assert_response :unprocessable_entity
+    assert_match(/at most 1 per change/, JSON.parse(response.body)["message"])
+    assert_equal 0, PrewarmingDecision.count
+
+    patch "/api/v1/app_settings", params: { app_settings: { prewarming: { warm_clone_pool_max_clones: 11, reason: "one step" } } },
+      headers: { "X-API-Key" => API_KEY }, as: :json
+    assert_response :success
+    assert_equal 11, JSON.parse(response.body).dig("app_settings", "prewarming", "knobs").find { |k| k["key"] == "warm_clone_pool_max_clones" }["value"]
+    assert_equal "api:/app_settings", PrewarmingDecision.last.actor
+
+    patch "/api/v1/app_settings", params: { app_settings: { prewarming: { warm_clone_pool_max_clones: 20, reason: "a person" } } },
+      headers: bearer(token(privilege: OauthServer::ACT_AS_HUMAN)), as: :json
+    assert_response :success
+    assert_equal 20, AppSetting.current.warm_clone_pool_max_clones
+    assert_match(/\Aios-app:/, PrewarmingDecision.last.actor)
+  end
+
   def token(privilege: OauthServer::RELAY_ONLY)
     verifier, challenge = pkce
     post "/oauth/authorize", params: { response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT,

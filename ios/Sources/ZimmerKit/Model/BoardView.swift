@@ -121,6 +121,24 @@ public enum BoardView: String, Hashable, Sendable, CaseIterable, Identifiable {
         return named + rows.filter { rank[$0.id] == nil }
     }
 
+    /// What a drop in a reorderable section asks the server for: the order the rows take, the
+    /// row that moved, and the rows of its class it landed between. Nil for a drop that leaves
+    /// the order as it was — a row let go in its own place, or a drag the list never tracked —
+    /// which asks the server for nothing: a reorder there would rewrite the row's precedence and
+    /// report a move that never happened.
+    public static func drop(_ rows: [SessionSummary], from source: IndexSet, to destination: Int)
+        -> (moved: [SessionSummary], id: Int, above: Int?, below: Int?)? {
+        // As `onMove` reports it: the rows at `source` go before the row at `destination`.
+        let moving = source.filter { rows.indices.contains($0) }.map { rows[$0] }
+        var moved = rows.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        let before = destination - source.filter { $0 < destination }.count
+        moved.insert(contentsOf: moving, at: max(0, min(before, moved.count)))
+        guard moved.map(\.id) != rows.map(\.id), let from = source.first, rows.indices.contains(from),
+              let index = moved.firstIndex(where: { $0.id == rows[from].id }) else { return nil }
+        let (above, below) = dropNeighbours(moved, at: index)
+        return (moved, moved[index].id, above, below)
+    }
+
     /// The rows a drop landed between, as the web UI's Ranked view names them: the nearest of the
     /// moved row's own class above and below. Precedence orders a class and cannot lift a row
     /// out of it, so a row dropped among the other class is placed by its own neighbours and

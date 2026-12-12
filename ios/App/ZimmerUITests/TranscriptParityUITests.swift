@@ -88,6 +88,34 @@ final class TranscriptParityUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: timeout), .completed, "the pasteboard holds the whole URL")
     }
 
+    /// One block of a message copies alone: a long press on the review's quote — the kind of
+    /// block an agent drafts a reply in — offers Copy Quote beside Copy Whole Message, and what
+    /// it copies pastes as the quote's words, without the `>` or the rest of the message.
+    func test_a_long_press_on_one_block_copies_that_block_alone() throws {
+        UIPasteboard.general.string = ""
+        let app = launch(["-ZimmerFixtureOpenSession", "1048"])
+        let quote = app.descendants(matching: .any)["markdown.quote"].firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: timeout))
+        scrollSessionPageUntilHittable(app, quote)
+        let copy = pressForMenuInPlace(app, quote, offering: "Copy Quote", timeout: timeout)
+        XCTAssertTrue(copy.exists, "the long press offers the block's own Copy")
+        XCTAssertTrue(app.buttons["Copy Whole Message"].firstMatch.exists, "and still the whole message")
+        attachScreenshot(app, named: "copy-block")
+        copy.tap()
+
+        // 1048 is archived, so it has no composer: the copy is pasted into 1035's.
+        app.terminate()
+        let other = launch(["-ZimmerFixtureOpenSession", "1035"])
+        let field = other.descendants(matching: .any)["followup.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        field.tap()
+        field.press(forDuration: 1.2)
+        let paste = pasteCommand(other)
+        XCTAssertTrue(paste.waitForExistence(timeout: timeout), "the edit menu offers Paste")
+        paste.tap()
+        XCTAssertTrue(waitForValue(field, "Fix the overlay first; the nits can wait.", timeout: timeout), "the pasteboard holds the quote's words alone")
+    }
+
     /// The status summary is markdown the generator writes full of links. 1038's is drawn
     /// as the transcript draws it: the link reads as its words, not as the brackets and URL
     /// typed, and a long press on it offers Copy Link.
@@ -136,45 +164,48 @@ final class TranscriptParityUITests: XCTestCase {
         XCTAssertTrue(waitForDisappearance(app.descendants(matching: .any)["slash.list"]), "a space after the command closes the list")
     }
 
-    /// The merge question (1038) is priority by its genesis, at precedence 5.
+    /// The Postgres question (1035) is spot by its genesis, at precedence 20. 1035, not 1038:
+    /// 1038's Merge section, View PR row and Effort row push Precedence below the session menu's
+    /// fold, and each `menuItem` drag to it is slow enough that the three this test needs overrun
+    /// XCTest's five minutes on a loaded runner. 1035 has none of those rows.
     func test_the_precedence_and_the_scheduling_class_are_set_from_the_session_menu() throws {
-        let app = launch(["-ZimmerFixtureOpenSession", "1038"])
+        let app = launch(["-ZimmerFixtureOpenSession", "1035"])
         XCTAssertTrue(app.staticTexts["detail.title"].waitForExistence(timeout: timeout))
         // Each change is read back from the session menu, which says what is in force: the
         // toast that confirms it is gone before a slow runner looks for it.
 
-        // Precedence, in an alert that says what it does for a priority session.
-        openMenu(app, "Precedence: 5")
+        // Precedence, in an alert that says what it does for a spot session.
+        openMenu(app, "Precedence: 20")
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: timeout))
-        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Unused while this session is priority")).firstMatch.exists)
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Higher is worked first")).firstMatch.exists)
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "40")
         app.alerts.buttons["Set"].tap()
         XCTAssertTrue(waitForDisappearance(app.alerts.firstMatch))
         app.buttons["detail.actions"].tap()
         XCTAssertTrue(menuItem(app, "Precedence: 40").exists, "the menu says the precedence in force")
 
-        // Spot, as the web select sends it: the class alone, so the precedence just set is the
-        // rank it runs at in the spot queue.
-        tapMenuItem(app, "Scheduling class: priority")
-        tapMenuItem(app, "Spot")
-        XCTAssertTrue(waitForDisappearance(app.buttons["Spot"].firstMatch), "the menu closes on the choice")
+        // Priority, as the web select sends it: the class alone, so the precedence just set is
+        // kept for when the session is spot again.
+        tapMenuItem(app, "Scheduling class: spot")
+        tapMenuItem(app, "Priority")
+        XCTAssertTrue(waitForDisappearance(app.buttons["Priority"].firstMatch), "the menu closes on the choice")
         app.buttons["detail.actions"].tap()
-        XCTAssertTrue(menuItem(app, "Scheduling class: spot").exists, "the menu says the class in force")
+        XCTAssertTrue(menuItem(app, "Scheduling class: priority").exists, "the menu says the class in force")
         let precedence = menuItem(app, "Precedence: 40")
-        XCTAssertTrue(precedence.exists, "the demotion kept the precedence")
+        XCTAssertTrue(precedence.exists, "the promotion kept the precedence")
         precedence.tap()
-        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Higher is worked first")).firstMatch.waitForExistence(timeout: timeout),
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Unused while this session is priority")).firstMatch.waitForExistence(timeout: timeout),
                       "the note follows the class")
         app.alerts.buttons["Cancel"].tap()
 
-        // Derive it: the class chosen is cleared, and the genesis's priority is back.
-        openMenu(app, "Scheduling class: spot")
+        // Derive it: the class chosen is cleared, and the genesis's spot is back.
+        openMenu(app, "Scheduling class: priority")
         tapMenuItem(app, "Derive it")
         XCTAssertTrue(waitForDisappearance(app.buttons["Derive it"].firstMatch), "the menu closes on the choice")
 
-        openMenu(app, "Scheduling class: priority")
-        XCTAssertTrue(app.buttons["Derive it (priority)"].firstMatch.waitForExistence(timeout: timeout),
+        openMenu(app, "Scheduling class: spot")
+        XCTAssertTrue(app.buttons["Derive it (spot)"].firstMatch.waitForExistence(timeout: timeout),
                       "Derive it is the choice, and names the class the genesis gives")
         attachScreenshot(app, named: "scheduling-class")
     }
@@ -209,8 +240,9 @@ final class TranscriptParityUITests: XCTestCase {
     }
 
     /// `item` in the open menu, scrolled to if it is below the fold. A session menu taller than
-    /// the screen (1038's is) lays its rows out lazily: XCUITest finds only the rows near the
-    /// visible part of it, so a row further down does not exist until the menu is dragged.
+    /// the screen (1038's is; 1035's is not) lays its rows out lazily: XCUITest finds only the
+    /// rows near the visible part of it, so a row further down does not exist until the menu is
+    /// dragged.
     private func menuItem(_ app: XCUIApplication, _ item: String) -> XCUIElement {
         let button = app.buttons[item].firstMatch
         if button.waitForExistence(timeout: 3) { return button }

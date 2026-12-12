@@ -153,8 +153,11 @@ Watch the run:
 
 ```bash
 gh run list --workflow=deploy-staging.yml --limit 3
-gh run watch "$(gh run list --workflow=deploy-staging.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run watch --interval 60 "$(gh run list --workflow=deploy-staging.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
+
+`--interval 60` matters: `gh run watch` otherwise polls every few seconds, and every watcher under
+the same GitHub login shares one 5,000-calls-an-hour REST quota.
 
 What the run does, in order: builds and pushes
 `ghcr.io/tadasant/zimmer-base:staging` and `ghcr.io/tadasant/zimmer:staging-<short-sha>`

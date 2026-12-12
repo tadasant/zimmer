@@ -41,7 +41,8 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   Ranked; when more match, the list says so. In Ranked, *Reorder Spot Queue* (view menu) puts drag
   handles on the spot queue. A drop tells the server the nearest spot rows it landed between, as the web UI's drag-and-drop does, and the list is read again: a row
   dropped among the priority rows settles back into the spot block, since precedence cannot lift
-  it out. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
+  it out. A row let go in its own place asks the server for nothing, so its precedence stays as it
+  was. Priority rows do not drag: the server places a drop by its spot neighbours only, so a
   priority row would lose its precedence. *Start Now*
   (press and hold a waiting session, or its session menu) takes its next turn now.
 - **[Your board](/sessions/board-v2/)** (`?view=board_v2`) draws the flat views' compact rows under your own
@@ -170,7 +171,15 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   links opens a menu with *Open Link*, *Copy Link* and *Share…* for each of them, and *Copy Text*,
   so a long signed URL in an agent's message can be pasted elsewhere; a paragraph with links is
   copied through that menu rather than selected. A link in a heading or a table cell opens on a
-  tap and has no menu. It reads markdown as the web's GFM renderer does: `#1293` at
+  tap, and its block's menu has no link entries.
+  A long press on any one block of a message copies that block alone: *Copy Paragraph* (*Copy
+  Text* on a paragraph with links), *Copy Heading*, *Copy Code* (without its fences), *Copy Quote*
+  (without its `>`s), *Copy Table* (cells a tab apart), and on a list item, *Copy Item* and *Copy
+  List*. That is how a reply an agent drafted in a quote or a code block goes to the clipboard on
+  its own. The words are copied as they read, without the markdown around them, and a block
+  inside a quote or a list item is copied with it. In the conversation the same menu also has
+  *Copy Whole Message* and, on a message that can be forked, *Fork from Here*; the status summary
+  and a message still sending offer the block's copy alone. It reads markdown as the web's GFM renderer does: `#1293` at
   the start of a line stays text rather than becoming a heading, and a table or list may follow
   a paragraph's line without a blank line between. Fenced code is in the monospaced face, scrolling sideways rather than wrapping,
   with a *Copy* button in the block's corner that puts the code on the clipboard, as the web's
@@ -338,7 +347,7 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   nobody decided; the sheet closes and the card goes as the answer is given. Only a connection
   that acts on your behalf may answer. A relay-only one gets the server's refusal over the page,
   with the card back.
-- **Forks at a message.** Touch and hold a message for *Fork from Here* (and *Copy*). After a
+- **Forks at a message.** Touch and hold a message for *Fork from Here* (and *Copy Whole Message*). After a
   confirmation, the fork's page opens on top at once, on the message it forks from; the fork, a
   new session holding the conversation up to that message, fills it in once the server has made it.
 - **Merges.** On a session whose newest PR is open with CI green, *Merge* is a swipe right, a long-press item, and the first item in the session menu (*Merge #1261*). After a
@@ -679,6 +688,42 @@ next one. CarPlay's tiles and its warm connection are read again from the new on
 the phone's rather than a deployment's: the call log's level (the last one any deployment set) and
 the address the sign-in screen offers first (the last one signed in to).
 
+**Links from other apps.** The app registers the `zimmer` URL scheme, so another app on the phone
+can open a Zimmer page in it rather than in Safari; Strad's composer builds its *Open in Zimmer*
+button on it. The link is `zimmer://open?url=<the page's https URL, percent-encoded>`, for
+example `zimmer://open?url=https%3A%2F%2Fzimmer.tadasant.com%2Fsessions%2F123`, and the page opens
+exactly as a link tapped in a transcript does. If the page is on a deployment behind the one in
+front, the app switches to it first. A page on a deployment that is not on this phone, or one the
+app has no screen for, opens in the browser, and so does a page whose deployment is signed out.
+`zimmer://sessions/<id or slug>` opens a session on the deployment in front, and does nothing with
+no deployment on the phone. A `url` must be percent-encoded. One that is not
+https, or a link in any other shape, does nothing.
+
+**Universal links.** A plain `https://<zimmer>/sessions/123` link tapped in Messages, Mail, Notes
+or Slack opens the app, once two things are switched on. The server publishes
+`/.well-known/apple-app-site-association` when `ZIMMER_IOS_APPLE_TEAM_ID` is set to the Team ID
+that signs the app (`ZIMMER_IOS_BUNDLE_ID` overrides the bundle id, `com.tadasant.zimmer` by
+default). Until then it answers 404 and claims nothing. The file is served outside the sign-in gate
+with no redirect, as Apple requires, so an edge in front of the whole host has to let that one path
+through. The build signs in `com.apple.developer.associated-domains` with `applinks:<host of
+ZIMMER_IOS_WEB_BASE_URL>` when the `testflight` environment's `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED`
+variable is `1`. Set it only after Associated Domains is ticked on the App ID, because an
+entitlement the App ID lacks fails the build to sign.
+
+The file claims the pages the app has a screen for: `/`, `/sessions`, `/sessions/<id or slug>`,
+`/sessions/new`, `/notifications`, `/triggers`, `/triggers/<id>`, `/token-spend`, `/health`,
+`/clis`, `/settings`, `/settings/api_keys` and `/live`. Everything else stays in the browser,
+including `/mcp`, `/api`, `/oauth`, sign-in, `/triggers/new` and any deeper page such as `/sessions/123/edit`. The
+list is `IosAppLinks` in the Rails app, and it mirrors `ZimmerLink`. A claimed link arrives at the
+app as the https URL and opens the same way a `zimmer://open` link does.
+
+iOS does not use a universal link when the URL is typed into Safari, opened from a bookmark, or
+reached from a link on the same site. For those, the web UI shows a slim **Open in app** bar on an
+iPhone, on a claimed page, once `ZIMMER_IOS_APPLE_TEAM_ID` is set. It links to
+`zimmer://open?url=<this page>`. It is a link you tap, never an automatic redirect: a web page
+cannot tell whether the app is installed, and without the app Safari answers that link with an
+error. Its &times; hides it on that browser for good.
+
 **Updating from a single-deployment version** turns the deployment you were signed in to into the
 first entry on the list, named by its host. Its sign-in, edge login, drafts and settings stay
 under the storage names they already had, so nothing moves and nobody signs in again.
@@ -777,6 +822,35 @@ does not end the connection either; see
 [refresh-token rotation](/auth/mcp-authorization-server/#tokens). A Keychain read that fails at launch,
 which happens before the phone's first unlock, is retried on the next request rather than treated as
 signed out.
+
+## Ask Zimmer from a Shortcut
+
+The app adds an **Ask Zimmer** action to Shortcuts and Siri (`StartQuickRouterIntent`, with
+`ZimmerShortcuts` offering it as "Ask Zimmer" with no setup). It takes the words as **Request** and
+starts a Quick Router session from them through `POST /api/v1/quick_router`, the same route the app's
+own Quick Router uses. It runs in the background and does not open the app. On a locked phone it
+asks for Face ID, Touch ID or the passcode first (`authenticationPolicy = .requiresAuthentication`):
+the app's tokens are readable while the phone is locked, and the server records the words as the
+owner's own message, so nobody else can start a session by speaking to a locked phone. It returns a **Zimmer
+Session** that has a *Session ID* and a *URL*, so the next action can show it in a notification or
+open it. Turn on **Spoken** when the words were dictated. The request then carries
+`X-Zimmer-Input-Modality: voice_dictation`, so the agent allows for transcription slips. The
+intended setup on the Action Button is: dictate (a dictation app's transcript, or *Dictate Text*),
+stop if that came back empty, *Ask Zimmer* with the transcript, then show a notification with the
+result.
+
+It uses the deployment in front, through the same connection the app's screens use: the same
+sign-in and app-host edge credential, with no second copy of either. A Shortcut has no screen for
+the edge's sign-in sheet, and the sheet is refused unless Zimmer is on the phone's screen, so a
+refusal is the answer. If the app has never signed in, or the edge refuses the stored Cloudflare Access credential
+(expired, missing, or redirected to the Access login), or the Zimmer sign-in has ended or is still
+refused after a refresh, Shortcuts shows the same sentence: *"Zimmer needs you to sign in again. Open
+the Zimmer app, sign in, then run this shortcut again."* Opening the app renews the edge credential as
+it does at every launch. Every other failure gets its own short sentence and never the raw HTTP
+answer: a blank or missing request (refused before anything is sent), the server's rate limit, no network, a
+timeout, a 5xx, a refusal in Zimmer's own words, a run stopped before Zimmer answered, and an
+answer this build cannot read. The mapping
+is `AskZimmerFailure` in ZimmerKit, tested in `AskZimmerTests`.
 
 ## Push notifications
 
@@ -1055,7 +1129,12 @@ When a tap in the drill changes nothing, the job log says how far it got: `ios/b
 app's and CarPlay's logs in time order, and keeps CarPlay's as `carplay-host-log.txt` with the run.
 The drill taps again, up to three times, only when Zimmer's own record of the car
 (`carplay-drill-record.txt`, written by `CarPlayDrillRecord`, compiled under `DEBUG`) shows it ran no handler and
-redrew nothing after the tap. A tap Zimmer heard and did nothing about fails.
+redrew nothing after the tap. A tap Zimmer heard and did nothing about fails. The phone's Live screen
+writes each move of its path to the same record (`live path [old] -> [new]`, and to the app log under
+the `live` category), so the drill's Back on the phone is made again only when Live never went to its
+list, and a list covered again by a thread fails with the moves as evidence. A thread that is replaced
+(New conversation, its call moving, or its conversation ending) is replaced in place, with no push: a
+Back made while a push is still finishing can be dropped (see Known limitations).
 
 Zimmer must still be running after every step, and any crash report fails the job. The rules under
 it are in ZimmerKit and tested on Linux and macOS (`CarPlayTests`, `LiveCallScreenTests`):
@@ -1143,6 +1222,9 @@ first attempt and alerts as before. So does a transient error still there after 
 has the full list: register the App ID `com.tadasant.zimmer`, create the App Store Connect record,
 create or reuse the Admin API key, and create the `testflight` environment with its secrets and the
 `APPLE_TEAM_ID`, `ZIMMER_IOS_WEB_BASE_URL` and `ZIMMER_IOS_API_BASE_URL` variables. On the server,
-set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag. Both Kamal configs read it from
-the deploy's environment: `deploy-staging.yml` forwards the `ZIMMER_NATIVE_ACCESS_AUD` repository
-variable, and production's deploy workflow has to forward it the same way.
+set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag. For
+[universal links](#deployments), tick Associated Domains on the App ID, set the
+`ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` variable to `1`, and set `ZIMMER_IOS_APPLE_TEAM_ID` on the
+server. Both Kamal configs read `ZIMMER_NATIVE_ACCESS_AUD` and `ZIMMER_IOS_APPLE_TEAM_ID` from the
+deploy's environment: `deploy-staging.yml` forwards the repository variables of the same names, and
+production's deploy workflow has to forward them the same way.

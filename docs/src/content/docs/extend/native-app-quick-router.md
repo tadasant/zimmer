@@ -24,30 +24,45 @@ the token can ask for anything, and the router decides.
 
 ## Reaching Zimmer
 
-The app talks to the Zimmer origin, the same URL the web UI is on. That is also the OAuth issuer, and
-the `resource` every token is bound to, so the app must reach every endpoint at that one origin.
+The app signs in at the Zimmer origin, the same URL the web UI is on. That origin is the OAuth issuer,
+and every token's `resource` is `<origin>/mcp`. Discovery, the sign-in sheet, `/oauth/token` and
+`/oauth/revoke` go to that origin. The MCP call itself does not have to: Zimmer checks a token's
+audience against its configured issuer (`OauthServer::Config#resource`), never against the request's
+`Host`. So `/mcp` may be served on a hostname of its own, as long as the edge forwards the request with
+`Host` rewritten to the origin's name. Without that rewrite, Rails' host authorization refuses the
+request unless the name is on [the Host allow-list](/operate/deploying/#the-host-allow-list).
 
 **Behind the [Cloudflare edge](/operate/deploying/#optional-cloudflare-edge), Cloudflare Access answers
 the app before Zimmer does.** The sign-in sheet is a browser, so it can run Access's own login. Every
 other request the app makes is a plain HTTP call with no Access credential: discovery, `/oauth/token`,
-`/oauth/revoke` and `/mcp`. Access refuses each one with a `401` page carrying `cf-access-aud`. The
-first of them is discovery, so the app reports a 401 reading
-`/.well-known/oauth-protected-resource/mcp`. Zimmer never sees the request.
+`/oauth/revoke` and `/mcp`. Where Access guards a path, it refuses the call with a `401` page carrying
+`cf-access-aud`, and Zimmer never sees it. Discovery comes first, so with nothing opened the app
+reports a 401 reading `/.well-known/oauth-protected-resource/mcp`.
 
 Being on the tailnet does not help unless the name resolves to the tailnet address. Public DNS sends the
 custom domain to Cloudflare whether or not Tailscale is on.
 
-There are two ways through, and both are deployment settings, not app or Zimmer code:
+There are three ways through. None needs Zimmer code; the first also needs the app to send `/mcp` to a hostname of its own.
 
-- **An Access bypass for the machine paths** on the web origin: `/.well-known/oauth-protected-resource*`,
-  `/.well-known/oauth-authorization-server*`, `/oauth/token`, `/oauth/revoke` and `/mcp`. Each is
-  already guarded by Zimmer itself: the metadata is public by design, the token endpoint needs a
-  PKCE-bound code or a refresh token, and `/mcp` needs a token or an API key. `/oauth/authorize` stays
-  behind Access and web sign-in. This is the same opening any remote MCP client, such as a Claude.ai
-  connector, needs.
+- **An Access bypass for the sign-in paths, plus `/mcp` on its own hostname that admits only the
+  phone's device certificate.** This is Tadas's deployment. An open bypass covers `/.well-known/oauth-protected-resource*`,
+  `/.well-known/oauth-authorization-server*`, `/oauth/token` and `/oauth/revoke` on the web origin.
+  Zimmer already guards each of these itself: the metadata is public by design, and the token endpoint
+  needs a PKCE-bound code or a refresh token. `/mcp` stays behind Access on the web origin. The app
+  sends its MCP call to a second hostname (`zimmer-mcp.tadasant.com`) instead. That hostname has no
+  Access app. Cloudflare asks every TLS handshake for a client certificate, and a WAF rule blocks any
+  request without a verified, unrevoked certificate whose fingerprint is pinned for that hostname. The
+  certificate is signed by Cloudflare's managed CA for a key in the phone's Secure Enclave. The tunnel
+  serves exactly `/mcp` there, and every other path is a 404. Off the tailnet, a stolen token is useless
+  without the phone. The edge is configured outside this repository, and Strad's app chooses the MCP hostname itself.
+- **An Access bypass for the sign-in paths and `/mcp`** on the web origin. This is simpler, and it is
+  the same opening any remote MCP client, such as a Claude.ai connector, needs. But it leaves `/mcp`
+  guarded by the token alone, reachable from anywhere.
 - **Resolving the custom domain to the box's tailnet address on the phone**, for example with Tailscale
   split DNS pointing at a nameserver that answers with that address. Caddy serves the same certificate on
-  the tailnet, so nothing else changes.
+  the tailnet, so nothing else changes. It works only while Tailscale is on.
+
+`/oauth/authorize` stays behind Access and web sign-in in every case.
 
 ## Signing in
 

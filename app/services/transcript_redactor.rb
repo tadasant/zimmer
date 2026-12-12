@@ -153,6 +153,32 @@ module TranscriptRedactor
   CONFIG_WORD_VALUE = /\A[a-z]+(?:[_.\-][a-z]+)*\z/
   CONFIG_VARIABLE_NAME = /_(?:MODE|ENV|ENVIRONMENT|LEVEL|STRATEGY|STAGE|TIER|REGION|PROFILE|BACKEND|PROVIDER|FORMAT)\z/
 
+  # An account identifier: a username, a login, an email address, an account
+  # or user id. It names WHO signs in, not what proves it, and it is the kind
+  # of value a human types into a message, an agent reads off a page, and a
+  # tool result echoes back — so exact-matching it cuts ordinary text out of
+  # transcripts. A web-UI user quoted a message whose plain username had come
+  # back as `[REDACTED:ENV:<NAME>_USERNAME:…]` (session 31960): the variable
+  # sat in the secret bundle beside its password, and tier 1 matched every
+  # value in the bundle.
+  #
+  # So a value is not taken when the variable's NAME ends in an identifier
+  # noun (IDENTIFIER_VARIABLE_NAME) and the value is a single identifier token
+  # (IDENTIFIER_VALUE): letters, digits and `.` `_` `+` `-` `@`, which covers a
+  # handle, an email address and an id. A value with a `:`, a `/` or a `=` —
+  # a `user:password` pair, a URL, base64 padding — is still taken whatever
+  # the name says, and so is an opaque one (OPAQUE_IDENTIFIER_LENGTH): a
+  # value of that length or more with no `@` that mixes capitals, lowercase
+  # and digits reads as a token stored under the wrong name (`REGISTRY_LOGIN`
+  # holding an access token), not as something a person types. As
+  # with the configuration rule, a name that matches SENSITIVE_KEY is never
+  # exempt (`FIXTURE_USER_PASSWORD` ends in PASSWORD, not USER, and
+  # `FIXTURE_TOKEN_USER` says token), and the identifier's PASSWORD sibling is
+  # untouched: only the half of the pair that is not a credential is skipped.
+  IDENTIFIER_VARIABLE_NAME = /(?:\A|_)(?:USER|USERNAME|USER_NAME|USER_ID|LOGIN|LOGIN_NAME|EMAIL|EMAIL_ADDRESS|ACCOUNT_ID)\z/
+  IDENTIFIER_VALUE = /\A[A-Za-z0-9._+@\-]+\z/
+  OPAQUE_IDENTIFIER_LENGTH = 20
+
   # The known-value allowlist: values Zimmer resolves but that are not secret,
   # so tier 1 never redacts them.
   #
@@ -170,10 +196,12 @@ module TranscriptRedactor
   # allowlisted value (a webhook URL under the base URL, a credentialed URL) is
   # still a value of its own and still redacted, longest-first, as before.
   #
-  # One shape rule sits beside the two lists: a configuration word
+  # Two shape rules sit beside the two lists: a configuration word
   # (CONFIG_WORD_VALUE) under a configuration-shaped name
-  # (CONFIG_VARIABLE_NAME) is exempt too. It is a whole-value test, like the
-  # lists, so it exempts no substring of anything.
+  # (CONFIG_VARIABLE_NAME) is exempt too, and so is an account identifier
+  # (IDENTIFIER_VALUE) under an identifier-shaped name
+  # (IDENTIFIER_VARIABLE_NAME). Both are whole-value tests, like the lists, so
+  # they exempt no substring of anything.
   #
   # The defaults are Zimmer's own base-URL variables (see AppUrl). A deployment
   # extends the list through the environment, comma-separated:
@@ -699,7 +727,8 @@ module TranscriptRedactor
       name = name.to_s
       return false if name.match?(SENSITIVE_KEY) || ZIMMER_API_KEY_VARIABLES.include?(name)
 
-      allowlisted_variables.include?(name) || allowlisted_values.include?(value) || config_setting?(name, value)
+      allowlisted_variables.include?(name) || allowlisted_values.include?(value) ||
+        config_setting?(name, value) || account_identifier?(name, value)
     end
 
     # Whether a variable is a configuration setting rather than a credential:
@@ -712,6 +741,28 @@ module TranscriptRedactor
     # @return [Boolean]
     def config_setting?(name, value)
       name.to_s.match?(CONFIG_VARIABLE_NAME) && value.is_a?(String) && value.match?(CONFIG_WORD_VALUE)
+    end
+
+    # Whether a variable holds an account identifier rather than a credential:
+    # an identifier-shaped name holding a single identifier token. Only
+    # consulted for a name that is not credential-shaped — see
+    # IDENTIFIER_VARIABLE_NAME and .allowlisted?.
+    #
+    # @param name [String]
+    # @param value [String]
+    # @return [Boolean]
+    def account_identifier?(name, value)
+      return false unless name.to_s.match?(IDENTIFIER_VARIABLE_NAME)
+      return false unless value.is_a?(String) && value.match?(IDENTIFIER_VALUE)
+
+      !opaque_identifier?(value)
+    end
+
+    # A value too random to be a handle a person chose. See
+    # OPAQUE_IDENTIFIER_LENGTH.
+    def opaque_identifier?(value)
+      value.length >= OPAQUE_IDENTIFIER_LENGTH && !value.include?("@") &&
+        value.match?(/[A-Z]/) && value.match?(/[a-z]/) && value.match?(/[0-9]/)
     end
 
     # @return [Array<String>] the defaults plus ALLOWLIST_VARIABLES_ENV

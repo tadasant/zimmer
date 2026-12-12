@@ -75,6 +75,32 @@ class TriggersMcpEventControllerTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "{{event.text|untrusted}}"
   end
 
+  test "the form refuses every Slack message as a session per message, and takes it as a passive-listening feed" do
+    params = ->(serves) do
+      { trigger: {
+        name: "Slack passive feed", status: "enabled", agent_root_name: "zimmer", prompt_template: "{{event_id}}",
+        trigger_conditions_attributes: { "0" => { condition_type: "mcp_event", configuration: {
+          server: "slack-zimmer", event_name: FakeEventsMcpServer::EVENT_NAME,
+          arguments: '{"addressed_to_bot": false}', serves: serves
+        } } }
+      } }
+    end
+
+    # The form's "Fire a session per event" choice submits an empty serves.
+    assert_no_difference -> { Trigger.count } do
+      post triggers_path, params: params.call("")
+    end
+    assert_includes response.body, "addressed_to_bot: false subscribes to every Slack message"
+
+    post triggers_path, params: params.call("slack_passive")
+    trigger = Trigger.last
+    assert_redirected_to trigger_path(trigger)
+    assert_predicate trigger.trigger_conditions.sole, :serves_slack_passive?
+
+    get edit_trigger_path(trigger)
+    assert_select "select[name=?] option[value=slack_passive][selected]", "trigger[trigger_conditions_attributes][0][configuration][serves]"
+  end
+
   test "the API creates an mcp_event trigger with object arguments" do
     post api_v1_triggers_path, headers: { "X-API-Key" => @api_key }, params: {
       name: "Slack via events (API)",
