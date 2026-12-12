@@ -938,8 +938,9 @@ line: the WebSocket logs [its own](#a-refused-websocket-is-logged-by-what-an-ope
 and `no_cookie` is every signed-out tab. Zimmer's own elicitation reachability probe, which polls
 the token route every five minutes and expects a 401, is neither logged nor counted.
 
-`api_key` `reason=missing` includes an MCP client's first, credential-less request, so a rule on
-guessing should exclude it.
+Two reasons are counted but write no line, because they are routine traffic rather than a failed
+credential: `api_key` `missing` (every MCP client's first, credential-less request, which is how
+OAuth discovery starts) and `oauth_access_token` `expired` (a client about to refresh).
 
 ## Security counts on the health surface
 
@@ -981,7 +982,7 @@ The kinds and their reasons:
 | `api_key` | `missing`, `unknown`, `revoked`, `retired`, `wrong_grant` | `/api`, `/mcp` |
 | `oauth_access_token` | `missing`, `unknown`, `revoked`, `expired`, `wrong_audience`, `server_not_configured`, `not_the_native_app` | `/mcp`, the iOS app on `/api` |
 | `oauth_token` | `invalid_grant`, `invalid_client`, `invalid_request`, `unsupported_grant_type`, `invalid_target` | `POST /oauth/token` |
-| `oauth_authorize` | `not_signed_in`, `domain_refused`, `invalid_client`, `invalid_request`, `unsupported_response_type`, `invalid_target` | `/oauth/authorize` |
+| `oauth_authorize` | `not_signed_in`, `domain_refused`, `invalid_client`, `invalid_request`, `invalid_redirect_uri`, `unsupported_response_type`, `invalid_target` | `/oauth/authorize` |
 | `external_app` | `no_external_app`, `disabled` | plugin API keys |
 | `live_delegation_token` | `invalid` | `/live/delegation_mcp` |
 | `elicitation_token` | `invalid` | elicitation URLs |

@@ -711,8 +711,8 @@ class Api::V1::ElicitationsControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :unauthorized
-    assert_equal 2, logged.size, "the controller's own line and the auth_failure line"
-    logged.each { |line| assert_not_includes line, "\n" }
+    assert_equal 1, logged.size
+    assert_not_includes logged.first, "\n"
   end
 
   test "the reachability probe's 401 is not logged or counted as an auth failure" do

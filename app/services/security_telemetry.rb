@@ -59,12 +59,14 @@
 # Nothing secret goes in: never the presented credential, never the request
 # path (an elicitation URL carries its token in the path) — the route is the
 # controller and action instead. `kind=` and `reason=` are what an alert keys
-# on; `reason=missing` on `api_key` is an MCP client's first, credential-less
-# request, so an alert on guessing excludes it.
+# on.
 #
-# QUIET_KINDS are counted but not logged here: `web_cable` refusals already
-# log their own line (ApplicationCable::Connection), and `no_cookie` is every
-# signed-out tab.
+# QUIET_KINDS and QUIET_REASONS are counted but not logged here, because each
+# is routine legitimate traffic rather than a failed credential: `web_cable`
+# refusals already log their own line (ApplicationCable::Connection) and
+# `no_cookie` is every signed-out tab; `api_key` `missing` is every MCP client's
+# first, credential-less request, which is how OAuth discovery starts; and an
+# expired OAuth access token is a client about to refresh.
 #
 # == Failure
 #
@@ -115,7 +117,10 @@ module SecurityTelemetry
     # client_id is `invalid_client`, an unregistered redirect_uri
     # `invalid_request`. `temporarily_unavailable` is this deployment failing,
     # not the caller, so it is not counted.
-    "oauth_authorize" => %w[not_signed_in domain_refused invalid_client invalid_request unsupported_response_type invalid_target],
+    "oauth_authorize" => %w[
+      not_signed_in domain_refused
+      invalid_client invalid_request invalid_redirect_uri unsupported_response_type invalid_target
+    ],
     # A plugin's API key that is valid but does not name an enabled plugin.
     "external_app" => %w[no_external_app disabled],
     # The GPT-Live delegation bearer on /live/delegation_mcp.
@@ -149,6 +154,7 @@ module SecurityTelemetry
   CLIENT_ERROR_LABELS = (CLIENT_ERROR_STATUSES + [ OTHER ]).freeze
 
   QUIET_KINDS = %w[web_cable].freeze
+  QUIET_REASONS = { "api_key" => %w[missing], "oauth_access_token" => %w[expired] }.freeze
 
   # The identifiers a call site may add to the log line. Ids and public client
   # ids only: each names a record, none of them is a credential.
@@ -177,7 +183,7 @@ module SecurityTelemetry
 
     reason = reason.to_s
     reason = OTHER unless reasons.include?(reason)
-    log_auth_failure(kind, reason, request, context) unless QUIET_KINDS.include?(kind)
+    log_auth_failure(kind, reason, request, context) unless quiet?(kind, reason)
     increment("auth_failure", kind, reason)
   end
 
@@ -206,6 +212,10 @@ module SecurityTelemetry
 
     Rails.logger.error("[SecurityTelemetry] could not log #{kind}:#{reason}: #{e.class}")
     nil
+  end
+
+  def quiet?(kind, reason)
+    QUIET_KINDS.include?(kind) || QUIET_REASONS.fetch(kind, []).include?(reason)
   end
 
   def log_value(value)

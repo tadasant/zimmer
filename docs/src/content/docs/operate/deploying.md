@@ -1523,14 +1523,13 @@ means for a job.
 
 ### Dependency updates and the repository's security settings
 
-`.github/dependabot.yml` asks Dependabot for one grouped version-update PR a week per ecosystem:
-gems, npm (the root and `docs/`), and GitHub Actions. `pr-auto-close.yml` leaves `dependabot[bot]`
+`.github/dependabot.yml` asks Dependabot for grouped version-update PRs once a week for gems, npm
+(the root and `docs/`, which may arrive as one PR per directory) and GitHub Actions. `pr-auto-close.yml` leaves `dependabot[bot]`
 PRs open. A Dependabot PR is a same-repo branch, so CI runs on it, but GitHub gives it no Actions
 secrets. Nothing merges it automatically: it goes through review like any other PR.
 
 The repository's security settings are not in a file. They live under **Settings → Code security**,
-and as of this writing secret scanning, push protection, private vulnerability reporting and
-Dependabot alerts are on.
+and secret scanning, push protection, private vulnerability reporting and Dependabot alerts are on.
 
 ### CI failure alerts
 
