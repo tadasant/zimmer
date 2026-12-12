@@ -215,8 +215,19 @@ module Mcp
 
         [
           "- **Webhook ingest:** #{status.message}",
-          *enabled.map { |s| inbound_source_line(s) }
+          *enabled.map { |s| inbound_source_line(s) },
+          *slack_passive_line(inbound[:slack_passive])
         ]
+      end
+
+      # Slack passive listening's push path (McpEvents::SlackPassive) against the poller. Silent
+      # while no trigger has a feed.
+      def slack_passive_line(reading)
+        return [] if reading.nil?
+
+        window = "#{(Webhooks::IngestSummary::WINDOW / 1.hour).to_i}h"
+        [ "  - Slack passive listening, last #{window}: #{reading[:push_claims_in_window]} message(s) fired from pushed " \
+          "events, #{reading[:poller_claims_in_window]} by the poller" ]
       end
 
       # Copies of old transcripts in object storage. Silent while it is off.

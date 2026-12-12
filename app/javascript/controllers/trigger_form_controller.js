@@ -629,6 +629,15 @@ export default class extends Controller {
                    class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2 font-mono">
             <p class="mt-1 text-xs text-gray-500">Events with the same value for this payload field, within the trigger&#39;s coalesce window, start one session; the rest are folded into it. <code>chat_id</code> makes one burst in one WhatsApp chat one session. Leave blank for one session per event.</p>
           </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Serves <span class="text-gray-400 font-normal">(optional)</span></label>
+            <select name="${name}[configuration][serves]" disabled
+                    class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2">
+              <option value="">Fire a session per event</option>
+              <option value="slack_passive">Slack passive listening on this trigger</option>
+            </select>
+            <p class="mt-1 text-xs text-gray-500">Slack passive listening hands each Slack message to this trigger&#39;s passive-listening conditions, which fire only on a reply in a thread Zimmer is in or a message in a channel it posted in recently. The poller still catches anything this misses.</p>
+          </div>
         </div>
 
         <div data-trigger-form-target="scheduleConfig" class="hidden space-y-3">

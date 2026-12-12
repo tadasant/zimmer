@@ -56,8 +56,8 @@ module McpEvents
 
     # Claim and fire one event, or one group of events (#coalesced_groups). Returns a Session,
     # :folded (queued into the session an earlier event of the same group started), :filtered,
-    # :duplicate, :held, :rolled_back (the condition was edited while the event was in hand) or
-    # :failed.
+    # :duplicate, :held, :rolled_back (the condition was edited while the event was in hand),
+    # :failed, or SlackPassive::OUTCOME (below).
     #
     # A group fires ONE session: its first unclaimed event is the head the template renders, and the
     # rest are listed in a note appended to the prompt (#folded_events_note). Every event in it is
@@ -72,8 +72,14 @@ module McpEvents
     #
     # +subscription+ is the condition's mcp_event_subscription when the event was read; +cursor+ the
     # poll cursor it was read from, or ANY_CURSOR. Either having moved under the lock rolls back.
+    #
+    # A condition that serves `slack_passive` fires no session of its own: each event goes to
+    # SlackPassive, which may fire the trigger's passive Slack conditions, and the result is
+    # SlackPassive::OUTCOME. That path claims under the Slack conditions' keys, never this one's.
     def settle(condition, subscription, occurrences, via:, cursor: ANY_CURSOR, log_tag: "McpEvents::Firing")
       occurrences = [ occurrences ] unless occurrences.is_a?(Array)
+      return SlackPassive.serve(condition, occurrences, log_tag: log_tag) if condition.serves_slack_passive?
+
       occurrences = occurrences.select { |occurrence| condition.mcp_event_payload_allowed?(occurrence.data) }
       return :filtered if occurrences.empty?
 

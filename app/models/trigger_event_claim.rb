@@ -34,8 +34,13 @@ class TriggerEventClaim < ApplicationRecord
   # `poll_record` is the Slack poller's record of a message it fired while Slack is on `poll`: no
   # webhook runs, so nothing is decided by it. It is its own value so the webhook health counts
   # (Webhooks::IngestSummary), which read a `poll` claim as a message the webhook missed, never
-  # count one — not even in the day after the webhook is switched on.
-  VIA = %w[webhook poll poll_record mcp_event mcp_event_webhook].freeze
+  # count one — not even in the day after the webhook is switched on. The poller takes it before the
+  # spawn, like any claim, for a passive-listening condition, which McpEvents::SlackPassive races.
+  #
+  # `mcp_event_passive` is McpEvents::SlackPassive's claim on a Slack message an MCP server pushed,
+  # for a passive-listening Slack condition. It takes the Slack key, `slack:<channel>:<ts>`, so the
+  # unique index decides between it and the poller.
+  VIA = %w[webhook poll poll_record mcp_event mcp_event_webhook mcp_event_passive].freeze
 
   # How long a claim must outlive the message it covers. In webhook_with_poll_fallback mode the
   # poller sees a message within a poll or two — a few minutes across Slack deferrals, about

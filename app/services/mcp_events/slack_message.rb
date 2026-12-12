@@ -78,7 +78,8 @@ module McpEvents
       def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       # The channel, ts and parent ts the payload names, or nil unless all are well-formed Slack
-      # identifiers and the event's id is the one that channel and ts make.
+      # identifiers and the event's id is the one that channel and ts make. Public for
+      # McpEvents::SlackPassive, which reads the same pointer and nothing else of the payload.
       def pointer(occurrence)
         data = occurrence.data.is_a?(Hash) ? occurrence.data : {}
         channel_id, ts, thread_ts = data.values_at("channel_id", "ts", "thread_ts").map { |value| value.to_s.presence }
@@ -90,6 +91,7 @@ module McpEvents
 
         [ channel_id, ts, thread_ts ]
       end
+      public :pointer
     end
 
     attr_reader :channel_id, :permalink, :channel_name
