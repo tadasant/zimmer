@@ -85,6 +85,14 @@
       "class": "SlackTriggerPollerJob",
       "description": "Poll Slack channels for triggers and create sessions"
     },
+    "slack_trigger_poller_fresh": {
+      "cron": "20,40 * * * * *",
+      "class": "SlackTriggerPollerJob",
+      "description": "Poll Slack for new messages and replies in recent threads, between the full passes",
+      "args": [
+        "fresh"
+      ]
+    },
     "schedule_reachability_probe": {
       "cron": "* * * * *",
       "class": "ScheduleReachabilityProbeJob",
@@ -452,6 +460,14 @@
       "class": "SlackTriggerPollerJob",
       "description": "Poll Slack channels for triggers and create sessions"
     },
+    "slack_trigger_poller_fresh": {
+      "cron": "20,40 * * * * *",
+      "class": "SlackTriggerPollerJob",
+      "description": "Poll Slack for new messages and replies in recent threads, between the full passes",
+      "args": [
+        "fresh"
+      ]
+    },
     "schedule_reachability_probe": {
       "cron": "* * * * *",
       "class": "ScheduleReachabilityProbeJob",
@@ -803,6 +819,14 @@
       "cron": "* * * * *",
       "class": "SlackTriggerPollerJob",
       "description": "Poll Slack channels for triggers and create sessions"
+    },
+    "slack_trigger_poller_fresh": {
+      "cron": "20,40 * * * * *",
+      "class": "SlackTriggerPollerJob",
+      "description": "Poll Slack for new messages and replies in recent threads, between the full passes",
+      "args": [
+        "fresh"
+      ]
     },
     "schedule_reachability_probe": {
       "cron": "* * * * *",

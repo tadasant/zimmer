@@ -39,14 +39,18 @@ module CronSchedule
   ENVIRONMENTS = %i[production staging development].freeze
 
   # The keys `for` hands to GoodJob. `GoodJob::CronEntry` reads more than these -- `set`,
-  # `args`, `kwargs`, `enabled_by_default` -- so an entry needing one of those has to be
+  # `kwargs`, `enabled_by_default` -- so an entry needing one of those has to be
   # added here AND to `for`. Writing it on an entry alone would be silently discarded,
   # which is why `validate!` rejects any key it does not recognise.
   GOOD_JOB_KEYS = %i[cron class description].freeze
 
+  # GoodJob keys `for` hands through only on an entry that sets them, so every other
+  # entry resolves to exactly GOOD_JOB_KEYS.
+  OPTIONAL_GOOD_JOB_KEYS = %i[args].freeze
+
   # Every key an entry may carry. Anything else is a typo, or a GoodJob option `for`
   # would drop on the floor.
-  ENTRY_KEYS = (GOOD_JOB_KEYS + %i[environments cron_overrides freshness_exempt]).freeze
+  ENTRY_KEYS = (GOOD_JOB_KEYS + OPTIONAL_GOOD_JOB_KEYS + %i[environments cron_overrides freshness_exempt]).freeze
 
   # Every entry:
   #
@@ -55,6 +59,9 @@ module CronSchedule
   #                    through to it, so "*/30 * * * * *" really does fire twice a minute.
   #   class:           the ActiveJob class name.
   #   description:     what shows up in the GoodJob dashboard.
+  #   args:            optional, an Array of positional arguments GoodJob passes to
+  #                    `perform`. It is how two entries run one class two ways
+  #                    (slack_trigger_poller and slack_trigger_poller_fresh).
   #   environments:    which environments schedule it. Not optional: a job that runs
   #                    everywhere still has to say so.
   #   cron_overrides:  optional, `{ environment => cron }` for an entry that runs on a
@@ -192,13 +199,27 @@ module CronSchedule
       description: "Lift queue recovery mode once its TTL has elapsed (runs on `agents`, the queue recovery mode never pauses)",
       environments: %i[production staging development]
     },
+    # Slack is polled three times a minute by two entries for one class: the full pass at
+    # :00, and a fresh pass at :20 and :40 that leaves out the re-checks of tracked threads
+    # whose parent has aged out of recent history. Those re-checks are the calls Slack
+    # rate-limits, and they stay once a minute; everything a new reply or message needs
+    # runs every 20 seconds. The two share SlackTriggerPollerJob's singleton concurrency
+    # key, so they never overlap: a tick that lands while the other pass runs is a no-op.
+    # See SlackTriggerPollerJob::PASSES.
     slack_trigger_poller: {
-      # Every minute. GoodJob/fugit do support second-granularity cron — the six-field
-      # "*/30 * * * * *" entries above really do fire every 30s — so this cadence is a
-      # deliberate choice for Slack polling, not a platform limit.
-      cron: "* * * * *",
+      cron: "* * * * *", # Every minute, at :00 — the full pass
       class: "SlackTriggerPollerJob",
       description: "Poll Slack channels for triggers and create sessions",
+      environments: %i[production staging development]
+    },
+    slack_trigger_poller_fresh: {
+      # Six-field: seconds 20 and 40 of every minute. No other key fires on those seconds,
+      # so CronFreshness finds no witness for a missed tick of this one and excuses it.
+      # The full pass's key above is the one cron freshness watches for this poller.
+      cron: "20,40 * * * * *",
+      class: "SlackTriggerPollerJob",
+      args: [ "fresh" ],
+      description: "Poll Slack for new messages and replies in recent threads, between the full passes",
       environments: %i[production staging development]
     },
     schedule_reachability_probe: {
@@ -614,7 +635,7 @@ module CronSchedule
   }.freeze
 
   # The schedule GoodJob should run in `environment`, in exactly the shape it expects:
-  # `{ name => { cron:, class:, description: } }`.
+  # `{ name => { cron:, class:, description: } }`, plus `args:` on an entry that sets it.
   #
   # `entries` is a seam for the tests, which exercise the resolver against a table of
   # three entries rather than against the forty-odd real ones. Nothing else passes it.
@@ -632,6 +653,7 @@ module CronSchedule
         class: entry[:class],
         description: entry[:description]
       }
+      OPTIONAL_GOOD_JOB_KEYS.each { |key| schedule[name][key] = entry[key] if entry.key?(key) }
     end
   end
 
@@ -656,7 +678,7 @@ module CronSchedule
       stray = entry.keys - ENTRY_KEYS
       if stray.any?
         raise "cron entry #{name.inspect} carries keys nothing reads: #{stray.inspect}. " \
-              "A misspelled key, or a GoodJob option (set/args/kwargs/enabled_by_default) " \
+              "A misspelled key, or a GoodJob option (set/kwargs/enabled_by_default) " \
               "that `for` would discard -- teach `for` about it rather than writing it here"
       end
 
@@ -670,6 +692,10 @@ module CronSchedule
       if undeclared.any?
         raise "cron entry #{name.inspect} overrides the schedule for #{undeclared.inspect}, " \
               "which it does not run in"
+      end
+
+      if entry.key?(:args) && !entry[:args].is_a?(Array)
+        raise "cron entry #{name.inspect} has args that are not an Array: #{entry[:args].inspect}"
       end
 
       if entry.key?(:freshness_exempt)
