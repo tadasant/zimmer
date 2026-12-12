@@ -1542,7 +1542,7 @@ prove the build is unchanged. Two are in place:
 | Directory | Override | Pinned by | Proof it is safe |
 | --- | --- | --- | --- |
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
-| `docs/` | `css-what` `^8.1.0` | `css-select@5` (through `svgo@4` under `astro` and `@astrojs/starlight`), which wants `^6`; the newest `svgo` still stops at `^7` | `astro check && astro build` passes with every page's HTML unchanged, and `css-select` 5 drives selectors through `css-what` 8 |
+| `docs/` | `css-what` `^8.1.0` | `css-select@5` (through `svgo@4` under `astro`), which wants `^6`; the newest `svgo` still stops at `^7` | `astro check && astro build` passes with every page's HTML unchanged, and `css-select` 5 drives selectors through `css-what` 8 |
 
 `css-what` 8 is ESM-only and `css-select` 5 loads it with `require`. That needs Node 22.12 or later,
 which is already what Astro 7 requires. Remove an override once the parent's own range allows the
@@ -1553,11 +1553,12 @@ patched version.
 When **any** workflow in this repo fails on `main`, `alert-ci-failure.yml` posts the
 repo, the workflow, the commit subject, the author and a link to the run into **#alerts**
 in the Tadasant Slack workspace. A failed Dependabot update job counts. GitHub reports it as a run
-on `main` named `<ecosystem> in <dir> for <package>`, with the path `dynamic/dependabot/…`. It
-still pages, under its own headline, "Dependabot could not complete an update on `main`". The
-message carries a link to the open Dependabot alerts and no commit line, because the commit at the
-head of `main` did not cause it. A failed security update means an advisory is still unpatched, so
-it is never silenced. Any of your other repos can carry the identical
+on `main` named `<ecosystem> in <dir> for <package> - Update #<n>`, with the path
+`dynamic/dependabot/…`. It still pages, under its own headline: "Dependabot could not complete an
+update on `main`". The message links to the open Dependabot alerts and carries no commit line,
+because the commit at the head of `main` did not cause it. The runner-loss re-run below skips these
+runs, so nothing holds the page back. A failed security update means an advisory is still
+unpatched, so it is never silenced. Any of your other repos can carry the identical
 listener under the identical secret names; if so, keep them symmetric and change them
 together.
 

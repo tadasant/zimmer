@@ -94,7 +94,7 @@ jobs:
       # workflow_run checks out the default branch, never the failed run's code, so this
       # executes only what is already on main.
       - uses: actions/checkout@v4
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'dynamic'
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
@@ -111,8 +111,12 @@ jobs:
         # A runner GitHub loses mid-job ("The hosted runner lost communication with the
         # server", the job's only failure-level annotation) gets one re-run, from attempt 1
         # only; one lost on any re-run pages.
+        #
+        # Not for a Dependabot update job (`event: dynamic`): every one of them shares a single
+        # workflow id whatever the package, so "the newest run on main" would be another
+        # package's update answering for this one and could swallow the page. Those always page.
         id: retry
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'dynamic'
         # A step timeout fails the step and lets the job carry on to the alert; a job
         # timeout would not. The script's own wait (WAIT_MINUTES, 170) ends inside this.
         timeout-minutes: 180
@@ -147,7 +151,8 @@ jobs:
           FAILED_RUN_ID: ${{ github.event.workflow_run.id }}
           RETRY_NOTE: ${{ steps.retry.outputs.note }}
           # `dynamic/dependabot/...` for a Dependabot update job (version or security), which
-          # GitHub reports as a workflow run on main named "<ecosystem> in <dir> for <dep>".
+          # GitHub reports as a workflow run on main named
+          # "<ecosystem> in <dir> for <dep> - Update #<n>".
           WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
         run: |
           set -euo pipefail
