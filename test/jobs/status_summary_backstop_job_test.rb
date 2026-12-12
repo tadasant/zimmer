@@ -179,6 +179,18 @@ class StatusSummaryBackstopJobTest < ActiveJob::TestCase
     end
   end
 
+  # A row the chunk backfill has not reached keeps its transcript in the legacy
+  # column and has no counters to read, so that row alone is re-read whole.
+  test "a session whose transcript is still in the legacy column is swept from it" do
+    session = at_rest
+    SessionTranscriptChunk.where(session_id: session.id).delete_all
+    session.update_columns(transcript_byte_size: 0, transcript_line_count: 0, transcript: TRANSCRIPT)
+
+    assert_enqueued_with(job: SessionStatusSummaryJob, args: [ session.id, { headless: false } ]) do
+      StatusSummaryBackstopJob.perform_now
+    end
+  end
+
   # #329: every session at rest is re-examined every RETRY_INTERVAL, so reading
   # each one's transcript made this sweep the database's heaviest reader of
   # `session_transcript_chunks.content`. The decision is the row's line counter.

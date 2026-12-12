@@ -140,7 +140,9 @@ class StatusSummaryBackstopJob < ApplicationJob
   RETRY_INTERVAL = 30.minutes
 
   # Backstop on the candidate scan itself. #candidates already filters to rows
-  # that are due, so in steady state this is nowhere near reached — it is here so
+  # that are due — in steady state, the sessions at rest whose stamp lapsed in the
+  # last SWEEP_INTERVAL, so roughly SWEEP_INTERVAL / RETRY_INTERVAL of the action
+  # queue per sweep, and this is reached only by a large fleet — it is here so
   # that a pathological fleet (thousands of sessions at rest, all due at once
   # after a long outage) cannot turn one sweep into an unbounded scan. A sweep
   # that hits it says so, because a silently truncated sweep reads as "nothing
@@ -312,7 +314,8 @@ class StatusSummaryBackstopJob < ApplicationJob
   #
   # Neither ordering column is indexed, and neither was under the recency-only
   # ordering: the sort runs over what the due-ness `WHERE` left behind, which in
-  # steady state is nothing and under SCAN_LIMIT is at most a few hundred rows.
+  # steady state is the sessions whose stamp lapsed since the last sweep and under
+  # SCAN_LIMIT is at most a few hundred rows.
   #
   # SCAN_LIMIT and the fairness term point the same way, and it is worth being
   # explicit about the one case where that bites: while more due never-examined
@@ -392,6 +395,10 @@ class StatusSummaryBackstopJob < ApplicationJob
   # column, which #candidates deliberately did not select, and its counter is not
   # authoritative — only that row is re-read whole.
   def stored_line_count(session)
+    # A row whose counters vouch for chunks that are not there (a purge that lost
+    # its marker) is not caught here and costs one refused generation per
+    # RETRY_INTERVAL. Asking the chunk table about every row to catch it is the
+    # per-session read this method exists to avoid.
     return 0 if session.transcript_purged?
     # A positive stored byte size is what makes the chunk table authoritative
     # (ChunkedTranscript#chunked_transcript?); zero means the legacy column, or none.

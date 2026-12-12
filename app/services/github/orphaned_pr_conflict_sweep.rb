@@ -107,10 +107,11 @@ module Github
     # router's prompt carries its whole brief) — neither of which the gate reads.
     # Only a revival needs them, and it re-reads the row whole.
     #
-    # This query runs every two minutes over every producer that ended in the
-    # last week with a PR on it, then once more per due row. With `prompt` in
-    # it, it was the wide `sessions` SELECT that crossed the 5s choke line on
-    # that cadence through the 2026-12-12 `default`-lane backlog (#329).
+    # The candidate scan runs every two minutes over every producer that ended
+    # in the last week with a PR on it. With `prompt` in it, it was the wide
+    # `sessions` SELECT that crossed the 5s choke line on that cadence through
+    # the 2026-12-12 `default`-lane backlog (#329). A due row is still read whole
+    # once more, by PollBackoff.record_poll!'s reload.
     def self.swept_columns
       Session.column_names - %w[transcript prompt]
     end
