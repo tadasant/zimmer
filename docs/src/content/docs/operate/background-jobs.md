@@ -52,7 +52,8 @@ From `config.good_job.cron`:
 | 30s | `HeartbeatSweepJob` | Nudge `needs_input` sessions with a heartbeat enabled |
 | 30s | `GithubPrPollPassJob` | One pass over every session tracking a PR. Enumerates once, gates on `PollBackoff` once, parses each PR url once, and takes ONE `gh pr view` reading of each PR — then hands it to four evaluators: `Github::PrStatusEvaluator` (PR state + CI status, and the merged-PR message), `Github::GoalFactsEvaluator` (the description's Verification section and checkboxes, and the labels, for [the goal check](/sessions/goals/#how-a-goal-is-checked); no GitHub call of its own, and only for a session whose goal checks them), `Github::MergeConflictEvaluator` (on its own 2-minute floor inside the pass, because its debounce is tuned to that gap; it reads each open PR's mergeability from the REST pulls endpoint, which the GraphQL reading the other evaluators share is not reliable enough for) and `Github::CommentEvaluator` (its two comment endpoints are separate resources, so they stay their own fetch). With `GITHUB_PR_INGEST_MODE=webhook_with_poll_fallback` the GitHub webhook decides which evaluators are due, and the clock only backs it up every 10 minutes; see [Driven by GitHub's webhook](#driven-by-githubs-webhook-instead-of-the-clock). It replaced three cron entries that each swept the same sessions and re-derived the same facts ([#711](https://github.com/tadasant/zimmer/issues/711)) |
 | 2m | `GithubOrphanedPrConflictSweepJob` | Conflict watching for the open PRs the pass cannot see: those whose producing session archived or failed in the last 7 days, and not before 2026-10-16 (`WATCHED_SINCE`, so the first deploy revives nothing that ended while nothing could). Each such session is read about every 15 minutes, or every 2 while a conflict is suspected. It goes through the same REST mergeability read and the same two-reading debounce as `Github::MergeConflictEvaluator`. A confirmed conflict brings the producer back (unarchived, or a failed one resumed) with the conflict message and a paragraph on why it is running again. The PR is marked notified before the session is live, so the pass cannot tell it twice. Limits: at most once per conflict episode (a clean reading or a new head starts the next), 3 times per PR, and 2 revivals per run. Never a replaced session, one with no runtime session id, or one a newer session tracking the same PR supersedes. A merged or closed reading is recorded so the PR leaves the population. See `Github::OrphanedPrConflictSweep` |
-| 1m | `SlackTriggerPollerJob` | Poll Slack channels for trigger conditions |
+| 1m | `SlackTriggerPollerJob` | Poll Slack channels for trigger conditions: the full pass, at :00 (`slack_trigger_poller`) |
+| 20s, 40s | `SlackTriggerPollerJob` | The fresh pass (`slack_trigger_poller_fresh`, `args: ["fresh"]`): everything the full pass does except re-checking tracked threads whose parent has aged out of recent history, so a new message or a reply in a recent thread is picked up within 20 seconds. Shares the full pass's singleton key, so the two never overlap. A fresh pass runs as a full one when no full pass has started for 2 minutes (`FULL_PASS_MAX_AGE`). See [How often Slack is polled](/sessions/triggers/#how-often-slack-is-polled) |
 | 1m | `McpEventTriggerPollerJob` | `events/poll` each `mcp_event` condition's server for new events, one session per event, with the credentials a session would get for that server ([`mcp_event` triggers](/sessions/triggers/#mcp_event)). A server's `nextPollMs` can stretch one condition's interval to 15 minutes, and a condition whose webhook subscription is `verified` is polled only every 15 minutes, as catch-up. Stamps `PollerHeartbeat(:mcp_event)`, which `TriggerPollerLivenessCheckJob` pages on after 30 minutes |
 | 1m | `McpEventSubscriptionsJob` | Hold the MCP Events webhook subscriptions behind `mcp_event` conditions whose event type offers `webhook`: `events/subscribe` a new one, refresh it hourly and always before the server's `refreshBefore` (Zimmer asks for six hours), and `events/unsubscribe` one whose condition was edited, disabled or deleted. Does nothing without a public `https` base URL. A failure backs off from a minute to six hours, and the condition keeps polling meanwhile. See [Webhook delivery](/sessions/triggers/#webhook-delivery) |
 | 1m | `ScheduleReachabilityProbeJob` | `tools/list` each MCP server a reachability-gated schedule names, and record on each condition whether it is reachable and since when. `ScheduleTriggerJob` reads that record and never probes, so a slow host cannot delay a wake ([holding a schedule until a server is reachable](/sessions/triggers/#holding-a-schedule-until-a-server-is-reachable)) |
@@ -118,13 +119,14 @@ From `config.good_job.cron`:
 :::note[Sub-minute cron works]
 The `*/30 * * * * *` entries are six-field cron, with a leading seconds field, and they do what they
 look like: fugit parses the field, and `GoodJob::CronEntry#next_at` hands straight through to
-`Fugit::Cron#next_time` with no minute floor, so those jobs fire every 30 seconds.
+`Fugit::Cron#next_time` with no minute floor, so those jobs fire every 30 seconds. The Slack
+poller's fresh pass, `20,40 * * * * *`, fires at seconds 20 and 40 of every minute the same way.
 
 A five-field expression is the same thing with the seconds field pinned to `0`. So a one-minute
 cadence anywhere in the table is a choice about how often the job should run, not a limit on how
 often it could. `test/config/cron_schedule_test.rb` pins this: it reads every expression out of
 `CronSchedule::ENTRIES`, and for each six-field one it asserts fugit still fires it more than once
-a minute — 30 seconds apart, for the `*/30 * * * * *` the whole config uses. A fugit upgrade that
+a minute — and exactly 30 seconds apart for the `*/30 * * * * *` entries. A fugit upgrade that
 stopped reading the seconds field fails CI instead of silently slowing the pollers to a crawl.
 :::
 
@@ -1757,6 +1759,14 @@ every-minute keys fire on every minute boundary, `ScheduleTriggerJob` among them
 singleton, so it is never refused. A tick the cron manager fired therefore has witnesses, and a
 tick that fell inside a deploy has none and is excused. The check is one index probe per key, and
 it runs only for a key already past its grace.
+
+That leaves one key that is never judged: `slack_trigger_poller_fresh`, which fires at seconds 20 and
+40, where no other key fires. Its ticks have no witnesses, so every tick it owes is excused and it
+reads fresh whether or not cron is enqueuing it. The poller is still watched: `slack_trigger_poller`,
+the full pass on the same class at :00, is judged like any other key, and the Slack heartbeat
+covers both. A fresh tick refused because the full pass held the singleton slot is read as refused,
+not missed, for either key: the slot is found by concurrency key, and both entries share one. See
+[Limitations](/limitations/).
 
 This deliberately does **not** count from the worker's start. Deploys here are frequent, roughly
 every half hour on a busy day, so a clock restarted by each one would seldom run long enough to

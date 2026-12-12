@@ -181,11 +181,46 @@ class CronScheduleTest < ActiveSupport::TestCase
   test "for/1 hands GoodJob exactly the keys it builds, and nothing of ours" do
     CronSchedule::ENVIRONMENTS.each do |environment|
       CronSchedule.for(environment).each do |name, entry|
-        assert_equal CronSchedule::GOOD_JOB_KEYS.to_set, entry.keys.to_set,
+        expected = CronSchedule::GOOD_JOB_KEYS + CronSchedule::OPTIONAL_GOOD_JOB_KEYS.select { |key| CronSchedule::ENTRIES[name].key?(key) }
+        assert_equal expected.to_set, entry.keys.to_set,
                      "#{name} resolves to #{entry.keys.inspect} in #{environment}; `for` builds " \
-                     "#{CronSchedule::GOOD_JOB_KEYS.inspect}, and `environments` is ours, not GoodJob's"
+                     "#{CronSchedule::GOOD_JOB_KEYS.inspect} plus the optional keys the entry sets, " \
+                     "and `environments` is ours, not GoodJob's"
       end
     end
+  end
+
+  test "for/1 hands an entry's args to GoodJob, and only that entry's" do
+    entries = {
+      plain: { cron: "* * * * *", class: "SlackTriggerPollerJob", description: "full", environments: %i[production] },
+      with_args: {
+        cron: "20,40 * * * * *", class: "SlackTriggerPollerJob", description: "fresh",
+        args: [ "fresh" ], environments: %i[production]
+      }
+    }
+
+    schedule = CronSchedule.for(:production, entries)
+    assert_equal [ "fresh" ], schedule.dig(:with_args, :args)
+    refute schedule[:plain].key?(:args)
+    assert_raises(RuntimeError) { CronSchedule.validate!({ broken: entries[:with_args].merge(args: "fresh") }) }
+  end
+
+  # Two entries, one class, one singleton key: the full pass at :00 and the fresh passes
+  # at :20 and :40 must never land on the same second, or one of each pair would be
+  # refused by the other's slot at random.
+  test "the Slack poller runs a full pass at :00 and fresh passes at :20 and :40" do
+    full = CronSchedule::ENTRIES.fetch(:slack_trigger_poller)
+    fresh = CronSchedule::ENTRIES.fetch(:slack_trigger_poller_fresh)
+
+    assert_equal "SlackTriggerPollerJob", full[:class]
+    assert_equal "SlackTriggerPollerJob", fresh[:class]
+    refute full.key?(:args), "the full pass is the job's default and takes no argument"
+    assert_equal [ "fresh" ], fresh[:args]
+    assert_includes SlackTriggerPollerJob::PASSES, fresh[:args].first
+
+    assert_equal [ 0 ], Fugit.parse_cron(full[:cron]).seconds
+    assert_equal [ 20, 40 ], Fugit.parse_cron(fresh[:cron]).seconds
+    assert_equal full[:environments], fresh[:environments]
   end
 
   test "for/1 filters by environment and applies a per-environment override" do

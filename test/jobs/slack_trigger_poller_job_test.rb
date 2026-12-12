@@ -2046,11 +2046,14 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     condition.save!
 
     # Zimmer's recent post has scrolled out of the window; the only bot message
-    # still visible is an old one.
+    # still visible is an old one. The new message is in the slice too, as it is in
+    # Slack: the slice reaches back past the cursor, so the new messages come from it.
+    new_message = passive_message(passive_ts(2.minutes))
     SlackService.stubs(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).returns([
+      new_message,
       OpenStruct.new(ts: passive_ts(9.days), text: "old news", user: "U_BOT_123", bot_id: "B_ZIMMER", thread_ts: nil, reply_count: 0)
     ])
-    SlackService.stubs(:get_messages_since).returns([ passive_message(passive_ts(2.minutes)) ])
+    SlackService.stubs(:get_messages_since).returns([ new_message ])
 
     assert_difference("Session.count", 1) do
       SlackTriggerPollerJob.new.send(:process_condition, condition)
@@ -2166,6 +2169,10 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
 
     SlackService.stubs(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).returns([])
     SlackService.stubs(:get_messages_since).with(PASSIVE_CHANNEL, since_ts: anything).returns([ passive_message(good_ts) ])
+    # A channel Zimmer cannot read refuses every read in it, and passive listening reads
+    # recent history first.
+    SlackService.stubs(:get_channel_history).with(other_channel, limit: 50)
+      .raises(SlackService::SlackError, "channel_not_found")
     SlackService.stubs(:get_messages_since).with(other_channel, since_ts: anything)
       .raises(SlackService::SlackError, "channel_not_found")
 
@@ -2416,8 +2423,8 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
   #
   # A trigger carrying both passive conditions walks every member channel twice per
   # pass. The channel list and each channel's recent history are read once and shared;
-  # the second condition's new messages come out of that same slice whenever it
-  # reaches back to the condition's cursor.
+  # both conditions' new messages come out of that same slice whenever it reaches back
+  # to the condition's cursor, so a channel costs one conversations.history per pass.
 
   def passive_channel_condition_on(trigger, channel_ids, cursor)
     trigger.trigger_conditions.create!(
@@ -2450,8 +2457,9 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
       # Newest first, and reaching back past the cursor: the slice covers it.
       SlackService.expects(:get_channel_history).with(channel_id, limit: 50).once
                   .returns([ new_message, passive_message(passive_ts(5.hours), text: "older") ])
-      # Only the first condition reads the channel's new messages from Slack.
-      SlackService.expects(:get_messages_since).with(channel_id, since_ts: cursor).once.returns([ new_message ])
+      # Neither condition reads the channel's new messages separately: the first one
+      # reads the slice, and both take their new messages from it.
+      SlackService.expects(:get_messages_since).with(channel_id, since_ts: cursor).never
     end
 
     job = SlackTriggerPollerJob.new
@@ -3501,6 +3509,8 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     condition.configuration["channel_timestamps"] = { PASSIVE_CHANNEL => passive_ts(3.hours) }
     condition.save!
 
+    # Every read in the channel fails, recent history (read first) included.
+    SlackService.stubs(:get_channel_history).raises(slack_not_in_channel)
     SlackService.stubs(:get_messages_since).raises(slack_not_in_channel)
 
     poll = -> { capture_log_lines { SlackTriggerPollerJob.new.send(:process_condition, condition.reload) } }
@@ -3603,5 +3613,147 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     SlackTriggerPollerJob.new.send(:check_thread_replies_passively, condition, PASSIVE_CHANNEL, history, bot_id: "U_BOT_123")
 
     assert_empty condition.reload.channel_access_errors
+  end
+
+  # --- Fresh passes: every 20 seconds, without the aged-out re-checks ---------
+  #
+  # The full pass runs at :00 and re-checks tracked threads whose parent has aged out of
+  # recent history: the hot band, the rotating band, and the rotation cursor. The fresh
+  # passes at :20 and :40 do everything else, so a reply in a recent thread or a new
+  # message reaches its trigger in about ten seconds on average rather than thirty, while
+  # the conversations.replies calls Slack rate-limits keep their once-a-minute cadence.
+
+  test "a fresh pass re-checks no aged-out thread and leaves the rotation cursors where they were" do
+    condition, rotation_parents, _general_parents = stub_rotation_across_two_channels
+    cursors = { ROTATION_CHANNEL => "#{ROTATION_CHANNEL}:#{rotation_parents[12]}" }
+    condition.configuration["thread_recheck_cursors"] = cursors
+    condition.save!
+    tracked = condition.thread_timestamps.dup
+
+    # Not one conversations.replies call: no hot band, no rotating band.
+    SlackService.expects(:get_thread_replies).never
+
+    SlackTriggerPollerJob.new("fresh").perform_now
+
+    condition.reload
+    assert_equal cursors, condition.thread_recheck_cursors
+    assert_equal tracked, condition.thread_timestamps
+  end
+
+  test "a full pass re-checks the aged-out threads and advances the rotation, as before" do
+    with_real_cache do
+      condition, _rotation_parents, _general_parents = stub_rotation_across_two_channels
+
+      # 25 eligible threads in each of two channels: 10 hot + 10 rotating apiece.
+      SlackService.expects(:get_thread_replies).times(2 * SlackTriggerPollerJob::MAX_TRACKED_THREAD_RECHECKS).returns([])
+
+      SlackTriggerPollerJob.new.perform_now
+
+      condition.reload
+      assert_equal [ PASSIVE_CHANNEL, ROTATION_CHANNEL ].sort, condition.thread_recheck_cursors.keys.sort
+      started_at = Rails.cache.read(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY)
+      assert_in_delta Time.current.to_f, Time.iso8601(started_at).to_f, 5,
+                      "a full pass records when it started, which is what a fresh pass is promoted against"
+    end
+  end
+
+  test "a fresh pass still fires on a new reply in a recent thread and on a new channel message" do
+    thread_condition = stub_passive_listening(event_type: "passive_listen_thread")
+    Trigger.where.not(id: thread_condition.trigger_id).update_all(status: "disabled")
+    aged_out = seed_tracked_threads(thread_condition, PASSIVE_CHANNEL, 25)
+    cursor = passive_ts(3.hours)
+    thread_condition.configuration["channel_timestamps"] = { PASSIVE_CHANNEL => cursor }
+    thread_condition.save!
+    channel_condition = passive_channel_condition_on(thread_condition.trigger, [ PASSIVE_CHANNEL ], cursor)
+
+    parent_ts = passive_ts(5.hours)
+    bot_reply_ts = passive_ts(2.hours)
+    new_reply_ts = passive_ts(1.minute)
+    top_level_ts = passive_ts(2.minutes)
+
+    # One slice, reaching back past the cursor: the new message and the moved thread
+    # both come out of it, so the channel costs one conversations.history this pass.
+    SlackService.expects(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).once.returns([
+      passive_message(top_level_ts),
+      OpenStruct.new(ts: parent_ts, reply_count: 2, latest_reply: new_reply_ts, user: "U222", thread_ts: nil, bot_id: nil)
+    ])
+    SlackService.expects(:get_messages_since).never
+    SlackService.expects(:get_thread_replies).with(PASSIVE_CHANNEL, parent_ts, oldest: nil).once.returns([
+      OpenStruct.new(ts: bot_reply_ts, text: "On it.", user: "U_BOT_123", bot_id: "B_ZIMMER", thread_ts: parent_ts),
+      OpenStruct.new(ts: new_reply_ts, text: "any update?", user: "U222", bot_id: nil, thread_ts: parent_ts)
+    ])
+    aged_out.each do |aged_parent_ts|
+      SlackService.expects(:get_thread_replies)
+                  .with(PASSIVE_CHANNEL, aged_parent_ts, oldest: tracked_reply_ts(thread_condition, PASSIVE_CHANNEL, aged_parent_ts))
+                  .never
+    end
+
+    assert_difference("Session.count", 2) do
+      SlackTriggerPollerJob.new("fresh").perform_now
+    end
+
+    thread_condition.reload
+    channel_condition.reload
+    assert_equal new_reply_ts, thread_condition.thread_timestamps["#{PASSIVE_CHANNEL}:#{parent_ts}"]
+    assert_empty thread_condition.thread_recheck_cursors
+    assert_equal top_level_ts, channel_condition.channel_timestamps[PASSIVE_CHANNEL]
+  end
+
+  test "a deferred pass is re-enqueued as the same kind of pass" do
+    %w[fresh full].each do |pass|
+      job = SlackTriggerPollerJob.new(pass)
+
+      assert_enqueued_with(job: SlackTriggerPollerJob, args: [ pass ]) do
+        job.send(:defer_poll, SlackService::TransientError.new("down"))
+      end
+
+      # ActiveJob deserializes arguments lazily, at perform, so read them from the
+      # serialized form the retry carries.
+      assert_equal [ pass ], job.serialize["arguments"]
+      revived = SlackTriggerPollerJob.new
+      revived.deserialize(job.serialize)
+      assert_equal 1, revived.send(:deferral_count)
+    end
+  end
+
+  # A fresh pass that holds the singleton slot refuses the :00 tick behind it, and a run
+  # of slow ones could refuse every :00 tick. So a fresh pass runs as a full one when no
+  # full pass has started for FULL_PASS_MAX_AGE.
+  test "a fresh pass runs as a full one once no full pass has started for FULL_PASS_MAX_AGE" do
+    with_real_cache do
+      condition, _rotation_parents, _general_parents = stub_rotation_across_two_channels
+      Rails.cache.write(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY,
+                        (SlackTriggerPollerJob::FULL_PASS_MAX_AGE + 1.minute).ago.utc.iso8601)
+
+      SlackService.expects(:get_thread_replies).times(2 * SlackTriggerPollerJob::MAX_TRACKED_THREAD_RECHECKS).returns([])
+
+      SlackTriggerPollerJob.new("fresh").perform_now
+
+      assert_equal [ PASSIVE_CHANNEL, ROTATION_CHANNEL ].sort, condition.reload.thread_recheck_cursors.keys.sort
+      started_at = Rails.cache.read(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY)
+      assert_in_delta Time.current.to_f, Time.iso8601(started_at).to_f, 5
+    end
+  end
+
+  test "a fresh pass stays fresh while a full pass started within FULL_PASS_MAX_AGE" do
+    with_real_cache do
+      condition, _rotation_parents, _general_parents = stub_rotation_across_two_channels
+      started_at = 40.seconds.ago.utc.iso8601
+      Rails.cache.write(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY, started_at)
+
+      SlackService.expects(:get_thread_replies).never
+
+      SlackTriggerPollerJob.new("fresh").perform_now
+
+      assert_empty condition.reload.thread_recheck_cursors
+      assert_equal started_at, Rails.cache.read(SlackTriggerPollerJob::LAST_FULL_PASS_CACHE_KEY),
+                   "a fresh pass does not move the full pass's start"
+    end
+  end
+
+  test "an unknown pass kind is refused rather than guessed at" do
+    SlackService.expects(:configured?).never
+
+    assert_raises(ArgumentError) { SlackTriggerPollerJob.new("partial").perform_now }
   end
 end

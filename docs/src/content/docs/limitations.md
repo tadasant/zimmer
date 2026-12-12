@@ -6167,12 +6167,24 @@ What that fixes is the dropped ticks: the run is no longer parked in a `sleep` r
 tick that lands. What it does not fix is the delay. A `last_message_ts` cursor means nothing is
 *lost* — the next successful poll still sees the messages — but a trigger can fire minutes after the
 message that should have fired it. After five deferrals (about fifteen minutes) the job stops
-deferring, alerts, and lets the ordinary once-a-minute cron take over.
+deferring, alerts, and lets the ordinary cron cadence take over.
 
 A 429 on a rotating re-check of an aged-out thread is the exception: it ends that poll's rotating
 re-checks and does not defer the poll. A thread waiting for its rotation turn can therefore wait one
 rotation longer under sustained rate limiting. That is a reply to a thread that had gone quiet
 arriving later. Live threads are in the hot band, which still defers.
+
+A deferred pass keeps its kind, so a fresh pass deferred at :40 holds the slot through the :00 tick
+of the full pass behind it, and that minute's aged-out re-checks wait. The next fresh pass after the
+chain lets go runs as a full one if no full pass has started for 2 minutes.
+
+### The Slack poller's fresh pass is not judged by cron freshness
+
+`slack_trigger_poller_fresh` fires at seconds 20 and 40, and no other cron key fires on those
+seconds. `CronFreshness` only counts a tick as owed if another key's row has the same fire time, so
+every tick this key owes is excused and it never reads stale, even if cron stops enqueuing it. What
+that would cost is latency, not messages: the full pass at :00 still polls everything, and
+`slack_trigger_poller` is judged like any other key. The Slack poller heartbeat is stamped by both.
 
 Fixed in [#77](https://github.com/tadasant/zimmer/issues/77). The delay above is what that fix traded
 the dropped ticks for.
@@ -6205,9 +6217,10 @@ channel the bot has just joined, so the @mention that got it invited fires. Four
 
 Slack messages that land close together are folded into [one
 session](/sessions/triggers/#coalescing-a-burst-of-slack-messages) rather than one each. The grouping
-happens inside a single poll pass: `SlackTriggerPollerJob` ticks once a minute, and each pass groups
-the messages *it* fetched. A burst whose messages fall either side of a tick boundary is two groups
-and two sessions — not the seven the defect produced, but not one either.
+happens inside a single poll pass: `SlackTriggerPollerJob` runs a pass every 20 seconds, and each
+pass groups the messages *it* fetched. A burst whose messages fall either side of a pass boundary is
+two groups and two sessions — not the seven the defect produced, but not one either. With three
+passes a minute, a burst spread across the 60-second window can be split up to three ways.
 
 Closing that would mean either holding a fire back until the channel has been quiet for the window
 (which adds up to a poll cycle of latency to every alert, including the lone ones) or folding into a
@@ -6242,13 +6255,14 @@ Three bounds worth knowing:
   passive condition meeting a busy old thread for the first time can spawn several sessions at once,
   bounded only by the trigger's `max_sessions_per_minute` burst cap (above which the rest are
   *dropped*).
-- **A quiet tracked thread can wait several polls to be noticed.** A thread whose parent has scrolled
+- **A quiet tracked thread can wait several minutes to be noticed.** A thread whose parent has scrolled
   out of the last 50 top-level messages costs a `conversations.replies` call to re-check, so the
-  poller spends a fixed budget of `MAX_TRACKED_THREAD_RECHECKS` (20) of them per channel per poll:
+  poller spends a fixed budget of `MAX_TRACKED_THREAD_RECHECKS` (20) of them per channel per full
+  pass, once a minute (the fresh passes between re-check none of them):
   10 on the most-recently-active threads and 10 rotating through the rest. Everything inside
   `RECHECK_HORIZON` is visited — that is the fix for
   [#518](https://github.com/tadasant/zimmer/issues/518) — but the *first* reply in a thread that had
-  gone quiet can sit for up to `ceil((n - 10) / 10)` polls before Zimmer sees it, which is about 17
+  gone quiet can sit for up to `ceil((n - 10) / 10)` full passes before Zimmer sees it, which is about 17
   minutes on a channel tracking 172 threads. Once it is seen the thread joins the always-checked
   band, so the rest of the conversation answers at the ordinary one-minute cadence. With
   [Slack Events API delivery](/sessions/triggers/#slack-events-api-delivery) switched on, an

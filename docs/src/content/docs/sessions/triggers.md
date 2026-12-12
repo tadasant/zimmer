@@ -29,7 +29,7 @@ flowchart LR
         ME["mcp_event<br/>server + event_name<br/>+ arguments + payload_filters<br/>+ coalesce_key"]
     end
 
-    SL -->|"SlackTriggerPollerJob<br/>(cron, every minute)"| T["Trigger"]
+    SL -->|"SlackTriggerPollerJob<br/>(cron, every 20 seconds)"| T["Trigger"]
     SC -->|"ScheduleTriggerJob<br/>(cron, every minute)"| T
     AO -->|"AoEventTriggerJob<br/>(enqueued from state machine callbacks)"| T
     SE -->|"SystemEventTriggerJob<br/>(enqueued from QuotaAvailabilityMonitor<br/>or FleetIdleMonitor)"| T
@@ -238,7 +238,7 @@ Both sweep channels exactly like `bot_mention` — one channel if `channel_id` i
 channel the bot is a member of — and keep the same cursors: per-channel in `channel_timestamps`,
 per-thread in `thread_timestamps` (`"channel_id:thread_ts" => last_reply_ts`), advanced for
 everything fetched whether or not it fired, so a quiet spell never replays as a burst. Aged-out
-threads are re-visited under the same `MAX_TRACKED_THREAD_RECHECKS` (20 per channel per poll)
+threads are re-visited under the same `MAX_TRACKED_THREAD_RECHECKS` (20 per channel per full pass)
 budget, reading only the tail since each thread's cursor. What changes is the filter: participation
 instead of mention.
 
@@ -248,13 +248,14 @@ history calls its own signal needs — both still sweep top-level messages per c
 that cursor is what a first-sight thread falls back to.
 
 A trigger carrying both conditions does not pay for that sweep twice. Within one poll, the channel
-list and each channel's last 50 top-level messages are read once and shared. The second condition
-takes its new messages from that same slice when the slice reaches back to its cursor, so a channel
-costs it no Slack call at all. When the slice does not reach that far — the condition's cursor is
-more than 50 messages behind — it reads the channel fresh, as the first one did. bot_mention
-conditions reuse the channel list but always read history fresh: their thread scan and their channel
-cursor have to come from reads in the right order, and a slice taken earlier in the poll would break
-that.
+list and each channel's last 50 top-level messages are read once and shared. Each passive condition
+takes its new messages from that slice when the slice reaches back to its cursor, so a channel costs
+one `conversations.history` call per poll, and the second condition none. When the slice does not
+reach that far — the condition's cursor is more than 50 messages behind — the condition reads its
+new messages with a separate call and then reads the slice again, so the slice is never older than
+the new messages. bot_mention conditions reuse the channel list but always read history fresh, and
+twice per channel: their thread scan and their channel cursor have to come from reads in the right
+order, and a slice taken earlier in the poll would break that.
 
 Participation is answered without ever re-reading a thread's history. The first time a thread is
 seen there is no cursor, so the read returns the whole thread — that read decides participation.
@@ -364,6 +365,44 @@ unscoped `bot_mention`: the condition fans out across many channels, each with i
 single "newest message" to compare against.
 :::
 
+#### How often Slack is polled
+
+`SlackTriggerPollerJob` runs three passes a minute, from two cron entries on the same class:
+
+- **The full pass**, at :00 (`slack_trigger_poller`). Everything on this page.
+- **The fresh pass**, at :20 and :40 (`slack_trigger_poller_fresh`). Everything except re-checking
+  tracked threads whose parent has aged out of the last 50 top-level messages (below). It reads new
+  top-level messages, the recent-history slice, replies in threads from that slice whose
+  `latest_reply` moved past their cursor, DMs, and thread-scoped conditions. It writes no rotation
+  cursor.
+
+So a new message, a reply in a recent thread, or a DM waits about 10 seconds on average for the next
+pass rather than 30. A reply in an aged-out thread still waits for a full pass. Nothing is lost by
+that: the thread's own cursor only moves when the thread is read, so the full pass fetches from where
+it left off.
+
+The two entries share the poller's singleton key, so they never overlap: a tick that lands while the
+other pass runs is a no-op. A slow fresh pass can therefore take a full pass's :00 tick. To keep a run
+of them from taking every one, a fresh pass that finds no full pass has started in the last 2 minutes
+(`FULL_PASS_MAX_AGE`) runs as a full pass instead. A deferred pass (see the caution under
+[Everything is polled](#everything-is-polled)) comes back as the same kind of pass.
+
+The Slack rate limits this is sized against are Tier 3, about 50 calls a minute per method. For *N*
+member channels walked by passive listening and *D* DM conversations polled:
+
+| Per pass | Fresh | Full |
+| --- | --- | --- |
+| `conversations.history` | *N* + *D*, plus one per channel-scoped `new_message` condition | the same |
+| `conversations.replies` | one per thread whose `latest_reply` moved, one per thread-scoped condition | the same, plus up to `MAX_TRACKED_THREAD_RECHECKS` (20) per channel per thread-walking condition |
+
+`conversations.history` runs three times a minute, so 3(*N* + *D*) a minute, which leaves room for
+about 16 channels with no DM polling. That depends on each channel costing one history call a pass,
+which it does when the slice reaches back to the condition's cursor (fewer than 50 top-level
+messages since the last pass). An unscoped `bot_mention` condition reads each channel twice, adding
+3*N* a minute. A thread reply is fetched by whichever pass sees it first, so more passes spread the
+`conversations.replies` calls for moved threads rather than multiplying them. The aged-out re-checks
+are the replies cost that grows with tracked threads, and they stay at once a minute.
+
 #### Re-checking more threads than one poll can afford
 
 A thread whose parent has scrolled past the last 50 top-level messages is only reachable through its
@@ -381,14 +420,14 @@ activity, and a reply nobody fetches never advances a tracked timestamp
 
 The budget is instead split, per channel:
 
-- `HOT_TRACKED_THREAD_RECHECKS` (10) go to the most-recently-active tracked threads, **every poll**.
-  A conversation that is actually live answers at the poll cadence.
-- The remaining 10 walk everything else in a stable order, resuming from where the previous poll
-  stopped — the position is remembered per channel in `thread_recheck_cursors`.
+- `HOT_TRACKED_THREAD_RECHECKS` (10) go to the most-recently-active tracked threads, **every full
+  pass**. A conversation that is actually live answers once a minute.
+- The remaining 10 walk everything else in a stable order, resuming from where the previous full
+  pass stopped — the position is remembered per channel in `thread_recheck_cursors`.
 
-So a channel with *n* eligible tracked threads sweeps all of them every `ceil((n - 10) / 10)` polls
-— 17 minutes for 172 threads at the one-minute cadence — while re-checking the same number of
-threads per poll as a truncation would. The wait is latency, not loss: a thread's cursor is
+So a channel with *n* eligible tracked threads sweeps all of them every `ceil((n - 10) / 10)` full
+passes — 17 minutes for 172 threads at the one-minute cadence — while re-checking the same number of
+threads per pass as a truncation would. The wait is latency, not loss: a thread's cursor is
 untouched while it waits its turn, so when its slot comes up the fetch still starts from the last
 reply Zimmer saw. A channel tracking fewer threads than the budget rotates nothing and writes no
 cursor.
@@ -3452,7 +3491,7 @@ offer; polling needs nothing but the outbound `gh` credential that is already th
 
 | Job | Cadence |
 | --- | --- |
-| `SlackTriggerPollerJob` | every minute |
+| `SlackTriggerPollerJob` | every 20 seconds; aged-out thread re-checks every minute (see [How often Slack is polled](#how-often-slack-is-polled)) |
 | `ScheduleTriggerJob` | every minute |
 | `GithubTriggerPollerJob` | every minute |
 | `GithubPrPollPassJob` | every 30 seconds (the merge-conflict evaluator inside it, every 2 minutes) |
@@ -3475,7 +3514,7 @@ in a `sleep`.
 Nothing is lost — `last_message_ts` is a cursor, so the next successful poll still sees the messages
 — but a trigger can fire minutes after the message that should have fired it. A throttle absorbed
 this way logs at WARN, precisely because nothing was lost. After five deferrals the job logs at
-ERROR, alerts, and the ordinary once-a-minute cadence takes over.
+ERROR, alerts, and the ordinary cron cadence takes over.
 
 One 429 does not defer: a rate limit on a rotating re-check of an aged-out thread ends that poll's
 rotating re-checks instead, and the poll carries on. See

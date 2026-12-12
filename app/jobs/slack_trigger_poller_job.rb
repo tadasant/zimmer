@@ -2,7 +2,16 @@
 
 # Job that polls Slack channels for new messages and creates sessions based on trigger conditions.
 #
-# This job runs on a cron schedule (every minute) and:
+# Two cron entries run it, three passes a minute (see PASSES):
+# - a FULL pass at :00 (slack_trigger_poller), which does everything below;
+# - a FRESH pass at :20 and :40 (slack_trigger_poller_fresh), which does everything below
+#   EXCEPT re-checking tracked threads whose parent has aged out of the recent-history
+#   window (#aged_out_thread_parents). Those re-checks are the bulk of a pass's
+#   conversations.replies calls and the part Slack rate-limits (#509, #522), and they are
+#   a wake-up path for quiet threads that can wait a minute. Everything else a reply or a
+#   message needs to reach its trigger is cheap, so it runs every 20 seconds.
+#
+# Each pass:
 # 1. Iterates through all Slack-type trigger conditions on enabled triggers
 # 2. Fetches messages newer than the condition's last_message_ts
 # 3. Skips thread replies for new_message conditions (but NOT bot messages - bots are valid trigger sources)
@@ -57,13 +66,20 @@ class SlackTriggerPollerJob < ApplicationJob
 
   # Singleton pattern: at most one poll unfinished (running or queued) at a time,
   # matching every other poller (GithubPrPollPassJob, CliStatusRefreshJob, …).
-  # The cron enqueues a poll every minute, but a poll can outrun a minute; without
+  # The cron enqueues a poll every 20 seconds, but a poll can outrun that; without
   # this cap those runs pile up — each holding a worker thread — until they
   # saturate the queue's whole thread pool and no other polling work can run.
   # total_limit: 1 makes an enqueue while a poll is still in flight a no-op, so a
   # slow poll can never stack against itself. Polling is idempotent (timestamps
   # only advance on success), so a skipped tick is simply picked up by the next
   # cron run.
+  #
+  # The key is the same for both passes, so a fresh pass never overlaps a full one:
+  # whichever holds the slot, the other's tick is a no-op. That lets a slow fresh pass
+  # take a full pass's :00 tick, and a run of them could take every one. So a fresh pass
+  # that finds no full pass has started within FULL_PASS_MAX_AGE runs as a full pass
+  # instead (#resolve_pass), which bounds the gap between aged-out re-checks whatever
+  # holds the slot.
   #
   # The flip side, and the reason for #defer_poll below: while this job is in
   # flight it IS Slack polling for the whole instance. A run that parks itself in
@@ -80,6 +96,55 @@ class SlackTriggerPollerJob < ApplicationJob
     total_limit: 1
   )
 
+  # The pass kinds, passed as the job's one argument by the two cron entries in
+  # config/cron_schedule.rb. "full" is the default, so `perform_later` with no argument
+  # (a dashboard "run now", a lost-tick recovery of the full entry) is a full pass.
+  #
+  # What a fresh pass leaves out is exactly the aged-out tracked-thread re-checks: no hot
+  # band, no rotating band, and no rotation cursor (thread_recheck_cursors) written. What
+  # it keeps, and why each part is cheap enough to run every 20 seconds:
+  #
+  # - New top-level messages, and the recent-history slice, for every channel: one
+  #   conversations.history call per channel per pass when the slice reaches back to the
+  #   cursor (#process_channel_passively), as it does in any channel with fewer than 50
+  #   top-level messages since the last pass.
+  # - Replies in threads whose parent is in that slice: a conversations.replies call only
+  #   for a thread whose latest_reply moved past its tracked cursor. A reply is fetched
+  #   by whichever pass sees it first, so running more passes spreads these calls out
+  #   rather than multiplying them.
+  # - DMs (bot_mention and dm_message): a DM is addressed to the bot, which makes it the
+  #   message whose sender is most plainly waiting. It costs one conversations.list for
+  #   the IM list and one conversations.history per DM conversation.
+  # - Thread-scoped conditions: one conversations.replies per condition, which they need
+  #   at any cadence.
+  #
+  # The arithmetic, for N member channels walked by passive listening, D DM conversations
+  # and T thread-scoped conditions, against Slack's Tier 3 limit of about 50 a minute per
+  # method:
+  #
+  #   conversations.history per pass:  N + D (+ 1 per channel-scoped new_message condition)
+  #   conversations.replies per pass:  T + threads that moved, plus on a FULL pass only up
+  #                                    to MAX_TRACKED_THREAD_RECHECKS per channel per
+  #                                    thread-walking condition
+  #
+  # History runs three times a minute, so 3(N + D) a minute: 50 allows about 16 channels
+  # with no DM polling. An unscoped bot_mention condition still reads each channel twice
+  # (#discover_thread_parents), adding 3N a minute where one is enabled. The aged-out
+  # re-checks are the only replies cost that grows with tracked threads, and they keep
+  # their once-a-minute cadence.
+  PASSES = %w[full fresh].freeze
+
+  # How long after a full pass STARTED a fresh pass takes its place. Longer than the
+  # minute between :00 ticks plus enqueue jitter, so an ordinary minute never promotes
+  # one, and short enough that a full pass whose :00 tick was refused because a slow
+  # fresh pass held the slot is made up within about two minutes rather than whenever
+  # the slot happens to be free at :00.
+  FULL_PASS_MAX_AGE = 2.minutes
+
+  # Where the start of the last full pass is kept. Missing (a flushed cache, the first
+  # pass after a deploy) reads as "not overdue": the next :00 tick is a full pass anyway.
+  LAST_FULL_PASS_CACHE_KEY = "slack_trigger_poller:last_full_pass_started_at"
+
   # How many times a single poll may reschedule itself before giving up and
   # letting the ordinary cron cadence take over.
   MAX_DEFERRALS = 5
@@ -91,7 +156,8 @@ class SlackTriggerPollerJob < ApplicationJob
   DEFERRAL_BASE_DELAY = 30
   MAX_DEFERRAL_DELAY = 10.minutes.to_i
 
-  # How many aged-out tracked threads to re-check per channel per POLL. Each one
+  # How many aged-out tracked threads to re-check per channel per FULL pass (a fresh
+  # pass re-checks none — see PASSES). Each one
   # costs at least one conversations.replies call — a synthesized parent has no
   # latest_reply, so the cheap skip cannot fire for it — and Slack rate-limits that
   # method hard enough to have taken the whole poller down before (#509, #522).
@@ -116,9 +182,9 @@ class SlackTriggerPollerJob < ApplicationJob
   MAX_TRACKED_THREAD_RECHECKS = 20
 
   # How much of that budget is reserved for the most-recently-active tracked
-  # threads, which are re-checked on EVERY poll instead of in rotation.
+  # threads, which are re-checked on EVERY full pass instead of in rotation.
   #
-  # A conversation that is actually live has to be answered at the poll cadence, so
+  # A conversation that is actually live has to be answered at the full-pass cadence, so
   # ranking by tracked activity governs this band. The rotation is the WAKE-UP path
   # instead: it exists to notice the first reply in a thread that had gone quiet,
   # and that reply advances the thread's tracked timestamp, which promotes it into
@@ -215,10 +281,15 @@ class SlackTriggerPollerJob < ApplicationJob
   # quarter hour, the same horizon as the deferral chain's give-up.
   CHANNEL_ACCESS_ERROR_GRACE = 15.minutes
 
-  def perform
+  # @param pass [String] one of PASSES. Deferral (#defer_poll) re-enqueues this job with
+  #   its arguments, so a deferred pass runs again as the same kind.
+  def perform(pass = "full")
+    raise ArgumentError, "unknown Slack poll pass #{pass.inspect} (known: #{PASSES.join(', ')})" unless PASSES.include?(pass)
     return unless SlackService.configured?
 
     reset_pass_state
+    @fresh_pass = resolve_pass(pass) == "fresh"
+    note_full_pass_started unless @fresh_pass
 
     conditions = TriggerCondition.slack
       .joins(:trigger)
@@ -292,6 +363,11 @@ class SlackTriggerPollerJob < ApplicationJob
       # not hold the stamp back: it is recorded apart from @transient_error precisely
       # because the work it skipped is a wake-up path, not fresh work, and nothing it
       # skipped is lost.
+      #
+      # A fresh pass stamps by the same bar. It reads every channel's new messages and
+      # recent threads, which is what "polling Slack" means to a trigger; the aged-out
+      # re-checks it leaves out are the same wake-up path, and #resolve_pass keeps a full
+      # pass from going missing behind it.
       PollerHeartbeat.stamp(:slack)
     end
   rescue SlackService::TransientError => e
@@ -332,6 +408,38 @@ class SlackTriggerPollerJob < ApplicationJob
     @recent_history = {}
     @rotating_recheck_yield = nil
     @rotating_rechecks_skipped = 0
+    @fresh_pass = false
+  end
+
+  # The pass this run makes: the one its cron entry asked for, except that a fresh pass
+  # runs as a full one once FULL_PASS_MAX_AGE has passed since a full pass last started.
+  # See the concurrency comment at the top of the class for why.
+  def resolve_pass(requested)
+    return requested unless requested == "fresh" && full_pass_overdue?
+
+    Rails.logger.info "[SlackTriggerPollerJob] No full pass has started in #{FULL_PASS_MAX_AGE.inspect} — " \
+                      "running this fresh pass as a full one"
+    "full"
+  end
+
+  # Whether a full pass last started longer ago than FULL_PASS_MAX_AGE. False when that
+  # is unknown: a missing or unreadable stamp must not turn every fresh pass into a full
+  # one, which would triple the aged-out re-checks this split exists to hold at once a
+  # minute.
+  def full_pass_overdue?
+    started_at = Rails.cache.read(LAST_FULL_PASS_CACHE_KEY)
+    started_at.present? && Time.iso8601(started_at) < FULL_PASS_MAX_AGE.ago
+  rescue => e
+    Rails.logger.warn "[SlackTriggerPollerJob] Could not read when the last full pass started: #{e.message}"
+    false
+  end
+
+  # Rescued like PollerHeartbeat.stamp: a cache write must never fail a poll. A stamp
+  # that is not written only means the next promotion check reads the older one.
+  def note_full_pass_started
+    Rails.cache.write(LAST_FULL_PASS_CACHE_KEY, Time.current.utc.iso8601, expires_in: 1.day)
+  rescue => e
+    Rails.logger.warn "[SlackTriggerPollerJob] Could not record the start of a full pass: #{e.message}"
   end
 
   # Remember that Slack itself failed somewhere in this sweep.
@@ -345,7 +453,7 @@ class SlackTriggerPollerJob < ApplicationJob
   # finished — aborting the sweep outright would skip the batched cursor writes for
   # the units that already succeeded and replay them as duplicate sessions. So the
   # sweep runs to completion and does its bookkeeping, and the failure is answered
-  # at the end with a deferral rather than a "success" the cron re-hammers 60
+  # at the end with a deferral rather than a "success" the cron re-hammers 20
   # seconds later.
   def note_transient(error)
     @transient_error ||= error if error.is_a?(SlackService::TransientError)
@@ -469,12 +577,14 @@ class SlackTriggerPollerJob < ApplicationJob
   # GoodJob's concurrency control lets through — and because the row stays
   # unfinished, the singleton key is still held, so the cron ticks in between are
   # still no-ops and the deferred run is the *next* poll rather than an extra one.
-  # The worker thread, meanwhile, is free the whole time.
+  # The worker thread, meanwhile, is free the whole time. The re-enqueue carries the
+  # job's arguments, so a deferred fresh pass comes back as a fresh pass and a deferred
+  # full pass as a full one; a full pass whose :00 ticks a deferred fresh chain refused is
+  # made up by #resolve_pass once the chain lets the slot go.
   #
   # After MAX_DEFERRALS we stop deferring and alert: at that point Slack has been
   # unavailable across roughly a quarter of an hour, which is worth a human
-  # knowing about, and the ordinary once-a-minute cron takes over from a clean
-  # slate.
+  # knowing about, and the ordinary cron cadence takes over from a clean slate.
   def defer_poll(error)
     spent = deferral_count
     if spent >= MAX_DEFERRALS
@@ -993,12 +1103,19 @@ class SlackTriggerPollerJob < ApplicationJob
   def process_channel_passively(condition, channel_id, bot_id:)
     last_ts = condition.channel_timestamps[channel_id]
 
-    # A channel another condition already read in this pass — the passive_listen_thread
-    # and passive_listen_channel conditions of one trigger walk the same channels — is
-    # answered from that read when its slice reaches back to this condition's cursor:
-    # the new messages and the slice both come from it, so this channel costs no Slack
-    # call at all. See #memoized_recent_history for why both halves must come from it.
+    # The channel's new messages and its thread parents come from ONE recent-history
+    # slice whenever it reaches back to this condition's cursor. A channel another
+    # condition already read in this pass — the passive_listen_thread and
+    # passive_listen_channel conditions of one trigger walk the same channels — is
+    # answered from that read and costs no Slack call at all. The first condition to meet
+    # the channel reads the slice itself, so the channel costs one conversations.history
+    # a pass rather than two. See #memoized_recent_history for why both halves must come
+    # from the same read.
+    #
+    # A channel with no cursor reads no slice here: its first poll only baselines, and the
+    # one-message read below is all that takes.
     history = memoized_recent_history(channel_id)
+    history ||= fetch_recent_history(channel_id) if last_ts.present?
     new_messages = new_messages_from_history(history, last_ts)
 
     if new_messages.nil?
@@ -1016,6 +1133,10 @@ class SlackTriggerPollerJob < ApplicationJob
       # instead would make the channel look unengaged — Zimmer's own post was in it —
       # while the returned channel_ts advanced past the very messages that should have
       # fired (#522).
+      #
+      # Read again even when a slice was read above but did not reach the cursor: that
+      # slice is older than the new messages just fetched, and pairing the two is the
+      # mismatch #memoized_recent_history describes.
       history = fetch_recent_history(channel_id)
     else
       note_channel_read(condition, channel_id)
@@ -1248,7 +1369,16 @@ class SlackTriggerPollerJob < ApplicationJob
   # RECHECK_HORIZON, treated as dead, and drop threads the recent window already
   # covers, to avoid duplicate fetches. What survives is then spread across polls
   # by #rotating_recheck_slice rather than truncated — see there for why.
+  #
+  # Empty on a fresh pass (see PASSES), and without reaching #rotating_recheck_slice, so
+  # no rotation cursor moves. Nothing is lost by it: an aged-out thread has a cursor of
+  # its own in thread_timestamps, which only a fetch of that thread moves, so the next
+  # full pass reads from the same `oldest:`. And it never falls back to the channel
+  # cursor a fresh pass advances, because that fallback is only for a thread with no
+  # cursor, and an aged-out thread is by definition a tracked one.
   def aged_out_thread_parents(condition, channel_id, covered_parents)
+    return [] if @fresh_pass
+
     already_covered = covered_parents.map(&:ts).to_set
     horizon_ts = RECHECK_HORIZON.ago.to_f
 
@@ -1285,7 +1415,7 @@ class SlackTriggerPollerJob < ApplicationJob
   #     last poll stopped and wrapping around.
   #
   # Every eligible thread is therefore visited within ceil(rest / rotating_slots)
-  # polls — 17 minutes for 172 threads at the one-minute cadence — for the same
+  # full passes — 17 minutes for 172 threads at the one-minute cadence — for the same
   # number of re-checked threads per poll. The wait is latency, not loss: a thread's
   # cursor is untouched while it waits its turn, so when its slot comes up `oldest:`
   # still points at the last reply Zimmer saw and every reply since is fetched.
