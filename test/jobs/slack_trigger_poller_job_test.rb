@@ -2384,7 +2384,10 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     thread_condition.configuration["channel_timestamps"] = { PASSIVE_CHANNEL => passive_ts(3.hours) }
     thread_condition.save!
 
+    # The new top-level message is in the recent history too, as it is in Slack: the
+    # second condition reads its new messages from the slice the first one fetched.
     SlackService.stubs(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).returns([
+      passive_message(top_level_ts),
       OpenStruct.new(ts: parent_ts, reply_count: 2, latest_reply: new_reply_ts, user: "U222", thread_ts: nil, bot_id: nil)
     ])
     SlackService.stubs(:get_thread_replies).with(PASSIVE_CHANNEL, parent_ts, oldest: nil).returns([
@@ -2407,6 +2410,113 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     assert_includes thread_condition.participating_threads, "#{PASSIVE_CHANNEL}:#{parent_ts}"
     assert_empty thread_condition.bot_activity_timestamps
     assert_empty channel_condition.thread_timestamps
+  end
+
+  # --- One pass, one read per channel -----------------------------------------
+  #
+  # A trigger carrying both passive conditions walks every member channel twice per
+  # pass. The channel list and each channel's recent history are read once and shared;
+  # the second condition's new messages come out of that same slice whenever it
+  # reaches back to the condition's cursor.
+
+  def passive_channel_condition_on(trigger, channel_ids, cursor)
+    trigger.trigger_conditions.create!(
+      condition_type: "slack",
+      configuration: {
+        "event_type" => "passive_listen_channel",
+        "channel_timestamps" => channel_ids.index_with { cursor },
+        "bot_activity_timestamps" => channel_ids.index_with { passive_ts(1.hour) }
+      }
+    )
+  end
+
+  test "two passive conditions in one pass read the channel list once and each channel's history once" do
+    thread_condition = stub_passive_listening(event_type: "passive_listen_thread")
+    channels = [ PASSIVE_CHANNEL, "C_SECOND" ]
+    cursor = passive_ts(3.hours)
+    thread_condition.configuration["channel_timestamps"] = channels.index_with { cursor }
+    thread_condition.save!
+    channel_condition = passive_channel_condition_on(thread_condition.trigger, channels, cursor)
+
+    SlackService.unstub(:list_member_channels)
+    SlackService.expects(:list_member_channels).once.returns(
+      channels.map { |id| OpenStruct.new(id: id, name: id.downcase, is_member: true) }
+    )
+
+    new_messages = {}
+    channels.each_with_index do |channel_id, i|
+      new_message = passive_message(passive_ts((i + 1).minutes), text: "update #{i}")
+      new_messages[channel_id] = new_message
+      # Newest first, and reaching back past the cursor: the slice covers it.
+      SlackService.expects(:get_channel_history).with(channel_id, limit: 50).once
+                  .returns([ new_message, passive_message(passive_ts(5.hours), text: "older") ])
+      # Only the first condition reads the channel's new messages from Slack.
+      SlackService.expects(:get_messages_since).with(channel_id, since_ts: cursor).once.returns([ new_message ])
+    end
+
+    job = SlackTriggerPollerJob.new
+    assert_difference("Session.count", 2) do
+      job.send(:process_condition, thread_condition)
+      job.send(:process_condition, channel_condition)
+    end
+
+    channel_condition.reload
+    channels.each do |channel_id|
+      assert_equal new_messages[channel_id].ts, channel_condition.channel_timestamps[channel_id],
+        "the cursor taken from the shared slice is the one a fresh read would have given"
+    end
+  end
+
+  test "new messages derived from a covering history slice match what get_messages_since gives" do
+    last_ts = passive_ts(3.hours)
+    parent_ts = passive_ts(4.hours)
+    older = passive_message(passive_ts(5.hours), text: "older")
+    seen = passive_message(last_ts, text: "the cursor's own message")
+    first_new = passive_message(passive_ts(2.hours), text: "first")
+    second_new = passive_message(passive_ts(1.hour), text: "second")
+    broadcast = passive_message(passive_ts(30.minutes), text: "a reply sent to the channel too", thread_ts: parent_ts)
+
+    # conversations.history is newest first; get_messages_since hands back oldest first.
+    history = [ broadcast, second_new, first_new, seen, older ]
+    SlackService.stubs(:get_messages_since).with(PASSIVE_CHANNEL, since_ts: last_ts)
+                .returns([ seen, first_new, second_new, broadcast ])
+
+    job = SlackTriggerPollerJob.new
+    fetched = job.send(:fetch_new_messages, PASSIVE_CHANNEL, last_ts)
+    derived = job.send(:new_messages_from_history, history, last_ts)
+
+    assert_equal [ first_new.ts, second_new.ts ], fetched.map(&:ts)
+    assert_equal fetched.map(&:ts), derived.map(&:ts)
+
+    # A slice that does not reach back to the cursor proves nothing — even a short one,
+    # since Slack can return a short page before the end of the history.
+    assert_nil job.send(:new_messages_from_history, [ broadcast, second_new, first_new ], last_ts)
+    assert_nil job.send(:new_messages_from_history, [], last_ts)
+  end
+
+  test "a passive condition whose cursor the shared slice does not reach reads the channel fresh" do
+    condition = stub_passive_listening(event_type: "passive_listen_channel")
+    cursor = passive_ts(3.hours)
+    condition.configuration["channel_timestamps"] = { PASSIVE_CHANNEL => cursor }
+    condition.configuration["bot_activity_timestamps"] = { PASSIVE_CHANNEL => passive_ts(1.hour) }
+    condition.save!
+
+    new_ts = passive_ts(1.minute)
+    # What an earlier condition in this pass read: 50 messages, none as old as the cursor.
+    job = SlackTriggerPollerJob.new
+    job.instance_variable_set(:@recent_history, {
+      PASSIVE_CHANNEL => [ passive_message(passive_ts(2.hours), text: "not old enough") ]
+    })
+
+    SlackService.expects(:get_messages_since).with(PASSIVE_CHANNEL, since_ts: cursor).once
+                .returns([ passive_message(new_ts) ])
+    SlackService.expects(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).once
+                .returns([ passive_message(new_ts) ])
+
+    assert_difference("Session.count", 1) do
+      job.send(:process_condition, condition)
+    end
+    assert_equal new_ts, condition.reload.channel_timestamps[PASSIVE_CHANNEL]
   end
 
   # --- Burst control -------------------------------------------------------
@@ -2916,6 +3026,156 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     assert_instance_of SlackService::RateLimitedError, job.instance_variable_get(:@transient_error)
     assert_nil condition.reload.thread_timestamps[thread_key],
       "an unread thread must not get a cursor — the deferred poll has to re-read it"
+  end
+
+  # --- Rotating re-checks yield to a rate limit --------------------------------
+  #
+  # Production: about twelve deferrals an hour, each started by a 429 on a re-check
+  # of a months-old thread from the rotation band, each costing every Slack trigger
+  # 30–120s of polling while Slack had asked for 10s. The rotation is the wake-up
+  # path and can wait; fresh work cannot. So a 429 there ends the pass's rotating
+  # re-checks and leaves the poll alone, and a 429 anywhere else still defers.
+
+  ROTATION_CHANNEL = "C_ROTATION"
+
+  # A passive_listen_thread condition polling ROTATION_CHANNEL and then
+  # PASSIVE_CHANNEL, each tracking 25 aged-out threads (10 hot, 15 rotating through
+  # 10 slots), as the only enabled Slack condition. Returns the condition and each
+  # channel's seeded parents, index 0 the least recently active.
+  def stub_rotation_across_two_channels
+    condition = stub_passive_listening(event_type: "passive_listen_thread")
+    Trigger.where.not(id: condition.trigger_id).update_all(status: "disabled")
+    SlackService.stubs(:list_member_channels).returns([
+      OpenStruct.new(id: ROTATION_CHANNEL, name: "rotation", is_member: true),
+      OpenStruct.new(id: PASSIVE_CHANNEL, name: "general", is_member: true)
+    ])
+
+    rotation_parents = seed_tracked_threads(condition, ROTATION_CHANNEL, 25)
+    rotation_tracked = condition.thread_timestamps.dup
+    general_parents = seed_tracked_threads(condition, PASSIVE_CHANNEL, 25)
+    condition.configuration["thread_timestamps"] = condition.thread_timestamps.merge(rotation_tracked)
+    condition.configuration["channel_timestamps"] = {
+      ROTATION_CHANNEL => passive_ts(3.hours), PASSIVE_CHANNEL => passive_ts(3.hours)
+    }
+    condition.save!
+
+    SlackService.stubs(:get_messages_since).returns([])
+    SlackService.stubs(:get_channel_history).returns([])
+    SlackService.stubs(:get_thread_replies).returns([])
+
+    [ condition, rotation_parents, general_parents ]
+  end
+
+  def tracked_reply_ts(condition, channel_id, parent_ts)
+    condition.thread_timestamps["#{channel_id}:#{parent_ts}"]
+  end
+
+  test "a rate limit on a rotating re-check skips the rest of the rotation without deferring the poll" do
+    condition, rotation_parents, general_parents = stub_rotation_across_two_channels
+
+    # A live conversation in the SECOND channel, met through its recent history after
+    # the rotation has yielded: fresh work, so it still fires.
+    live_parent_ts = passive_ts(5.hours)
+    live_key = "#{PASSIVE_CHANNEL}:#{live_parent_ts}"
+    live_cursor = passive_ts(2.hours)
+    reply_ts = passive_ts(1.minute)
+    condition.configuration["thread_timestamps"][live_key] = live_cursor
+    condition.configuration["participating_threads"] = [ live_key ]
+    condition.save!
+    SlackService.stubs(:get_channel_history).with(PASSIVE_CHANNEL, limit: 50).returns([
+      OpenStruct.new(ts: live_parent_ts, reply_count: 3, latest_reply: reply_ts, user: "U222", thread_ts: nil, bot_id: nil)
+    ])
+    SlackService.expects(:get_thread_replies).with(PASSIVE_CHANNEL, live_parent_ts, oldest: live_cursor).once
+                .returns([ passive_message(reply_ts, thread_ts: live_parent_ts) ])
+
+    # The rotation band of the first channel starts at its lowest key, and the first
+    # re-check in it is the one Slack refuses.
+    rotating = rotation_parents.first(10)
+    SlackService.expects(:get_thread_replies)
+                .with(ROTATION_CHANNEL, rotating.first, oldest: tracked_reply_ts(condition, ROTATION_CHANNEL, rotating.first))
+                .once.raises(production_rate_limit)
+    # Every later rotating re-check, in this channel and the next, is skipped...
+    rotating.drop(1).each do |parent_ts|
+      SlackService.expects(:get_thread_replies)
+                  .with(ROTATION_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, ROTATION_CHANNEL, parent_ts)).never
+    end
+    general_parents.first(10).each do |parent_ts|
+      SlackService.expects(:get_thread_replies)
+                  .with(PASSIVE_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, PASSIVE_CHANNEL, parent_ts)).never
+    end
+    # ...and the hot band of the next channel is still re-checked.
+    general_parents.last(10).each do |parent_ts|
+      SlackService.expects(:get_thread_replies)
+                  .with(PASSIVE_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, PASSIVE_CHANNEL, parent_ts)).once.returns([])
+    end
+
+    rotating_cursors = rotating.index_with { |parent_ts| tracked_reply_ts(condition, ROTATION_CHANNEL, parent_ts) }
+
+    job = SlackTriggerPollerJob.new
+    job.expects(:retry_job).never
+
+    lines = capture_log_lines do
+      assert_difference("Session.count", 1) { job.perform_now }
+    end
+
+    assert_nil job.instance_variable_get(:@transient_error), "a yielded rotation must not defer the poll"
+    assert_empty lines.grep(/deferring/)
+    assert_empty lines.grep(/^ERROR/)
+    yields = lines.grep(/^WARN.*Rotating re-checks of aged-out threads yielded to a Slack rate limit/)
+    assert_equal 1, yields.size, "one WARN per pass, however many re-checks were skipped"
+    # 10 in the first channel (including the one Slack refused) and 10 in the second.
+    assert_includes yields.first, "skipped 20"
+
+    condition.reload
+    assert_equal reply_ts, condition.thread_timestamps[live_key]
+    # The first channel's rotation had already advanced before the 429; the second
+    # channel's never offered its turn, so it keeps its place.
+    assert_equal "#{ROTATION_CHANNEL}:#{rotating.last}", condition.thread_recheck_cursors[ROTATION_CHANNEL]
+    assert_nil condition.thread_recheck_cursors[PASSIVE_CHANNEL]
+    # Skipped threads lose only their turn: their cursors are untouched.
+    assert_equal rotating_cursors,
+                 rotating.index_with { |parent_ts| tracked_reply_ts(condition, ROTATION_CHANNEL, parent_ts) }
+  end
+
+  test "a rate limit on a hot-band re-check still defers the poll" do
+    condition, rotation_parents, _general_parents = stub_rotation_across_two_channels
+    hot_parent_ts = rotation_parents.last
+    SlackService.stubs(:get_thread_replies)
+                .with(ROTATION_CHANNEL, hot_parent_ts, oldest: tracked_reply_ts(condition, ROTATION_CHANNEL, hot_parent_ts))
+                .raises(production_rate_limit)
+
+    job = SlackTriggerPollerJob.new
+    # 30s: the backoff floor, which outlives Slack's own 10s Retry-After.
+    job.expects(:retry_job).with(wait: 30)
+
+    lines = capture_log_lines { job.perform_now }
+
+    assert_equal 1, lines.grep(/^WARN.*passively checking thread #{Regexp.escape(hot_parent_ts)} in #{ROTATION_CHANNEL}/).size
+    assert_empty lines.grep(/yielded to a Slack rate limit/)
+  end
+
+  test "a rate limit on a recent-window thread still defers the poll and does not stop the rotation" do
+    condition, rotation_parents, _general_parents = stub_rotation_across_two_channels
+    recent_parent_ts = passive_ts(5.hours)
+    SlackService.stubs(:get_channel_history).with(ROTATION_CHANNEL, limit: 50).returns([
+      OpenStruct.new(ts: recent_parent_ts, reply_count: 2, latest_reply: passive_ts(1.minute),
+                     user: "U222", thread_ts: nil, bot_id: nil)
+    ])
+    SlackService.stubs(:get_thread_replies).with(ROTATION_CHANNEL, recent_parent_ts, oldest: nil)
+                .raises(production_rate_limit)
+    # The rotation band after it is still re-checked in full.
+    rotation_parents.first(10).each do |parent_ts|
+      SlackService.expects(:get_thread_replies)
+                  .with(ROTATION_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, ROTATION_CHANNEL, parent_ts)).once.returns([])
+    end
+
+    job = SlackTriggerPollerJob.new
+    job.expects(:retry_job).with(wait: 30)
+
+    lines = capture_log_lines { job.perform_now }
+
+    assert_instance_of SlackService::RateLimitedError, job.instance_variable_get(:@transient_error)
+    assert_empty lines.grep(/yielded to a Slack rate limit/)
   end
 
   # The half that matters. A 429 that OUTLIVES its deferrals has stopped being

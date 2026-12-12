@@ -6169,6 +6169,11 @@ tick that lands. What it does not fix is the delay. A `last_message_ts` cursor m
 message that should have fired it. After five deferrals (about fifteen minutes) the job stops
 deferring, alerts, and lets the ordinary once-a-minute cron take over.
 
+A 429 on a rotating re-check of an aged-out thread is the exception: it ends that poll's rotating
+re-checks and does not defer the poll. A thread waiting for its rotation turn can therefore wait one
+rotation longer under sustained rate limiting. That is a reply to a thread that had gone quiet
+arriving later. Live threads are in the hot band, which still defers.
+
 Fixed in [#77](https://github.com/tadasant/zimmer/issues/77). The delay above is what that fix traded
 the dropped ticks for.
 
