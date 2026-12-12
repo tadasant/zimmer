@@ -1688,15 +1688,12 @@ unwinding mid-sweep would skip them and replay finished units as duplicate sessi
 rescues record the failure instead, the sweep completes its bookkeeping, and the deferral happens
 once at the end.
 
-One failure is answered without a deferral. A 429 on a re-check of an aged-out tracked thread —
-the hot band or the wake-up rotation in `rotating_recheck_slice` — ends aged-out re-checks for the
-rest of the pass, in every channel and condition, and is not recorded for the deferral. The pass
-logs one WARN with the number of re-checks it skipped. Those threads' own cursors never move, and a
-channel's rotation cursor moves only if its re-checks had begun, so they lose only their turn. The
-hot band yields as well because the `conversations.replies` budget is shared across channels: one
-channel's rotation spending it makes the next channel's hot re-check hit the limit. A deferral there
-would hold every Slack trigger for 30–120s to re-check threads whose parents scrolled out of recent
-history, and in
+One failure is answered without a deferral. A 429 on a *rotating* re-check of an aged-out tracked
+thread (the wake-up rotation in `rotating_recheck_slice`) ends the rotating re-checks for the rest
+of the pass, in every channel and condition, and is not recorded for the deferral. The pass logs one
+WARN with the number of re-checks it skipped. The rotation cursor was written before the re-checks
+began and the skipped threads' own cursors never move, so they lose only their turn. A deferral
+there would hold every Slack trigger for 30–120s to re-check a thread that had gone quiet, and in
 production that came to about twelve deferrals an hour.
 
 Those unit rescues log a `TransientError` at **WARN**, and that is load-bearing. The deferral

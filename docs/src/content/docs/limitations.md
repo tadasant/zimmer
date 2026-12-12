@@ -6169,10 +6169,10 @@ tick that lands. What it does not fix is the delay. A `last_message_ts` cursor m
 message that should have fired it. After five deferrals (about fifteen minutes) the job stops
 deferring, alerts, and lets the ordinary cron cadence take over.
 
-A 429 on a re-check of an aged-out thread is the exception: it ends that poll's aged-out re-checks,
-hot band included, and does not defer the poll. Under sustained rate limiting a reply in a thread
-whose parent has scrolled out of recent history can therefore wait a pass or a rotation longer.
-Threads whose parent is still in recent history are not affected; a 429 there still defers.
+A 429 on a rotating re-check of an aged-out thread is the exception: it ends that poll's rotating
+re-checks and does not defer the poll. A thread waiting for its rotation turn can therefore wait one
+rotation longer under sustained rate limiting. That is a reply to a thread that had gone quiet
+arriving later. Live threads are in the hot band, which still defers.
 
 A deferred pass keeps its kind, so a fresh pass deferred at :40 holds the slot through the :00 tick
 of the full pass behind it, and that minute's aged-out re-checks wait. The next fresh pass after the

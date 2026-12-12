@@ -3032,7 +3032,7 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
       "an unread thread must not get a cursor — the deferred poll has to re-read it"
   end
 
-  # --- Aged-out re-checks yield to a rate limit --------------------------------
+  # --- Rotating re-checks yield to a rate limit --------------------------------
   #
   # Production: about twelve deferrals an hour, each started by a 429 on a re-check
   # of a months-old thread from the rotation band, each costing every Slack trigger
@@ -3074,7 +3074,7 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     condition.thread_timestamps["#{channel_id}:#{parent_ts}"]
   end
 
-  test "a rate limit on a rotating re-check skips the rest of the aged-out re-checks without deferring the poll" do
+  test "a rate limit on a rotating re-check skips the rest of the rotation without deferring the poll" do
     condition, rotation_parents, general_parents = stub_rotation_across_two_channels
 
     # A live conversation in the SECOND channel, met through its recent history after
@@ -3107,10 +3107,10 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
       SlackService.expects(:get_thread_replies)
                   .with(PASSIVE_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, PASSIVE_CHANNEL, parent_ts)).never
     end
-    # ...and so is the next channel's hot band: every aged-out re-check yields.
+    # ...and the hot band of the next channel is still re-checked.
     general_parents.last(10).each do |parent_ts|
       SlackService.expects(:get_thread_replies)
-                  .with(PASSIVE_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, PASSIVE_CHANNEL, parent_ts)).never
+                  .with(PASSIVE_CHANNEL, parent_ts, oldest: tracked_reply_ts(condition, PASSIVE_CHANNEL, parent_ts)).once.returns([])
     end
 
     rotating_cursors = rotating.index_with { |parent_ts| tracked_reply_ts(condition, ROTATION_CHANNEL, parent_ts) }
@@ -3125,11 +3125,10 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     assert_nil job.instance_variable_get(:@transient_error), "a yielded rotation must not defer the poll"
     assert_empty lines.grep(/deferring/)
     assert_empty lines.grep(/^ERROR/)
-    yields = lines.grep(/^WARN.*Re-checks of aged-out threads yielded to a Slack rate limit/)
+    yields = lines.grep(/^WARN.*Rotating re-checks of aged-out threads yielded to a Slack rate limit/)
     assert_equal 1, yields.size, "one WARN per pass, however many re-checks were skipped"
-    # 10 in the first channel (including the one Slack refused) and 20 in the second:
-    # its hot band and its rotation.
-    assert_includes yields.first, "skipped 30"
+    # 10 in the first channel (including the one Slack refused) and 10 in the second.
+    assert_includes yields.first, "skipped 20"
 
     condition.reload
     assert_equal reply_ts, condition.thread_timestamps[live_key]
@@ -3142,26 +3141,21 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
                  rotating.index_with { |parent_ts| tracked_reply_ts(condition, ROTATION_CHANNEL, parent_ts) }
   end
 
-  test "a rate limit on a hot-band re-check yields too, without deferring the poll" do
+  test "a rate limit on a hot-band re-check still defers the poll" do
     condition, rotation_parents, _general_parents = stub_rotation_across_two_channels
     hot_parent_ts = rotation_parents.last
-    hot_cursor = tracked_reply_ts(condition, ROTATION_CHANNEL, hot_parent_ts)
     SlackService.stubs(:get_thread_replies)
-                .with(ROTATION_CHANNEL, hot_parent_ts, oldest: hot_cursor)
+                .with(ROTATION_CHANNEL, hot_parent_ts, oldest: tracked_reply_ts(condition, ROTATION_CHANNEL, hot_parent_ts))
                 .raises(production_rate_limit)
 
     job = SlackTriggerPollerJob.new
-    job.expects(:retry_job).never
+    # 30s: the backoff floor, which outlives Slack's own 10s Retry-After.
+    job.expects(:retry_job).with(wait: 30)
 
     lines = capture_log_lines { job.perform_now }
 
-    assert_nil job.instance_variable_get(:@transient_error)
-    assert_equal 1, lines.grep(/^WARN.*Re-checks of aged-out threads yielded to a Slack rate limit/).size
-    assert_empty lines.grep(/deferring poll/)
-    # The thread Slack refused keeps its cursor, so its next re-check loses nothing.
-    assert_equal hot_cursor, tracked_reply_ts(condition.reload, ROTATION_CHANNEL, hot_parent_ts)
-    # A channel reached after the yield never offered its rotation, so it keeps its place.
-    assert_nil condition.thread_recheck_cursors[PASSIVE_CHANNEL]
+    assert_equal 1, lines.grep(/^WARN.*passively checking thread #{Regexp.escape(hot_parent_ts)} in #{ROTATION_CHANNEL}/).size
+    assert_empty lines.grep(/yielded to a Slack rate limit/)
   end
 
   test "a rate limit on a recent-window thread still defers the poll and does not stop the rotation" do
