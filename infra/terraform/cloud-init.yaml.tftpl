@@ -278,10 +278,34 @@ runcmd:
   #    (nestybox/sysbox#1011), so no sysbox container starts without this. It is
   #    global -- every container on the host loses its own time namespace -- and it
   #    is not surfaced in `docker info`. Removing it is tracked in tadasant/zimmer#421.
+  # 4. The package is verified before it is installed. It runs as root on every new
+  #    host, so the download is checked against the SHA-256 nestybox publishes in the
+  #    v0.7.0 release notes, and a file that does not match is never handed to dpkg.
+  #    (This URL used to be downloads.nestybox.com/.../sysbox-ce_0.7.0-0.linux_amd64.deb,
+  #    which now redirects to a GitHub asset that no longer exists; the release's asset
+  #    is sysbox-ce_0.7.0.linux_amd64.deb, whose control file says Version: 0.7.0.linux.)
+  # 5. A failed install does NOT stop provisioning: the Tailscale join and the deploy
+  #    keys below must still happen, or the box is unreachable and nothing can say why.
+  #    It is recorded instead -- /var/lib/zimmer/sysbox-install-failed names the stage
+  #    that failed, and the line is in cloud-init's log -- and the deploy workflow's
+  #    sysbox preflight prints that file. Before this, `apt-get install ... || true`
+  #    meant every new droplet came up without sysbox and said so nowhere.
   - apt-get install -y jq fuse3 rsync
-  - curl -fsSL -o /tmp/sysbox.deb https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
-  - apt-get install -y /tmp/sysbox.deb || true
-  - rm -f /tmp/sysbox.deb
+  - |
+    zimmer_sysbox_failed() {
+      mkdir -p /var/lib/zimmer
+      echo "sysbox install failed at $(date -u +%Y-%m-%dT%H:%M:%SZ): $1" > /var/lib/zimmer/sysbox-install-failed
+      echo "ZIMMER ERROR: sysbox install failed: $1 (recorded in /var/lib/zimmer/sysbox-install-failed)" >&2
+    }
+    rm -f /var/lib/zimmer/sysbox-install-failed
+    if ! curl -fsSL --retry 3 -o /tmp/sysbox.deb https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb; then
+      zimmer_sysbox_failed "download of sysbox-ce_0.7.0.linux_amd64.deb failed"
+    elif ! echo "eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9  /tmp/sysbox.deb" | sha256sum -c --status; then
+      zimmer_sysbox_failed "sysbox-ce_0.7.0.linux_amd64.deb does not match the published SHA-256; not installed"
+    elif ! apt-get install -y /tmp/sysbox.deb; then
+      zimmer_sysbox_failed "apt-get install of the verified sysbox package failed"
+    fi
+    rm -f /tmp/sysbox.deb
   # A BLOCK SCALAR, not a plain one, and that is load-bearing: the jq filter below
   # contains `": "` (a colon and a space), which in a YAML plain scalar starts an
   # implicit mapping key. As `- jq ...` this line does not parse, and a cloud-config
@@ -292,7 +316,9 @@ runcmd:
   - |
     jq --indent 4 '.runtimes |= (. // {}) + {"sysbox-runc": {"path": "/usr/bin/sysbox-runc"}} | .features |= (. // {}) + {"time-namespaces": false}' /etc/docker/daemon.json > /tmp/dj.json 2>/dev/null || echo '{"runtimes":{"sysbox-runc":{"path":"/usr/bin/sysbox-runc"}},"features":{"time-namespaces":false}}' > /tmp/dj.json
   - install -m 0644 /tmp/dj.json /etc/docker/daemon.json && rm -f /tmp/dj.json
-  - systemctl enable --now sysbox-mgr sysbox-fs || true
+  - |
+    systemctl enable --now sysbox-mgr sysbox-fs ||
+      { mkdir -p /var/lib/zimmer; echo "sysbox services failed to start at $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /var/lib/zimmer/sysbox-install-failed; echo "ZIMMER ERROR: sysbox services failed to start" >&2; }
   - systemctl restart docker
   # Docker is up, so DOCKER-USER exists; see "Refuse the cloud metadata service" above.
   - systemctl daemon-reload

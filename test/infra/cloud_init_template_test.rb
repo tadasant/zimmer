@@ -133,6 +133,31 @@ class CloudInitTemplateTest < ActiveSupport::TestCase
     end
   end
 
+  # The bug this guards: downloads.nestybox.com's v0.7.0 URL began redirecting to a GitHub
+  # asset that no longer existed, and `apt-get install /tmp/sysbox.deb || true` swallowed the
+  # failure, so every new droplet came up without sysbox and said so nowhere (zimmer#1601's
+  # staging check, run 49023207696). The package runs as root on every host, so it is also
+  # verified against the SHA-256 nestybox publishes before dpkg ever sees it.
+  SYSBOX_SHA256 = "eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9"
+
+  test "every rendering installs sysbox only after verifying its published checksum, and records a failure" do
+    [ true, false ].repeated_permutation(2) do |tailscale, domain|
+      runcmd = CloudInitRender.parse("tailscale_enabled" => tailscale, "domain" => domain ? "zimmer.example.com" : "")["runcmd"].map(&:to_s)
+      install = runcmd.find { |cmd| cmd.include?("/tmp/sysbox.deb") && cmd.include?("apt-get install") }
+
+      assert install, "runcmd no longer installs sysbox"
+      assert_includes install, "#{SYSBOX_SHA256}  /tmp/sysbox.deb"
+      assert_includes install, "sha256sum -c"
+      assert install.index("sha256sum -c") < install.index("apt-get install -y /tmp/sysbox.deb"),
+        "the checksum must be checked before the package is installed"
+      assert_includes install, "/var/lib/zimmer/sysbox-install-failed", "a failed install must be recorded"
+      refute_match(/sysbox\.deb\s*\|\|\s*true/, runcmd.join("\n"), "a swallowed install is the bug this guards")
+      assert runcmd.index(install) < (runcmd.index { |cmd| cmd.include?("kamal_deploy.pub") } || runcmd.size),
+        "the install must not be able to stop the deploy key being authorized; it records, it does not exit"
+      refute_match(/^\s*exit\b/, install, "an exit here would skip Tailscale and the deploy keys, leaving the box unreachable")
+    end
+  end
+
   # The bug this guards: DigitalOcean force-expires root's password on a droplet created with
   # no DO-registered key (ssh_key_fingerprints is deliberately empty), and pam_unix then rejects
   # every real-OpenSSH session on :2222 AFTER publickey auth succeeds. Tailscale SSH does not run

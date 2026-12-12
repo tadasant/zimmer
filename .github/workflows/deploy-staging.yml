@@ -549,6 +549,10 @@ jobs:
             ssh root@"${STAGING_HOST}" 'cat /etc/docker/daemon.json' || true
             echo "--- sysbox units ---"
             ssh root@"${STAGING_HOST}" 'systemctl is-active sysbox sysbox-mgr sysbox-fs' || true
+            # cloud-init records why the install failed instead of stopping provisioning
+            # (infra/terraform/cloud-init.yaml.tftpl, the sysbox block).
+            echo "--- cloud-init's sysbox install record ---"
+            ssh root@"${STAGING_HOST}" 'cat /var/lib/zimmer/sysbox-install-failed 2>/dev/null || echo "(no failure recorded)"' || true
             echo "::error::Install sysbox (docs/operate/nested-docker.md, 'Turning it on'), or re-run"
             echo "::error::this workflow with nested_docker unchecked to deploy under plain runc."
             exit 1
