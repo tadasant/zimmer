@@ -494,8 +494,8 @@ jobs:
       #
       # This declines the restart -- the upgrade still lands -- by dropping one snippet into
       # /etc/needrestart/conf.d. Production converges the same override from the private deploy
-      # repo's sysbox provisioning; nothing in THIS repo provisions sysbox (the step below only
-      # preflights it), so staging needs its own convergence point and this is it (#775).
+      # repo's sysbox provisioning. Staging converges sysbox itself in the step below, and this
+      # drop-in is its own convergence point (#775).
       #
       # Ordered here for two reasons. Before the preflight, so a host being repaired still gets
       # the drop-in even if the preflight then refuses the deploy. And before the cutover, so the
@@ -509,6 +509,19 @@ jobs:
         env:
           STAGING_HOST: ${{ steps.host.outputs.staging_host }}
         run: bash scripts/install-needrestart-sysbox-dropin.sh "$STAGING_HOST"
+
+      # Install or repair sysbox before the preflight checks it. cloud-init installs it at
+      # droplet creation, but best-effort: a failed install there does not stop the boot,
+      # and daemon.json still names the runtime. Staging is destroyed when idle and
+      # re-created by the next deploy, so a cloud-init install that breaks (the .deb URL
+      # started returning 404 in December 2026) shows up as a fresh box with no
+      # /usr/bin/sysbox-runc. A no-op on a healthy host. The preflight below still fails the
+      # deploy if a sysbox container cannot start after this. See scripts/converge-sysbox.sh.
+      - name: Converge sysbox (install or repair)
+        if: ${{ inputs.nested_docker }}
+        env:
+          STAGING_HOST: ${{ steps.host.outputs.staging_host }}
+        run: bash scripts/converge-sysbox.sh "$STAGING_HOST"
 
       # Staging deploys the worker under sysbox so agent sessions get their own Docker
       # daemon. That needs three things on the HOST, and each one missing fails in a

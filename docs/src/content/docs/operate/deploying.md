@@ -2231,6 +2231,17 @@ Production is not on this path: its sysbox provisioning lives in the private com
 and already converges the same override on every production deploy. Staging had no equivalent,
 which is what [#775](https://github.com/tadasant/zimmer/issues/775) was about.
 
+### sysbox itself is converged on every deploy
+
+`Converge sysbox (install or repair)` runs `scripts/converge-sysbox.sh` against the staging
+droplet when `nested_docker` is on, right before the sysbox preflight. On a healthy host it is
+a no-op. On a host where sysbox is missing it installs the pinned, checksum-verified `.deb` and
+restarts Docker, so the preflight that follows checks a repaired box instead of failing on a
+fresh droplet whose best-effort cloud-init install broke. That is how staging failed on
+2026-12-12. The preflight is unchanged and still refuses the deploy if a sysbox container
+cannot start. Details in
+[Staging installs or repairs sysbox on every deploy](/operate/nested-docker/#staging-installs-or-repairs-sysbox-on-every-deploy).
+
 ### The worker watchdog is converged on every deploy
 
 Everything above proves the deploy is healthy *at the moment it finishes*. `Install the worker
