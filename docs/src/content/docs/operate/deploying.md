@@ -1555,6 +1555,14 @@ prove the build is unchanged. Two are in place:
 which is already what Astro 7 requires. Remove an override once the parent's own range allows the
 patched version.
 
+**A gem Dependabot cannot patch is usually a transitive one, fixed with a conservative lock update.**
+Dependabot's bundler security job won't move a gem that the Gemfile does not name. It reports
+`security_update_not_possible` with an empty `conflicting-dependencies` list, even when nothing pins
+the gem. `rack`, `websocket-driver`, `crass`, `mail` and `json` all failed that way. The fix is
+`bundle lock --conservative --minor --update <gem>...`, which moves only the named gems and keeps
+them within their current major version, then a PR for the lockfile. Check first that the advisory
+lists a patched version.
+
 ### CI failure alerts
 
 When **any** workflow in this repo fails on `main`, `alert-ci-failure.yml` posts the
