@@ -1611,6 +1611,17 @@ prove the build is unchanged. Two are in place:
 which is already what Astro 7 requires. Remove an override once the parent's own range allows the
 patched version.
 
+**A transitive gem Dependabot cannot patch is fixed with a conservative lock update.** Dependabot's
+bundler security job has failed with `security_update_not_possible` for gems the Gemfile does not
+name: `rack`, `websocket-driver`, `crass`, `mail` and `json`. Each time it reported "Requirements to
+unlock update_not_possible", an empty `conflicting-dependencies` list, and a "latest resolvable"
+version that `bundle lock` resolves past without conflict. Why its resolver stops there is not
+established. The job runs with `allowed-updates: direct` (no `allow:` in `dependabot.yml`), but the
+npm security jobs run with the same setting and do patch transitive packages. The workaround is
+`bundle lock --conservative --minor --update <gem>...`, then a PR for the lockfile. That moves only
+the named gems and prefers minor and patch releases; add `--strict` to forbid anything larger. Check
+first that the advisory lists a patched version.
+
 ### CI failure alerts
 
 When **any** workflow in this repo fails on `main`, `alert-ci-failure.yml` posts the
@@ -2275,6 +2286,17 @@ snippet written there would never reach a box that already exists.
 Production is not on this path: its sysbox provisioning lives in the private companion repo
 and already converges the same override on every production deploy. Staging had no equivalent,
 which is what [#775](https://github.com/tadasant/zimmer/issues/775) was about.
+
+### sysbox itself is converged on every deploy
+
+`Converge sysbox (install or repair)` runs `scripts/converge-sysbox.sh` against the staging
+droplet when `nested_docker` is on, right before the sysbox preflight. On a healthy host it is
+a no-op. On a host where sysbox is missing it installs the pinned, checksum-verified `.deb` and
+restarts Docker, so the preflight that follows checks a repaired box instead of failing on a
+fresh droplet whose best-effort cloud-init install broke. That is how staging failed on
+2026-12-12. The preflight is unchanged and still refuses the deploy if a sysbox container
+cannot start. Details in
+[Staging installs or repairs sysbox on every deploy](/operate/nested-docker/#staging-installs-or-repairs-sysbox-on-every-deploy).
 
 ### The worker watchdog is converged on every deploy
 

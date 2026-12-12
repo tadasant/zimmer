@@ -269,18 +269,39 @@ runcmd:
   # 1. fuse3 is a hard dependency the package does NOT pull in. Without fusermount3
   #    on PATH, sysbox-fs fails container pre-registration with an error that names
   #    neither fuse nor the missing binary.
-  # 2. The .deb's postinst REFUSES to run while any container exists, and tells you
-  #    to `docker rm $(docker ps -a -q) -f`. That is fine here -- cloud-init runs
-  #    before any container exists -- but it is why an EXISTING droplet cannot simply
-  #    apt-install it. See docs/operate/nested-docker.md for the by-hand route.
+  # 2. The .deb REFUSES to install while any container exists, unless daemon.json
+  #    already has the `bip` and `default-address-pools` keys it would otherwise add
+  #    (adding them needs a Docker restart), and tells you to
+  #    `docker rm $(docker ps -a -q) -f`. That is fine here -- cloud-init runs before
+  #    any container exists. scripts/converge-sysbox.sh pre-seeds the two keys, which
+  #    is how the deploy repairs a box that already has containers.
   # 3. features.time-namespaces=false is a WORKAROUND, not configuration. Docker puts
   #    a time namespace in every container's OCI spec and sysbox rejects it
   #    (nestybox/sysbox#1011), so no sysbox container starts without this. It is
   #    global -- every container on the host loses its own time namespace -- and it
   #    is not surfaced in `docker info`. Removing it is tracked in tadasant/zimmer#421.
+  #
+  # 4. The pin is the GitHub release asset plus its sha256, not the
+  #    downloads.nestybox.com redirect: that redirect started pointing at a file name
+  #    the release does not have, and every droplet created after that booted without
+  #    sysbox. scripts/converge-sysbox.sh carries the same three values (the deploy
+  #    repairs a box this block failed on); test/scripts/converge_sysbox_test.rb fails
+  #    if the two drift apart.
+  #
+  # Best-effort: a failed install must not abort the rest of this boot script
+  # (cloud-init concatenates every runcmd entry into ONE /bin/sh script), and the
+  # staging deploy's "Converge sysbox" step repairs it. An explicit `&&` chain, NOT a
+  # `( set -e; ... ) || echo` subshell: errexit is ignored inside anything whose
+  # status `||` tests, so that form would run apt-get on a .deb that failed its
+  # checksum.
   - apt-get install -y jq fuse3 rsync
-  - curl -fsSL -o /tmp/sysbox.deb https://downloads.nestybox.com/sysbox/releases/v0.7.0/sysbox-ce_0.7.0-0.linux_amd64.deb
-  - apt-get install -y /tmp/sysbox.deb || true
+  - |
+    sysbox_url=https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
+    sysbox_sha=eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9
+    curl -fsSL --retry 3 -o /tmp/sysbox.deb "$sysbox_url" \
+      && echo "$sysbox_sha  /tmp/sysbox.deb" | sha256sum -c - \
+      && apt-get install -y /tmp/sysbox.deb \
+      || echo "sysbox install failed; the deploy's converge step will repair it"
   - rm -f /tmp/sysbox.deb
   # A BLOCK SCALAR, not a plain one, and that is load-bearing: the jq filter below
   # contains `": "` (a colon and a space), which in a YAML plain scalar starts an
