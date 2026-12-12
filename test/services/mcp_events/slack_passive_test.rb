@@ -372,7 +372,7 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
 
     assert_kind_of Session, outcome
     assert_equal "slack:#{CHANNEL}:#{ts}", outcome.metadata["mcp_event_id"]
-    assert_equal "mcp_event", TriggerEventClaim.sole.claimed_via
+    assert_equal "mcp_event_webhook", TriggerEventClaim.sole.claimed_via
     assert_equal @feed.id, TriggerEventClaim.sole.trigger_condition_id
   end
 

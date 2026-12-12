@@ -160,7 +160,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/dashboards/live_conversation_dashboard.rb
     app/dashboards/session_dashboard.rb
     app/jobs/agent_session_job.rb
-    app/jobs/slack_event_job.rb
+    app/jobs/concerns/slack_trigger_firing.rb
     app/models/enqueued_message.rb
     app/models/live_conversation.rb
     app/models/session.rb
