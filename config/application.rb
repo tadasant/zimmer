@@ -49,6 +49,12 @@ module Zimmer
     require_relative "../lib/middleware/digested_asset_cache_headers"
     config.middleware.insert_before ActionDispatch::Static, DigestedAssetCacheHeaders
 
+    # A client-sent `Forwarded` header is dropped before RemoteIp can read it: no proxy
+    # on Zimmer's path sets one, and a forged one makes Rails 8.1.4.1+ raise from the
+    # request logger as a bare 500. See StripForwardedHeader.
+    require_relative "../lib/middleware/strip_forwarded_header"
+    config.middleware.insert_before ActionDispatch::RemoteIp, StripForwardedHeader
+
     # Outermost, so its total covers everything this process does for the request.
     require_relative "../lib/middleware/slow_mcp_request_log"
     config.middleware.insert_before 0, SlowMcpRequestLog
