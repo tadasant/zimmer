@@ -247,6 +247,15 @@ condition never reads or writes the channel-engagement signal. Each pays only fo
 history calls its own signal needs — both still sweep top-level messages per channel per poll, since
 that cursor is what a first-sight thread falls back to.
 
+A trigger carrying both conditions does not pay for that sweep twice. Within one poll, the channel
+list and each channel's last 50 top-level messages are read once and shared. The second condition
+takes its new messages from that same slice when the slice reaches back to its cursor, so a channel
+costs it no Slack call at all. When the slice does not reach that far — the condition's cursor is
+more than 50 messages behind — it reads the channel fresh, as the first one did. bot_mention
+conditions reuse the channel list but always read history fresh: their thread scan and their channel
+cursor have to come from reads in the right order, and a slice taken earlier in the poll would break
+that.
+
 Participation is answered without ever re-reading a thread's history. The first time a thread is
 seen there is no cursor, so the read returns the whole thread — that read decides participation.
 After that, every reply Zimmer has not already inspected is in the tail, and a thread it has spoken
@@ -383,6 +392,16 @@ threads per poll as a truncation would. The wait is latency, not loss: a thread'
 untouched while it waits its turn, so when its slot comes up the fetch still starts from the last
 reply Zimmer saw. A channel tracking fewer threads than the budget rotates nothing and writes no
 cursor.
+
+The rotating half is also the first thing a poll gives up under a rate limit. When Slack answers a
+rotating re-check with a 429, the poll stops rotating re-checks for the rest of that pass, in every
+channel and condition, and logs one WARN saying how many it skipped. It does **not** defer the poll:
+a deferral holds every Slack trigger for 30 seconds or more, which is too much to pay for a wake-up
+check on a quiet thread. The channel where the 429 landed had already advanced its rotation cursor,
+so its skipped threads lose that turn. Channels met after it keep their cursor, so their threads get
+the turn on the next poll. No reply is lost either way, because a skipped thread's own cursor does
+not move. A 429 on the hot band, on a thread found in recent history, or on a channel read still
+defers the poll as below.
 
 Two things the budget does *not* bound, both of which matter when a thread is reached across a long
 gap rather than at the ordinary cadence. `conversations.replies` paginates at 100, so a thread with
@@ -3457,6 +3476,10 @@ Nothing is lost — `last_message_ts` is a cursor, so the next successful poll s
 — but a trigger can fire minutes after the message that should have fired it. A throttle absorbed
 this way logs at WARN, precisely because nothing was lost. After five deferrals the job logs at
 ERROR, alerts, and the ordinary once-a-minute cadence takes over.
+
+One 429 does not defer: a rate limit on a rotating re-check of an aged-out thread ends that poll's
+rotating re-checks instead, and the poll carries on. See
+[Re-checking more threads than one poll can afford](#re-checking-more-threads-than-one-poll-can-afford).
 :::
 
 :::note[Triggers have no input validation — this is a known design gap]
