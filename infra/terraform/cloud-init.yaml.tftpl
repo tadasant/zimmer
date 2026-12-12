@@ -191,9 +191,14 @@ write_files:
     permissions: "0755"
     content: |
       #!/bin/sh
-      # Idempotent: insert the REJECT only if it is not already there.
+      # Idempotent: insert the REJECT only if it is not already there. Fails, so the unit
+      # shows failed, if FORWARD does not jump to DOCKER-USER (Docker's nftables firewall
+      # backend, for one): a rule in a chain nothing consults protects nothing.
       set -eu
-      iptables -w -N DOCKER-USER 2>/dev/null || true
+      if ! iptables -w -C FORWARD -j DOCKER-USER 2>/dev/null; then
+        echo "FORWARD does not jump to DOCKER-USER; the metadata block would protect nothing" >&2
+        exit 1
+      fi
       iptables -w -C DOCKER-USER -d 169.254.169.254 -j REJECT 2>/dev/null ||
         iptables -w -I DOCKER-USER 1 -d 169.254.169.254 -j REJECT
   - path: /etc/systemd/system/zimmer-metadata-block.service

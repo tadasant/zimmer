@@ -2133,6 +2133,8 @@ every time Docker starts. No container holds `CAP_NET_ADMIN` in the host's names
 delete it. It is only on droplets created since it landed. cloud-init runs once, when a droplet is
 created, and `user_data` is under `ignore_changes`, so an existing droplet has only the in-worker
 speed bump until it is rebuilt ([what a rebuild involves](/operate/provisioning/#terraform-variables)).
+Nothing converges it onto a running droplet, and no surface reachable without SSH says whether a
+given droplet has it.
 
 Zimmer used to *say* otherwise. `Session::EXECUTION_PROVIDERS` accepted `remote_sandbox`, the MCP
 `start_session` tool listed it in its enum and described it as "runs in isolated sandbox," and the

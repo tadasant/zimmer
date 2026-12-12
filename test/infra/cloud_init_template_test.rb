@@ -105,18 +105,23 @@ class CloudInitTemplateTest < ActiveSupport::TestCase
   # chain, re-applied whenever Docker starts. It must be present in every rendering (no gating
   # variable may drop it), installed after Docker is, and enabled so it survives a reboot.
   test "every rendering refuses the metadata service to containers, from a unit tied to docker" do
-    [ true, false ].repeated_permutation(2) do |tailscale, node_exporter|
-      config = CloudInitRender.parse("tailscale_enabled" => tailscale, "node_exporter_enabled" => node_exporter)
+    [ true, false ].repeated_permutation(4) do |host_key, domain, node_exporter, tailscale|
+      config = CloudInitRender.parse(
+        "ssh_host_ed25519_key" => host_key ? "key" : "", "domain" => domain ? "zimmer.example.com" : "",
+        "node_exporter_enabled" => node_exporter, "tailscale_enabled" => tailscale
+      )
       files = config["write_files"].index_by { |f| f["path"] }
 
       script = files.fetch("/usr/local/sbin/zimmer-block-metadata")
       assert_equal "0755", script["permissions"]
+      assert_includes script["content"], "iptables -w -C FORWARD -j DOCKER-USER",
+        "a rule in a DOCKER-USER chain FORWARD never consults must fail the unit, not pass it"
       assert_includes script["content"], "iptables -w -C DOCKER-USER -d 169.254.169.254 -j REJECT"
       assert_includes script["content"], "iptables -w -I DOCKER-USER 1 -d 169.254.169.254 -j REJECT"
       refute_match(/OUTPUT/, script["content"], "the host's own processes (DigitalOcean's agents) still read the metadata service")
 
       unit = files.fetch("/etc/systemd/system/zimmer-metadata-block.service")["content"]
-      %w[After=docker.service PartOf=docker.service WantedBy=docker.service Type=oneshot].each do |line|
+      %w[After=docker.service PartOf=docker.service WantedBy=docker.service Type=oneshot RemainAfterExit=yes].each do |line|
         assert_includes unit, line
       end
 

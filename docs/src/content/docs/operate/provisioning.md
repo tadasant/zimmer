@@ -42,10 +42,15 @@ oneshot tied to `docker.service`, so it re-applies whenever Docker starts. It pu
 every container on a bridge network, including the worker, its agent sessions and their nested
 containers. The host's own processes and host-network containers (Caddy) still reach it. A droplet
 created before the block landed does not have it until it is rebuilt. Rebuilding destroys the droplet
-and creates a new one from `user_data`. The reserved IP and, where it is set, the pinned SSH host key
-carry over ([Hostname stability](#hostname-stability)). The app comes back only on the next deploy
-onto the new box. Check with `iptables -S DOCKER-USER`, or with `systemctl status
-zimmer-metadata-block` on the host.
+and creates a new one from `user_data`. The reserved IP carries over, and so does the SSH host key:
+it is pinned through `ssh_host_ed25519_key` where that is set, and re-pinned by
+`converge-ssh-identity.sh` on staging ([Hostname stability](#hostname-stability)). A staging
+`recreate_droplet: true` run deploys onto the new box in the same workflow. A `terraform taint`
+rebuild brings the app back only on the next deploy. The unit fails instead of passing if `FORWARD`
+does not consult `DOCKER-USER`, as it would not under Docker's nftables firewall backend. The only
+check is on the host (`iptables -S DOCKER-USER`, `systemctl status zimmer-metadata-block`). From
+inside the worker, the in-worker rule refuses the same address, so a refused `curl` there cannot
+tell you whether the host rule is present.
 
 **Secrets** (as `TF_VAR_*`):
 
