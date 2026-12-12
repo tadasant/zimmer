@@ -184,6 +184,9 @@ class AppSetting < ApplicationRecord
     mcp_tool_search_enabled
     warm_clone_pool_active_roots_enabled
     warm_router_process_enabled
+    warm_router_processes
+    warm_clone_pool_size
+    warm_clone_pool_max_clones
     slack_fast_route_shadow_enabled
     slack_fast_route_deliver_enabled
     extension_states
@@ -366,6 +369,14 @@ class AppSetting < ApplicationRecord
   validates :fleet_idle_quiet_backlog_interval_minutes,
     numericality: { only_integer: true, greater_than_or_equal_to: 1, less_than_or_equal_to: 10_080 }
   validate :genesis_class_overrides_well_formed
+  # The pre-warming pool sizes (PrewarmingKnobs). NULL means "not set here": the
+  # knob falls back to its ENV variable, then its shipped default. The bounds are
+  # the clamps the pools applied to the ENV variables.
+  PrewarmingKnobs::KNOBS.each_value do |knob|
+    validates knob.key.to_sym,
+      numericality: { only_integer: true, greater_than_or_equal_to: knob.min, less_than_or_equal_to: knob.max },
+      allow_nil: true
+  end
 
   # Which surface is making this write, for the audit lines below — both of them,
   # since a surface is a surface whichever half of the row it moves. Set by the

@@ -644,7 +644,7 @@ class HealthMonitorService
 
   def warm_clone_pool_status(report)
     unless report[:enabled]
-      return HealthStatus.new(status: :healthy, message: "Off: QUICK_ROUTER_WARM_CLONES is 0, so every session clones cold.")
+      return HealthStatus.new(status: :healthy, message: "Off: warm clones per key is 0 (Settings → Pre-warming, or QUICK_ROUTER_WARM_CLONES), so every session clones cold.")
     end
 
     failing = report[:targets].select { |target| target[:error].present? }

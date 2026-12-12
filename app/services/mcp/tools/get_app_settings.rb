@@ -38,7 +38,8 @@ module Mcp
         so a turn already running keeps what it started with.
 
         Not here: the spot/priority policy and backlog top-up, which live on the same row but are
-        read with `get_spot_policy`.
+        read with `get_spot_policy`; and the pre-warming pool sizes, read with `get_prewarming_report`
+        and changed, in bounded steps, with `set_prewarming_knobs` (the opt-in `prewarming` group).
       DESC
 
       input_schema({ type: "object", properties: {} })
@@ -54,7 +55,7 @@ module Mcp
           *experimental_lines,
           "",
           "Change these with `action_app_settings`. The spot/priority policy on the same row is read " \
-          "with `get_spot_policy`."
+          "with `get_spot_policy`, and the pre-warming pool sizes with `get_prewarming_report`."
         ].join("\n")
       end
 

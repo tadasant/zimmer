@@ -184,7 +184,9 @@ Analyze All batch, because every analysis is a full session. Every `zimmer*` ent
 page's global defaults (`settings` is opt-in too, because those are what every later session runs
 under); `zimmer-settings-readonly` reads them and nothing else. `zimmer-external-apps` is the only
 entry that reaches the opt-in `external_apps` group, which registers [Zimmer plugins](/extend/zimmer-plugins/)
-and mints their keys.
+and mints their keys. `zimmer-prewarming` is the only entry that reaches the opt-in `prewarming`
+group: the pre-warming report and the bounded write that [tunes the warm pool
+sizes](/sessions/spawning/#tuning-the-pool-sizes), one step a day at most, for a scheduled session.
 
 → [Zimmer's MCP server](/extend/mcp-server/) for the tool surface, the scoped variants, and auth.
 

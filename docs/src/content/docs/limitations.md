@@ -9908,7 +9908,7 @@ record stays.
 `WarmClonePool` (`app/services/warm_clone_pool.rb`) keeps one ready clone per pooled key by default.
 Under the `active` scope, a key with 150 or more starts a week gets two. Two Quick Router requests a few seconds apart get one warm start and one cold
 one, because the refill `WarmClonePoolReplenishJob` enqueues on the claim takes about as long as the
-clone it replaces. Raising `QUICK_ROUTER_WARM_CLONES` trades disk (about 160 MB per clone of
+clone it replaces. Raising `warm_clone_pool_size` trades disk (about 160 MB per clone of
 tadasant-internal) for that case. The refill also runs on the `maintenance` lane, so a backed-up
 `maintenance` queue delays it, and requests clone cold until it drains. A volume short of space skips the build, so the pool is empty exactly when a disk is filling.
 
@@ -9929,7 +9929,7 @@ it:
 - **Clones from GitHub.** Every pooled clone is rebuilt about every 45 minutes whether or not anyone
   claims it, so each one is about 32 clones a day. With ten clones of a repository the size of
   tadasant-internal, that is roughly 50 GB a day of clone traffic for the pool alone. `MIN_STARTS` (7 a week) keeps
-  rarely used keys out, and `WARM_CLONE_POOL_MAX_CLONES` bounds the total.
+  rarely used keys out, and `warm_clone_pool_max_clones` bounds the total.
 - **Roots that share a repository share its clone.** Under `active`, every root on the router's key
   claims from the router's pool. The key is sized for all of them, but a burst of other roots'
   starts can still leave a Quick Router request to clone cold.
@@ -9954,7 +9954,7 @@ slows both paths. The production win is a projection from those numbers. `metada
 `/health`, are how it gets measured once it is on. The edges it ships with, all deliberate for now:
 
 - **One request at a time per configuration.** The second of two requests for the same configuration a
-  few seconds apart spawns cold, while the refill boots a replacement. `WARM_ROUTER_PROCESSES` adds
+  few seconds apart spawns cold, while the refill boots a replacement. `warm_router_processes` adds
   configurations, not spares.
 - **A changed trigger starts cold for a while.** The pool learns a configuration from the sessions that
   used it, so after a trigger's servers or skills change, its sessions spawn cold until the new
@@ -9990,6 +9990,25 @@ slows both paths. The production win is a projection from those numbers. `metada
 - **A non-default effort, or an artifact selection the pool does not keep, starts cold.** So does any
   session whose MCP servers need OAuth credentials Zimmer injects.
   So does a request that arrives while the account or its token has just rotated.
+
+## Bounded pre-warming tuning has rough edges
+
+`set_prewarming_knobs` (the `prewarming` MCP group) moves the pool sizes by one step at a time, at
+most once per knob per 20 hours. The edges, all deliberate for now:
+
+- **A person's change resets the agent's clock.** The 20-hour spacing counts changes from every
+  surface, so an agent cannot undo a change made on the Settings page the same day, and has to wait
+  as long after it as after its own.
+- **The held configurations are the worker's last word.** The report reads which configurations the
+  process pool wants from the state the worker last published to the Rails cache. Until the first
+  refill after a deploy it shows none, and a stale state is marked as stale.
+- **Free disk is measured, the clone requirement is not.** The report shows the clones volume's free
+  space and the rule the guard applies, not the guard's per-repository figure, which would mean
+  measuring a recent clone on every read.
+- **The memory figure is a constant.** About 250 MB per warm process is a measurement from
+  development, not a reading of the box.
+- **The ledger is not a lock on ENV.** A knob with no Settings value follows its ENV variable, and an
+  ENV change at a deploy moves the effective value without a ledger row.
 
 ## The Slack fast route has not run against a real Slack thread
 

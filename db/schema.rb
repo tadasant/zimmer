@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_100100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -163,7 +163,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_200000) do
     t.integer "uncategorized_position", default: 0, null: false
     t.datetime "updated_at", null: false
     t.boolean "warm_clone_pool_active_roots_enabled", default: false, null: false
+    t.integer "warm_clone_pool_max_clones"
+    t.integer "warm_clone_pool_size"
     t.boolean "warm_router_process_enabled", default: false, null: false
+    t.integer "warm_router_processes"
   end
 
   create_table "board_categories", force: :cascade do |t|
@@ -1198,6 +1201,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_200000) do
     t.string "version", null: false
     t.index ["status"], name: "index_post_deploy_task_runs_on_status"
     t.index ["version"], name: "index_post_deploy_task_runs_on_version", unique: true
+  end
+
+  create_table "prewarming_decisions", force: :cascade do |t|
+    t.string "actor", null: false
+    t.datetime "created_at", null: false
+    t.integer "from_value"
+    t.string "knob"
+    t.jsonb "metrics", default: {}, null: false
+    t.text "reason", null: false
+    t.integer "to_value"
+    t.index ["created_at"], name: "index_prewarming_decisions_on_created_at"
+    t.index ["knob", "created_at"], name: "index_prewarming_decisions_on_knob_and_created_at"
   end
 
   create_table "push_subscriptions", force: :cascade do |t|

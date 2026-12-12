@@ -119,24 +119,23 @@ module WarmProcessPool
   @mutex = Mutex.new
   @entries = []
   @wanted_signatures = []
+  @wanted_report = []
+  @demand = {}
   @build_failures = {}
   @known_ids = Set.new
 
   class << self
-    # The most processes to keep, each for a different configuration.
-    # WARM_ROUTER_PROCESSES overrides the default; it is clamped to 0–3, and 0
-    # turns the pool off whatever the setting says.
-    def size
-      configured = ENV["WARM_ROUTER_PROCESSES"].presence
-      return DEFAULT_SIZE if configured.nil?
-
-      Integer(configured, 10).clamp(0, 3)
-    rescue ArgumentError
-      DEFAULT_SIZE
+    # The most processes to keep, each for a different configuration: the
+    # `warm_router_processes` knob (PrewarmingKnobs) — the Settings value, else
+    # WARM_ROUTER_PROCESSES, else DEFAULT_SIZE — clamped to 0–3. 0 turns the pool
+    # off whatever the toggle says.
+    def size(setting: nil)
+      PrewarmingKnobs.value("warm_router_processes", setting: setting)
     end
 
     def enabled?
-      size.positive? && AppSetting.current(context: "WarmProcessPool.enabled?").warm_router_process_enabled?
+      setting = AppSetting.current(context: "WarmProcessPool.enabled?")
+      size(setting: setting).positive? && setting.warm_router_process_enabled?
     end
 
     # Whether a session's fresh start should try the pool: it is a router
@@ -298,6 +297,7 @@ module WarmProcessPool
       end
 
       @wanted_signatures = templates.keys
+      @wanted_report = describe_wanted(templates)
       templates.each do |signature, template|
         next if ready_for?(signature)
         next result[:backoff_until] = backoff_until(signature) if backoff_until(signature)
@@ -339,14 +339,21 @@ module WarmProcessPool
         .where("metadata->>'agent_root_key' IN (?)", AgentRootsConfig::ROUTER_ROOT_NAMES)
         .where(created_at: DEMAND_WINDOW.ago..)
         .order(created_at: :desc)
-        .pluck(Arel.sql("metadata->>'warm_process'"), *TEMPLATE_COLUMNS)
+        .pluck(Arel.sql("metadata->>'warm_process'"), Arel.sql("metadata->>'trigger_id'"), *TEMPLATE_COLUMNS)
 
-      groups = rows.map { |outcome, *values| [ learned_template(values), outcome ] }
+      grouped = rows.map { |outcome, trigger_id, *values| [ learned_template(values), outcome, trigger_id ] }
         # #spawn_warm boots Claude Code, at the model's default effort.
-        .select { |session, _| session.agent_runtime == ClaudeAuthProvider::RUNTIME && session.effort_override.blank? }
-        .group_by { |session, _| config_signature(session) }
+        .select { |session, _, _| session.agent_runtime == ClaudeAuthProvider::RUNTIME && session.effort_override.blank? }
+        .group_by { |session, _, _| config_signature(session) }
+      # Every configuration's demand and the triggers behind it, before the cuts
+      # below, so the report can say what the held processes are for.
+      @demand = grouped.transform_values do |uses|
+        { count: uses.size, trigger_ids: uses.filter_map { |_, _, trigger_id| trigger_id }.tally }
+      end
+
+      groups = grouped
         # #deliver! refuses every session whose servers need injected OAuth credentials.
-        .reject { |_, uses| uses.any? { |_, outcome| outcome == "oauth_mcp_servers" } }
+        .reject { |_, uses| uses.any? { |_, outcome, _| outcome == "oauth_mcp_servers" } }
         .select { |_, uses| uses.size >= MIN_DEMAND }
 
       groups
@@ -355,6 +362,33 @@ module WarmProcessPool
     rescue StandardError => e
       logger.warn("Could not read which router configurations are in demand", error: "#{e.class}: #{e.message}")
       {}
+    end
+
+    # What each held configuration is for, in build order: a human label, its
+    # demand over DEMAND_WINDOW and the triggers behind it. Published with the
+    # pool's state, so the web container and `get_prewarming_report` can read it.
+    def describe_wanted(templates)
+      default_signature = templates.keys.first
+      trigger_names = Trigger.where(id: @demand.values.flat_map { |d| d[:trigger_ids].keys }.uniq).pluck(:id, :name).to_h
+      templates.map do |signature, _template|
+        demand = @demand[signature] || { count: 0, trigger_ids: {} }
+        { label: config_label(signature, demand, trigger_names, default: signature == default_signature),
+          demand: demand[:count], default: signature == default_signature,
+          trigger_ids: demand[:trigger_ids].keys.map(&:to_i).sort }
+      end
+    rescue StandardError => e
+      logger.warn("Could not describe the wanted warm process configurations", error: e.message)
+      []
+    end
+
+    def config_label(signature, demand, trigger_names, default:)
+      return "router root defaults (Quick Router)" if default
+
+      triggers = demand[:trigger_ids].sort_by { |id, count| [ -count, id.to_i ] }.first(3).map do |id, count|
+        "trigger ##{id} #{trigger_names[id.to_i] || '(deleted)'} ×#{count}"
+      end
+      what = triggers.any? ? triggers.join(", ") : "no trigger"
+      "#{what}; #{Array(signature['mcp_servers']).size} MCP servers, #{Array(signature['skills']).size} skills"
     end
 
     # A recent session's configuration, as a session that was never saved.
@@ -493,6 +527,8 @@ module WarmProcessPool
         @entries.clear
         @known_ids.clear
         @wanted_signatures = []
+        @wanted_report = []
+        @demand = {}
         @build_failures = {}
         all
       end
@@ -517,6 +553,7 @@ module WarmProcessPool
         stale: state[:at].nil? || state[:at] < STALE_STATE_AFTER.ago,
         entries: entries,
         last_pass: state[:pass],
+        wanted: Array(state[:wanted]),
         published_at: state[:at],
         outcome_window_hours: (OUTCOME_WINDOW / 1.hour).to_i,
         outcomes: outcome_counts
@@ -889,7 +926,8 @@ module WarmProcessPool
     def publish_state!(pass: nil)
       previous = Rails.cache.read(STATE_CACHE_KEY) || {}
       entries = @mutex.synchronize { @entries.map(&:to_report) }
-      Rails.cache.write(STATE_CACHE_KEY, { at: Time.current, entries: entries, pass: pass || previous[:pass] }, expires_in: 1.day)
+      Rails.cache.write(STATE_CACHE_KEY, { at: Time.current, entries: entries, pass: pass || previous[:pass],
+                                           wanted: @wanted_report }, expires_in: 1.day)
     rescue StandardError => e
       logger.warn("Could not publish the warm process pool state", error: e.message)
     end
