@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class PrewarmingKnobsTest < ActiveSupport::TestCase
   ENV_KEYS = %w[WARM_ROUTER_PROCESSES QUICK_ROUTER_WARM_CLONES WARM_CLONE_POOL_MAX_CLONES].freeze
@@ -16,8 +17,10 @@ class PrewarmingKnobsTest < ActiveSupport::TestCase
     @saved_env.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
   end
 
-  def bounded(changes, reason: "the numbers say so", now: Time.current)
-    PrewarmingKnobs.apply!(changes: changes, reason: reason, actor: "mcp:session-1", bounded: true, now: now)
+  # Called as bounded(warm_router_processes: 3), which Ruby reads as keywords, or
+  # with an explicit hash.
+  def bounded(changes = nil, reason: "the numbers say so", now: Time.current, **knobs)
+    PrewarmingKnobs.apply!(changes: changes || knobs, reason: reason, actor: "mcp:session-1", bounded: true, now: now)
   end
 
   # --- resolution -------------------------------------------------------------

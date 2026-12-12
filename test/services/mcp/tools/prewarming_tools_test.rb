@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 # The bounded pre-warming surface a daily tuning session gets: the report, and a
 # write that only moves a knob by one, once per 20 hours, never to 0.
