@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 63 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 65 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -93,6 +93,7 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=work_backlog` | The [work backlog](/operate/work-backlog/): read the ranked queue, append a cleared issue, pull the top items into spot sessions, hold a stranded row for a human decision |
 | `/mcp?tool_groups=sessions_readonly,outcome_analyses` | [Outcome analysis](/sessions/outcomes/#over-mcp): start, batch and stop analyses, plus the session reads |
 | `/mcp?tool_groups=settings` | The Settings page's global defaults: read and change the base runtime and model and the Experimental toggles |
+| `/mcp?tool_groups=prewarming` | The pre-warming report, and the bounded write that moves the warm pool sizes one step at a time |
 | `/mcp?tool_groups=external_apps` | [Zimmer plugins](/extend/zimmer-plugins/): register one, set the triggers it may invoke, mint and revoke its keys |
 | `/mcp?tool_groups=root_data` | [Root data](/sessions/root-data/): the calling session's agent root's persistent records |
 | `/mcp?tool_groups=live_conversations` | [Live Mode](/sessions/live/): read conversations, start one, go back to one, type into it, turn voice on or off, end it; read and change the Live settings and guidance |
@@ -104,7 +105,7 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=self_session&session_id=42` | Names the calling session, so self-management tools can default to it |
 
 The base groups are `sessions`, `notifications`, `triggers` and `health`; `gate_decisions`,
-`work_backlog`, `outcome_analyses`, `settings`, `external_apps`, `root_data`, `live_conversations`, `operating_costs`, `merge_attestations` and `browser_page` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
+`work_backlog`, `outcome_analyses`, `settings`, `prewarming`, `external_apps`, `root_data`, `live_conversations`, `operating_costs`, `merge_attestations` and `browser_page` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
 `_readonly` variant. Omitting `tool_groups` enables the four base groups and nothing else — an
 opt-in group is valid and addressable but never handed out by default, so `/mcp` on its own does
 not carry `record_gate_decision`. An unknown group is dropped with a warning rather than failing
@@ -230,7 +231,7 @@ production.
 
 ## The tool surface
 
-63 tools, fourteen domains — 31 of them on the unscoped surface.
+65 tools, fifteen domains — 31 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
@@ -242,6 +243,7 @@ production.
 | `work_backlog` (opt-in) | `get_work_backlog`, `append_work_backlog_item`, `pull_work_backlog_items`, `hold_work_backlog_item_for_decision` |
 | `outcome_analyses` (opt-in) | `action_outcome_analysis` (its read, `get_outcome_analysis`, is in `sessions`) |
 | `settings` (opt-in) | `get_app_settings`, `action_app_settings` |
+| `prewarming` (opt-in) | `get_prewarming_report`, `set_prewarming_knobs` — the [pre-warming sizes](/sessions/spawning/#tuning-the-pool-sizes), changed in bounded steps |
 | `external_apps` (opt-in) | `search_external_apps`, `action_external_app` — register [Zimmer plugins](/extend/zimmer-plugins/) and mint their keys |
 | `root_data` (opt-in) | `list_root_collections`, `search_root_records`, `get_root_record`, `put_root_record`, `append_root_record`, `delete_root_record` — the calling root's [persistent data](/sessions/root-data/) |
 | `live_conversations` (opt-in) | `get_live_conversations`, `action_live_conversation`, `get_live_settings`, `action_live_settings`, `get_live_costs` — [Live Mode](/sessions/live/) |
@@ -497,6 +499,22 @@ so the property that does not depend on the caller is the record: every change, 
 from `/settings`, leaves an `[AppSettings]` WARN line naming the surface (for the tool, also the
 action and the calling session) and every value that moved. A call that sets a value to what it
 already is changes nothing, writes no line, and says so.
+
+`prewarming` is the narrow surface for a scheduled session that tunes the warm pools, and nothing
+else. `get_prewarming_report` (read-only) returns markdown: each knob's effective value, its source
+(setting, ENV or default) and bounds; warm router process outcomes over 1 and 7 days, with the
+`config_mismatch` and `missed` starts broken down by the trigger (or, without one, the genesis) that
+started them; the configurations the process pool holds now, each labelled with the triggers behind
+it and its demand; warm clone claims and misses by repository key and root, and the keys pooled now;
+free space on the clones volume and about 250 MB of RAM per warm process; and the last 14 rows of
+the pre-warming decision ledger. `set_prewarming_knobs` takes `changes` (an object with any of
+`warm_router_processes`, `warm_clone_pool_size`, `warm_clone_pool_max_clones`; `{}` records a review
+that changed nothing) and a required `reason`. It moves a knob at most 1 per call and at most once
+per 20 hours from any surface, never sets either pool to 0 or moves one from 0, and does not raise the process count
+while the Warm Quick Router process toggle is off; a call that breaks a rule is refused whole. Every
+call writes the ledger with the report's numbers, and the answer is a before-and-after table.
+`zimmer-prewarming` (mcp.json) is the catalog entry that names the group. See [Tuning the pool
+sizes](/sessions/spawning/#tuning-the-pool-sizes).
 
 `get_session_provenance` returns those same two sections on their own, for one `session_id`, with
 every entry it lists rendered in full — it exists to serve that record and nothing else, so it has no

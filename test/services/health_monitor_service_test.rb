@@ -209,7 +209,7 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
   test "warm_clone_pool_health says so when the pool is off" do
     WarmClonePool.stubs(:report).returns(warm_pool_report(enabled: false, targets: []))
 
-    assert_match(/Off: QUICK_ROUTER_WARM_CLONES is 0/, @service.full_health_report[:warm_clone_pool_health][:status].message)
+    assert_match(/Off: warm clones per key is 0/, @service.full_health_report[:warm_clone_pool_health][:status].message)
   end
 
   test "warm_clone_pool_health degrades to a warning rather than failing the report" do

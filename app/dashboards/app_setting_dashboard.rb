@@ -36,6 +36,12 @@ class AppSettingDashboard < Administrate::BaseDashboard
     warm_clone_pool_active_roots_enabled: Field::Boolean,
     # Settings → Experimental: whether WarmProcessPool keeps a booted router process.
     warm_router_process_enabled: Field::Boolean,
+    # The pre-warming pool sizes (PrewarmingKnobs). Blank means "not set here":
+    # the ENV variable, then the shipped default. The Settings page's Pre-warming
+    # section is the purpose-built surface, and records every change.
+    warm_router_processes: Field::Number,
+    warm_clone_pool_size: Field::Number,
+    warm_clone_pool_max_clones: Field::Number,
     # Settings → Experimental: the two Slack fast route switches (SlackFastRoute).
     slack_fast_route_shadow_enabled: Field::Boolean,
     slack_fast_route_deliver_enabled: Field::Boolean,

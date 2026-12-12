@@ -76,16 +76,12 @@ module WarmClonePool
   module_function
 
   # Ready clones to keep of the router root's repository, and of any other key
-  # below WarmPoolPolicy::BUSY_STARTS. `QUICK_ROUTER_WARM_CLONES` overrides the
-  # default (1 when deployed, 0 elsewhere); 0 turns the whole pool off, so
-  # nothing is built and nothing is claimed.
+  # below WarmPoolPolicy::BUSY_STARTS: the `warm_clone_pool_size` knob
+  # (PrewarmingKnobs) — the Settings value, else `QUICK_ROUTER_WARM_CLONES`, else
+  # the default (1 when deployed, 0 elsewhere) — clamped to 0–5. 0 turns the
+  # whole pool off, so nothing is built and nothing is claimed.
   def size
-    configured = ENV["QUICK_ROUTER_WARM_CLONES"].presence
-    return default_size if configured.nil?
-
-    Integer(configured, 10).clamp(0, 5)
-  rescue ArgumentError
-    default_size
+    PrewarmingKnobs.value("warm_clone_pool_size")
   end
 
   def default_size

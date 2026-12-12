@@ -23,6 +23,8 @@ module Mcp
   #                    the Costs page. OPT-IN
   #   merge_attestations → receive signed human merge approvals from another
   #                    Zimmer (MergeAttestations). OPT-IN
+  #   prewarming     → read the pre-warming report and move the pool sizes in
+  #                    small, spaced steps (PrewarmingKnobs). OPT-IN
   #   browser_page   → the page in the calling session's browser tab
   #                    (BrowserInteractive): its WebMCP tools, reading it,
   #                    acting on it. OPT-IN: what the
@@ -52,7 +54,7 @@ module Mcp
     # included — but deliberately outside the default-everything set, the way
     # COMPOSITE_GROUPS is. A group lands here when the cost of every unscoped
     # connection carrying its write tools outweighs the convenience.
-    OPT_IN_GROUPS = %w[gate_decisions work_backlog outcome_analyses settings external_apps root_data live_conversations operating_costs merge_attestations browser_page].freeze
+    OPT_IN_GROUPS = %w[gate_decisions work_backlog outcome_analyses settings external_apps root_data live_conversations operating_costs merge_attestations browser_page prewarming].freeze
 
     # A composite group is a curated cut across domain groups, never part of
     # "no groups". `live_mode` is the one a Live conversation's own `zimmer-live`
@@ -418,7 +420,19 @@ module Mcp
       Definition.new(klass: "Mcp::Tools::ListPageTools", group: "browser_page", write: false),
       Definition.new(klass: "Mcp::Tools::CallPageTool", group: "browser_page", write: true),
       Definition.new(klass: "Mcp::Tools::ReadPage", group: "browser_page", write: false),
-      Definition.new(klass: "Mcp::Tools::ActOnPage", group: "browser_page", write: true)
+      Definition.new(klass: "Mcp::Tools::ActOnPage", group: "browser_page", write: true),
+
+      # Pre-warming — the warm router process and warm clone pool sizes
+      # (PrewarmingKnobs), and the report a tuning session decides from.
+      #
+      # OPT-IN, AND NOT IN `settings`. A daily tuning session needs exactly these
+      # two tools, and `settings` would hand it the session defaults too. The
+      # write is bounded by construction — ±1, one change per knob per 20 hours,
+      # never to or from 0, never past the toggle — so the narrow `zimmer-prewarming` catalog
+      # entry is safe to give an unattended session. Every call, a no-change review
+      # included, leaves a PrewarmingDecision.
+      Definition.new(klass: "Mcp::Tools::GetPrewarmingReport", group: "prewarming", write: false),
+      Definition.new(klass: "Mcp::Tools::SetPrewarmingKnobs", group: "prewarming", write: true)
     ].freeze
 
     module_function

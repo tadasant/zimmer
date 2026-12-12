@@ -97,6 +97,9 @@ Rails.application.routes.draw do
     # The Slack fast route's decisions (SlackFastRoute). Read-only apart from the verdict, which a
     # person may record or correct here as a router does with `fast_route_verdict`.
     resources :slack_fast_route_decisions, only: [ :index, :show, :edit, :update ]
+    # The pre-warming decision ledger (PrewarmingDecision). Read-only: rows are
+    # appended by the Settings page, REST and `set_prewarming_knobs`.
+    resources :prewarming_decisions, only: [ :index, :show ]
     resources :webhook_deliveries, only: [ :index, :show ]
     # Read-only: what Zimmer's MCP server publishes as MCP Events, and who hears it (SessionEvents).
     resources :session_events, only: [ :index, :show ]

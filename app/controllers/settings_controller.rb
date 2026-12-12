@@ -33,5 +33,10 @@ class SettingsController < ApplicationController
     # servers that COULD be opted in — the remote ones in the catalog. See
     # McpApps::Policy for why a stdio server is not among them.
     @mcp_apps_eligible_servers = McpApps::Policy.eligible_servers
+
+    # The pre-warming pool sizes, each with where its value comes from, and the
+    # latest entries in their decision ledger.
+    @prewarming_knobs = PrewarmingKnobs.resolve_all(setting: @app_setting)
+    @prewarming_decisions = PrewarmingDecision.newest_first.limit(5)
   end
 end
