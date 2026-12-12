@@ -20,5 +20,8 @@
     "mermaid": "^11.12.0",
     "sharp": "^0.34.2",
     "typescript": "^5.9.2"
+  },
+  "overrides": {
+    "css-what": "^8.1.0"
   }
 }

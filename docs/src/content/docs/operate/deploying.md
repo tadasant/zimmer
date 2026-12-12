@@ -1528,14 +1528,36 @@ means for a job.
 PRs open. A Dependabot PR is a same-repo branch, so CI runs on it, but GitHub gives it no Actions
 secrets. Nothing merges it automatically: it goes through review like any other PR.
 
-The repository's security settings are not in a file. They live under **Settings → Code security**,
-and secret scanning, push protection, private vulnerability reporting and Dependabot alerts are on.
+The repository's security settings are not in a file. They live under **Settings → Code security**.
+Secret scanning, push protection, private vulnerability reporting, Dependabot alerts and Dependabot
+security updates are on. A security update opens its own PR, one per vulnerable package, as soon as
+an advisory lands.
+
+**An advisory Dependabot cannot patch is fixed with an npm `overrides` entry.** When a parent
+package pins the vulnerable version, the security-update job fails with `security_update_not_possible`
+and [pages #alerts](#ci-failure-alerts). Bumping the parent fixes it when a release allows the
+patched version. When none does, add an `overrides` entry to that directory's `package.json` and
+prove the build is unchanged. Two are in place:
+
+| Directory | Override | Pinned by | Proof it is safe |
+| --- | --- | --- | --- |
+| `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
+| `docs/` | `css-what` `^8.1.0` | `css-select@5` (through `svgo@4` under `astro` and `@astrojs/starlight`), which wants `^6`; the newest `svgo` still stops at `^7` | `astro check && astro build` passes with every page's HTML unchanged, and `css-select` 5 drives selectors through `css-what` 8 |
+
+`css-what` 8 is ESM-only and `css-select` 5 loads it with `require`. That needs Node 22.12 or later,
+which is already what Astro 7 requires. Remove an override once the parent's own range allows the
+patched version.
 
 ### CI failure alerts
 
 When **any** workflow in this repo fails on `main`, `alert-ci-failure.yml` posts the
 repo, the workflow, the commit subject, the author and a link to the run into **#alerts**
-in the Tadasant Slack workspace. Any of your other repos can carry the identical
+in the Tadasant Slack workspace. A failed Dependabot update job counts. GitHub reports it as a run
+on `main` named `<ecosystem> in <dir> for <package>`, with the path `dynamic/dependabot/…`. It
+still pages, under its own headline, "Dependabot could not complete an update on `main`". The
+message carries a link to the open Dependabot alerts and no commit line, because the commit at the
+head of `main` did not cause it. A failed security update means an advisory is still unpatched, so
+it is never silenced. Any of your other repos can carry the identical
 listener under the identical secret names; if so, keep them symmetric and change them
 together.
 
