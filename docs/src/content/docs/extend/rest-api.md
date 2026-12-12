@@ -1943,7 +1943,7 @@ beside the page's `web:/settings`.
 sizes](/sessions/spawning/#tuning-the-pool-sizes). It is applied first and on its own, and every
 knob it moves writes a ledger row naming the writer. A reason is required for any change; `null`
 clears a Settings value back to ENV or the default. Under an API key it is held to the rules
-`set_prewarming_knobs` is (at most 1 per knob per call, one change per knob per 20 hours, never 0 for
+`set_prewarming_knobs` is (at most 1 per knob per call, one change per knob per 20 hours, never to or from 0 for
 `warm_router_processes` or `warm_clone_pool_size`, no raising the process count while its toggle is
 off, no clearing), because every agent holds that key. The iOS app's token on a grant that acts as
 you may set any value in bounds. A refusal is a 422 (`error: "Pre-warming not saved"`) and nothing

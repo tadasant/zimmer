@@ -142,7 +142,7 @@
   },
   "zimmer-prewarming": {
     "title": "Zimmer Pre-warming",
-    "description": "Zimmer's native MCP server, scoped to the pre-warming knobs: get_prewarming_report reads the warm router process and warm clone pool sizes with their sources, start outcomes over 1 and 7 days by configuration, the configurations held now, headroom and the last 14 ledger decisions; set_prewarming_knobs moves a size by at most 1 per call, once per knob per 20 hours, never to 0, and records every call, a no-change review included, in the decision ledger. prewarming is an opt-in tool group; attach this to a scheduled tuning session.",
+    "description": "Zimmer's native MCP server, scoped to the pre-warming knobs: get_prewarming_report reads the warm router process and warm clone pool sizes with their sources, start outcomes over 1 and 7 days by configuration, the configurations held now, headroom and the last 14 ledger decisions; set_prewarming_knobs moves a size by at most 1 per call, once per knob per 20 hours, never to or from 0, and records every call, a no-change review included, in the decision ledger. prewarming is an opt-in tool group; attach this to a scheduled tuning session.",
     "type": "streamable-http",
     "url": "https://zimmer.example.com/mcp?tool_groups=prewarming",
     "headers": {

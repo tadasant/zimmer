@@ -45,8 +45,8 @@ module PrewarmingKnobs
   MAX_STEP = 1
   MIN_CHANGE_SPACING = 20.hours
 
-  # Turning a pool off is a person's decision. These knobs cannot be set to 0 by
-  # a bounded caller.
+  # Turning a pool off, or back on, is a person's decision. A bounded caller can
+  # neither set these knobs to 0 nor move them from 0.
   NO_ZERO_FROM_BOUNDED = %w[warm_router_processes warm_clone_pool_size].freeze
 
   KNOBS = {
@@ -160,6 +160,13 @@ module PrewarmingKnobs
     violations = []
     parsed = changes.to_h { |key, raw| [ key, parse_value(key, raw, violations) ] }
     raise Refused, violations if violations.any?
+    return [] if parsed.empty?
+
+    # Built before the transaction, never inside it: the report rescues its own
+    # failures section by section, and a failed statement inside the transaction
+    # would already have aborted it, turning the save below into
+    # InFailedSqlTransaction. It also keeps the report's scans out of the lock.
+    snapshot = (metrics.respond_to?(:call) ? metrics.call : metrics).to_h
 
     AppSetting.transaction do
       # Two callers checking the spacing rule at once would both pass it.
@@ -167,15 +174,19 @@ module PrewarmingKnobs
 
       setting = AppSetting.editable
       before = resolve_all(setting: setting).index_by(&:key)
-      # A request for the value a knob already has moves nothing.
-      moving = parsed.reject { |key, value| value == before[key].stored || (bounded && value == before[key].value) }
+      # A request for the value a knob already has moves nothing: the value
+      # stored, or — with nothing stored — the value it already resolves to from
+      # ENV or the default, which storing would only pin. Clearing (nil) a stored
+      # value still moves.
+      moving = parsed.reject do |key, value|
+        value == before[key].stored || (before[key].stored.nil? && !value.nil? && value == before[key].value)
+      end
       next [] if moving.empty?
 
       violations << "A reason is required." if reason.to_s.strip.empty?
       violations.concat(bounded_violations(moving, before: before, setting: setting, now: now)) if bounded
       raise Refused, violations if violations.any?
 
-      snapshot = metrics.respond_to?(:call) ? metrics.call : metrics
       setting.policy_change_source = actor
       moving.each { |key, value| setting.public_send(:"#{key}=", value) }
       setting.save!
@@ -185,7 +196,7 @@ module PrewarmingKnobs
         PrewarmingDecision.create!(
           knob: key, from_value: before[key].value, to_value: after[key].value, reason: reason.to_s.strip,
           actor: actor, created_at: now,
-          metrics: snapshot.to_h.merge("stored_before" => before[key].stored, "stored_after" => after[key].stored,
+          metrics: snapshot.merge("stored_before" => before[key].stored, "stored_after" => after[key].stored,
                                        "source_before" => before[key].source, "source_after" => after[key].source)
         )
         { key: key, from: before[key].value, to: after[key].value,
@@ -208,7 +219,8 @@ module PrewarmingKnobs
   # * at most MAX_STEP up or down per knob per call;
   # * at most one change per knob per MIN_CHANGE_SPACING, from any surface — so
   #   an agent can neither oscillate nor undo a person's change straight away;
-  # * never 0 for the two knobs that turn a pool off;
+  # * never to or from 0 for the two knobs that turn a pool off: a pool a person
+  #   turned off stays off until a person turns it on;
   # * never raise the router process count while the pool's toggle is off,
   #   where the change would do nothing anyone could observe.
   #
@@ -223,6 +235,9 @@ module PrewarmingKnobs
       end
       if NO_ZERO_FROM_BOUNDED.include?(key) && value.zero?
         broken << "#{key}: setting it to 0 turns the pool off, which is a person's decision (Settings page)."
+      end
+      if NO_ZERO_FROM_BOUNDED.include?(key) && (current.zero? || before[key].stored == 0)
+        broken << "#{key}: the pool is off (0); turning it back on is a person's decision (Settings page)."
       end
       if (value - current).abs > MAX_STEP
         broken << "#{key}: #{current} -> #{value} moves by #{(value - current).abs}; at most #{MAX_STEP} per change."

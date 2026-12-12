@@ -428,7 +428,7 @@ module Mcp
       # OPT-IN, AND NOT IN `settings`. A daily tuning session needs exactly these
       # two tools, and `settings` would hand it the session defaults too. The
       # write is bounded by construction — ±1, one change per knob per 20 hours,
-      # never 0, never past the toggle — so the narrow `zimmer-prewarming` catalog
+      # never to or from 0, never past the toggle — so the narrow `zimmer-prewarming` catalog
       # entry is safe to give an unattended session. Every call, a no-change review
       # included, leaves a PrewarmingDecision.
       Definition.new(klass: "Mcp::Tools::GetPrewarmingReport", group: "prewarming", write: false),

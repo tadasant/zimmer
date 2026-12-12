@@ -75,7 +75,7 @@ class PrewarmingReport
       *decision_lines(d[:decisions]),
       "",
       "Change a knob with `set_prewarming_knobs` (±#{PrewarmingKnobs::MAX_STEP} per knob per call, one change per knob " \
-      "per #{(PrewarmingKnobs::MIN_CHANGE_SPACING / 1.hour).to_i}h, never to 0). Pass `changes: {}` with a reason to " \
+      "per #{(PrewarmingKnobs::MIN_CHANGE_SPACING / 1.hour).to_i}h, never to or from 0). Pass `changes: {}` with a reason to " \
       "record a review that changes nothing."
     ].join("\n")
   end

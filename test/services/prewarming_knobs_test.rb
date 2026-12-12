@@ -119,6 +119,18 @@ class PrewarmingKnobsTest < ActiveSupport::TestCase
     assert_equal 0, PrewarmingDecision.count
   end
 
+  test "a person submitting the value a knob already resolves to stores nothing and records nothing" do
+    assert_equal [], PrewarmingKnobs.apply!(changes: { "warm_router_processes" => "2" }, reason: "same",
+                                            actor: "web:/settings", bounded: false)
+    ENV["WARM_CLONE_POOL_MAX_CLONES"] = "12"
+    assert_equal [], PrewarmingKnobs.apply!(changes: { "warm_clone_pool_max_clones" => 12 }, reason: "same",
+                                            actor: "web:/settings", bounded: false)
+
+    assert_nil AppSetting.current.warm_router_processes, "storing the default would pin it"
+    assert_nil AppSetting.current.warm_clone_pool_max_clones, "storing the ENV value would pin it"
+    assert_equal 0, PrewarmingDecision.count, "a no-op must not reset the 20-hour clock"
+  end
+
   test "a person clearing a setting hands the knob back to ENV" do
     ENV["WARM_ROUTER_PROCESSES"] = "1"
     AppSetting.editable.update!(warm_router_processes: 3)
@@ -167,7 +179,8 @@ class PrewarmingKnobsTest < ActiveSupport::TestCase
     assert_equal 12, WarmPoolPolicy.max_clones
 
     # Another knob is on its own clock.
-    bounded("warm_clone_pool_size" => 1)
+    AppSetting.editable.update!(warm_clone_pool_size: 1)
+    bounded("warm_clone_pool_size" => 2)
 
     travel 20.hours + 1.minute do
       bounded("warm_clone_pool_max_clones" => 13)
@@ -183,6 +196,50 @@ class PrewarmingKnobsTest < ActiveSupport::TestCase
     error = assert_raises(PrewarmingKnobs::Refused) { bounded("warm_clone_pool_size" => 0) }
     assert_match(/person's decision/, error.message)
     assert_equal 0, PrewarmingDecision.count
+  end
+
+  test "bounded: a pool a person turned off stays off" do
+    AppSetting.editable.update!(warm_router_process_enabled: true, warm_router_processes: 0, warm_clone_pool_size: 0)
+
+    error = assert_raises(PrewarmingKnobs::Refused) { bounded("warm_router_processes" => 1) }
+    assert_match(/turning it back on is a person's decision/, error.message)
+    error = assert_raises(PrewarmingKnobs::Refused) { bounded("warm_clone_pool_size" => 1) }
+    assert_match(/turning it back on is a person's decision/, error.message)
+
+    # Off through ENV, with nothing stored, is off too.
+    AppSetting.editable.update!(warm_router_processes: nil, warm_clone_pool_size: nil)
+    ENV["WARM_ROUTER_PROCESSES"] = "0"
+    ENV["QUICK_ROUTER_WARM_CLONES"] = "0"
+    assert_raises(PrewarmingKnobs::Refused) { bounded("warm_router_processes" => 1) }
+    assert_raises(PrewarmingKnobs::Refused) { bounded("warm_clone_pool_size" => 1) }
+
+    assert_equal 0, PrewarmingDecision.count
+    assert_equal 0, WarmProcessPool.size
+    assert_equal 0, WarmClonePool.size
+
+    # A person may turn it back on.
+    PrewarmingKnobs.apply!(changes: { "warm_clone_pool_size" => 1 }, reason: "back on", actor: "web:/settings", bounded: false)
+    assert_equal 1, WarmClonePool.size
+  end
+
+  test "the snapshot is built before the change's transaction, and a failed section still saves" do
+    PrewarmingReport.any_instance.stubs(:process_outcomes).raises(ActiveRecord::StatementInvalid, "boom")
+    baseline = AppSetting.connection.open_transactions
+    depth = nil
+
+    PrewarmingKnobs.apply!(
+      changes: { "warm_clone_pool_max_clones" => 11 }, reason: "partial snapshot", actor: "mcp:session-1", bounded: true,
+      metrics: lambda {
+        depth = AppSetting.connection.open_transactions
+        PrewarmingReport.new.metrics
+      }
+    )
+
+    assert_equal baseline, depth, "the report ran inside the change's transaction"
+    assert_equal 11, WarmPoolPolicy.max_clones
+    row = PrewarmingDecision.last
+    assert_match(/boom/, row.metrics["process_outcomes"]["error"])
+    assert_equal 10, row.metrics.dig("knobs", "warm_clone_pool_max_clones", "value")
   end
 
   test "bounded: the router process count is not raised while its toggle is off" do

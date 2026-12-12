@@ -510,7 +510,7 @@ free space on the clones volume and about 250 MB of RAM per warm process; and th
 the pre-warming decision ledger. `set_prewarming_knobs` takes `changes` (an object with any of
 `warm_router_processes`, `warm_clone_pool_size`, `warm_clone_pool_max_clones`; `{}` records a review
 that changed nothing) and a required `reason`. It moves a knob at most 1 per call and at most once
-per 20 hours from any surface, never sets either pool to 0, and does not raise the process count
+per 20 hours from any surface, never sets either pool to 0 or moves one from 0, and does not raise the process count
 while the Warm Quick Router process toggle is off; a call that breaks a rule is refused whole. Every
 call writes the ledger with the report's numbers, and the answer is a before-and-after table.
 `zimmer-prewarming` (mcp.json) is the catalog entry that names the group. See [Tuning the pool

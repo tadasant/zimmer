@@ -727,7 +727,8 @@ resolves the same way (`PrewarmingKnobs`), first answer wins, then the bound is 
 | `warm_clone_pool_size` | 0–5 | 1 in production and staging, 0 elsewhere |
 | `warm_clone_pool_max_clones` | 1–30 | 10 |
 
-A blank field leaves the knob to ENV or its default. The pools read their size on every refill, so a
+A blank field leaves the knob to ENV or its default, and a value equal to what the knob already
+resolves to, with nothing stored, is no change: nothing is stored and nothing is recorded. The pools read their size on every refill, so a
 change lands within a minute. Every change, from any surface, writes a row to the pre-warming
 decision ledger (`PrewarmingDecision`): the knob, its effective value before and after, the reason,
 who made it, and a snapshot of the report's numbers. The Settings section shows the latest five;
@@ -740,8 +741,8 @@ and `set_prewarming_knobs` to change. The write is held to rules a person on the
 - each knob moves at most 1, up or down, per call;
 - each knob changes at most once per 20 hours, counting changes from every surface, judged from the
   ledger;
-- `warm_router_processes` and `warm_clone_pool_size` are never set to 0: turning a pool off is a
-  person's decision;
+- `warm_router_processes` and `warm_clone_pool_size` are never set to 0, nor moved from 0 (stored or
+  from ENV): turning a pool off, or back on, is a person's decision;
 - `warm_router_processes` is not raised while the Warm Quick Router process toggle is off;
 - a reason is required.
 

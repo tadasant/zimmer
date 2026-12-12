@@ -24,8 +24,8 @@ module Mcp
         - each knob moves at most 1 up or down per call, from its effective value;
         - each knob changes at most once per 20 hours, counting changes from every surface (the
           Settings page and REST too), judged from the ledger;
-        - `warm_router_processes` and `warm_clone_pool_size` cannot be set to 0: turning a pool off is a
-          person's decision, on the Settings page;
+        - `warm_router_processes` and `warm_clone_pool_size` cannot be set to 0, or moved from 0:
+          turning a pool off, or back on, is a person's decision, on the Settings page;
         - `warm_router_processes` cannot be raised while the warm router process toggle (Settings →
           Experimental) is off;
         - `reason` is required.

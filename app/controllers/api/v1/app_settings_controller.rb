@@ -17,7 +17,7 @@
 #
 # - Pre-warming (PrewarmingKnobs): an API key is held to the bounded rules the
 #   `set_prewarming_knobs` MCP tool is — ±1, one change per knob per 20 hours,
-#   never 0 — because an agent holds the same key. The iOS app's sign-in acting
+#   never to or from 0 — because an agent holds the same key. The iOS app's sign-in acting
 #   as you may set any value in bounds, as the Settings page may.
 #
 # Not here: the spot gate, the backlog top-up and the genesis classes, which
