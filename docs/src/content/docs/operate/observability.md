@@ -913,10 +913,37 @@ from the same `RetryBudget::Usage` rather than from a second copy of it.
 The counters live in `sessions.metadata`, which has no index for them, so `RetryBudget::Usage` reads
 every budget in **one** scan of `sessions` rather than one scan per budget per count.
 
+## Auth failures in the log stream
+
+Every refusal counted below also writes one WARN line, so it ships to the log stream with the
+address it came from. An alert or a search keys on the `[auth_failure]` prefix and the `kind=` and
+`reason=` fields:
+
+```text
+[auth_failure] kind=api_key reason=unknown surface=mcp route="mcp#handle" method=POST ip="203.0.113.9" cf_ip="203.0.113.9" user_agent="curl/8.5.0"
+```
+
+| Field | What it is |
+| --- | --- |
+| `kind`, `reason` | the same closed sets as the [security counts](#security-counts-on-the-health-surface) |
+| `surface`, `route`, `method` | which surface, as `controller#action`; never the path, because an elicitation URL carries its token in the path |
+| `ip` | Rails' `remote_ip` |
+| `cf_ip` | the `Cf-Connecting-Ip` header, when the request came through Cloudflare |
+| `user_agent` | as sent, truncated |
+| `api_key_id`, `grant_id`, `client_id`, `web_identity_id` | the record the refusal names, when the call site knows it: a revoked key's id, an OAuth client's public id, the identity that typed a wrong TOTP code |
+
+The presented credential is never in the line. Every free-text value is quoted and truncated, so a
+value cannot forge a second line. `web_cable` refusals are counted but write no `[auth_failure]`
+line: the WebSocket logs [its own](#a-refused-websocket-is-logged-by-what-an-operator-has-to-do-about-it),
+and `no_cookie` is every signed-out tab. Zimmer's own elicitation reachability probe, which polls
+the token route every five minutes and expects a 401, is neither logged nor counted.
+
+`api_key` `reason=missing` includes an MCP client's first, credential-less request, so a rule on
+guessing should exclude it.
+
 ## Security counts on the health surface
 
-Most authentication refusals log at INFO, which never leaves the container, and the WARN ones are
-single lines with an address in them. Neither is a rate. So `HealthMonitorService#security_health`
+The `[auth_failure]` lines are per request, not a rate. So `HealthMonitorService#security_health`
 carries one: the `security_health` section of `/health/export_diagnostics`, `GET /api/v1/health`
 and `get_system_health`'s JSON. It is what an alert rule thresholds for "someone is guessing
 credentials", "something is creating sessions a thousand at a time" or "nobody can sign in".
@@ -954,7 +981,7 @@ The kinds and their reasons:
 | `api_key` | `missing`, `unknown`, `revoked`, `retired`, `wrong_grant` | `/api`, `/mcp` |
 | `oauth_access_token` | `missing`, `unknown`, `revoked`, `expired`, `wrong_audience`, `server_not_configured`, `not_the_native_app` | `/mcp`, the iOS app on `/api` |
 | `oauth_token` | `invalid_grant`, `invalid_client`, `invalid_request`, `unsupported_grant_type`, `invalid_target` | `POST /oauth/token` |
-| `oauth_authorize` | `not_signed_in`, `domain_refused` | `/oauth/authorize` |
+| `oauth_authorize` | `not_signed_in`, `domain_refused`, `invalid_client`, `invalid_request`, `unsupported_response_type`, `invalid_target` | `/oauth/authorize` |
 | `external_app` | `no_external_app`, `disabled` | plugin API keys |
 | `live_delegation_token` | `invalid` | `/live/delegation_mcp` |
 | `elicitation_token` | `invalid` | elicitation URLs |
@@ -974,8 +1001,7 @@ first event.
 A few refusals are deliberately left out of the auth counts, because they are not the caller
 failing. A Google token exchange that fails is Google, the network, or this deployment's own client
 credential. An `oauth_token`
-`temporarily_unavailable` is this deployment. A malformed `/oauth/authorize` request (an unknown
-`client_id`, a bad `redirect_uri`) shows only as an `oauth` 4xx. And `oauth_token`
+`temporarily_unavailable` is this deployment, on `/oauth/token` and `/oauth/authorize` alike. And
 `invalid_client` includes a client metadata document Zimmer could not fetch.
 
 `api_key` `missing` includes an MCP client's first request with no credential, which

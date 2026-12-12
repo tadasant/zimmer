@@ -57,11 +57,11 @@ module Webhooks
         signature: request.headers["webhook-signature"]
       )
       if subscription.nil?
-        SecurityTelemetry.record_auth_failure(:webhook_mcp_events, :unknown_subscription)
+        SecurityTelemetry.record_auth_failure(:webhook_mcp_events, :unknown_subscription, request: request)
         return refuse(:unauthorized, "unknown subscription token")
       end
       unless verification.valid?
-        SecurityTelemetry.record_auth_failure(:webhook_mcp_events, :bad_signature)
+        SecurityTelemetry.record_auth_failure(:webhook_mcp_events, :bad_signature, request: request)
         return refuse(:unauthorized, "subscription #{subscription.id}: #{verification.reason}")
       end
 

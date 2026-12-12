@@ -51,7 +51,7 @@ module Webhooks
         signature: request.headers["X-Hub-Signature-256"]
       )
       unless verification.valid?
-        SecurityTelemetry.record_auth_failure(:webhook_github, :bad_signature)
+        SecurityTelemetry.record_auth_failure(:webhook_github, :bad_signature, request: request)
         return reject(:unauthorized, source, verification.reason)
       end
 

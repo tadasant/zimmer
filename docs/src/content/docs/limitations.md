@@ -2117,6 +2117,18 @@ MCP config included, are readable from any session. Clearing the spawn environme
 out of `env` and out of a transcript's easy reach. It is not isolation. Isolation needs a separate
 Unix user per session, which Zimmer does not have.
 
+**The cloud metadata service is refused, but only as a speed bump.** On a worker running under
+sysbox (nested Docker on), `bin/docker-entrypoint` runs `bin/block-metadata-service` as the
+namespaced root before it drops to uid 1000. That puts an iptables `REJECT` for `169.254.169.254` in
+the worker's own `OUTPUT` chain and in the nested daemon's `DOCKER-USER` chain, so `curl
+169.254.169.254` from a session, or from a container it starts, fails with "connection refused". It
+does not hold against a session that means to get through: every session can drive the nested
+daemon, and `docker run --privileged --network host` gives it a root in the worker's network
+namespace that can delete the rule. A worker running under plain `runc` (nested Docker off) starts
+as uid 1000, cannot program iptables, and is not blocked at all. A firewall rule on the host
+(`DOCKER-USER` on the droplet itself) would hold against both, and is not in place: it belongs in
+`infra/terraform/cloud-init.yaml.tftpl`, which reaches a running droplet only on a rebuild.
+
 Zimmer used to *say* otherwise. `Session::EXECUTION_PROVIDERS` accepted `remote_sandbox`, the MCP
 `start_session` tool listed it in its enum and described it as "runs in isolated sandbox," and the
 REST API docs repeated the pair. The provider behind the name

@@ -1,0 +1,35 @@
+# Dependabot version updates. One grouped PR per ecosystem per week, so a bump
+# arrives as a single reviewable change rather than a PR per package. Security
+# updates (a PR for a dependency with a published advisory) are a repository
+# setting, not this file, and are not limited by `open-pull-requests-limit` here.
+#
+# pr-auto-close.yml leaves `dependabot[bot]` PRs open; every other outside PR is
+# closed. See docs/src/content/docs/operate/deploying.md.
+version: 2
+updates:
+  - package-ecosystem: bundler
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      gems:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directories: ["/", "/docs"]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      npm:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
