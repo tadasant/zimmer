@@ -1135,7 +1135,10 @@ class SessionStateMachineTest < ActiveSupport::TestCase
     )
 
     writes = 0
-    counter = ->(*, payload) { writes += 1 if payload[:sql].to_s.match?(/UPDATE.*custom_metadata/im) }
+    # Anchored to the statement's verb: a SELECT that lists its columns (as Rails
+    # 8.1.4.1 does) names "updated_at" before "custom_metadata", and a bare /UPDATE/i
+    # would count every reload as a write.
+    counter = ->(*, payload) { writes += 1 if payload[:sql].to_s.match?(/\A\s*UPDATE\b.*custom_metadata/m) }
     ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
       session.resume!
     end
