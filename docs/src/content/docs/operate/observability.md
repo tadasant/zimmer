@@ -288,7 +288,7 @@ actually happened to the work.**
 | What happened to the work | Level | In `SlackTriggerPollerJob` |
 | --- | --- | --- |
 | Slack threw a fetch away before its cursor moved, so the deferred poll re-reads it | WARN | the per-channel / per-thread / per-DM rescues, and each deferral |
-| Slack rate-limited a rotating re-check of an aged-out thread, so the pass skipped the rest of the rotation without deferring | WARN | one line per pass, with the number skipped |
+| Slack rate-limited a re-check of an aged-out thread, so the pass skipped the rest of the aged-out re-checks without deferring | WARN | one line per pass, with the number skipped |
 | The retry budget is spent — five deferrals, ~15 minutes of unavailability | ERROR | the give-up line, alongside its GlitchTip report |
 | The failure loses work the deferral cannot bring back | ERROR | `#process_message`, whose caller advances the cursor past that message either way |
 | Slack said `not_in_channel` or `channel_not_found`, and that started less than 15 minutes ago with no successful read in the channel since | WARN | the same rescues, while the channel's first-seen marker is younger than `CHANNEL_ACCESS_ERROR_GRACE` |

@@ -432,15 +432,17 @@ untouched while it waits its turn, so when its slot comes up the fetch still sta
 reply Zimmer saw. A channel tracking fewer threads than the budget rotates nothing and writes no
 cursor.
 
-The rotating half is also the first thing a poll gives up under a rate limit. When Slack answers a
-rotating re-check with a 429, the poll stops rotating re-checks for the rest of that pass, in every
-channel and condition, and logs one WARN saying how many it skipped. It does **not** defer the poll:
-a deferral holds every Slack trigger for 30 seconds or more, which is too much to pay for a wake-up
-check on a quiet thread. The channel where the 429 landed had already advanced its rotation cursor,
-so its skipped threads lose that turn. Channels met after it keep their cursor, so their threads get
-the turn on the next poll. No reply is lost either way, because a skipped thread's own cursor does
-not move. A 429 on the hot band, on a thread found in recent history, or on a channel read still
-defers the poll as below.
+The aged-out re-checks, hot band and rotation alike, are also the first thing a poll gives up under
+a rate limit. When Slack answers one with a 429, the poll stops aged-out re-checks for the rest of
+that pass, in every channel and condition, and logs one WARN saying how many it skipped. It does
+**not** defer the poll: a deferral holds every Slack trigger for 30 seconds or more, which is too
+much to pay for threads whose parents have scrolled out of recent history. The hot band yields too
+because the `conversations.replies` budget is shared across channels, so one channel's rotation
+spending it makes the next channel's hot re-check hit the limit. The channel where the 429 landed
+had already advanced its rotation cursor, so its skipped threads lose that turn. Channels met after
+it keep their cursor, so their threads get the turn on the next poll. No reply is lost either way,
+because a skipped thread's own cursor does not move. A 429 on a thread found in recent history, or
+on a channel read, still defers the poll as below.
 
 Two things the budget does *not* bound, both of which matter when a thread is reached across a long
 gap rather than at the ordinary cadence. `conversations.replies` paginates at 100, so a thread with
@@ -3516,8 +3518,8 @@ Nothing is lost — `last_message_ts` is a cursor, so the next successful poll s
 this way logs at WARN, precisely because nothing was lost. After five deferrals the job logs at
 ERROR, alerts, and the ordinary cron cadence takes over.
 
-One 429 does not defer: a rate limit on a rotating re-check of an aged-out thread ends that poll's
-rotating re-checks instead, and the poll carries on. See
+One 429 does not defer: a rate limit on a re-check of an aged-out thread ends that poll's aged-out
+re-checks instead, and the poll carries on. See
 [Re-checking more threads than one poll can afford](#re-checking-more-threads-than-one-poll-can-afford).
 :::
 
