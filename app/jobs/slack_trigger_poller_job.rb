@@ -79,7 +79,8 @@ class SlackTriggerPollerJob < ApplicationJob
   # take a full pass's :00 tick, and a run of them could take every one. So a fresh pass
   # that finds no full pass has started within FULL_PASS_MAX_AGE runs as a full pass
   # instead (#resolve_pass), which bounds the gap between aged-out re-checks whatever
-  # holds the slot.
+  # holds the slot. A fresh pass also runs as a full one while an aged-out catch-up is
+  # owed (see AGED_OUT_CATCH_UP_CACHE_KEY).
   #
   # The flip side, and the reason for #defer_poll below: while this job is in
   # flight it IS Slack polling for the whole instance. A run that parks itself in
@@ -88,9 +89,10 @@ class SlackTriggerPollerJob < ApplicationJob
   # transient Slack failure must end the run, not be waited out inside it.
   #
   # The same reasoning runs the other way for work that can wait: a deferral holds
-  # the slot for 30s or more, so it is only worth paying for fresh work. A rate limit
-  # hit by a ROTATING re-check of an aged-out thread does not defer the poll — the
-  # rotation yields for the rest of the pass instead (see #yield_rotating_rechecks?).
+  # the slot for 30s or more, and so blocks the fresh passes too, so it is only worth
+  # paying for fresh work. A rate limit hit by a re-check of an aged-out thread, hot
+  # band or rotating, does not defer the poll: aged-out re-checks yield for the rest of
+  # the pass instead, and the next pass makes them up (see #yield_aged_out_rechecks?).
   good_job_control_concurrency_with(
     key: -> { "slack_trigger_poller" },
     total_limit: 1
@@ -131,7 +133,8 @@ class SlackTriggerPollerJob < ApplicationJob
   # with no DM polling. An unscoped bot_mention condition still reads each channel twice
   # (#discover_thread_parents), adding 3N a minute where one is enabled. The aged-out
   # re-checks are the only replies cost that grows with tracked threads, and they keep
-  # their once-a-minute cadence.
+  # their once-a-minute cadence, except while a catch-up is owed after a rate limit
+  # (AGED_OUT_CATCH_UP_CACHE_KEY), when they run every pass until the first 429.
   PASSES = %w[full fresh].freeze
 
   # How long after a full pass STARTED a fresh pass takes its place. Longer than the
@@ -144,6 +147,36 @@ class SlackTriggerPollerJob < ApplicationJob
   # Where the start of the last full pass is kept. Missing (a flushed cache, the first
   # pass after a deploy) reads as "not overdue": the next :00 tick is a full pass anyway.
   LAST_FULL_PASS_CACHE_KEY = "slack_trigger_poller:last_full_pass_started_at"
+
+  # Where a pass whose aged-out re-checks yielded to a rate limit records that it owes a
+  # catch-up, and where it yielded: { "condition_id" =>, "channel_id" =>, "thread_ts" => }.
+  # While it is set, every pass runs as a full one (#resolve_pass) and walks conditions,
+  # channels and that channel's aged-out threads starting from that spot
+  # (#in_catch_up_order, #in_catch_up_channel_order, #resume_at_yielded_thread), so the work the yield skipped gets the
+  # conversations.replies budget before anything else's aged-out work. A full pass whose
+  # aged-out re-checks all ran without yielding deletes it.
+  #
+  # That start is what makes the yield starvation-proof. Without it, conditions and
+  # channels are walked in one fixed order every pass, so under sustained pressure the
+  # same early channels would spend the budget and a live aged-out thread in a later one
+  # could be skipped every minute indefinitely. Starting from the thread where the last
+  # pass yielded and wrapping round turns the walk into a ring that resumes where it
+  # stopped, so each pass gets further round it as long as Slack accepts one re-check.
+  #
+  # Under sustained rate limiting every pass yields, so every pass, :20 and :40
+  # included, runs as a full one. That is bounded by the yield itself: the first 429
+  # on an aged-out re-check ends them for the pass, so a full pass that yields makes no
+  # more aged-out calls than Slack is accepting at that moment. Cron health is not
+  # confused by it either: CronFreshness reads ticks by cron key, and a fresh-key tick
+  # that ran as a full pass is still a tick of slack_trigger_poller_fresh.
+  #
+  # Missing or unreadable reads as "nothing owed": the pass is the one its cron entry
+  # asked for, walked in the ordinary order, and still yields rather than defers.
+  AGED_OUT_CATCH_UP_CACHE_KEY = "slack_trigger_poller:aged_out_catch_up_owed"
+
+  # A record nothing has rewritten in this long is stale: whatever pass wrote it has
+  # long since been followed by full passes that should have cleared or rewritten it.
+  AGED_OUT_CATCH_UP_TTL = 1.hour
 
   # How many times a single poll may reschedule itself before giving up and
   # letting the ordinary cron cadence take over.
@@ -174,11 +207,11 @@ class SlackTriggerPollerJob < ApplicationJob
   # that do not fit are carried to the next poll by #rotating_recheck_slice, so
   # everything inside RECHECK_HORIZON is still visited — later rather than never.
   #
-  # It is also a ceiling rather than a promise. The rotating part of the budget is the
-  # first thing a poll gives up under a rate limit: the first 429 on a rotating
-  # re-check ends rotating re-checks for the rest of the pass, in every channel and
-  # condition, without deferring the poll (see #yield_rotating_rechecks?). The hot
-  # band and the recent-window parents are spent in full, as fresh work.
+  # It is also a ceiling rather than a promise. The aged-out re-checks are the first
+  # thing a poll gives up under a rate limit: the first 429 on one, hot band or
+  # rotating, ends aged-out re-checks for the rest of the pass, in every channel and
+  # condition, without deferring the poll (see #yield_aged_out_rechecks?). The
+  # recent-window parents are spent in full, as fresh work.
   MAX_TRACKED_THREAD_RECHECKS = 20
 
   # How much of that budget is reserved for the most-recently-active tracked
@@ -261,8 +294,9 @@ class SlackTriggerPollerJob < ApplicationJob
   #
   # `rotating` is true for a thread re-checked in its turn from the rotation band of
   # #rotating_recheck_slice, and false for one in the hot band (or in a channel whose
-  # eligible threads all fit the budget, which are re-checked every poll). It is what
-  # lets a rate limit on a rotating re-check yield instead of deferring the poll.
+  # eligible threads all fit the budget, which are re-checked every poll). Both yield
+  # to a rate limit the same way (#yield_aged_out_rechecks?); the type, not the band,
+  # is what marks a re-check as one that can wait.
   RecheckThreadParent = Struct.new(:ts, :latest_reply, :user, :rotating)
 
   # Slack error codes that say the bot cannot see a channel. Persistent, they mean
@@ -285,9 +319,11 @@ class SlackTriggerPollerJob < ApplicationJob
   #   its arguments, so a deferred pass runs again as the same kind.
   def perform(pass = "full")
     raise ArgumentError, "unknown Slack poll pass #{pass.inspect} (known: #{PASSES.join(', ')})" unless PASSES.include?(pass)
-    return unless SlackService.configured?
 
     reset_pass_state
+    return unless SlackService.configured?
+
+    @catch_up_from = read_aged_out_catch_up
     @fresh_pass = resolve_pass(pass) == "fresh"
     note_full_pass_started unless @fresh_pass
 
@@ -304,12 +340,14 @@ class SlackTriggerPollerJob < ApplicationJob
     # there IS something to poll. (GithubTriggerPollerJob does the same.)
     unless conditions.exists?
       PollerHeartbeat.stamp(:slack)
+      # Nothing tracks an aged-out thread, so nothing is owed.
+      @aged_out_rechecks_completed = !@fresh_pass
       return
     end
 
     any_polled = false
 
-    conditions.find_each do |condition|
+    in_catch_up_order(conditions).each do |condition|
       process_condition(condition)
       any_polled = true
     rescue SlackService::TransientError
@@ -331,6 +369,11 @@ class SlackTriggerPollerJob < ApplicationJob
         }
       )
     end
+
+    # Every condition had its turn and Slack threw nothing away, so on a full pass every
+    # aged-out re-check either ran or was skipped by a yield, which #settle_aged_out_catch_up
+    # tells apart.
+    @aged_out_rechecks_completed = !@fresh_pass && @transient_error.nil?
 
     if @transient_error
       defer_poll(@transient_error)
@@ -359,10 +402,10 @@ class SlackTriggerPollerJob < ApplicationJob
       # Deliberately below the loop rather than per condition, so it is written once per
       # sweep and only once the whole sweep's verdict is in.
       #
-      # A rotating re-check that yielded to a rate limit (#yield_rotating_rechecks?) does
+      # An aged-out re-check that yielded to a rate limit (#yield_aged_out_rechecks?) does
       # not hold the stamp back: it is recorded apart from @transient_error precisely
-      # because the work it skipped is a wake-up path, not fresh work, and nothing it
-      # skipped is lost.
+      # because the work it skipped can wait a pass, nothing it skipped is lost, and the
+      # catch-up it records puts that work first in the next pass.
       #
       # A fresh pass stamps by the same bar. It reads every channel's new messages and
       # recent threads, which is what "polling Slack" means to a trigger; the aged-out
@@ -373,7 +416,8 @@ class SlackTriggerPollerJob < ApplicationJob
   rescue SlackService::TransientError => e
     defer_poll(e)
   ensure
-    log_rotating_recheck_yield
+    log_aged_out_recheck_yield
+    settle_aged_out_catch_up
   end
 
   # How many times this run has already been deferred, carried across reschedules
@@ -400,26 +444,90 @@ class SlackTriggerPollerJob < ApplicationJob
   end
 
   # State that lives for exactly one pass: the shared channel reads (#member_channels,
-  # #fetch_recent_history) and the rotating re-check yield (#yield_rotating_rechecks?).
-  # A deferred poll is a fresh job instance, so it never inherits any of it; resetting
-  # here keeps that true for a caller that performs one instance twice.
+  # #fetch_recent_history), the aged-out re-check yield (#yield_aged_out_rechecks?) and
+  # the catch-up it owes (AGED_OUT_CATCH_UP_CACHE_KEY). A deferred poll is a fresh job
+  # instance, so it never inherits any of it; resetting here keeps that true for a
+  # caller that performs one instance twice.
   def reset_pass_state
     @member_channels = nil
     @recent_history = {}
-    @rotating_recheck_yield = nil
-    @rotating_rechecks_skipped = 0
+    @aged_out_recheck_yield = nil
+    @aged_out_yield_at = nil
+    @aged_out_rechecks_skipped = 0
+    @aged_out_rechecks_completed = false
+    @catch_up_from = nil
     @fresh_pass = false
   end
 
   # The pass this run makes: the one its cron entry asked for, except that a fresh pass
-  # runs as a full one once FULL_PASS_MAX_AGE has passed since a full pass last started.
-  # See the concurrency comment at the top of the class for why.
+  # runs as a full one once FULL_PASS_MAX_AGE has passed since a full pass last started,
+  # or while an aged-out catch-up is owed. See the concurrency comment at the top of the
+  # class and AGED_OUT_CATCH_UP_CACHE_KEY for why.
   def resolve_pass(requested)
-    return requested unless requested == "fresh" && full_pass_overdue?
+    return requested unless requested == "fresh"
 
-    Rails.logger.info "[SlackTriggerPollerJob] No full pass has started in #{FULL_PASS_MAX_AGE.inspect} — " \
-                      "running this fresh pass as a full one"
-    "full"
+    if @catch_up_from
+      Rails.logger.info "[SlackTriggerPollerJob] Aged-out re-checks yielded in #{@catch_up_from['channel_id']} — " \
+                        "running this fresh pass as a full one, starting there"
+      "full"
+    elsif full_pass_overdue?
+      Rails.logger.info "[SlackTriggerPollerJob] No full pass has started in #{FULL_PASS_MAX_AGE.inspect} — " \
+                        "running this fresh pass as a full one"
+      "full"
+    else
+      requested
+    end
+  end
+
+  # Where the last pass's aged-out re-checks yielded, as { "condition_id", "channel_id" },
+  # or nil when no catch-up is owed or the cache cannot say. See AGED_OUT_CATCH_UP_CACHE_KEY.
+  def read_aged_out_catch_up
+    record = Rails.cache.read(AGED_OUT_CATCH_UP_CACHE_KEY)
+    record if record.is_a?(Hash) && record["channel_id"].present?
+  rescue => e
+    Rails.logger.warn "[SlackTriggerPollerJob] Could not read whether an aged-out catch-up is owed: #{e.message}"
+    nil
+  end
+
+  # Record or clear the catch-up, once the pass's verdict is in. A pass that yielded
+  # records where; a full pass whose aged-out re-checks all ran clears a record it was
+  # started from. Rescued like #note_full_pass_started: a cache failure must never fail
+  # a poll, and costs only the ordering of the next one.
+  def settle_aged_out_catch_up
+    if @aged_out_recheck_yield
+      Rails.cache.write(AGED_OUT_CATCH_UP_CACHE_KEY, @aged_out_yield_at, expires_in: AGED_OUT_CATCH_UP_TTL)
+    elsif @aged_out_rechecks_completed && @catch_up_from
+      Rails.cache.delete(AGED_OUT_CATCH_UP_CACHE_KEY)
+    end
+  rescue => e
+    Rails.logger.warn "[SlackTriggerPollerJob] Could not record the aged-out catch-up: #{e.message}"
+  end
+
+  # The conditions in the order this pass walks them: by id, except that a full pass
+  # owing a catch-up starts from the condition the last pass yielded in and wraps round.
+  # A condition since removed starts the walk at the next one by id.
+  def in_catch_up_order(conditions)
+    return conditions.find_each unless catch_up_walk?
+
+    ordered = conditions.order(:id).to_a
+    start = ordered.index { |condition| condition.id >= @catch_up_from["condition_id"].to_i } || 0
+    ordered.rotate(start)
+  end
+
+  # The member channels in the order this pass walks them: Slack's order, except that a
+  # full pass owing a catch-up starts from the channel the last pass yielded in and wraps
+  # round. Applies to the channel reads and the aged-out re-checks alike, because both
+  # happen channel by channel.
+  def in_catch_up_channel_order(channels)
+    return channels unless catch_up_walk?
+
+    start = channels.index { |channel| channel.id == @catch_up_from["channel_id"] }
+    start ? channels.rotate(start) : channels
+  end
+
+  # A fresh pass makes no aged-out re-checks, so the order it walks in owes nothing.
+  def catch_up_walk?
+    @catch_up_from.present? && !@fresh_pass
   end
 
   # Whether a full pass last started longer ago than FULL_PASS_MAX_AGE. False when that
@@ -444,8 +552,8 @@ class SlackTriggerPollerJob < ApplicationJob
 
   # Remember that Slack itself failed somewhere in this sweep.
   #
-  # Not reached by a rate limit on a rotating re-check, which yields instead — see
-  # #yield_rotating_rechecks?.
+  # Not reached by a rate limit on an aged-out re-check, which yields instead — see
+  # #yield_aged_out_rechecks?.
   #
   # Its callers — #note_unit_failure for the fetch-side rescues, #process_message
   # for the one past the point of no return — deliberately swallow, because each unit
@@ -985,7 +1093,7 @@ class SlackTriggerPollerJob < ApplicationJob
     all_checked = true
 
     thread_parents.each do |parent|
-      next if skip_rotating_recheck?(parent)
+      next if skip_aged_out_recheck?(parent)
 
       thread_key = "#{channel_id}:#{parent.ts}"
       last_reply_ts = condition.thread_timestamps[thread_key]
@@ -1020,10 +1128,10 @@ class SlackTriggerPollerJob < ApplicationJob
       newest_reply_ts = replies.map { |r| r.ts }.max
       thread_ts_updates[thread_key] = newest_reply_ts
     rescue => e
-      # A rotating re-check that yields leaves all_checked alone: the thread is a
+      # An aged-out re-check that yields leaves all_checked alone: the thread is a
       # tracked one, so it has a cursor of its own and a catch-up has nothing to repeat
       # for it.
-      next if yield_rotating_rechecks?(parent, e)
+      next if yield_aged_out_rechecks?(parent, e, condition: condition, channel_id: channel_id)
 
       all_checked = false
       note_unit_failure(e, "checking thread #{parent.ts} in #{channel_id}", condition: condition, channel_id: channel_id)
@@ -1250,7 +1358,7 @@ class SlackTriggerPollerJob < ApplicationJob
     participating_updates = []
 
     thread_parents.each do |parent|
-      next if skip_rotating_recheck?(parent)
+      next if skip_aged_out_recheck?(parent)
 
       thread_key = "#{channel_id}:#{parent.ts}"
       last_reply_ts = condition.thread_timestamps[thread_key]
@@ -1294,7 +1402,7 @@ class SlackTriggerPollerJob < ApplicationJob
 
       process_messages(condition, candidates, channel_id: channel_id, prior_ts: effective_prior_ts)
     rescue => e
-      next if yield_rotating_rechecks?(parent, e)
+      next if yield_aged_out_rechecks?(parent, e, condition: condition, channel_id: channel_id)
 
       note_unit_failure(e, "passively checking thread #{parent.ts} in #{channel_id}",
                         condition: condition, channel_id: channel_id)
@@ -1370,10 +1478,17 @@ class SlackTriggerPollerJob < ApplicationJob
   # covers, to avoid duplicate fetches. What survives is then spread across polls
   # by #rotating_recheck_slice rather than truncated — see there for why.
   #
-  # Empty on a fresh pass (see PASSES), and without reaching #rotating_recheck_slice, so
-  # no rotation cursor moves. Nothing is lost by it: an aged-out thread has a cursor of
-  # its own in thread_timestamps, which only a fetch of that thread moves, so the next
-  # full pass reads from the same `oldest:`. And it never falls back to the channel
+  # Empty once this pass's aged-out re-checks have yielded to a rate limit
+  # (#yield_aged_out_rechecks?), hot band included, and without reaching
+  # #rotating_recheck_slice: those threads were never offered their turn, so the channel's
+  # rotation cursor stays where it is and the next poll offers it again rather than
+  # stepping over them. Only the channel the 429 landed in loses the rest of its slice's
+  # turn, because its cursor was already written.
+  #
+  # Empty on a fresh pass too (see PASSES), and the same way, so no rotation cursor
+  # moves. Nothing is lost either way: an aged-out thread has a cursor of its own in
+  # thread_timestamps, which only a fetch of that thread moves, so the next full pass
+  # reads from the same `oldest:`. And it never falls back to the channel
   # cursor a fresh pass advances, because that fallback is only for a thread with no
   # cursor, and an aged-out thread is by definition a tracked one.
   def aged_out_thread_parents(condition, channel_id, covered_parents)
@@ -1388,9 +1503,30 @@ class SlackTriggerPollerJob < ApplicationJob
         last_reply_ts.to_f >= horizon_ts
     end
 
+    if @aged_out_recheck_yield
+      note_aged_out_rechecks_skipped([ eligible.size, MAX_TRACKED_THREAD_RECHECKS ].min)
+      return []
+    end
+
     hot, rotating = rotating_recheck_slice(condition, channel_id, eligible)
-    hot.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, false) } +
-      rotating.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, true) }
+    parents = hot.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, false) } +
+              rotating.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, true) }
+    resume_at_yielded_thread(parents, condition, channel_id)
+  end
+
+  # In the channel the last pass yielded in, start this pass's aged-out re-checks at the
+  # thread the 429 landed on and wrap round. Starting at the channel alone is not
+  # enough: the hot band is listed from the top every pass, so a budget that keeps
+  # running out at the same hot thread would leave the threads after it — and every
+  # channel after this one — unvisited pass after pass. Resuming at the thread makes
+  # each pass get further round the ring as long as Slack accepts at least one re-check.
+  def resume_at_yielded_thread(parents, condition, channel_id)
+    return parents unless catch_up_walk? &&
+                          @catch_up_from["condition_id"].to_i == condition.id &&
+                          @catch_up_from["channel_id"] == channel_id
+
+    start = parents.index { |parent| parent.ts == @catch_up_from["thread_ts"] }
+    start ? parents.rotate(start) : parents
   end
 
   # This poll's slice of the channel's eligible tracked threads, at most
@@ -1425,13 +1561,6 @@ class SlackTriggerPollerJob < ApplicationJob
   # cursors advance could step over the same thread repeatedly. Resuming by VALUE
   # rather than by stored index is deliberate for the same reason: threads enter and
   # leave the band between polls, and a stored index would slide against them.
-  #
-  # Once this pass's rotating re-checks have yielded to a rate limit
-  # (#yield_rotating_rechecks?), a channel met afterwards gets its hot band only, and
-  # its rotation cursor stays where it is: those threads were never offered their
-  # turn, so the next poll offers it again rather than stepping over them. Only the
-  # channel the 429 landed in loses the rest of its slice's turn, because its cursor
-  # was already written.
   def rotating_recheck_slice(condition, channel_id, eligible)
     # Everything fits the budget, so everything is re-checked every poll: there is no
     # rotation, and all of it is hot.
@@ -1451,11 +1580,6 @@ class SlackTriggerPollerJob < ApplicationJob
     # the last key finds nothing and wraps to the start — one full sweep done.
     resume_at = (cursor.present? && rest.bsearch_index { |key| key > cursor }) || 0
     rotating = rest.rotate(resume_at).first(slots)
-
-    if @rotating_recheck_yield
-      note_rotating_rechecks_skipped(rotating.size)
-      return [ hot, [] ]
-    end
 
     advance_recheck_cursor!(condition, channel_id, rotating.last)
 
@@ -1493,57 +1617,65 @@ class SlackTriggerPollerJob < ApplicationJob
     note_unit_failure(e, "advancing the tracked-thread re-check cursor for #{channel_id}")
   end
 
-  # Whether a thread re-check failed in a way that should end this pass's rotating
-  # re-checks rather than defer the poll — and if so, record that it has.
+  # Whether a thread re-check failed in a way that should end this pass's aged-out
+  # re-checks rather than defer the poll — and if so, record that it has, and where.
   #
-  # Only a rate limit, and only on a ROTATING re-check. The rotation is the wake-up
-  # path for threads that had gone quiet (see HOT_TRACKED_THREAD_RECHECKS), so it is
-  # the one part of a poll that can wait a minute. Deferring the whole poll on its 429
-  # would cost every Slack trigger 30–120s of polling for a re-check of a months-old
-  # thread, while Slack itself asks for 10s. Yielding costs nothing: the rotation cursor
-  # was written before the re-checks began (#advance_recheck_cursor!), so the skipped
-  # threads lose only their turn, and their thread_timestamps are untouched, so their
-  # next turn fetches from the same `oldest:`.
+  # Only a rate limit, and only on a re-check of an aged-out thread (a
+  # RecheckThreadParent), hot band or rotating. Both are the part of a poll that can
+  # wait: the rotation wakes threads that had gone quiet, and the hot band answers the
+  # aged-out threads at the full-pass cadence, which is already slower than everything
+  # else a pass reads. Deferring the whole poll on their 429 would hold the singleton
+  # slot for 30–120s, stopping every Slack trigger's polling, the fresh passes included,
+  # for a re-check of a weeks-old thread while Slack itself asks for 10s. Yielding costs
+  # a pass of latency: the rotation cursor was written before the re-checks began
+  # (#advance_recheck_cursor!), so skipped rotating threads lose only their turn, and
+  # every skipped thread keeps its thread_timestamps entry, so its next re-check fetches
+  # from the same `oldest:`.
+  #
+  # A pass in which this happens owes a catch-up (AGED_OUT_CATCH_UP_CACHE_KEY): the next
+  # pass runs as a full one and starts from this condition and channel, which is what
+  # stops a channel late in the walk from being skipped every pass under sustained
+  # pressure.
   #
   # Deliberately NOT #note_transient, which is what defers the poll. Every other
-  # failure — any error on a recent-window parent or the hot band, and anything that
-  # is not a rate limit on a rotating one — returns false and goes to the caller's
+  # failure — any error on a recent-window parent, and anything that is not a rate
+  # limit on an aged-out one — returns false and goes to the caller's
   # #note_unit_failure as before.
-  def yield_rotating_rechecks?(parent, error)
-    return false unless rotating_recheck?(parent) && error.is_a?(SlackService::RateLimitedError)
+  def yield_aged_out_rechecks?(parent, error, condition:, channel_id:)
+    return false unless parent.is_a?(RecheckThreadParent) && error.is_a?(SlackService::RateLimitedError)
 
-    @rotating_recheck_yield ||= error
-    note_rotating_rechecks_skipped(1)
+    unless @aged_out_recheck_yield
+      @aged_out_recheck_yield = error
+      @aged_out_yield_at = { "condition_id" => condition.id, "channel_id" => channel_id, "thread_ts" => parent.ts }
+    end
+    note_aged_out_rechecks_skipped(1)
     true
   end
 
-  # Whether to skip a re-check because this pass's rotating re-checks have yielded.
-  # Never skips anything outside the rotation band.
-  def skip_rotating_recheck?(parent)
-    return false unless @rotating_recheck_yield && rotating_recheck?(parent)
+  # Whether to skip a re-check because this pass's aged-out re-checks have yielded.
+  # Never skips a thread found in recent history.
+  def skip_aged_out_recheck?(parent)
+    return false unless @aged_out_recheck_yield && parent.is_a?(RecheckThreadParent)
 
-    note_rotating_rechecks_skipped(1)
+    note_aged_out_rechecks_skipped(1)
     true
   end
 
-  def rotating_recheck?(parent)
-    parent.is_a?(RecheckThreadParent) && parent.rotating
-  end
-
-  def note_rotating_rechecks_skipped(count)
-    @rotating_rechecks_skipped = (@rotating_rechecks_skipped || 0) + count
+  def note_aged_out_rechecks_skipped(count)
+    @aged_out_rechecks_skipped = (@aged_out_rechecks_skipped || 0) + count
   end
 
   # The one line a yielded pass logs, at WARN: it is the poller shedding work it can
   # afford to shed, not a failure. Counts the re-check that hit the limit along with
-  # the ones that never ran — in its channel, and in the rotation bands of every
-  # channel and condition after it.
-  def log_rotating_recheck_yield
-    return unless @rotating_recheck_yield
+  # the ones that never ran — in its channel, and in every channel and condition after
+  # it.
+  def log_aged_out_recheck_yield
+    return unless @aged_out_recheck_yield
 
-    Rails.logger.warn "[SlackTriggerPollerJob] Rotating re-checks of aged-out threads yielded to a Slack rate limit " \
-                      "(#{@rotating_recheck_yield.message}) — skipped #{@rotating_rechecks_skipped} for the rest of this poll; " \
-                      "they keep their cursors and come round again"
+    Rails.logger.warn "[SlackTriggerPollerJob] Aged-out thread re-checks yielded to a Slack rate limit " \
+                      "(#{@aged_out_recheck_yield.message}) in #{@aged_out_yield_at['channel_id']} — skipped " \
+                      "#{@aged_out_rechecks_skipped} for the rest of this poll; they keep their cursors, and the " \
+                      "next pass runs as a full one starting there"
   end
 
   # Fetch recent thread parents from a channel to catch old threads with new replies.
@@ -1621,8 +1753,10 @@ class SlackTriggerPollerJob < ApplicationJob
   # condition that walks the bot's channels (bot_mention without a channel, and both
   # passive types). It is a paginated conversations.list, and the answer does not
   # change between two conditions a few seconds apart.
+  #
+  # In catch-up order (#in_catch_up_channel_order) when the pass owes one.
   def member_channels
-    @member_channels ||= SlackService.list_member_channels
+    @member_channels ||= in_catch_up_channel_order(SlackService.list_member_channels)
   end
 
   # Poll DM channels with allowed users for any messages.
