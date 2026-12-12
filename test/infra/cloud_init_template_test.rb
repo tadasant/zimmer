@@ -150,7 +150,11 @@ class CloudInitTemplateTest < ActiveSupport::TestCase
       assert_includes install, "sha256sum -c"
       assert install.index("sha256sum -c") < install.index("apt-get install -y /tmp/sysbox.deb"),
         "the checksum must be checked before the package is installed"
+      assert_includes install, "https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb"
+      refute_includes install, "downloads.nestybox.com", "that path redirects to an asset name that does not exist"
       assert_includes install, "/var/lib/zimmer/sysbox-install-failed", "a failed install must be recorded"
+      services = runcmd.find { |cmd| cmd.include?("systemctl enable --now sysbox-mgr sysbox-fs") }
+      assert_includes services.to_s, "/var/lib/zimmer/sysbox-install-failed", "sysbox services that fail to start must be recorded"
       refute_match(/sysbox\.deb\s*\|\|\s*true/, runcmd.join("\n"), "a swallowed install is the bug this guards")
       assert runcmd.index(install) < (runcmd.index { |cmd| cmd.include?("kamal_deploy.pub") } || runcmd.size),
         "the install must not be able to stop the deploy key being authorized; it records, it does not exit"

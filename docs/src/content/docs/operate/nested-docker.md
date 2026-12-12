@@ -466,6 +466,8 @@ step, and needs only a daemon restart, which running containers survive:
 apt-get install -y jq fuse3 rsync                 # fuse3 is required and NOT pulled in
 curl -fsSL -o /tmp/sysbox.deb \
   https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
+echo "eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9  /tmp/sysbox.deb" \
+  | sha256sum -c                                  # the SHA-256 in the v0.7.0 release notes
 dpkg --unpack /tmp/sysbox.deb                     # unpack only; skip the postinst
 useradd -s /bin/false sysbox 2>/dev/null || true
 jq --indent 4 '.runtimes |= (. // {}) + {"sysbox-runc":{"path":"/usr/bin/sysbox-runc"}}

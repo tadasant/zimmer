@@ -541,13 +541,14 @@ jobs:
           ssh root@"${STAGING_HOST}" \
             "docker info --format '{{range \$k,\$v := .Runtimes}}{{\$k}} {{end}}'" || true
 
-          # LogLevel=ERROR: on a fresh host ssh prints "Permanently added ... to the list of
-          # known hosts" on stderr, which `2>&1` captures; the uid check below then read a word
-          # of that warning as the host uid and could never see a 0.
+          # Only the uid map goes into `map`. ssh's known-hosts warning and docker's
+          # image-pull progress both go to stderr, which is kept apart and shown only on
+          # failure: mixed in, they put words where the uid check below reads a number.
+          err=$(mktemp)
           if ! map=$(ssh -o LogLevel=ERROR root@"${STAGING_HOST}" \
-                'docker run --rm --runtime=sysbox-runc alpine head -1 /proc/self/uid_map' 2>&1); then
+                'docker run --quiet --rm --runtime=sysbox-runc alpine head -1 /proc/self/uid_map' 2>"${err}"); then
             echo "::error::The droplet cannot start a sysbox container, so the worker would not start either."
-            echo "::error::${map}"
+            echo "::error::$(cat "${err}")"
             echo "--- /etc/docker/daemon.json ---"
             ssh root@"${STAGING_HOST}" 'cat /etc/docker/daemon.json' || true
             echo "--- sysbox units ---"

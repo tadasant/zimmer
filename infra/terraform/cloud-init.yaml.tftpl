@@ -281,15 +281,15 @@ runcmd:
   # 4. The package is verified before it is installed. It runs as root on every new
   #    host, so the download is checked against the SHA-256 nestybox publishes in the
   #    v0.7.0 release notes, and a file that does not match is never handed to dpkg.
-  #    (This URL used to be downloads.nestybox.com/.../sysbox-ce_0.7.0-0.linux_amd64.deb,
-  #    which now redirects to a GitHub asset that no longer exists; the release's asset
-  #    is sysbox-ce_0.7.0.linux_amd64.deb, whose control file says Version: 0.7.0.linux.)
+  #    The release's amd64 asset is sysbox-ce_0.7.0.linux_amd64.deb (its control file
+  #    says Version: 0.7.0.linux); downloads.nestybox.com's v0.7.0 path redirects to an
+  #    asset name that does not exist.
   # 5. A failed install does NOT stop provisioning: the Tailscale join and the deploy
   #    keys below must still happen, or the box is unreachable and nothing can say why.
   #    It is recorded instead -- /var/lib/zimmer/sysbox-install-failed names the stage
   #    that failed, and the line is in cloud-init's log -- and the deploy workflow's
-  #    sysbox preflight prints that file. Before this, `apt-get install ... || true`
-  #    meant every new droplet came up without sysbox and said so nowhere.
+  #    sysbox preflight prints that file. An `|| true` here would let a droplet come up
+  #    without sysbox and say so nowhere.
   - apt-get install -y jq fuse3 rsync
   - |
     zimmer_sysbox_failed() {
