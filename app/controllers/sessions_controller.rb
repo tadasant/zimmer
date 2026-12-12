@@ -161,6 +161,8 @@ class SessionsController < ApplicationController
   # https://docs.zimmer.tadasant.com/auth/overview/.
 
   before_action :load_form_data, only: %i[new create]
+  # After render, because that is where Rails appends its own Vary. See allow_prefetch_reuse.
+  after_action :key_prefetch_reuse_on_turbo_frame, only: %i[show drawer]
 
   # The detail body asks the agent-roots catalog for the session's root from
   # several partials (metadata, header, joystick, cost line). Without the memo
@@ -3113,12 +3115,22 @@ class SessionsController < ApplicationController
   # request are what really differ (turbo-rails picks a layout off the header),
   # so that is what the cache is keyed on; the prefetcher sends the drawer
   # frame's header for a drawer url and none for a page url, as the click will.
+  #
+  # Rails (8.1.4.1 on) appends `Accept, X-Requested-With` to Vary while it
+  # renders, so the header is set after render, by
+  # key_prefetch_reuse_on_turbo_frame. Dropping those two is safe here and only
+  # here: Rails adds them so a cached body for one negotiated format is never
+  # served for another, and show and drawer have exactly one, HTML
+  # (app/views/sessions/show.html.erb).
   def allow_prefetch_reuse
     return unless prefetch_request? && request.format.html?
 
     @prefetched_detail = true
     expires_in PREFETCH_MAX_AGE, public: false
-    response.headers["Vary"] = "Turbo-Frame"
+  end
+
+  def key_prefetch_reuse_on_turbo_frame
+    response.headers["Vary"] = "Turbo-Frame" if @prefetched_detail
   end
 
   def memoize_agent_roots(&)

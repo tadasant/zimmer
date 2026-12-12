@@ -3229,7 +3229,10 @@ differently in exactly three ways (`SessionsController#allow_prefetch_reuse`):
   Rails' `max-age=0, must-revalidate`, so only a prefetch can put a reusable copy in the cache.
 - **It is keyed on `Turbo-Frame`, not `Accept`.** These bodies are HTML whatever `Accept` says,
   and a browser navigation (a new tab) sends a different `Accept` from the `fetch()` that
-  prefetched it, so `Vary: Accept` would make every new tab miss.
+  prefetched it, so `Vary: Accept` would make every new tab miss. Rails 8.1.4.1 and later appends
+  `Accept, X-Requested-With` to `Vary` during render, so an `after_action`
+  (`key_prefetch_reuse_on_turbo_frame`) sets the header back to `Turbo-Frame`. That is safe only
+  because these two actions have exactly one format, HTML.
 - **It records nothing.** Like Turbo's hover prefetch, it neither marks the session's notifications
   read nor counts as a view (`SpeculativeRequest`).
 

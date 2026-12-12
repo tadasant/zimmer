@@ -24,7 +24,7 @@
 # preserved verbatim; only the level changes. It mirrors the sibling patch in
 # config/initializers/action_cable_idempotent_unsubscribe.rb.
 #
-# Verified against actioncable 8.1.3's `Connection::Base#on_error`, which does
+# Verified against actioncable 8.1.4.1's `Connection::Base#on_error`, which does
 # exactly one observable thing this override reproduces: `logger.error "WebSocket
 # error occurred: #{message}"`. If a Rails upgrade changes that method, re-check
 # this patch — test/initializers/action_cable_benign_socket_error_log_level_test.rb
@@ -77,7 +77,7 @@ module ActionCable
       # to fix and nothing to retry; it is the same benign disconnect `#on_error`
       # above handles, reaching us as a stale frame rather than as an exception.
       #
-      # Verified against actioncable 8.1.3's
+      # Verified against actioncable 8.1.4.1's
       # `Connection::Base#dispatch_websocket_message`, which does exactly two
       # observable things this override reproduces: `handle_channel_command
       # decode(...)` when the socket is alive, and a single log line (upstream:
