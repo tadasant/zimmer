@@ -101,6 +101,33 @@ class CloudInitTemplateTest < ActiveSupport::TestCase
     end
   end
 
+  # The host-side floor under bin/block-metadata-service: a REJECT in the host's DOCKER-USER
+  # chain, re-applied whenever Docker starts. It must be present in every rendering (no gating
+  # variable may drop it), installed after Docker is, and enabled so it survives a reboot.
+  test "every rendering refuses the metadata service to containers, from a unit tied to docker" do
+    [ true, false ].repeated_permutation(2) do |tailscale, node_exporter|
+      config = CloudInitRender.parse("tailscale_enabled" => tailscale, "node_exporter_enabled" => node_exporter)
+      files = config["write_files"].index_by { |f| f["path"] }
+
+      script = files.fetch("/usr/local/sbin/zimmer-block-metadata")
+      assert_equal "0755", script["permissions"]
+      assert_includes script["content"], "iptables -w -C DOCKER-USER -d 169.254.169.254 -j REJECT"
+      assert_includes script["content"], "iptables -w -I DOCKER-USER 1 -d 169.254.169.254 -j REJECT"
+      refute_match(/OUTPUT/, script["content"], "the host's own processes (DigitalOcean's agents) still read the metadata service")
+
+      unit = files.fetch("/etc/systemd/system/zimmer-metadata-block.service")["content"]
+      %w[After=docker.service PartOf=docker.service WantedBy=docker.service Type=oneshot].each do |line|
+        assert_includes unit, line
+      end
+
+      runcmd = config["runcmd"].map(&:to_s)
+      docker = runcmd.index("systemctl restart docker")
+      enable = runcmd.index("systemctl enable --now zimmer-metadata-block.service")
+      assert docker && enable, "runcmd must restart docker and then enable the metadata block"
+      assert docker < enable, "DOCKER-USER exists only once Docker is up"
+    end
+  end
+
   # The bug this guards: DigitalOcean force-expires root's password on a droplet created with
   # no DO-registered key (ssh_key_fingerprints is deliberately empty), and pam_unix then rejects
   # every real-OpenSSH session on :2222 AFTER publickey auth succeeds. Tailscale SSH does not run

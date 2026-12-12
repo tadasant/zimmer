@@ -2125,9 +2125,14 @@ the worker's own `OUTPUT` chain and in the nested daemon's `DOCKER-USER` chain, 
 does not hold against a session that means to get through: every session can drive the nested
 daemon, and `docker run --privileged --network host` gives it a root in the worker's network
 namespace that can delete the rule. A worker running under plain `runc` (nested Docker off) starts
-as uid 1000, cannot program iptables, and is not blocked at all. A firewall rule on the host
-(`DOCKER-USER` on the droplet itself) would hold against both, and is not in place: it belongs in
-`infra/terraform/cloud-init.yaml.tftpl`, which reaches a running droplet only on a rebuild.
+as uid 1000, cannot program iptables, and is not blocked at all.
+
+The rule that holds against both is on the host. `infra/terraform/cloud-init.yaml.tftpl` installs
+`zimmer-metadata-block.service`, which puts the same `REJECT` in the droplet's own `DOCKER-USER` chain
+every time Docker starts. No container holds `CAP_NET_ADMIN` in the host's namespace, so none can
+delete it. It is only on droplets created since it landed. cloud-init runs once, when a droplet is
+created, and `user_data` is under `ignore_changes`, so an existing droplet has only the in-worker
+speed bump until it is rebuilt ([what a rebuild involves](/operate/provisioning/#terraform-variables)).
 
 Zimmer used to *say* otherwise. `Session::EXECUTION_PROVIDERS` accepted `remote_sandbox`, the MCP
 `start_session` tool listed it in its enum and described it as "runs in isolated sandbox," and the
