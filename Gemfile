@@ -1,9 +1,9 @@
 source "https://rubygems.org"
 
 # Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
-gem "rails", "~> 8.1.3"
+gem "rails", "~> 8.1.4"
 # Use PostgreSQL as the database for Active Record
-gem "pg", "~> 1.6"
+gem "pg", "~> 1.7"
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 5.0"
 # Build JSON APIs with ease [https://github.com/rails/jbuilder]
@@ -70,10 +70,10 @@ gem "thruster", require: false
 gem "administrate"
 
 # Markdown rendering for conversation transcripts
-gem "commonmarker", "~> 2.10"
+gem "commonmarker", "~> 3.0"
 
 # Syntax highlighting for code blocks
-gem "rouge", "~> 5.0"
+gem "rouge", "~> 5.1"
 
 # State machine for session lifecycle management
 gem "aasm"
@@ -87,11 +87,11 @@ gem "web-push", "~> 3.1"
 
 # RS256 verification of the Cloudflare Access assertion the iOS app's edge
 # handoff returns (NativeAccessAssertion). Already in the bundle through web-push.
-gem "jwt", "~> 3.2"
+gem "jwt", "~> 3.4"
 
 # HTTP/2, which Apple's push service requires and Net::HTTP does not speak
 # (ApnsService). Pure Ruby, over the http-2 gem.
-gem "httpx", "~> 1.4"
+gem "httpx", "~> 1.9"
 
 # Slack API client for Triggers feature
 gem "slack-ruby-client"
