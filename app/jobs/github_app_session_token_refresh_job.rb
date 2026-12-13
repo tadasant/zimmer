@@ -26,13 +26,10 @@ class GithubAppSessionTokenRefreshJob < ApplicationJob
   def perform(client: nil, now: Time.current)
     return unless GithubAppSessionToken.active.exists?
 
-    client ||= begin
-      GithubAppSessionTokens.client
-    rescue GithubAppSessionTokens::MintError => e
-      Rails.logger.warn("[GithubAppSessionTokenRefresh] the GitHub App client is unusable: #{e.message}")
-      nil
-    end
-    refreshing = client && GithubAppSessionTokens.enabled_mode?
+    # Each row is refreshed and revoked with its own owner's App (a per-owner App, or
+    # the default). An App that cannot be built fails that row's refresh, reported.
+    client ||= GithubAppSessionTokens.clients
+    refreshing = GithubAppSessionTokens.enabled_mode?
 
     GithubAppSessionToken.active.order(:expires_at).find_each do |record|
       session = Session.find_by(id: record.session_id)

@@ -81,7 +81,9 @@ module CliSpawnEnv
       "deployment's. A Zimmer booted from a session's clone must not present that identity.",
     "ZIMMER_GITHUB_APP_PRIVATE_KEY" =>
       "Mints a token for any repository the GitHub App is installed on. GithubAppSessionTokens " \
-      "reads it from the store only; a session gets one short-lived token minted from it.",
+      "reads it from the store only; a session gets one short-lived token minted from it. " \
+      "Each per-owner App's key (ZIMMER_GITHUB_APP_PRIVATE_KEY__<OWNER>) is swept by " \
+      "SCRUBBED_SECRET_ENV_PREFIXES.",
     "SLACK_BOT_TOKEN" =>
       "Zimmer's own Slack bot. SessionSecretScope writes it into the .env of a session " \
       "that was given a Slack server, and that .env value still wins here.",
@@ -101,6 +103,21 @@ module CliSpawnEnv
     "ZIMMER_STAGING_API_KEY" =>
       "Staging's ZIMMER_PROD_API_KEY, for the same reason."
   }.freeze
+
+  # Families of secret names cleared from a session by prefix, because their full names
+  # are not known in advance, and why.
+  SCRUBBED_SECRET_ENV_PREFIXES = {
+    "ZIMMER_GITHUB_APP_PRIVATE_KEY__" =>
+      "A per-owner GitHub App's private key (GithubAppSessionTokens). Read from the store " \
+      "only, never from ENV; cleared regardless, as its default-App twin is."
+  }.freeze
+
+  # Whether `name` is Zimmer secret material a session must never inherit: listed in
+  # SCRUBBED_SECRET_ENV_VARS, or in a SCRUBBED_SECRET_ENV_PREFIXES family.
+  def self.scrubbed_secret_name?(name)
+    name = name.to_s
+    SCRUBBED_SECRET_ENV_VARS.key?(name) || SCRUBBED_SECRET_ENV_PREFIXES.each_key.any? { |prefix| name.start_with?(prefix) }
+  end
 
   private
 
@@ -178,7 +195,8 @@ module CliSpawnEnv
   #   database rather than a leaked variable.
   # - RAILS_ENV: Force child to determine its own environment
   #
-  # Secret material cleared: every name in SCRUBBED_SECRET_ENV_VARS, each with its
+  # Secret material cleared: every name in SCRUBBED_SECRET_ENV_VARS, and every inherited
+  # name starting with a SCRUBBED_SECRET_ENV_PREFIXES prefix, each with its
   # reason. The Parameter Store's two non-secret companions (ZIMMER_PARAMS_PROJECT_ID /
   # _LOCATION) are deliberately left alone: an address is not a credential.
   #
@@ -276,7 +294,7 @@ module CliSpawnEnv
     ENV.each_key do |key|
       next if env_vars.key?(key)
 
-      env_vars[key] = nil if key.start_with?("BUNDLE")
+      env_vars[key] = nil if key.start_with?("BUNDLE") || CliSpawnEnv.scrubbed_secret_name?(key)
     end
 
     env_vars
@@ -594,15 +612,16 @@ module CliSpawnEnv
     return false if mode == "off"
     return false if env_vars[GithubTokens::DEFAULT_VARIABLE].present?
 
-    client = GithubAppSessionTokens.client
-    if client.nil?
+    repository = GithubAppSessionTokens.repository_for_working_directory(working_dir)
+    # The App that mints for this repository's owner: its own, or the default one.
+    clients = GithubAppSessionTokens.clients
+    if clients.for_owner(GithubTokens.owner_from_slug(repository)).nil?
       report_github_app_not_configured(mode)
       return false
     end
 
-    repository = GithubAppSessionTokens.repository_for_working_directory(working_dir)
     token = repository && GithubAppSessionTokens.mint_for_spawn!(session_id: @zimmer_session_id,
-                                                                 repository: repository, client: client,
+                                                                 repository: repository, client: clients,
                                                                  extra_owners: github_app_extra_owners)
     GithubAppSessionTokens.session_env(token: token, repository: repository, session_id: @zimmer_session_id)
                           .each { |key, value| env_vars[key] = value unless env_vars[key].present? }

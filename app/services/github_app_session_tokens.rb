@@ -80,6 +80,21 @@ require "fileutils"
 # is set, and PRIVATE_KEY_VARIABLE resolves from the Parameter Store. Mode set but
 # configuration missing → exactly the long-lived behaviour, reported on every spawn.
 #
+# == More than one App
+#
+# One App is the default. An owner can have an App of its own instead, configured
+# with owner-suffixed variables (the suffix is the owner upper-cased with `-` folded
+# to `_`, as GH_TOKEN__<OWNER> spells it):
+#
+#   ZIMMER_GITHUB_APP_ID__<OWNER>           that App's numeric id (deploy setting)
+#   ZIMMER_GITHUB_APP_SLUG__<OWNER>         its slug, for its bot login (deploy setting)
+#   ZIMMER_GITHUB_APP_PRIVATE_KEY__<OWNER>  its key, from the Parameter Store only
+#
+# Every token for that owner, a session's own or a further owner's, is minted,
+# refreshed and revoked with that owner's App (#clients); every other owner uses the
+# default App. An owner whose App id is set but whose key cannot be found is a failed
+# mint, never a quiet fall back to the default App, which is a different installation.
+#
 # A mint that fails while on:
 #   `on`                → the spawn fails, naming why. The long-lived token is never
 #                         used.
@@ -106,6 +121,8 @@ module GithubAppSessionTokens
   APP_SLUG_VARIABLE = "ZIMMER_GITHUB_APP_SLUG"
   # What an App slug is made of: lowercase letters, digits and hyphens.
   APP_SLUG_PATTERN = /\A[a-z0-9][a-z0-9-]*\z/
+  # Between a variable's base name and an owner's suffix, as in GH_TOKEN__<OWNER>.
+  OWNER_SEPARATOR = "__"
 
   MODES = %w[off on on_with_fallback].freeze
 
@@ -177,6 +194,20 @@ module GithubAppSessionTokens
 
   def app_id(env: ENV) = env[APP_ID_VARIABLE].to_s.strip.presence
 
+  # The owner-suffixed name of a per-owner App variable: ZIMMER_GITHUB_APP_ID__MY_ORG.
+  # @return [String, nil] nil when `owner` is not an owner name
+  def owner_variable(base, owner)
+    return nil unless owner.to_s.match?(GithubTokens::OWNER_FORMAT)
+
+    "#{base}#{OWNER_SEPARATOR}#{owner.to_s.upcase.tr('-', '_')}"
+  end
+
+  # The id of the App `owner` has of its own, or nil when it uses the default App.
+  def owner_app_id(owner, env: ENV)
+    variable = owner_variable(APP_ID_VARIABLE, owner)
+    variable && env[variable].to_s.strip.presence
+  end
+
   # The further owners a session of `agent_root` gets a token for, lowercased, in the
   # order configured. An entry that is not an owner name (or `root:owner`) is ignored.
   #
@@ -212,6 +243,20 @@ module GithubAppSessionTokens
     slug && "#{slug}[bot]"
   end
 
+  # Every configured App's bot login: the default App's and each per-owner App's
+  # (ZIMMER_GITHUB_APP_SLUG__<OWNER>), lowercased, each exactly "slug[bot]". A slug
+  # that is not shaped like one is dropped, so a typo widens nothing.
+  #
+  # @return [Array<String>]
+  def bot_logins(env: ENV)
+    prefix = "#{APP_SLUG_VARIABLE}#{OWNER_SEPARATOR}"
+    owned = env.keys.select { |key| key.start_with?(prefix) }.sort.map do |key|
+      raw = env[key].to_s.strip.downcase
+      raw.match?(APP_SLUG_PATTERN) ? raw : nil
+    end
+    ([ app_slug(env: env) ] + owned).compact.uniq.map { |slug| "#{slug}[bot]" }
+  end
+
   # The App's private key, from the Parameter Store link only.
   #
   # Never from encrypted credentials or ENV: a value in the worker's ENV is inherited
@@ -224,18 +269,33 @@ module GithubAppSessionTokens
   #
   # @return [String, nil] nil when the key is not in the store
   # @raise [MintError] when the store cannot be read
-  def private_key(chain: SecretProviders.chain)
-    provider = chain.provider_for(PRIVATE_KEY_VARIABLE)
+  def private_key(chain: SecretProviders.chain, variable: PRIVATE_KEY_VARIABLE)
+    provider = chain.provider_for(variable)
     return nil unless provider.is_a?(SecretProviders::ParameterStoreProvider)
 
-    provider.get(PRIVATE_KEY_VARIABLE).presence
+    provider.get(variable).presence
   rescue ParameterStore::AuthError, ParameterStore::StoreError => e
-    raise MintError, "could not read #{PRIVATE_KEY_VARIABLE} from the Parameter Store (#{e.class})"
+    raise MintError, "could not read #{variable} from the Parameter Store (#{e.class})"
   end
 
-  # @return [GithubAppClient, nil] nil when the App id or private key is missing
-  # @raise [MintError] when the private key is present but unreadable
-  def client(env: ENV, chain: SecretProviders.chain)
+  # The App client that mints for `owner`: its own App when ZIMMER_GITHUB_APP_ID__<OWNER>
+  # is set, the default App otherwise (and for no owner at all).
+  #
+  # @return [GithubAppClient, nil] nil when the default App's id or key is missing
+  # @raise [MintError] when a key is present but unreadable, or when `owner` has an
+  #   App id of its own but no key under ZIMMER_GITHUB_APP_PRIVATE_KEY__<OWNER>
+  def client(env: ENV, chain: SecretProviders.chain, owner: nil)
+    own_id = owner_app_id(owner, env: env)
+    if own_id
+      variable = owner_variable(PRIVATE_KEY_VARIABLE, owner)
+      pem = private_key(chain: chain, variable: variable)
+      if pem.nil?
+        raise MintError, "#{owner_variable(APP_ID_VARIABLE, owner)} is set but #{variable} is not in the Parameter Store"
+      end
+
+      return GithubAppClient.new(app_id: own_id, private_key_pem: pem)
+    end
+
     id = app_id(env: env)
     return nil if id.nil?
 
@@ -245,6 +305,42 @@ module GithubAppSessionTokens
     GithubAppClient.new(app_id: id, private_key_pem: pem)
   rescue GithubAppClient::Error => e
     raise MintError, e.message
+  end
+
+  # Every App client this deployment has, each built on first use. What the spawn and
+  # the refresh job hand around, so each token is minted, refreshed and revoked with
+  # its own owner's App.
+  class Clients
+    def initialize(env: ENV, chain: SecretProviders.chain)
+      @env = env
+      @chain = chain
+      @built = {}
+    end
+
+    # @return [GithubAppClient, nil]
+    # @raise [MintError]
+    def for_owner(owner)
+      key = GithubAppSessionTokens.owner_app_id(owner, env: @env) ? owner.to_s.downcase : :default
+      return @built[key] if @built.key?(key)
+
+      @built[key] = GithubAppSessionTokens.client(env: @env, chain: @chain, owner: owner)
+    end
+  end
+
+  def clients(env: ENV, chain: SecretProviders.chain) = Clients.new(env: env, chain: chain)
+
+  # The client for `owner`, from a Clients or from a single GithubAppClient (a caller
+  # holding one App, as the tests do).
+  def client_for(clients, owner)
+    clients.respond_to?(:for_owner) ? clients.for_owner(owner) : clients
+  end
+
+  # The client to spend a token on its own revocation with. A revoke authenticates as
+  # the token itself, so any App's client will do; the owner's own is tried first.
+  def revoking_client(clients, owner)
+    client_for(clients, owner) || client_for(clients, nil)
+  rescue MintError
+    nil
   end
 
   # @return [String, nil] "owner/repo" for a github.com remote URL
@@ -390,6 +486,7 @@ module GithubAppSessionTokens
 
     path = credential_path(record)
     token = read_credential(path)
+    client = revoking_client(client, GithubTokens.owner_from_slug(record.repository))
     if token && fingerprint(token) == record.token_fingerprint && client
       client.revoke_installation_token(token)
       GithubAppCredentialFile.delete(path)
@@ -460,7 +557,7 @@ module GithubAppSessionTokens
       next unless token && fingerprint(token) == current.token_fingerprint
 
       begin
-        client.revoke_installation_token(token)
+        revoking_client(client, GithubTokens.owner_from_slug(current.repository))&.revoke_installation_token(token)
       rescue GithubAppClient::Error => e
         Rails.logger.warn("[GithubAppSessionTokens] could not revoke the superseded token for session #{session_id}: #{e.message}")
       end
@@ -486,6 +583,9 @@ module GithubAppSessionTokens
   def mint_token(repository, client)
     owner, name = repository.to_s.split("/", 2)
     raise MintError, "not a GitHub repository" if owner.blank? || name.blank?
+
+    client = client_for(client, owner)
+    raise MintError, "no GitHub App is configured for #{owner}" if client.nil?
 
     scope = name == OWNER_WIDE ? "installation" : repository_scope
     installation_id = name == OWNER_WIDE ? client.installation_id_for_owner(owner) : client.installation_id_for(repository)
@@ -544,8 +644,8 @@ module GithubAppSessionTokens
   end
 
   def revoke_minted(minted, client)
-    minted.each do |_repository, (token, _scope)|
-      client.revoke_installation_token(token.token)
+    minted.each do |repository, (token, _scope)|
+      revoking_client(client, GithubTokens.owner_from_slug(repository))&.revoke_installation_token(token.token)
     rescue GithubAppClient::Error
       nil
     end

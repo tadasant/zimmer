@@ -362,4 +362,118 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     assert GithubAppSessionTokens.unconfigured_extra?(row, @session, env: {})
     refute GithubAppSessionTokens.unconfigured_extra?(GithubAppSessionToken.new(repository: "tadasant/zimmer"), @session, env: {})
   end
+
+  # --- per-owner Apps --------------------------------------------------------------
+
+  SECOND_APP = "777"
+
+  # A deployment with the default App (installed on tadasant) and a second App of
+  # second-org's own (installed only there), each key in the store under its own name.
+  def two_apps
+    second_pem = @api.add_app(app_id: SECOND_APP, installations: { "second-org" => 9 })
+    store = FakeParameterStore.new
+    store.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY", @api.private_key_pem)
+    store.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG", second_pem)
+    env = { "ZIMMER_GITHUB_APP_ID" => FakeGithubAppApi::APP_ID, "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => SECOND_APP }
+    [ env, store ]
+  end
+
+  def with_api_base
+    original = ENV["ZIMMER_GITHUB_APP_API_BASE_URL"]
+    ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = @api.base_url
+    yield
+  ensure
+    original.nil? ? ENV.delete("ZIMMER_GITHUB_APP_API_BASE_URL") : ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = original
+  end
+
+  test "per-owner variables use the GH_TOKEN__<OWNER> suffix" do
+    assert_equal "ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG",
+                 GithubAppSessionTokens.owner_variable("ZIMMER_GITHUB_APP_PRIVATE_KEY", "Second-Org")
+    assert_nil GithubAppSessionTokens.owner_variable("ZIMMER_GITHUB_APP_ID", "not/an owner")
+    assert_equal "9", GithubAppSessionTokens.owner_app_id("second-org", env: { "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => " 9 " })
+    assert_nil GithubAppSessionTokens.owner_app_id("tadasant", env: { "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => "9" })
+  end
+
+  test "an owner with an App of its own gets that App; every other owner the default" do
+    env, store = two_apps
+    with_api_base do
+      clients = GithubAppSessionTokens.clients(env: env, chain: store.chain)
+      own = clients.for_owner("Second-Org")
+      default = clients.for_owner("tadasant")
+
+      assert_includes own.inspect, SECOND_APP
+      assert_includes default.inspect, FakeGithubAppApi::APP_ID
+      assert_same default, clients.for_owner(nil)
+      assert_same own, clients.for_owner("second-org"), "built once per App"
+    end
+  end
+
+  test "a per-owner App id without its key is a mint error, never the default App" do
+    env, store = two_apps
+    store = FakeParameterStore.new.tap { |s| s.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY", @api.private_key_pem) }
+
+    error = assert_raises(GithubAppSessionTokens::MintError) do
+      GithubAppSessionTokens.client(env: env, chain: store.chain, owner: "second-org")
+    end
+    assert_match "ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG is not in the Parameter Store", error.message
+  end
+
+  test "a per-owner App works with no default App configured, and the key is never read from ENV" do
+    env, store = two_apps
+    env = env.except("ZIMMER_GITHUB_APP_ID")
+    with_api_base do
+      clients = GithubAppSessionTokens.clients(env: env, chain: store.chain)
+      assert_nil clients.for_owner("tadasant")
+      refute_nil clients.for_owner("second-org")
+    end
+
+    env_only = SecretProviders::Chain.new([ SecretProviders::Env.new("ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG" => "pem") ])
+    assert_raises(GithubAppSessionTokens::MintError) do
+      GithubAppSessionTokens.client(env: env, chain: env_only, owner: "second-org")
+    end
+  end
+
+  test "each token is minted, refreshed and revoked with its own owner's App" do
+    env, store = two_apps
+    with_api_base do
+      clients = GithubAppSessionTokens.clients(env: env, chain: store.chain)
+      own = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "second-org/repo",
+                                                   client: clients, extra_owners: %w[tadasant])
+      extra = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "tadasant"))
+
+      assert_equal [ SECOND_APP, 9 ], @api.minted.fetch(own).values_at(:app_id, :installation_id)
+      assert_equal [ FakeGithubAppApi::APP_ID, 42 ], @api.minted.fetch(extra).values_at(:app_id, :installation_id)
+
+      GithubAppSessionToken.active.where(session_id: @session.id).find_each do |row|
+        assert GithubAppSessionTokens.refresh!(row, client: clients)
+      end
+      refreshed_own = File.read(GithubAppSessionTokens.credential_file(@session.id))
+      assert_equal SECOND_APP, @api.minted.fetch(refreshed_own)[:app_id]
+
+      assert_equal 2, GithubAppSessionTokens.revoke_for_session!(@session.id, cutoff: Time.current,
+                                                                  reason: "revoked_at_rest", client: clients)
+      assert_includes @api.revoked, refreshed_own
+    end
+  end
+
+  test "a further owner with an App of its own is minted with that App" do
+    env, store = two_apps
+    with_api_base do
+      clients = GithubAppSessionTokens.clients(env: env, chain: store.chain)
+      GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                             client: clients, extra_owners: %w[second-org])
+      extra = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "second-org"))
+
+      assert_equal [ SECOND_APP, 9 ], @api.minted.fetch(extra).values_at(:app_id, :installation_id)
+    end
+  end
+
+  test "every configured App's bot login, each exactly slug[bot], and nothing malformed" do
+    env = { "ZIMMER_GITHUB_APP_SLUG" => "main-agent", "ZIMMER_GITHUB_APP_SLUG__SECOND_ORG" => "Second-Agent",
+            "ZIMMER_GITHUB_APP_SLUG__BAD" => "not a slug" }
+
+    assert_equal %w[main-agent[bot] second-agent[bot]], GithubAppSessionTokens.bot_logins(env: env)
+    assert_equal %w[second-agent[bot]], GithubAppSessionTokens.bot_logins(env: env.except("ZIMMER_GITHUB_APP_SLUG"))
+    assert_equal [], GithubAppSessionTokens.bot_logins(env: {})
+  end
 end

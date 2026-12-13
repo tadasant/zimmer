@@ -77,4 +77,15 @@ class GithubCommentAllowlistTest < ActiveSupport::TestCase
 
     assert GithubCommentAllowlist.trusted_context?(REST_BOT, env: env)
   end
+
+  test "every configured App's bot is trusted as context, exactly, and none may wake a session" do
+    env = { "ZIMMER_GITHUB_APP_SLUG" => SLUG, "ZIMMER_GITHUB_APP_SLUG__SECOND_ORG" => "second-agent" }
+
+    assert GithubCommentAllowlist.trusted_context?(REST_BOT, env: env)
+    assert GithubCommentAllowlist.trusted_context?("Second-Agent[bot]", env: env)
+    refute GithubCommentAllowlist.may_wake?("second-agent[bot]")
+    refute GithubCommentAllowlist.app_bot?("second-agent", env: env), "the bare slug is a user, not the App"
+    refute GithubCommentAllowlist.app_bot?("someone-else[bot]", env: env)
+    refute GithubCommentAllowlist.app_bot?("", env: env)
+  end
 end

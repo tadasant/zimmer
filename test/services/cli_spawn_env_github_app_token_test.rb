@@ -224,4 +224,27 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     assert_equal 1, warnings.call
     assert_match "no GitHub credential for tadasant", Log.where(session_id: @session.id).order(:id).last.content
   end
+
+  test "on: an owner with only an App of its own spawns on it; an owner with no App is not configured" do
+    api = FakeGithubAppApi.start(installations: {})
+    second_pem = api.add_app(app_id: "777", installations: { "second-org" => 9 })
+    store = FakeParameterStore.new
+    store.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG", second_pem)
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on_with_fallback"
+    env = { "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => "777", "ZIMMER_GITHUB_APP_API_BASE_URL" => api.base_url }
+    original_base = ENV["ZIMMER_GITHUB_APP_API_BASE_URL"]
+    ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = api.base_url
+    GithubAppSessionTokens.stubs(:clients).returns(GithubAppSessionTokens::Clients.new(env: env, chain: store.chain))
+    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("second-org/repo")
+    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/other").returns("tadasant/zimmer")
+
+    minted = host.apply!({}, "/clone")
+    assert_equal "777", api.minted.fetch(minted["GH_TOKEN"])[:app_id]
+
+    ErrorReporter.expects(:report_message).with(includes("ZIMMER_GITHUB_APP_ID is unset"), anything)
+    assert_nil host.apply!({}, "/other")["ZIMMER_GITHUB_APP_CREDENTIAL_FILE"], "no App for tadasant: the long-lived path"
+  ensure
+    original_base.nil? ? ENV.delete("ZIMMER_GITHUB_APP_API_BASE_URL") : ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = original_base
+    api&.stop
+  end
 end

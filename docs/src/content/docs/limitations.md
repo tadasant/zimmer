@@ -2404,9 +2404,10 @@ comment on a PR that a non-allowlisted person also commented on sees who spoke a
 said, and is told not to fetch it. That is the accepted cost of the gate, and the only way back is
 to add the account to the allowlist's humans — the same decision as letting them wake sessions.
 
-The one account trusted as context but never allowed to wake a session is the deployment's GitHub App
-bot, matched only as `slug[bot]`. If `ZIMMER_GITHUB_APP_SLUG` is unset or wrong while session GitHub
-App tokens are on, the bot's comments are treated as an outsider's: sessions see that they replied
+The only accounts trusted as context but never allowed to wake a session are the deployment's GitHub
+App bots (the default App's and each per-owner App's), each matched only as `slug[bot]`. If an App's
+slug (`ZIMMER_GITHUB_APP_SLUG`, or `ZIMMER_GITHUB_APP_SLUG__<OWNER>`) is unset or wrong while session
+GitHub App tokens are on, that bot's comments are treated as an outsider's: sessions see that they replied
 and not what they said, and the merge gate's verdicts arrive with their bodies withheld.
 
 Trusting the bot as context means trusting that a Zimmer session wrote the comment, not that its
