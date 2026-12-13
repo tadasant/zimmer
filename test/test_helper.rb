@@ -101,6 +101,11 @@ AppSettingIsolationGuard.capture!
 # `||=`, so a run that sets it deliberately keeps its own.
 ENV["CLAUDE_SESSION_CONFIG_DIR"] ||= Dir.mktmpdir("zimmer-test-claude-config")
 
+# The same floor for SessionSecretsDirectory (ZIMMER_SECRETS_OUTSIDE_CLONE): a
+# fixture id that collides with a live session's must neither read nor delete that
+# session's secrets on the durable volume.
+ENV["ZIMMER_SESSION_SECRETS_DIR"] ||= Dir.mktmpdir("zimmer-test-session-secrets")
+
 # Pre-install the AIR CLI and pre-warm the AirCatalogService cache once at test
 # boot, before parallelize() forks workers. Two reasons:
 #   1. 32 parallel workers would otherwise race to install on the same

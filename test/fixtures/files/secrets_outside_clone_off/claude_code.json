@@ -1,0 +1,17 @@
+{
+  "files": {
+    ".mcp.json": {
+      "mode": "644",
+      "content": "{\n  \"mcpServers\": {\n    \"slack-workspace\": {\n      \"command\": \"npx\",\n      \"args\": [\n        \"-y\",\n        \"slack-workspace-mcp-server@latest\"\n      ],\n      \"env\": {\n        \"SLACK_BOT_TOKEN\": \"fake-slack-bot-token-0001\",\n        \"ELICITATION_REQUEST_URL\": \"<ELICITATION_URL>\",\n        \"ELICITATION_POLL_URL\": \"<ELICITATION_URL>\",\n        \"ELICITATION_PREFER_HTTP_FALLBACK\": \"true\",\n        \"ELICITATION_TTL_MS\": \"3600000\",\n        \"ELICITATION_SESSION_ID\": \"319318475\",\n        \"NPM_CONFIG_CACHE\": \"<WORKING_DIRECTORY>/.npm-cache\"\n      }\n    },\n    \"secrets-service-account\": {\n      \"type\": \"http\",\n      \"url\": \"https://strad.tadasant.com/mcp?servers=secrets\",\n      \"headers\": {\n        \"Authorization\": \"Bearer fake-strad-api-key-0002\",\n        \"X-Elicitation-Url\": \"<ELICITATION_URL>\"\n      }\n    },\n    \"zimmer-sessions\": {\n      \"type\": \"http\",\n      \"url\": \"http://localhost:3999/mcp?tool_groups=sessions&session_id=319318475\",\n      \"headers\": {\n        \"X-API-Key\": \"fake-local-api-key-0005\"\n      }\n    },\n    \"zimmer-self-session\": {\n      \"type\": \"http\",\n      \"url\": \"http://localhost:3999/mcp?session_id=319318475&tool_groups=self_session\",\n      \"headers\": {\n        \"X-API-Key\": \"fake-local-api-key-0005\"\n      }\n    }\n  }\n}"
+    },
+    ".env": {
+      "mode": "600",
+      "content": "# --- Zimmer-managed secrets (regenerated on every prepare; edits to these keys are lost) ---\nSLACK_BOT_TOKEN=\"fake-slack-bot-token-0001\"\nSTRAD_API_KEY=\"fake-strad-api-key-0002\"\nZIMMER_PROD_API_KEY=\"fake-zimmer-prod-key-0003\"\n"
+    }
+  },
+  "dotenv_spawn_env": {
+    "SLACK_BOT_TOKEN": "fake-slack-bot-token-0001",
+    "STRAD_API_KEY": "fake-strad-api-key-0002",
+    "ZIMMER_PROD_API_KEY": "fake-zimmer-prod-key-0003"
+  }
+}

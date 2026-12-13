@@ -60,7 +60,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     InjectedFilesGitGuard.expects(:apply!).with(session: @session, working_directory: @working_dir)
       .returns([]).in_sequence(order)
     service.expects(:write_env_file!).in_sequence(order)
-    service.stubs(:post_processor).returns(stub(post_process!: nil, ensure_baseline!: nil))
+    service.stubs(:post_processor).returns(stub(post_process!: nil, ensure_baseline!: nil, settle_secret_placement!: nil))
     service.stubs(:artifact_bridge).returns(stub(write!: nil))
     service.stubs(:write_system_prompt_file!)
 

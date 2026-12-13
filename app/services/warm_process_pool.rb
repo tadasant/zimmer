@@ -136,8 +136,13 @@ module WarmProcessPool
     # Off while GitHub App session tokens are on (GithubAppSessionTokens): a warm
     # process boots before any session exists, so there is no session to mint its
     # token for, and its environment cannot be changed once it has started.
+    #
+    # Off while SecretsOutsideClone is on, for the same reason: the session's MCP
+    # credentials reach the runtime only through its environment, which a warm
+    # process fixed before the session existed.
     def enabled?
       return false if GithubAppSessionTokens.enabled_mode?
+      return false if SecretsOutsideClone.enabled?
 
       setting = AppSetting.current(context: "WarmProcessPool.enabled?")
       size(setting: setting).positive? && !isolates_router_sessions? && setting.warm_router_process_enabled?

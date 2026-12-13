@@ -49,10 +49,58 @@ module McpJsonConfigFormat
   end
 
   # JSON has no host-env forwarding tables (that is a Codex TOML concern), so
-  # every `${VAR}` is resolved in place on the entry itself.
+  # every `${VAR}` is resolved in place on the entry itself: to its value, or with
+  # SecretsOutsideClone on, to a `${ZIMMER_MCP_*}` placeholder.
   def resolve_secrets!(servers)
     servers.each_value do |entry|
-      secrets_interpolator.resolve_entry!(entry)
+      secrets_resolver.resolve_entry!(entry)
     end
+  end
+
+  # Claude Code and Pi both expand `${VAR}` in `headers`, `env`, `args` and `url`
+  # from their own process environment, so a literal secret becomes a placeholder
+  # where it stands:
+  #
+  # - a header Zimmer wrote as a literal (the self-session API key, a brokered
+  #   bearer token, the signed elicitation address) is replaced whole;
+  # - an env variable whose value is a known secret, or whose name says it is one,
+  #   is replaced whole;
+  # - a known secret value inside any other string is replaced where it appears.
+  def externalize_entry_secrets!(name, entry)
+    placeholders = secret_placeholders
+
+    headers = entry[http_headers_key]
+    if headers.is_a?(Hash)
+      headers.each do |header, value|
+        next unless value.is_a?(String) && value.present?
+
+        hidden = placeholders.hide_known_values(value)
+        headers[header] = placeholders.placeholder?(hidden) ? hidden : placeholders.placeholder_for(value, name, header)
+      end
+    end
+
+    env = entry["env"]
+    if env.is_a?(Hash)
+      env.each do |key, value|
+        next unless value.is_a?(String) && value.present?
+
+        hidden = placeholders.hide_known_values(value)
+        env[key] = if placeholders.placeholder?(hidden) || !placeholders.secret_env_name?(key)
+          hidden
+        else
+          placeholders.placeholder_for(value, name, key)
+        end
+      end
+    end
+
+    entry["args"] = entry["args"].map { |arg| placeholders.hide_known_values(arg) } if entry["args"].is_a?(Array)
+    (%w[url command] & expandable_fields).each do |field|
+      entry[field] = placeholders.hide_known_values(entry[field]) if entry[field].is_a?(String)
+    end
+  end
+
+  # Claude Code expands `${VAR}` in these fields of a server entry.
+  def expandable_fields
+    %w[command args env url headers]
   end
 end

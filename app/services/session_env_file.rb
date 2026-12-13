@@ -18,6 +18,10 @@
 #     RAW TEXT, never re-quoted: the dialect EnvFile parses does not unescape, so
 #     parsing a value and re-emitting it through #format_entry would double every
 #     backslash in it.
+#
+# With SecretsOutsideClone on, Zimmer's block goes to the session's
+# SessionSecretsDirectory instead, outside the clone, and the clone's `.env`
+# keeps only the lines Zimmer does not own.
 class SessionEnvFile
   # Marks the block this class owns. Ownership is by NAME, not by position: every
   # line setting a name in the bundle is regenerated wherever it sits, and every
@@ -27,7 +31,7 @@ class SessionEnvFile
   # How many names a log line lists before it summarises the rest as a count.
   SUMMARY_NAME_LIMIT = 20
 
-  Result = Struct.new(:key_names, :available_count, keyword_init: true) do
+  Result = Struct.new(:key_names, :available_count, :outside_clone, keyword_init: true) do
     # What goes in a log line: names, never values, and never so many of them
     # that the line stops being readable — `ZIMMER_SESSION_ENV_SCOPE=all` would
     # otherwise put the whole bundle's names in every session's log.
@@ -64,6 +68,11 @@ class SessionEnvFile
       scoped = secrets.slice(*allowed)
 
       path = File.join(working_directory, EnvFile::FILENAME)
+      if SecretsOutsideClone.enabled? && session.id.present?
+        write_outside_clone!(session, path, scoped, secrets.keys, file_system)
+        return Result.new(key_names: scoped.keys.sort, available_count: secrets.size, outside_clone: true)
+      end
+
       # `perm:` sets the mode on a file this call creates, so a new `.env` is never
       # briefly world-readable under the umask; the chmod covers one that existed.
       file_system.write(path, render(scoped, preserved_lines(path, file_system, secrets.keys)), perm: 0o600)
@@ -73,6 +82,22 @@ class SessionEnvFile
     end
 
     private
+
+    # SecretsOutsideClone: the managed block goes to the session's secrets
+    # directory, and the clone's `.env` keeps only what Zimmer does not own. A
+    # `.env` left with nothing in it was Zimmer's alone, and is removed.
+    def write_outside_clone!(session, path, scoped, managed_names, file_system)
+      SessionSecretsDirectory.write!(session.id, SessionSecretsDirectory::SESSION_ENV_FILENAME, render(scoped, []))
+      return unless file_system.exists?(path)
+
+      preserved = preserved_lines(path, file_system, managed_names)
+      preserved.pop while preserved.last&.strip&.empty?
+      if preserved.empty?
+        file_system.rm_rf(path)
+      else
+        file_system.write(path, "#{preserved.join("\n")}\n", perm: 0o600)
+      end
+    end
 
     # Every line of the existing file that Zimmer does not own: not the header,
     # and not a line setting a name Zimmer manages. Filtering by NAME rather than

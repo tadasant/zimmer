@@ -47,6 +47,13 @@ module DurableSessionStorage
     false
   end
 
+  # Whether the session's SessionSecretsDirectory (SecretsOutsideClone) exists.
+  def session_secrets_exist?(session_id)
+    Dir.exist?(SessionSecretsDirectory.path_for(session_id))
+  rescue ArgumentError
+    false
+  end
+
   def prompt_attachments_exist?(session_id)
     Dir.exist?(FileStorageService.new(session_id: session_id).session_dir) ||
       Dir.exist?(ImageStorageService.new(session_id: session_id).session_dir)
@@ -85,6 +92,11 @@ module DurableSessionStorage
     if session_home_exists?(session_id)
       SessionHomeDirectory.cleanup_for(session_id)
       removed << "session home deleted" unless session_home_exists?(session_id)
+    end
+
+    if session_secrets_exist?(session_id)
+      SessionSecretsDirectory.cleanup_for(session_id)
+      removed << "session secrets deleted" unless session_secrets_exist?(session_id)
     end
 
     removed

@@ -186,7 +186,9 @@ class RuntimeConfigPostProcessor
   # auto-injections against a real server table regardless of whether an explicit
   # MCP server produced a file on disk.
   def read_or_synthesize_config
-    file_system.exists?(config_path) ? parse_config(file_system.read(config_path)) : empty_config
+    config = file_system.exists?(config_path) ? parse_config(file_system.read(config_path)) : empty_config
+    restore_placeholder_values!(config) unless secrets_outside_clone?
+    config
   end
 
   # --- Format-specific hooks: each concrete runtime implements these. ---
@@ -259,8 +261,118 @@ class RuntimeConfigPostProcessor
   # config lives in a subdirectory (e.g. Codex's .codex/config.toml) work even
   # when AIR did not create the file (ensure_baseline! path).
   def persist_config!(config)
+    write_secret_values!(servers_map(config)) if secrets_outside_clone?
     file_system.mkdir_p(File.dirname(config_path))
     file_system.write(config_path, serialize_config(config))
+  end
+
+  # --- SecretsOutsideClone. ---
+
+  # Bring the config on disk in line with the switch, on the path that may not
+  # have written it: #ensure_baseline! returns early when it injected nothing.
+  # With the switch on, every value still in the file becomes a placeholder; with
+  # it off, a placeholder left by an earlier prepare gets its value back. A
+  # session that was never prepared with the switch on reads one missing file and
+  # writes nothing.
+  def settle_secret_placement!
+    return unless file_system.exists?(config_path)
+    return if !secrets_outside_clone? && placeholder_values_on_record.none? { |name, _| name.start_with?(McpSecretPlaceholders::PREFIX) }
+
+    config = read_or_synthesize_config
+    resolve_secrets!(servers_map(config)) if secrets_outside_clone?
+    persist_config!(config)
+  end
+  public :settle_secret_placement!
+
+  # Whether this prepare keeps resolved secrets out of the clone.
+  def secrets_outside_clone?
+    return @secrets_outside_clone if defined?(@secrets_outside_clone)
+
+    @secrets_outside_clone = SecretsOutsideClone.enabled? && session&.id.present?
+  end
+
+  # What resolves a server entry's `${VAR}`s: the values themselves, or, with the
+  # switch on, placeholders whose values go to the process environment.
+  def secrets_resolver
+    secrets_outside_clone? ? secret_placeholders : secrets_interpolator
+  end
+
+  def secret_placeholders
+    @secret_placeholders ||= McpSecretPlaceholders.new(
+      interpolator: secrets_interpolator,
+      previous: placeholder_values_on_record,
+      known: { "ELICITATION_URL" => ElicitationEndpoint.session_url(session.id) }
+    )
+  end
+
+  # Turn every literal secret left in the config into a placeholder, then record
+  # the values outside the clone. The values are written first, so the config on
+  # disk never names a placeholder its session has no value for.
+  def write_secret_values!(servers)
+    # In name order, so a value two entries share gets the same name on every
+    # prepare, whatever order the config file kept them in.
+    servers.sort_by { |name, _| name.to_s }.each do |name, entry|
+      next unless entry.is_a?(Hash)
+
+      externalize_entry_secrets!(name.to_s, entry)
+      inline_unexpandable!(name.to_s, entry)
+    end
+    SessionSecretsDirectory.write_mcp_env!(session.id, secret_placeholders.values)
+    Rails.logger.info "[#{self.class.name}] Kept #{secret_placeholders.values.size} MCP secret value(s) " \
+      "out of #{File.basename(config_path)}: the runtime reads them from its environment"
+  end
+
+  # The runtime's own way of taking a credential out of one entry.
+  def externalize_entry_secrets!(_name, _entry)
+    raise NotImplementedError, "#{self.class} must implement #externalize_entry_secrets!"
+  end
+
+  # The fields of a server entry this runtime expands `${VAR}` in.
+  def expandable_fields
+    raise NotImplementedError, "#{self.class} must implement #expandable_fields"
+  end
+
+  # A placeholder in a field the runtime does not expand would reach the server as
+  # literal text, so that field gets its value back, as it would with the switch
+  # off, and the prepare says so.
+  def inline_unexpandable!(name, entry)
+    (entry.keys - expandable_fields).each do |field|
+      revealed = secret_placeholders.reveal_deep(entry[field])
+      next if revealed == entry[field]
+
+      entry[field] = revealed
+      Rails.logger.warn "[#{self.class.name}] Wrote a secret value into #{name}'s #{field}: " \
+        "this runtime cannot read #{field} from its environment"
+    end
+  end
+
+  # The values behind placeholders an earlier prepare wrote.
+  def placeholder_values_on_record
+    @placeholder_values_on_record ||= SessionSecretsDirectory.mcp_env_on_record(session)
+  end
+
+  # With the switch turned back off, a config written while it was on still names
+  # placeholders. Put their values back before anything resolves the config, so
+  # turning the switch off never strands a running session.
+  def restore_placeholder_values!(config)
+    return if session&.id.blank?
+
+    values = placeholder_values_on_record
+    return if values.empty?
+
+    servers_map(config).each_value do |entry|
+      restore_values_in!(entry, values) if entry.is_a?(Hash)
+    end
+  end
+
+  def restore_values_in!(node, values)
+    case node
+    when Hash then node.each { |key, value| node[key] = restore_values_in!(value, values) }
+    when Array then node.map! { |value| restore_values_in!(value, values) }
+    when String
+      node.gsub(McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN) { values.fetch(Regexp.last_match(1), Regexp.last_match(0)) }
+    else node
+    end
   end
 
   # --- Shared, format-agnostic logic. ---
@@ -499,9 +611,17 @@ class RuntimeConfigPostProcessor
     end.positive?
   end
 
+  # With SecretsOutsideClone on, the header on disk is a placeholder (Claude Code,
+  # Pi) or a variable name in `env_http_headers` (Codex); the token is its
+  # recorded value either way.
   def bearer_of(entry)
-    headers = entry.is_a?(Hash) ? entry[http_headers_key] : nil
-    headers.is_a?(Hash) ? headers["Authorization"].to_s.delete_prefix("Bearer ") : nil
+    return nil unless entry.is_a?(Hash)
+
+    headers = entry[http_headers_key]
+    value = headers["Authorization"] if headers.is_a?(Hash)
+    forwarded = entry["env_http_headers"]
+    value = placeholder_values_on_record[forwarded["Authorization"]] if value.nil? && forwarded.is_a?(Hash)
+    restore_values_in!(value.to_s, placeholder_values_on_record).delete_prefix("Bearer ")
   end
 
   # This session's children, and, for a fork, its source's: the clone was copied.

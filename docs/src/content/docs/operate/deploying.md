@@ -521,6 +521,22 @@ those sessions can't read their own clones. After one deploy at `0`, unsetting i
 The modes the worker tightened (`/home/rails` at 0711, the app's files at 0700 or 0600) all still
 let uid 1000 in, so nothing else needs undoing.
 
+## Secrets outside the clone
+
+`ZIMMER_SECRETS_OUTSIDE_CLONE=1` stops a prepare writing resolved secret values into a session's
+working folder; each runtime reads them from its environment instead. How it works is in
+[Spawning](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone), and what it
+does not cover is in [Limitations](/limitations/#secrets-outside-the-clone-are-still-in-the-agents-environment).
+
+It is read at deploy time by `config/deploy.production.yml` and `config/deploy.staging.yml`, which
+render it into **both** roles only when the deploy environment sets it. Web prepares forks and
+unarchives and the worker prepares everything else, so the two must agree. Unset, the rendered
+config is exactly what it was before the variable existed. Production's deploy environment is set in
+the private companion repo, so turning it on there is a change in that repo. Nothing else is needed:
+`~/.zimmer/session-secrets` is created on first use, and a running session moves over on its next
+prepare. To turn it off, deploy without it. A config written while it was on gets its values back
+on the session's next prepare.
+
 ## Ops actions ship with the deploy
 
 **Nothing Zimmer needs done in production requires a shell on the box.** A feature is not finished

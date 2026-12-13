@@ -6607,7 +6607,8 @@ class AgentSessionJob < ApplicationJob
     return if result.nil?
 
     log_buffer.add(
-      "Injected #{result.key_names.size} of #{result.available_count} secret(s) into .env " \
+      "Injected #{result.key_names.size} of #{result.available_count} secret(s) into " \
+      "#{result.outside_clone ? "the session's secrets directory, outside the clone" : '.env'} " \
       "(scoped to this session's MCP servers, skills and hooks): #{result.summary}",
       level: "info"
     )

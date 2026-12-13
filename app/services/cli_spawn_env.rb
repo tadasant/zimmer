@@ -81,7 +81,10 @@ module CliSpawnEnv
       "reads it from the store only; a session gets one short-lived token minted from it.",
     "SLACK_BOT_TOKEN" =>
       "Zimmer's own Slack bot. SessionSecretScope writes it into the .env of a session " \
-      "that was given a Slack server, and that .env value still wins here."
+      "that was given a Slack server, and that .env value still wins here.",
+    SecretsOutsideClone::MODE_VARIABLE =>
+      "Not a secret: the switch that keeps secrets out of clones, which is this deployment's. A " \
+      "Zimmer booted from a session's clone (its test suite above all) would inherit it on."
   }.freeze
 
   # Secret-shaped deploy variables an agent session still inherits, and why. Each one is
@@ -114,17 +117,35 @@ module CliSpawnEnv
   #   # DEBUG=true
   #   env_vars = load_env_file("/path/to/project")
   #   # => { "API_KEY" => "secret123", "DEBUG" => "true" }
+  #
+  # With SecretsOutsideClone on, the session's secrets come from its
+  # SessionSecretsDirectory instead, outside the clone: the scoped secrets `.env`
+  # used to carry, and the values behind the `${ZIMMER_MCP_*}` placeholders in its
+  # MCP config. A `.env` in the clone still applies on top, for an operator's override.
   def load_env_file(working_dir)
-    return {} unless @file_system.exists?(File.join(working_dir.to_s, EnvFile::FILENAME))
+    outside_clone = load_session_secrets
+    return outside_clone unless @file_system.exists?(File.join(working_dir.to_s, EnvFile::FILENAME))
 
     env_vars = EnvFile.load(working_dir, file_system: @file_system, logger: @logger)
     # Logged even at zero: "a .env I could not parse a line of" and "no .env at all"
     # are different diagnoses, and only this line tells them apart.
     @logger.info "Loaded #{env_vars.size} environment variables from .env"
-    env_vars
+    outside_clone.merge(env_vars)
   rescue => e
     @logger.warn "Failed to load .env file: #{e.message}"
-    {} # Return empty hash on error, don't fail the spawn
+    outside_clone || {} # Never fail the spawn over a bad .env
+  end
+
+  # @return [Hash{String=>String}] empty with SecretsOutsideClone off
+  def load_session_secrets
+    return {} unless SecretsOutsideClone.enabled? && @zimmer_session_id.present?
+
+    env_vars = SessionSecretsDirectory.spawn_env(@zimmer_session_id)
+    @logger.info "Loaded #{env_vars.size} environment variables from the session's secrets directory, outside the clone"
+    env_vars
+  rescue => e
+    @logger.warn "Failed to load the session's secrets: #{e.class}: #{e.message}"
+    {}
   end
 
   # Clear inherited environment variables that could interfere with the spawned process.

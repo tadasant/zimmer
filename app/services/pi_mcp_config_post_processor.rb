@@ -229,6 +229,12 @@ class PiMcpConfigPostProcessor < RuntimeConfigPostProcessor
       "MCP server(s): #{timed.join(', ')}."
   end
 
+  # pi-mcp-adapter expands `${VAR}` in `args`, `env`, `url` and `headers`, and not
+  # in `command`.
+  def expandable_fields
+    %w[args env url headers]
+  end
+
   def warn_unusable(server, reason)
     Rails.logger.warn(
       "[PiMcpConfigPostProcessor] Skipping MCP server #{server.name.inspect} (#{reason}) " \
