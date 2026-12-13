@@ -5,7 +5,7 @@ require "json"
 require "securerandom"
 require "openssl"
 
-# A local stand-in for the three GitHub App endpoints GithubAppClient speaks, for tests
+# A local stand-in for the GitHub App endpoints GithubAppClient speaks, for tests
 # that drive the real client over HTTP. It verifies the App JWT against the public half
 # of a key it generates, the way GitHub does.
 #
@@ -22,8 +22,11 @@ class FakeGithubAppApi
     new(**kwargs).tap(&:start)
   end
 
-  def initialize(installations: { "tadasant" => 42 }, ttl: 3600)
+  # @param user_owners [Array<String>] owners that are users rather than organizations:
+  #   GitHub answers their installation under /users/ only
+  def initialize(installations: { "tadasant" => 42 }, ttl: 3600, user_owners: [])
     @installations = installations
+    @user_owners = user_owners.map(&:downcase)
     @ttl = ttl
     @key = OpenSSL::PKey::RSA.new(2048)
     @private_key_pem = @key.to_pem
@@ -95,6 +98,13 @@ class FakeGithubAppApi
       return [ 401, { "message" => "Bad credentials" } ] unless valid_jwt?(auth)
 
       id = @installations[Regexp.last_match(1).downcase]
+      id ? [ 200, { "id" => id } ] : [ 404, { "message" => "Not Found" } ]
+    in [ "GET", %r{\A/(orgs|users)/([^/]+)/installation\z} ]
+      return [ 401, { "message" => "Bad credentials" } ] unless valid_jwt?(auth)
+
+      owner = Regexp.last_match(2).downcase
+      kind = @user_owners.include?(owner) ? "users" : "orgs"
+      id = @installations[owner] if Regexp.last_match(1) == kind
       id ? [ 200, { "id" => id } ] : [ 404, { "message" => "Not Found" } ]
     in [ "POST", %r{\A/app/installations/(\d+)/access_tokens\z} ]
       return [ 401, { "message" => "Bad credentials" } ] unless valid_jwt?(auth)

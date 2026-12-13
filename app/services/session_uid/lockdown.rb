@@ -18,6 +18,7 @@ module SessionUid
   #   │   ├── session-scratch        0711  "
   #   │   ├── session-homes          0711  "
   #   │   ├── agent-orchestrator-*   0711  "
+  #   │   ├── github-app-credentials 0711  "  (GithubAppSessionTokens)
   #   │   └── everything else        go-rwx
   #   ├── .local/bin, .local/share/claude/versions/<v>   traversable, to run `claude`
   #   └── everything else            go-rwx  (.ssh .claude .codex .config .cache .npm ...)
@@ -126,7 +127,8 @@ module SessionUid
         SessionScratchDirectory.base,
         SessionHomeDirectory.base,
         FileStorageService.base_dir,
-        ImageStorageService.base_dir
+        ImageStorageService.base_dir,
+        GithubAppSessionTokens.credential_base
       ]
     end
 

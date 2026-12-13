@@ -250,6 +250,25 @@ class SessionUidFilesTest < ActiveSupport::TestCase
     end
   end
 
+  test "the handover gives a session its GitHub App credential directory, and the lockdown keeps the base traversable" do
+    Dir.mktmpdir do |dir|
+      clone = File.join(dir, "clones", "repo-main-1")
+      FileUtils.mkdir_p(clone)
+      session = create_session(metadata: { "clone_path" => clone })
+      GithubAppSessionTokens.stub(:credential_base, File.join(dir, "github-app-credentials")) do
+        assert_includes SessionUid::Lockdown.per_session_bases, GithubAppSessionTokens.credential_base
+
+        credentials = File.dirname(GithubAppSessionTokens.credential_file(session.id))
+        FileUtils.mkdir_p(credentials)
+        sandbox = SessionUid::Sandbox.new(session: session, uid: AGENT, working_dir: clone)
+        assert_includes sandbox.roots, credentials
+
+        FileUtils.rm_rf(credentials)
+        refute_includes sandbox.roots, credentials, "no directory, nothing to hand over"
+      end
+    end
+  end
+
   # --- Spawn argv with the flag off ----------------------------------------------------
 
   class Spawner

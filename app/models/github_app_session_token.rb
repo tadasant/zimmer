@@ -10,8 +10,10 @@
 # fingerprint is how a revoke confirms the file still holds the token this row is
 # about before it spends that token on `DELETE /installation/token`.
 #
-# At most one row per session is active (ended_at nil): the token the session's
-# credential file holds right now.
+# At most one row per session and repository is active (ended_at nil): the token the
+# matching credential file holds right now. A session has one for its own repository
+# and one per further owner it was given (`repository` "owner/*", every repository the
+# App's installation on that owner covers).
 class GithubAppSessionToken < ApplicationRecord
   # Why a row stopped being the session's current token. Stored as a string so a
   # row reads on its own.

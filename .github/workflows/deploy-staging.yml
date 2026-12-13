@@ -72,6 +72,17 @@ on:
         options: [ "off", "on" ]
         required: false
         default: "off"
+      github_app_session_tokens:
+        description: >-
+          Per-session GitHub App tokens (ZIMMER_GITHUB_APP_SESSION_TOKENS). "off" leaves
+          it unset; "on_with_fallback" and "on" set it on both roles. Needs the
+          STAGING_GITHUB_APP_ID variable and ZIMMER_GITHUB_APP_PRIVATE_KEY in staging's
+          Parameter Store. STAGING_GITHUB_APP_SLUG, STAGING_GITHUB_APP_REPOSITORY_SCOPE and
+          STAGING_GITHUB_APP_EXTRA_OWNERS are passed whenever set.
+        type: choice
+        options: [ "off", "on_with_fallback", "on" ]
+        required: false
+        default: "off"
       remove_cloudflared:
         description: >-
           Take the optional Cloudflare Tunnel connector off the droplet (and its token).
@@ -657,6 +668,15 @@ jobs:
           # repository variable (not a secret); the signing key is a secret. Either unset
           # leaves the identity off, and the broker cannot connect.
           ZIMMER_TOKEN_BROKER_ENABLED: ${{ inputs.token_broker == 'on' && 'true' || '' }}
+          # Per-session GitHub App tokens. The mode is the dispatch input; the App's id,
+          # slug, repository scope and further owners are repository variables (not
+          # secrets). Each one empty renders nothing. The App's private key is never here:
+          # it is read from staging's Parameter Store.
+          ZIMMER_GITHUB_APP_SESSION_TOKENS: ${{ inputs.github_app_session_tokens != 'off' && inputs.github_app_session_tokens || '' }}
+          ZIMMER_GITHUB_APP_ID: ${{ vars.STAGING_GITHUB_APP_ID }}
+          ZIMMER_GITHUB_APP_SLUG: ${{ vars.STAGING_GITHUB_APP_SLUG }}
+          ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE: ${{ vars.STAGING_GITHUB_APP_REPOSITORY_SCOPE }}
+          ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS: ${{ vars.STAGING_GITHUB_APP_EXTRA_OWNERS }}
           ZIMMER_OAUTH_CLIENT_BASE_URL: ${{ vars.STAGING_OAUTH_CLIENT_BASE_URL }}
           STAGING_OAUTH_CLIENT_SIGNING_KEYS: ${{ secrets.STAGING_OAUTH_CLIENT_SIGNING_KEYS }}
           # Pin the domain to this host inside the containers (config/deploy.yml). On
@@ -785,6 +805,13 @@ jobs:
             echo "::warning::token_broker is on but the OAuth client identity is off: set the"
             echo "::warning::STAGING_OAUTH_CLIENT_BASE_URL variable and the STAGING_OAUTH_CLIENT_SIGNING_KEYS"
             echo "::warning::secret, or Connect on /token-broker cannot succeed."
+          fi
+          # A mode without an App id is the long-lived token with an error on every spawn.
+          if [ -n "${ZIMMER_GITHUB_APP_SESSION_TOKENS:-}" ] && [ -n "${ZIMMER_GITHUB_APP_ID:-}" ]; then
+            echo "✅ Session GitHub App tokens ${ZIMMER_GITHUB_APP_SESSION_TOKENS} (App ${ZIMMER_GITHUB_APP_ID}; private key from the Parameter Store)"
+          elif [ -n "${ZIMMER_GITHUB_APP_SESSION_TOKENS:-}" ]; then
+            echo "::warning::github_app_session_tokens is ${ZIMMER_GITHUB_APP_SESSION_TOKENS} but the STAGING_GITHUB_APP_ID"
+            echo "::warning::variable is unset, so every session keeps the long-lived token and reports it."
           fi
           # Same reasoning as the SSH key: unset is survivable and completely
           # invisible from outside a session -- the app boots healthy and only the

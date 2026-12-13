@@ -59,7 +59,10 @@ module SessionUid
         SessionScratchDirectory.ensure_for(@session.id),
         SessionHomeDirectory.path_for(@session.id),
         FileStorageService.new(session_id: @session.id).session_dir,
-        ImageStorageService.new(session_id: @session.id).session_dir
+        ImageStorageService.new(session_id: @session.id).session_dir,
+        # Its GitHub App tokens, which its git helper and gh shim read on every call.
+        # Every later rewrite keeps this owner (GithubAppCredentialFile).
+        File.dirname(GithubAppSessionTokens.credential_file(@session.id))
       ].compact.uniq.select { |path| File.directory?(path) }
     end
 

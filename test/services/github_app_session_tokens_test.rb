@@ -227,4 +227,139 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     refute_includes @client.inspect, "PRIVATE KEY"
     refute_includes @client.to_s, "PRIVATE KEY"
   end
+
+  # --- further owners --------------------------------------------------------------
+
+  test "extra owners are the operator's list, per root when prefixed, and never malformed" do
+    env = { "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS" => " Upstream-Org , gate:other ,fork:x, bad/owner, -no, gate:Other" }
+
+    assert_equal %w[upstream-org other], GithubAppSessionTokens.extra_owners(agent_root: "gate", env: env)
+    assert_equal %w[upstream-org], GithubAppSessionTokens.extra_owners(agent_root: "zimmer", env: env)
+    assert_equal [], GithubAppSessionTokens.extra_owners(agent_root: "zimmer", env: {})
+  end
+
+  test "a spawn mints a token per further owner, installation-wide, in its own file" do
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7, "a-user" => 8 },
+                                 user_owners: [ "a-user" ])
+    own = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                                 client: api.client, extra_owners: %w[other-org a-user tadasant])
+
+    assert_equal own, File.read(GithubAppSessionTokens.credential_file(@session.id))
+    other = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "Other-Org"))
+    user = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "a-user"))
+    assert_equal 7, api.minted.fetch(other)[:installation_id]
+    assert_equal 8, api.minted.fetch(user)[:installation_id]
+    refute api.minted.fetch(other)[:body].key?("repositories"), "an extra owner's token covers its installation"
+    assert_equal GithubAppSessionTokens::SESSION_PERMISSIONS, api.minted.fetch(other)[:body]["permissions"]
+
+    rows = GithubAppSessionToken.active.where(session_id: @session.id).order(:repository).pluck(:repository, :repository_scope)
+    assert_equal [ [ "a-user/*", "installation" ], [ "other-org/*", "installation" ], [ "tadasant/zimmer", "repository" ] ], rows
+    assert_equal 3, api.minted.size, "the session's own owner is not minted twice"
+  ensure
+    api&.stop
+  end
+
+  test "an extra owner without an installation is skipped and put on the timeline; the session's own token stands" do
+    own = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                                 client: @client, extra_owners: %w[nowhere])
+
+    assert_equal own, File.read(GithubAppSessionTokens.credential_file(@session.id))
+    refute File.exist?(GithubAppSessionTokens.extra_credential_file(@session.id, "nowhere"))
+    assert_equal [ "tadasant/zimmer" ], GithubAppSessionToken.active.where(session_id: @session.id).pluck(:repository)
+    log = Log.where(session_id: @session.id).order(:id).last
+    assert_equal "warning", log.level
+    assert_match "No GitHub App token for nowhere", log.content
+  end
+
+  test "refreshing an extra owner's token rewrites only its file and ends only its row" do
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    own = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                                 client: api.client, extra_owners: %w[other-org])
+    extra = GithubAppSessionToken.active.find_by!(session_id: @session.id, repository: "other-org/*")
+    old = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "other-org"))
+
+    assert GithubAppSessionTokens.refresh!(extra, client: api.client)
+
+    refute_equal old, File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "other-org"))
+    assert_equal own, File.read(GithubAppSessionTokens.credential_file(@session.id))
+    assert_equal "refreshed", extra.reload.end_reason
+    assert_equal %w[other-org/* tadasant/zimmer],
+                 GithubAppSessionToken.active.where(session_id: @session.id).order(:repository).pluck(:repository)
+  ensure
+    api&.stop
+  end
+
+  test "revoking an extra owner's row spends and deletes its own file" do
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                           client: api.client, extra_owners: %w[other-org])
+    path = GithubAppSessionTokens.extra_credential_file(@session.id, "other-org")
+    token = File.read(path)
+
+    assert_equal 2, GithubAppSessionTokens.revoke_for_session!(@session.id, cutoff: Time.current, reason: "revoked_at_rest",
+                                                                                client: api.client)
+    assert_includes api.revoked, token
+    refute File.exist?(path)
+    refute File.exist?(GithubAppSessionTokens.credential_file(@session.id))
+  ensure
+    api&.stop
+  end
+
+  test "a new spawn revokes every superseded token and deletes the file of an owner no longer configured" do
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                           client: api.client, extra_owners: %w[other-org])
+    extra = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "other-org"))
+
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: api.client)
+
+    assert_includes api.revoked, extra
+    refute File.exist?(GithubAppSessionTokens.extra_credential_file(@session.id, "other-org"))
+    assert_equal [ "tadasant/zimmer" ], GithubAppSessionToken.active.where(session_id: @session.id).pluck(:repository)
+  ensure
+    api&.stop
+  end
+
+  test "the credential file is never read through a symlink" do
+    target = File.join(@dir, "elsewhere")
+    File.write(target, "ghs_notmine")
+    path = GithubAppSessionTokens.credential_file(@session.id)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.symlink(target, path)
+
+    assert_nil GithubAppSessionTokens.read_credential(path)
+  end
+
+  test "reading a credential never blocks on a FIFO, never reads a directory, and reads a bounded amount" do
+    fifo = File.join(@dir, "fifo")
+    File.mkfifo(fifo)
+    assert_nil Timeout.timeout(5) { GithubAppSessionTokens.read_credential(fifo) }
+    assert_nil GithubAppSessionTokens.read_credential(@dir)
+
+    huge = File.join(@dir, "huge")
+    File.write(huge, "a" * 100_000)
+    assert_equal GithubAppCredentialFile::MAX_BYTES, GithubAppSessionTokens.read_credential(huge).bytesize
+  end
+
+  test "a refresh that loses the race to a spawn revokes what it minted and records nothing" do
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+    stale = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+    current = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+
+    refute GithubAppSessionTokens.refresh!(stale, client: @client)
+
+    assert_equal current, File.read(GithubAppSessionTokens.credential_file(@session.id))
+    assert_equal 1, GithubAppSessionToken.active.where(session_id: @session.id).count
+    assert_equal [ current ], @api.live_tokens, "the losing refresh's token was revoked"
+  end
+
+  test "a further owner the operator has taken out of the list is recognised, per root" do
+    row = GithubAppSessionToken.new(session_id: @session.id, repository: "other-org/*")
+    @session.metadata = { "agent_root_key" => "gate" }
+
+    refute GithubAppSessionTokens.unconfigured_extra?(row, @session, env: { "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS" => "gate:other-org" })
+    assert GithubAppSessionTokens.unconfigured_extra?(row, @session, env: { "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS" => "fork:other-org" })
+    assert GithubAppSessionTokens.unconfigured_extra?(row, @session, env: {})
+    refute GithubAppSessionTokens.unconfigured_extra?(GithubAppSessionToken.new(repository: "tadasant/zimmer"), @session, env: {})
+  end
 end

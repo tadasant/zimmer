@@ -3,9 +3,10 @@
 require "net/http"
 require "openssl"
 
-# The three GitHub App endpoints GithubAppSessionTokens needs, spoken as the App.
+# The GitHub App endpoints GithubAppSessionTokens needs, spoken as the App.
 #
 #   GET    /repos/{owner}/{repo}/installation           (App JWT)   -> { id, ... }
+#   GET    /orgs/{org}/installation, /users/{user}/installation      -> { id, ... }
 #   POST   /app/installations/{id}/access_tokens        (App JWT)   -> { token, expires_at, ... }
 #          body { repositories: [name], permissions: { ... } }
 #   DELETE /installation/token                          (the installation token itself)
@@ -88,6 +89,28 @@ class GithubAppClient
     owner, repo = split_repository(repository)
     id = request(Net::HTTP::Get, "/repos/#{encode(owner)}/#{encode(repo)}/installation", auth: app_jwt)["id"]
     raise Error, "GitHub returned no installation id for #{repository}" unless id.is_a?(Integer)
+
+    id
+  end
+
+  # The App's installation on an owner, for a token that covers every repository the
+  # installation does. An owner is an organization or a user, and GitHub answers each
+  # on its own path, so the organization is asked first and a 404 asks the user.
+  #
+  # @return [Integer]
+  # @raise [Error] (not_found?) when the App is not installed on the owner
+  def installation_id_for_owner(owner)
+    raise ArgumentError, "not a GitHub owner" unless owner.to_s.match?(/\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z/)
+
+    parsed = begin
+      request(Net::HTTP::Get, "/orgs/#{encode(owner)}/installation", auth: app_jwt)
+    rescue Error => e
+      raise unless e.not_found?
+
+      request(Net::HTTP::Get, "/users/#{encode(owner)}/installation", auth: app_jwt)
+    end
+    id = parsed["id"]
+    raise Error, "GitHub returned no installation id for #{owner}" unless id.is_a?(Integer)
 
     id
   end

@@ -201,6 +201,21 @@ env:
     # rest, and both must agree. Unset in the deploy environment renders nothing.
     ZIMMER_SECRETS_OUTSIDE_CLONE: "<%= secrets_outside_clone %>"
 <% end %>
+<% github_app_settings = %w[
+     ZIMMER_GITHUB_APP_SESSION_TOKENS ZIMMER_GITHUB_APP_ID ZIMMER_GITHUB_APP_SLUG
+     ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS
+   ].to_h { |name| [ name, ENV.fetch(name, "").strip ] }.reject { |_name, value| value.empty? } %>
+<% unless github_app_settings.empty? %>
+    # Per-session GitHub App tokens (GithubAppSessionTokens): the mode (off, on_with_fallback,
+    # on), the App's numeric id and slug, the repository scope and the further owners
+    # sessions also get a token for. Settings, not secrets: the App's private key is read
+    # from the Parameter Store only, never from ENV. Here rather than on a role: the worker
+    # mints and refreshes, web reads the slug and the mode. Each one unset renders nothing.
+    # See "Turning on session GitHub App tokens" in docs/operate/secrets-parameter-store.md.
+<% github_app_settings.each do |name, value| %>
+    <%= name %>: <%= value.to_json %>
+<% end %>
+<% end %>
     # Per-session memory bound, in MB (SessionMemoryCgroup). Each agent session gets its
     # own cgroup with this memory.max, so a runaway command exhausts its own budget and
     # the kernel's kill lands inside the session that caused it -- rather than inside the

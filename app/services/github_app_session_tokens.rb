@@ -37,6 +37,28 @@ require "fileutils"
 # The variable name avoids TOKEN, KEY and SECRET, which Codex's default
 # shell_environment_policy strips from a session's shell.
 #
+# With ZIMMER_SESSION_UID on, the file belongs to the session's uid
+# (GithubAppCredentialFile): SessionUid::Sandbox hands the session's credential
+# directory over at spawn, and every rewrite keeps that owner. No other uid can read it.
+#
+# == Other owners
+#
+# A token is minted for ONE owner's installation, so a session cloned from owner A
+# cannot write to owner B's repositories with it. EXTRA_OWNERS_VARIABLE is the
+# operator's list of further owners a session also gets a token for, optionally per
+# agent root (#extra_owners). Each is minted at spawn alongside the session's own,
+# covers every repository the App's installation on that owner covers, is written to
+# its own file next to the session's (#extra_credential_file), and is refreshed and
+# revoked like the session's own. The git helper and the gh shim pick the file by the
+# owner of the repository a call is about.
+#
+# The list is the operator's, never the session's: deriving owners from the clone's
+# remotes would let an agent widen its own credential with `git remote add`.
+#
+# An extra owner the App is not installed on gets no token. The spawn goes on (only the
+# session's own owner can fail a spawn in mode `on`), the timeline says which owner was
+# skipped and why, and a git or gh call about that owner fails naming it.
+#
 # == Lifecycle
 #
 #   spawn      #mint_for_spawn! — mint, write the file, record a row; earlier rows
@@ -70,6 +92,14 @@ module GithubAppSessionTokens
   PRIVATE_KEY_VARIABLE = "ZIMMER_GITHUB_APP_PRIVATE_KEY"
   REPOSITORY_SCOPE_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE"
   CREDENTIAL_FILE_VARIABLE = "ZIMMER_GITHUB_APP_CREDENTIAL_FILE"
+  # Further owners every session (or one agent root's sessions) also gets a token for.
+  # Comma-separated entries, each `owner` (every root) or `agent_root:owner`.
+  EXTRA_OWNERS_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS"
+  # The `repository` a row records for an extra owner's token: the whole installation.
+  OWNER_WIDE = "*"
+  # An extra owner's file is `owner-<login, lowercased>` beside the session's own, so
+  # no owner name can collide with CREDENTIAL_FILENAME.
+  EXTRA_FILE_PREFIX = "owner-"
   # The App's slug (the name in https://github.com/apps/<slug>). Not needed to mint;
   # it names the bot account a session's PRs and comments are authored by, so the
   # PR comment poller can tell them apart from a human's (GithubCommentAllowlist).
@@ -146,6 +176,21 @@ module GithubAppSessionTokens
   end
 
   def app_id(env: ENV) = env[APP_ID_VARIABLE].to_s.strip.presence
+
+  # The further owners a session of `agent_root` gets a token for, lowercased, in the
+  # order configured. An entry that is not an owner name (or `root:owner`) is ignored.
+  #
+  # @param agent_root [String, nil] the session's agent root key
+  # @return [Array<String>]
+  def extra_owners(agent_root:, env: ENV)
+    env[EXTRA_OWNERS_VARIABLE].to_s.split(",").filter_map do |entry|
+      root, owner = entry.strip.include?(":") ? entry.strip.split(":", 2).map(&:strip) : [ nil, entry.strip ]
+      next unless owner.to_s.match?(GithubTokens::OWNER_FORMAT)
+      next if root && root != agent_root.to_s
+
+      owner.downcase
+    end.uniq
+  end
 
   # @return [String, nil] the configured App slug, lowercased; nil when unset or not
   #   shaped like a slug (so a typo widens nothing)
@@ -239,6 +284,33 @@ module GithubAppSessionTokens
     File.join(credential_base, Integer(session_id).to_s, CREDENTIAL_FILENAME)
   end
 
+  # Where the session's token for a further owner lives (EXTRA_OWNERS_VARIABLE): beside
+  # its own. bin/zimmer-git-credential and bin/zimmer-gh build the same name.
+  def extra_credential_file(session_id, owner)
+    File.join(credential_base, Integer(session_id).to_s, "#{EXTRA_FILE_PREFIX}#{owner.to_s.downcase}")
+  end
+
+  def owner_wide?(repository) = repository.to_s.end_with?("/#{OWNER_WIDE}")
+
+  # Whether a row is a further owner's token the operator has since taken out of
+  # EXTRA_OWNERS_VARIABLE for this session's root. The refresh job revokes such a row
+  # rather than keep re-minting a write token for an owner nobody configured any more.
+  def unconfigured_extra?(record, session, env: ENV)
+    return false unless owner_wide?(record.repository)
+
+    owner = GithubTokens.owner_from_slug(record.repository).to_s.downcase
+    !extra_owners(agent_root: session&.metadata&.dig("agent_root_key"), env: env).include?(owner)
+  end
+
+  # The file a row's token is in.
+  def credential_path(record)
+    if owner_wide?(record.repository)
+      extra_credential_file(record.session_id, GithubTokens.owner_from_slug(record.repository))
+    else
+      credential_file(record.session_id)
+    end
+  end
+
   def fingerprint(token) = Digest::SHA256.hexdigest(token.to_s)
 
   # The GitHub environment for a session holding `token` for `repository` — the
@@ -255,23 +327,43 @@ module GithubAppSessionTokens
     result
   end
 
-  # Mint a token for one spawn: write the credential file, record the row.
+  # Mint a session's tokens for one spawn: its own owner's, and one per further owner
+  # (#extra_owners). Every earlier row of the session ends as `superseded`, the files
+  # are written, and a row is recorded per token.
   #
-  # @return [String] the plaintext token, for the spawn environment only
+  # Only the session's own token can fail the call. A further owner the App is not
+  # installed on (or whose mint fails) is skipped, logged and put on the timeline.
+  #
+  # @param extra_owners [Array<String>] further owners, from #extra_owners
+  # @return [String] the plaintext token for `repository`, for the spawn environment only
   # @raise [MintError]
-  def mint_for_spawn!(session_id:, repository:, client:, now: Time.current)
+  def mint_for_spawn!(session_id:, repository:, client:, extra_owners: [], now: Time.current)
     raise MintError, "no Zimmer session id to key the token on" unless session_id.to_s.match?(/\A\d+\z/)
 
-    mint!(session_id: Integer(session_id), repository: repository, client: client, ending: "superseded", now: now)
+    session_id = Integer(session_id)
+    own = mint_token(repository, client)
+    own_owner = GithubTokens.owner_from_slug(repository).to_s.downcase
+    extras = (extra_owners.map(&:downcase).uniq - [ own_owner ]).filter_map do |owner|
+      [ "#{owner}/#{OWNER_WIDE}", mint_token("#{owner}/#{OWNER_WIDE}", client) ]
+    rescue MintError => e
+      report_skipped_owner(session_id, owner, e)
+      nil
+    end
+
+    record!(session_id: session_id, minted: [ [ repository, own ], *extras ], client: client, ending: "superseded",
+            now: now)
+    own.first.token
   end
 
-  # Replace a live session's token before it expires. The old token is not revoked:
+  # Replace a live session's token before it expires. False when the mint failed, or
+  # when a spawn superseded the row while this was minting (the new token is revoked). The old token is not revoked:
   # a process that read it at spawn may still be using it, and it expires on its own
   # within REFRESH_BEFORE.
   # @return [Boolean] true when a new token was written
   def refresh!(record, client:, now: Time.current)
-    mint!(session_id: record.session_id, repository: record.repository, client: client, ending: "refreshed", now: now)
-    true
+    minted = mint_token(record.repository, client)
+    record!(session_id: record.session_id, minted: [ [ record.repository, minted ] ], client: client,
+            ending: "refreshed", now: now, replacing: record)
   rescue MintError => e
     record.update_columns(last_error: e.message.truncate(500), updated_at: now)
     message = "Could not refresh the GitHub App token for session #{record.session_id}: #{e.message}"
@@ -296,14 +388,14 @@ module GithubAppSessionTokens
     record.reload
     return true unless record.active?
 
-    path = credential_file(record.session_id)
+    path = credential_path(record)
     token = read_credential(path)
     if token && fingerprint(token) == record.token_fingerprint && client
       client.revoke_installation_token(token)
-      FileUtils.rm_f(path)
+      GithubAppCredentialFile.delete(path)
     elsif record.expires_at <= now
       # Nothing left to revoke: GitHub has already stopped accepting it.
-      FileUtils.rm_f(path) if token && fingerprint(token) == record.token_fingerprint
+      GithubAppCredentialFile.delete(path) if token && fingerprint(token) == record.token_fingerprint
       reason = "expired"
     else
       # The token is not in the file (deleted by hand, or never written), or there
@@ -342,11 +434,7 @@ module GithubAppSessionTokens
     session.running? || (session.needs_input? && session.blocked_on_elicitation?)
   end
 
-  def read_credential(path)
-    File.read(path).strip.presence if File.file?(path)
-  rescue SystemCallError
-    nil
-  end
+  def read_credential(path) = GithubAppCredentialFile.read(path)
 
   # Every mint and revoke for one session runs under a Postgres advisory lock keyed on
   # the session, so a spawn's mint, the refresh job and an at-rest revoke never
@@ -362,72 +450,105 @@ module GithubAppSessionTokens
     end
   end
 
-  # Revoke the token the file holds for the session's active row before a new spawn
-  # replaces it: the process that held it has exited. Best effort; it expires anyway.
+  # Revoke the tokens the files hold for the session's active rows before a new spawn
+  # replaces them, and delete those files: the process that held them has exited.
+  # Best effort; they expire anyway.
   def revoke_superseded(session_id, client)
-    current = GithubAppSessionToken.active.find_by(session_id: session_id)
-    token = current && read_credential(credential_file(session_id))
-    return unless token && fingerprint(token) == current.token_fingerprint
+    GithubAppSessionToken.active.where(session_id: session_id).find_each do |current|
+      path = credential_path(current)
+      token = read_credential(path)
+      next unless token && fingerprint(token) == current.token_fingerprint
 
-    client.revoke_installation_token(token)
-  rescue GithubAppClient::Error => e
-    Rails.logger.warn("[GithubAppSessionTokens] could not revoke the superseded token for session #{session_id}: #{e.message}")
+      begin
+        client.revoke_installation_token(token)
+      rescue GithubAppClient::Error => e
+        Rails.logger.warn("[GithubAppSessionTokens] could not revoke the superseded token for session #{session_id}: #{e.message}")
+      end
+      GithubAppCredentialFile.delete(path)
+    end
   end
 
-  # Write the token so a concurrent reader sees the old file or the new one, never a
-  # partial one, and so nobody but this uid can read it.
-  def write_credential(path, token)
-    dir = File.dirname(path)
-    FileUtils.mkdir_p(dir, mode: 0o700)
-    File.chmod(0o700, dir)
-    tmp = File.join(dir, ".#{CREDENTIAL_FILENAME}.#{SecureRandom.hex(6)}")
-    File.open(tmp, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |f| f.write(token) }
-    File.rename(tmp, path)
-  ensure
-    FileUtils.rm_f(tmp) if tmp && File.exist?(tmp)
+  def report_skipped_owner(session_id, owner, error)
+    message = "Session #{session_id} has no GitHub App token for #{owner} (#{EXTRA_OWNERS_VARIABLE}): #{error.message}"
+    Rails.logger.warn("[GithubAppSessionTokens] #{message}")
+    Log.create!(session_id: session_id, level: "warning",
+                content: "[GitHub] No GitHub App token for #{owner}: #{error.message}. git and gh calls about " \
+                         "#{owner}'s repositories will fail.")
+  rescue StandardError => e
+    Rails.logger.warn("[GithubAppSessionTokens] could not record a skipped owner: #{e.class}")
   end
 
-  def mint!(session_id:, repository:, client:, ending:, now:)
+  # Mint one installation token. `repository` is "owner/name", or "owner/*" for every
+  # repository the owner's installation covers.
+  #
+  # @return [Array(GithubAppClient::Minted, String)] the token and its repository scope
+  # @raise [MintError]
+  def mint_token(repository, client)
     owner, name = repository.to_s.split("/", 2)
     raise MintError, "not a GitHub repository" if owner.blank? || name.blank?
 
-    scope = repository_scope
-    minted = begin
-      installation_id = client.installation_id_for(repository)
-      client.create_installation_token(
-        installation_id: installation_id,
-        repositories: scope == "repository" ? [ name ] : nil,
-        permissions: SESSION_PERMISSIONS
-      )
-    rescue GithubAppClient::Error => e
-      hint = e.not_found? ? " (is the GitHub App installed on #{owner}?)" : ""
-      raise MintError, "#{e.message}#{hint}"
-    end
+    scope = name == OWNER_WIDE ? "installation" : repository_scope
+    installation_id = name == OWNER_WIDE ? client.installation_id_for_owner(owner) : client.installation_id_for(repository)
+    minted = client.create_installation_token(
+      installation_id: installation_id,
+      repositories: scope == "repository" ? [ name ] : nil,
+      permissions: SESSION_PERMISSIONS
+    )
+    [ minted, scope ]
+  rescue GithubAppClient::Error => e
+    hint = e.not_found? ? " (is the GitHub App installed on #{owner}?)" : ""
+    raise MintError, "#{e.message}#{hint}"
+  rescue ArgumentError => e
+    raise MintError, e.message
+  end
 
-    begin
-      with_session_lock(session_id) do
-        revoke_superseded(session_id, client) if ending == "superseded"
-        GithubAppSessionToken.active.where(session_id: session_id)
-                             .update_all(ended_at: now, end_reason: ending, updated_at: now)
+  # Record minted tokens and write their files, under the session's lock.
+  #
+  # `superseded` ends (and revokes) every active row of the session; `refreshed` ends
+  # only `replacing`, whose token a running process may still hold.
+  #
+  # @param minted [Array<Array(String, Array(GithubAppClient::Minted, String))>]
+  #   [repository, [minted, scope]] pairs
+  # @return [Boolean] false when `replacing` was ended by someone else first (a spawn
+  #   superseded it while this minted); the tokens just minted are revoked then
+  def record!(session_id:, minted:, client:, ending:, now:, replacing: nil)
+    with_session_lock(session_id) do
+      if replacing && !replacing.reload.active?
+        revoke_minted(minted, client)
+        next false
+      end
+
+      ended = GithubAppSessionToken.active.where(session_id: session_id)
+      if ending == "superseded"
+        revoke_superseded(session_id, client)
+      else
+        ended = ended.where(id: replacing.id)
+      end
+      ended.update_all(ended_at: now, end_reason: ending, updated_at: now)
+
+      rows = minted.map do |repository, (token, scope)|
         GithubAppSessionToken.create!(
           session_id: session_id, repository: repository, repository_scope: scope,
-          installation_id: minted.installation_id, token_fingerprint: fingerprint(minted.token),
-          expires_at: minted.expires_at
+          installation_id: token.installation_id, token_fingerprint: fingerprint(token.token),
+          expires_at: token.expires_at
         )
-        # Last, so a failed row write leaves the file as it was.
-        write_credential(credential_file(session_id), minted.token)
       end
-    rescue StandardError => e
-      # A token nothing records would live out its hour unrevoked. Revoke it now.
-      begin
-        client.revoke_installation_token(minted.token)
-      rescue GithubAppClient::Error
-        nil
-      end
-      raise MintError, "could not record the minted token: #{e.class}"
+      # Last, so a failed row write leaves the files as they were.
+      rows.zip(minted) { |row, (_repository, (token, _scope))| GithubAppCredentialFile.write(credential_path(row), token.token) }
+      true
     end
-
-    minted.token
+  rescue StandardError => e
+    # A token nothing records would live out its hour unrevoked. Revoke them now.
+    revoke_minted(minted, client)
+    raise MintError, "could not record the minted token: #{e.class}"
   end
-  private_class_method :mint!
+
+  def revoke_minted(minted, client)
+    minted.each do |_repository, (token, _scope)|
+      client.revoke_installation_token(token.token)
+    rescue GithubAppClient::Error
+      nil
+    end
+  end
+  private_class_method :record!, :mint_token, :revoke_minted
 end
