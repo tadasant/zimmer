@@ -453,7 +453,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
     t.text "last_error"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["session_id"], name: "index_github_app_session_tokens_active", where: "(ended_at IS NULL)"
+    t.index ["session_id"], name: "index_github_app_session_tokens_active", unique: true, where: "(ended_at IS NULL)"
     t.index ["token_fingerprint"], name: "index_github_app_session_tokens_on_token_fingerprint", unique: true
   end
 

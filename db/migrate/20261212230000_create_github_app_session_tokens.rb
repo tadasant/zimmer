@@ -22,7 +22,8 @@ class CreateGithubAppSessionTokens < ActiveRecord::Migration[8.1]
       t.timestamps
     end
     add_index :github_app_session_tokens, :token_fingerprint, unique: true
-    add_index :github_app_session_tokens, :session_id, where: "ended_at IS NULL",
+    # At most one current token per session.
+    add_index :github_app_session_tokens, :session_id, where: "ended_at IS NULL", unique: true,
               name: "index_github_app_session_tokens_active"
   end
 end

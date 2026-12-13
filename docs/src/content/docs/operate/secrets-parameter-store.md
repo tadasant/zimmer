@@ -1021,9 +1021,10 @@ minted for it: narrowed to the session's repository, limited to the permissions 
 one hour, kept fresh while the session runs, and revoked when the session comes to rest. The
 private key never reaches an agent process.
 
-**Turning it on** takes three things. If any is missing, sessions keep the long-lived token, and
-each spawn is reported to the error tracker (fingerprint `github-app-session-token-not-configured`)
-so the operator who set the switch is told.
+**Turning it on** takes three things. If the App id is unset or the key is not in the store,
+sessions keep the long-lived token, and each spawn is reported to the error tracker (fingerprint
+`github-app-session-token-not-configured`) so the operator who set the switch is told. A store that
+cannot be *read* is not that case: it is a failed mint, handled as below.
 
 1. A GitHub App, installed on every owner whose repositories sessions work in.
 2. Its private key (the PEM GitHub generates) in this store as `ZIMMER_GITHUB_APP_PRIVATE_KEY`,
@@ -1066,14 +1067,19 @@ untouched.
 **Lifecycle.**
 
 - **Spawn.** Every spawn mints a token, at the point the long-lived token used to be applied
-  (`CliSpawnEnv#apply_github_token`), for all three runtimes. A clone whose own env file sets
+  (`CliSpawnEnv#apply_github_token`), for all three runtimes. The session's previous token, whose
+  process has exited, is revoked first. Every mint and revoke for one session runs under a
+  Postgres advisory lock, so the credential file and the one active row always agree. A clone whose own env file sets
   `GH_TOKEN` keeps it, and nothing is minted. A session whose clone is not a github.com repository
   gets no GitHub credential at all.
 - **Running.** Every 10 minutes, a live session's token with less than 25 minutes left is replaced.
   The old one is not revoked, since a process may still hold it from spawn, and it expires by itself.
-- **At rest.** When a session leaves `running`, `GithubAppSessionTokenRevokeJob` revokes the token in
-  the file (`DELETE /installation/token`) and deletes the file. An approval wait is skipped, since
-  the process is still alive. The refresh job retries any revoke that failed.
+  A refresh that fails is recorded on the row and reported (fingerprint
+  `github-app-session-token-refresh-failed`); the next tick retries it.
+- **At rest.** When a session stops being live (it leaves `running`, or leaves an approval wait),
+  `GithubAppSessionTokenRevokeJob` revokes the token in the file (`DELETE /installation/token`) and
+  deletes the file. An approval wait is not the end of a turn, since the process is still alive.
+  The refresh job retries any revoke that failed.
 - **Warm processes.** The [warm process pool](/sessions/spawning/#the-warm-router-process) stands down while the switch is
   on. A warm process boots before any session exists, so there is no session to mint for.
 
@@ -1082,6 +1088,10 @@ untouched.
 - `on`: the spawn fails, naming why. The long-lived token is never used.
 - `on_with_fallback`: the turn runs on the long-lived token. Every fallback is reported (fingerprint
   `github-app-session-token-fallback`) and written as a warning on the session's timeline.
+
+Either way the fallback is decided at spawn only. A refresh that keeps failing mid-turn does not
+switch a running session to the long-lived token: its credential file goes stale and `git` and
+`gh` start failing once the hour is up.
 
 **Seeing what it did.** Every minted token is a `github_app_session_tokens` row: session,
 repository, scope, installation id, a SHA-256 fingerprint of the token (never the token),

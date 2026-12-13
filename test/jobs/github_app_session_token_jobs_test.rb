@@ -84,6 +84,15 @@ class GithubAppSessionTokenJobsTest < ActiveJob::TestCase
     refute File.exist?(GithubAppSessionTokens.credential_file(session.id))
   end
 
+  test "revoke job: a session leaving an approval wait has its token revoked too" do
+    session = sessions(:running)
+    mint(session)
+    session.update!(status: "needs_input", metadata: (session.metadata || {}).merge("blocked_on_elicitation" => true))
+    assert GithubAppSessionTokens.session_live?(session), "an approval wait keeps the process, and its token"
+
+    assert_enqueued_with(job: GithubAppSessionTokenRevokeJob) { session.update!(status: "archived") }
+  end
+
   test "revoke job: a session holding no token enqueues nothing" do
     assert_no_enqueued_jobs(only: GithubAppSessionTokenRevokeJob) { sessions(:running).update!(status: "needs_input") }
   end

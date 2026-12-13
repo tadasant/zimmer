@@ -57,6 +57,16 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     refute_includes error.message, "SENTINEL"
   end
 
+  test "a store that cannot be read is a mint error, not an unconfigured App" do
+    store = FakeParameterStore.new
+    store.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY", @api.private_key_pem)
+    store.fail_with!(503)
+
+    assert_raises(GithubAppSessionTokens::MintError) do
+      GithubAppSessionTokens.client(env: { "ZIMMER_GITHUB_APP_ID" => "1" }, chain: store.chain)
+    end
+  end
+
   test "repository_from_url reads owner/repo from every github.com remote form" do
     assert_equal "tadasant/zimmer", GithubAppSessionTokens.repository_from_url("https://github.com/tadasant/zimmer.git")
     assert_equal "tadasant/zimmer", GithubAppSessionTokens.repository_from_url("https://x@github.com/tadasant/zimmer")
@@ -109,6 +119,24 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     assert_equal 1, GithubAppSessionToken.active.where(session_id: @session.id).count
     assert_equal "superseded", GithubAppSessionToken.find_by!(token_fingerprint: Digest::SHA256.hexdigest(first)).end_reason
     assert_equal second, File.read(GithubAppSessionTokens.credential_file(@session.id))
+  end
+
+  test "a new spawn revokes the superseded token, whose process has exited" do
+    first = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+
+    assert_includes @api.revoked, first
+  end
+
+  test "a failed refresh is recorded on the row and reported" do
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+    record = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+    @api.fail_next("POST", 500, message: "server error")
+    ErrorReporter.expects(:report_message).with(includes("server error"), has_entry(fingerprint: [ "github-app-session-token-refresh-failed" ]))
+
+    refute GithubAppSessionTokens.refresh!(record, client: @client)
+    assert_match "server error", record.reload.last_error
+    assert record.active?
   end
 
   test "an owner the App is not installed on is a mint error that says so" do

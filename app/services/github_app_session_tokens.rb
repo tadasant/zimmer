@@ -109,6 +109,9 @@ module GithubAppSessionTokens
   # a mint and the process it was for starting.
   REST_GRACE = 5.minutes
 
+  # First key of the advisory lock (#with_session_lock); the session id is the second.
+  LOCK_NAMESPACE = 0x6768_6170 # "ghap"
+
   CREDENTIAL_SUBDIR = "github-app-credentials"
   CREDENTIAL_FILENAME = "token"
 
@@ -122,7 +125,10 @@ module GithubAppSessionTokens
     return "off" if raw.empty?
     return raw if MODES.include?(raw)
 
-    Rails.logger.warn("[GithubAppSessionTokens] #{MODE_VARIABLE} is set to an unrecognised value; treating it as off")
+    unless @warned_unrecognised_mode
+      @warned_unrecognised_mode = true
+      Rails.logger.warn("[GithubAppSessionTokens] #{MODE_VARIABLE} is set to an unrecognised value; treating it as off")
+    end
     "off"
   end
 
@@ -142,15 +148,18 @@ module GithubAppSessionTokens
   # credential that can mint a token for any repository the App is installed on.
   # CliSpawnEnv scrubs the name regardless.
   #
-  # @return [String, nil] nil when it is not in the store or the store cannot be read
+  # A store that cannot be read is NOT "not configured": it raises, so mode `on` fails
+  # the spawn rather than quietly handing the session the long-lived token.
+  #
+  # @return [String, nil] nil when the key is not in the store
+  # @raise [MintError] when the store cannot be read
   def private_key(chain: SecretProviders.chain)
     provider = chain.provider_for(PRIVATE_KEY_VARIABLE)
     return nil unless provider.is_a?(SecretProviders::ParameterStoreProvider)
 
     provider.get(PRIVATE_KEY_VARIABLE).presence
   rescue ParameterStore::AuthError, ParameterStore::StoreError => e
-    Rails.logger.warn("[GithubAppSessionTokens] could not read #{PRIVATE_KEY_VARIABLE} from the store: #{e.class}")
-    nil
+    raise MintError, "could not read #{PRIVATE_KEY_VARIABLE} from the Parameter Store (#{e.class})"
   end
 
   # @return [GithubAppClient, nil] nil when the App id or private key is missing
@@ -239,7 +248,10 @@ module GithubAppSessionTokens
     true
   rescue MintError => e
     record.update_columns(last_error: e.message.truncate(500), updated_at: now)
-    Rails.logger.warn("[GithubAppSessionTokens] could not refresh the token for session #{record.session_id}: #{e.message}")
+    message = "Could not refresh the GitHub App token for session #{record.session_id}: #{e.message}"
+    Rails.logger.error("[GithubAppSessionTokens] #{message}")
+    ErrorReporter.report_message(message, level: :warning, fingerprint: [ "github-app-session-token-refresh-failed" ],
+                                          context: { source: "GithubAppSessionTokens", session_id: record.session_id })
     false
   end
 
@@ -251,6 +263,11 @@ module GithubAppSessionTokens
   #
   # @return [Boolean] true when the row is now ended
   def revoke!(record, reason:, client:, now: Time.current)
+    with_session_lock(record.session_id) { revoke_locked!(record, reason: reason, client: client, now: now) }
+  end
+
+  def revoke_locked!(record, reason:, client:, now:)
+    record.reload
     return true unless record.active?
 
     path = credential_file(record.session_id)
@@ -305,6 +322,30 @@ module GithubAppSessionTokens
     nil
   end
 
+  # Every mint and revoke for one session runs under a Postgres advisory lock keyed on
+  # the session, so a spawn's mint, the refresh job and an at-rest revoke never
+  # interleave: the credential file and the one active row always agree.
+  def with_session_lock(session_id, &block)
+    GithubAppSessionToken.transaction do
+      GithubAppSessionToken.connection.execute(
+        "SELECT pg_advisory_xact_lock(#{Integer(LOCK_NAMESPACE)}, #{Integer(session_id) & 0x7fffffff})"
+      )
+      block.call
+    end
+  end
+
+  # Revoke the token the file holds for the session's active row before a new spawn
+  # replaces it: the process that held it has exited. Best effort; it expires anyway.
+  def revoke_superseded(session_id, client)
+    current = GithubAppSessionToken.active.find_by(session_id: session_id)
+    token = current && read_credential(credential_file(session_id))
+    return unless token && fingerprint(token) == current.token_fingerprint
+
+    client.revoke_installation_token(token)
+  rescue GithubAppClient::Error => e
+    Rails.logger.warn("[GithubAppSessionTokens] could not revoke the superseded token for session #{session_id}: #{e.message}")
+  end
+
   # Write the token so a concurrent reader sees the old file or the new one, never a
   # partial one, and so nobody but this uid can read it.
   def write_credential(path, token)
@@ -336,8 +377,8 @@ module GithubAppSessionTokens
     end
 
     begin
-      write_credential(credential_file(session_id), minted.token)
-      GithubAppSessionToken.transaction do
+      with_session_lock(session_id) do
+        revoke_superseded(session_id, client) if ending == "superseded"
         GithubAppSessionToken.active.where(session_id: session_id)
                              .update_all(ended_at: now, end_reason: ending, updated_at: now)
         GithubAppSessionToken.create!(
@@ -345,10 +386,11 @@ module GithubAppSessionTokens
           installation_id: minted.installation_id, token_fingerprint: fingerprint(minted.token),
           expires_at: minted.expires_at
         )
+        # Last, so a failed row write leaves the file as it was.
+        write_credential(credential_file(session_id), minted.token)
       end
     rescue StandardError => e
       # A token nothing records would live out its hour unrevoked. Revoke it now.
-      FileUtils.rm_f(credential_file(session_id))
       begin
         client.revoke_installation_token(minted.token)
       rescue GithubAppClient::Error

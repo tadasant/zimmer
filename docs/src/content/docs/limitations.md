@@ -7707,6 +7707,9 @@ in the store reads as configured there, and a session that selects it fails with
 - **The backend.** Pollers, `GithubCli` and `GithubSearchService` stay on the long-lived token,
   which the backend is allowed to hold. So does the stored `gh auth login` credential on the box,
   which a session running as the same user can still read from disk.
+- **Sessions share a uid.** Every session runs as the same user, so a session that goes looking can
+  read another session's credential file under `~/.zimmer/github-app-credentials/`. Each token is
+  scoped and short-lived, but the files are not isolated from one another.
 - **The private key is in the store, not in a KMS.** The worker reads it to sign each App JWT. A
   KMS-held key that only signs would keep it out of the worker's memory too.
 

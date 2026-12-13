@@ -630,9 +630,10 @@ module SessionStateMachine
 
     # The same for a GitHub App installation token minted for the session
     # (GithubAppSessionTokens): revoked, and its credential file deleted, when the
-    # turn ends. GithubAppSessionTokenRefreshJob converges anything this misses.
+    # turn ends — including one that ends from an approval wait rather than from
+    # `running`. GithubAppSessionTokenRefreshJob converges anything this misses.
     after_commit :enqueue_github_app_session_token_revoke, if: -> {
-      saved_change_to_status? && status_before_last_save == "running" && !GithubAppSessionTokens.session_live?(self)
+      saved_change_to_status? && !GithubAppSessionTokens.session_live?(self)
     }
   end
 
