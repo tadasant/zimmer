@@ -616,7 +616,8 @@ module CliSpawnEnv
     # The App that mints for this repository's owner: its own, or the default one.
     clients = GithubAppSessionTokens.clients
     if clients.for_owner(GithubTokens.owner_from_slug(repository)).nil?
-      report_github_app_not_configured(mode)
+      # A clone that is not a github.com repository needs no App: nothing to report.
+      report_github_app_not_configured(mode) if repository
       return false
     end
 

@@ -16,12 +16,10 @@ class GithubAppSessionTokenRevokeJob < ApplicationJob
     # Decided at enqueue time; checked again here. A live process is never worth a guess.
     return if GithubAppSessionTokens.session_live?(Session.find_by(id: session_id))
 
-    client = begin
-      GithubAppSessionTokens.client
-    rescue GithubAppSessionTokens::MintError
-      nil
-    end
+    # Each token is spent on its own revocation with its owner's App, or any App
+    # (GithubAppSessionTokens.revoking_client); a deployment with per-owner Apps only
+    # has no default client to fall back to.
     GithubAppSessionTokens.revoke_for_session!(session_id, cutoff: Time.zone.parse(cutoff),
-                                               reason: "revoked_at_rest", client: client)
+                                               reason: "revoked_at_rest", client: GithubAppSessionTokens.clients)
   end
 end

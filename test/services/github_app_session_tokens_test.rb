@@ -476,4 +476,25 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     assert_equal %w[second-agent[bot]], GithubAppSessionTokens.bot_logins(env: env.except("ZIMMER_GITHUB_APP_SLUG"))
     assert_equal [], GithubAppSessionTokens.bot_logins(env: {})
   end
+
+  test "a revoke falls back to the default App's client when the owner's App cannot be built" do
+    env, _store = two_apps
+    default_only = FakeParameterStore.new.tap { |s| s.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY", @api.private_key_pem) }
+    with_api_base do
+      clients = GithubAppSessionTokens.clients(env: env, chain: default_only.chain)
+
+      assert_raises(GithubAppSessionTokens::MintError) { clients.for_owner("second-org") }
+      assert_includes GithubAppSessionTokens.revoking_client(clients, "second-org").inspect, FakeGithubAppApi::APP_ID
+    end
+  end
+
+  test "an App that cannot be built is remembered: the store is read once per App" do
+    env, _store = two_apps
+    store = FakeParameterStore.new
+    chain = store.chain
+    chain.expects(:provider_for).with("ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG").once.returns(nil)
+    clients = GithubAppSessionTokens.clients(env: env, chain: chain)
+
+    2.times { assert_raises(GithubAppSessionTokens::MintError) { clients.for_owner("second-org") } }
+  end
 end

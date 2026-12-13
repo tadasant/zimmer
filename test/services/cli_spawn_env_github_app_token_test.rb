@@ -176,9 +176,19 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
     GithubAppSessionTokens.stubs(:client).returns(nil)
     GithubTokens.stubs(:owner_for_working_directory).returns("tadasant")
+    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("tadasant/zimmer")
     ErrorReporter.expects(:report_message).with(anything, has_entry(fingerprint: [ "github-app-session-token-not-configured" ]))
 
     assert_equal "github_pat_tadasant", host.apply!({}, "/clone")["GH_TOKEN"]
+  end
+
+  test "switch set, no App, and a clone that is not a github.com repository: nothing to report" do
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
+    GithubAppSessionTokens.stubs(:client).returns(nil)
+    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/local").returns(nil)
+    ErrorReporter.expects(:report_message).never
+
+    host.apply!({}, "/local")
   end
 
   test "the warm process pool stands down while App tokens are on" do

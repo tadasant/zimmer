@@ -38,13 +38,15 @@ jobs:
     # outside PRs are closed. Further agent App bots (one per GitHub App a deployment
     # configures, ZIMMER_GITHUB_APP_SLUG__<OWNER>) go in the AGENT_APP_BOT_LOGINS
     # repository variable as a JSON array of exact logins, e.g. ["other-agent[bot]"];
-    # `contains` on an array matches whole elements only. Unset means none.
+    # `contains` on an array matches whole elements only. Only a value starting with
+    # `[` is read at all: a JSON string would make `contains` a substring match. Unset,
+    # or not an array, means none.
     # test/config/pr_auto_close_workflow_test.rb evaluates this expression; keep it a
     # chain of `!=` clauses and that one `!contains(...)` clause, joined by `&&`.
     if: >-
       github.event.pull_request.user.login != 'dependabot[bot]' &&
       github.event.pull_request.user.login != 'tadasant-zimmer-agent[bot]' &&
-      !contains(fromJSON(vars.AGENT_APP_BOT_LOGINS || '[]'), github.event.pull_request.user.login) &&
+      !(startsWith(vars.AGENT_APP_BOT_LOGINS, '[') && contains(fromJSON(vars.AGENT_APP_BOT_LOGINS), github.event.pull_request.user.login)) &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&
       github.event.pull_request.author_association != 'COLLABORATOR'

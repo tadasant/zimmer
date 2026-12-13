@@ -21,14 +21,26 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   AGENT_BOT = "tadasant-zimmer-agent[bot]"
   CLAUSE = /\A(github\.event\.pull_request\.[a-z_.]+) != '([^']*)'\z/
   # The one list clause: further agent App bots, from a repository variable.
-  LIST_CLAUSE = /\A!contains\(fromJSON\(vars\.([A-Z_]+) \|\| '\[\]'\), (github\.event\.pull_request\.[a-z_.]+)\)\z/
+  LIST_CLAUSE = /\A!\(startsWith\(vars\.([A-Z_]+), '\['\) && contains\(fromJSON\(vars\.\1\), (github\.event\.pull_request\.[a-z_.]+)\)\)\z/
   LIST_VARIABLE = "AGENT_APP_BOT_LOGINS"
 
   def condition
     YAML.load_file(WORKFLOW).dig("jobs", "close", "if")
   end
 
-  def all_clauses = condition.split("&&").map(&:strip)
+  # Split on the top-level `&&` only: the list clause has one inside its parentheses.
+  def all_clauses
+    depth = 0
+    condition.each_char.with_object([ +"" ]) do |char, parts|
+      depth += 1 if char == "("
+      depth -= 1 if char == ")"
+      parts.last << char
+      if depth.zero? && parts.last.end_with?("&&")
+        parts.last.delete_suffix!("&&")
+        parts << +""
+      end
+    end.map(&:strip)
+  end
 
   def clauses
     all_clauses.reject { |clause| LIST_CLAUSE.match?(clause) }.map do |clause|
@@ -53,8 +65,11 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     literal_ok = clauses.all? { |path, literal| payload.dig(*path.split(".")).to_s.casecmp(literal) != 0 }
     # Actions' contains() on an array: some element equal to the item, case-insensitively.
     list_ok = list_clauses.all? do |variable, path|
-      listed = JSON.parse(vars[variable].presence || "[]")
-      listed.none? { |entry| entry.to_s.casecmp(payload.dig(*path.split(".")).to_s).zero? }
+      raw = vars[variable].to_s
+      # startsWith(vars.X, '[') guards the parse: only an array is ever consulted.
+      next true unless raw.start_with?("[")
+
+      JSON.parse(raw).none? { |entry| entry.to_s.casecmp(payload.dig(*path.split(".")).to_s).zero? }
     end
     literal_ok && list_ok
   end
@@ -70,7 +85,8 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
 
     assert_equal [ "dependabot[bot]", AGENT_BOT ].sort, exempt.sort
     assert_equal [ [ LIST_VARIABLE, "github.event.pull_request.user.login" ] ], list_clauses
-    refute_match(/endsWith|startsWith|\.type\b/, condition,
+    outside_list = all_clauses.reject { |clause| LIST_CLAUSE.match?(clause) }.join(" && ")
+    refute_match(/endsWith|startsWith|contains|\.type\b/, outside_list,
       "the exemption must name logins, not match a class of account")
   end
 
@@ -83,6 +99,9 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     assert closes?(login: "second-agent[bot]x", association: "NONE", vars: vars)
     assert closes?(login: "agent[bot]", association: "NONE", vars: vars)
     assert closes?(login: "second-agent[bot]", association: "NONE"), "unset means no further bot"
+    # A JSON string would turn contains() into a substring match; it is never read.
+    assert closes?(login: "agent[bot]", association: "NONE", vars: { LIST_VARIABLE => '"second-agent[bot]"' })
+    assert closes?(login: "second-agent[bot]", association: "NONE", vars: { LIST_VARIABLE => "second-agent[bot]" })
   end
 
   test "other bots and Apps are still closed" do

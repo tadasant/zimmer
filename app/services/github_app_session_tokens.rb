@@ -238,10 +238,7 @@ module GithubAppSessionTokens
   # GithubCommentAllowlist.app_bot? for why the bare one is not accepted.
   #
   # @return [String, nil] nil when no slug is configured
-  def bot_login(env: ENV)
-    slug = app_slug(env: env)
-    slug && "#{slug}[bot]"
-  end
+  def bot_login(env: ENV) = bot_logins(env: env.slice(APP_SLUG_VARIABLE)).first
 
   # Every configured App's bot login: the default App's and each per-owner App's
   # (ZIMMER_GITHUB_APP_SLUG__<OWNER>), lowercased, each exactly "slug[bot]". A slug
@@ -321,9 +318,20 @@ module GithubAppSessionTokens
     # @raise [MintError]
     def for_owner(owner)
       key = GithubAppSessionTokens.owner_app_id(owner, env: @env) ? owner.to_s.downcase : :default
-      return @built[key] if @built.key?(key)
+      @built[key] = build(owner) unless @built.key?(key)
+      # A client that could not be built is remembered too, so a sweep over many rows
+      # reads the store once per App, not once per row.
+      raise @built[key] if @built[key].is_a?(MintError)
 
-      @built[key] = GithubAppSessionTokens.client(env: @env, chain: @chain, owner: owner)
+      @built[key]
+    end
+
+    private
+
+    def build(owner)
+      GithubAppSessionTokens.client(env: @env, chain: @chain, owner: owner)
+    rescue MintError => e
+      e
     end
   end
 
@@ -338,8 +346,12 @@ module GithubAppSessionTokens
   # The client to spend a token on its own revocation with. A revoke authenticates as
   # the token itself, so any App's client will do; the owner's own is tried first.
   def revoking_client(clients, owner)
-    client_for(clients, owner) || client_for(clients, nil)
-  rescue MintError
+    [ owner, nil ].each do |candidate|
+      found = client_for(clients, candidate)
+      return found if found
+    rescue MintError
+      next
+    end
     nil
   end
 

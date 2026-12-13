@@ -27,8 +27,11 @@ class GithubAppSessionTokenRefreshJob < ApplicationJob
     return unless GithubAppSessionToken.active.exists?
 
     # Each row is refreshed and revoked with its own owner's App (a per-owner App, or
-    # the default). An App that cannot be built fails that row's refresh, reported.
+    # the default). An App that is not configured, or cannot be built, is skipped with
+    # one warning per run, as the single-App job always did: its rows are left to
+    # expire, and each is revoked once its session comes to rest.
     client ||= GithubAppSessionTokens.clients
+    @unusable = {}
     refreshing = GithubAppSessionTokens.enabled_mode?
 
     GithubAppSessionToken.active.order(:expires_at).find_each do |record|
@@ -37,6 +40,7 @@ class GithubAppSessionTokenRefreshJob < ApplicationJob
         GithubAppSessionTokens.revoke!(record, reason: "superseded", client: client, now: now)
       elsif GithubAppSessionTokens.session_live?(session)
         next unless refreshing && record.expires_at <= now + GithubAppSessionTokens::REFRESH_BEFORE
+        next unless usable_app?(client, record)
 
         GithubAppSessionTokens.refresh!(record, client: client, now: now)
       elsif record.created_at <= now - GithubAppSessionTokens::REST_GRACE
@@ -44,5 +48,25 @@ class GithubAppSessionTokenRefreshJob < ApplicationJob
                                                client: client, now: now)
       end
     end
+  end
+
+  private
+
+  def usable_app?(client, record)
+    owner = GithubTokens.owner_from_slug(record.repository)
+    return true if GithubAppSessionTokens.client_for(client, owner)
+
+    warn_unusable(owner, "no GitHub App is configured for it")
+  rescue GithubAppSessionTokens::MintError => e
+    warn_unusable(owner, e.message)
+  end
+
+  def warn_unusable(owner, why)
+    key = owner.to_s.downcase
+    unless @unusable.key?(key)
+      @unusable[key] = true
+      Rails.logger.warn("[GithubAppSessionTokenRefresh] not refreshing #{owner}'s tokens: #{why}")
+    end
+    false
   end
 end

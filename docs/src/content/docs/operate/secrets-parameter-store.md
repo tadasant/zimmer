@@ -1093,7 +1093,8 @@ Two things in Zimmer depend on knowing that name, and they need to be ready befo
   collaborator or exempt login. A bot's author association is `NONE` or `CONTRIBUTOR`, so the
   workflow exempts `tadasant-zimmer-agent[bot]` by name. Further agent App bots go in the
   `AGENT_APP_BOT_LOGINS` repository variable, a JSON array of exact logins such as
-  `["second-agent[bot]"]`; each is matched as a whole login. A deployment whose default App has a
+  `["second-agent[bot]"]`; each is matched as a whole login. A value that is not a JSON array is
+  ignored, because `contains` on a string would match substrings. A deployment whose default App has a
   different slug, working in a repository that carries this workflow, has to change that login.
 
 No installation id is configured: the backend looks it up per repository
@@ -1114,7 +1115,9 @@ clone belongs to it, and that owner as an entry in `ZIMMER_GITHUB_APP_SESSION_EX
 other owner uses the default App, so a deployment that sets none of these behaves exactly as
 before. A per-owner App works with no default App configured. If the id is set but the key is not
 in the store, minting for that owner fails, naming the missing key. It never falls back to the
-default App, which is a different App with different installations. Like the default key, a
+default App, which is a different App with different installations. While it cannot be built, the
+refresh job leaves that owner's tokens to expire (one warning per run), and revoking still works,
+since a revoke authenticates as the token itself. Like the default key, a
 per-owner key is ignored in ENV and cleared from every agent environment
 (`CliSpawnEnv::SCRUBBED_SECRET_ENV_PREFIXES`). Each per-owner App's bot,
 `<ZIMMER_GITHUB_APP_SLUG__<OWNER>>[bot]`, is recognised by the PR comment poller alongside the
