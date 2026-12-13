@@ -1,0 +1,29 @@
+<%# A session's notes as a WYSIWYG markdown editor (markdown-editor controller).
+    The textarea holds the stored markdown and is what session-notes autosaves;
+    the editor writes back into it on every edit. Before the editor loads, the
+    preview shows the same markdown rendered and sanitized server-side.
+
+    Locals:
+      notes       - the stored markdown (String or nil)
+      frame_class - classes for the scrolling, rounded frame %>
+<% notes = local_assigns[:notes] %>
+<div data-controller="markdown-editor"
+     data-markdown-editor-placeholder-value="Add notes about this session… (markdown shortcuts work: # heading, - list, [ ] to-do)"
+     class="<%= local_assigns[:frame_class] %> overflow-y-auto overscroll-contain bg-gray-50 rounded-lg focus-within:ring-2 focus-within:ring-indigo-500 focus-within:bg-white">
+  <textarea data-session-notes-target="textarea"
+            data-markdown-editor-target="source"
+            data-action="input->session-notes#onInput"
+            aria-label="Session notes"
+            class="hidden w-full h-full resize-none border-0 bg-transparent p-0 text-sm text-gray-700 placeholder-gray-400 focus:ring-0"
+            placeholder="Add notes about this session..."
+  ><%= notes %></textarea>
+  <div data-markdown-editor-target="surface" class="min-h-full flex flex-col">
+    <div data-markdown-editor-target="preview" class="notes-editor prose-notes">
+      <% if notes.present? %>
+        <%= markdown(notes) %>
+      <% else %>
+        <p class="text-gray-400">Add notes about this session…</p>
+      <% end %>
+    </div>
+  </div>
+</div>

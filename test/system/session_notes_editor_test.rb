@@ -1,0 +1,144 @@
+# frozen_string_literal: true
+
+require "application_system_test_case"
+
+# The session notes panel in a real browser: the WYSIWYG markdown editor
+# (markdown_editor_controller.js over vendor/javascript/notes_editor.js).
+#
+# What only a browser can prove: the editor loads and renders the note, an
+# agent-written note survives the trip through the editor's document unchanged,
+# agent-written HTML stays inert, markdown shortcuts typed into the document
+# become formatting, and what autosave writes back is markdown.
+class SessionNotesEditorTest < ApplicationSystemTestCase
+  NOTE = <<~MD
+    # Batch Laptop-Gated Sessions and Approvals
+
+    **Goal:** clear every session waiting on the laptop. Tracking in [PR #1770](https://github.com/tadasant/zimmer/pull/1770).
+
+    ## Priority to-dos
+
+    1. **Approve the custody grant** for `strad-hostd` — blocks 4 sessions
+    2. Re-run `hostd/install/install.sh` on the Mac
+       - confirm `strad-hostd messages` is clean
+       - then restart the daemon
+    3. *Optional:* prune stale Tailscale nodes
+
+    ## Checklist
+
+    - [x] list every laptop-gated session
+    - [ ] batch the approvals
+
+    > none of this can run while the laptop is asleep
+
+    ```sh
+    strad-hostd messages --since 1h
+    ```
+  MD
+
+  # The desktop sidebar's editor; the mobile drawer holds a second, synced copy.
+  EDITOR = ".hidden.lg\\:flex .ProseMirror"
+
+  setup do
+    page.driver.browser.manage.window.resize_to(1400, 1000)
+    @session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "x",
+      title: "Notes editor", status: :needs_input, session_notes: NOTE)
+  end
+
+  def visit_ready(session = @session)
+    visit session_path(session)
+    assert_selector "[data-controller='markdown-editor'][data-markdown-editor-ready='true']", count: 2, visible: :all
+  end
+
+  def wait_for_saved_notes(timeout: 10)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    loop do
+      notes = @session.reload.session_notes
+      return notes if yield(notes)
+      flunk "autosave never wrote the expected notes; last saw: #{notes.inspect}" if
+        Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+      sleep 0.2
+    end
+  end
+
+  test "the note renders as a document you edit in place" do
+    visit_ready
+
+    within EDITOR do
+      assert_selector "h1", text: "Batch Laptop-Gated Sessions and Approvals"
+      assert_selector "h2", text: "Priority to-dos"
+      assert_selector "ol > li strong", text: "Approve the custody grant"
+      assert_selector "ol li ul li", text: "then restart the daemon"
+      assert_selector "a[href='https://github.com/tadasant/zimmer/pull/1770']", text: "PR #1770"
+      assert_selector "ul[data-type='taskList'] li[data-checked='true']", text: "list every laptop-gated session"
+      assert_selector "blockquote"
+      assert_selector "pre code", text: "strad-hostd messages --since 1h"
+    end
+    assert_equal "true", find(EDITOR)["contenteditable"]
+    assert_no_selector "[data-markdown-editor-target='source']", visible: true
+  end
+
+  test "an agent-written note round-trips through the editor unchanged" do
+    visit_ready
+
+    round_tripped = page.evaluate_async_script(<<~JS, NOTE)
+      const [note, done] = arguments
+      import("notes_editor").then((lib) => done(lib.roundTrip(note)))
+    JS
+    assert_equal NOTE.rstrip, round_tripped
+    assert_equal NOTE, @session.reload.session_notes, "opening the note must not write it back"
+  end
+
+  test "agent-written HTML stays text and unsafe links are not links" do
+    @session.update!(session_notes: <<~MD)
+      Bad [click me](javascript:window.__pwned=1) and <img src=x onerror="window.__pwned=1">
+
+      <script>window.__pwned = 1</script>
+    MD
+    visit_ready
+
+    within EDITOR do
+      assert_no_selector "img"
+      assert_no_selector "script", visible: :all
+      assert_no_selector "a"
+      assert_text "click me"
+      assert_text "<script>window.__pwned = 1</script>"
+    end
+    assert_nil page.evaluate_script("window.__pwned")
+  end
+
+  test "markdown shortcuts become formatting as you type, and autosave stores markdown" do
+    visit_ready
+
+    find(EDITOR).click
+    editor = find(EDITOR)
+    editor.send_keys([ :control, :end ])
+    editor.send_keys(:enter, "## Typed heading", :enter, "[ ] a new to-do with **bold** text")
+
+    within EDITOR do
+      assert_selector "h2", text: "Typed heading"
+      assert_selector "ul[data-type='taskList'] li[data-checked='false'] strong", text: "bold"
+    end
+
+    saved = wait_for_saved_notes { |notes| notes.include?("a new to-do") }
+    assert_includes saved, "## Typed heading\n\n- [ ] a new to-do with **bold** text"
+    assert saved.start_with?(NOTE.rstrip), "the agent's note is kept as written:\n#{saved}"
+
+    # Ticking a to-do is an edit too.
+    find("#{EDITOR} ul[data-type='taskList'] li[data-checked='false'] input[type='checkbox']", match: :first).click
+    saved = wait_for_saved_notes { |notes| notes.include?("- [x] batch the approvals") }
+    assert_includes saved, "- [x] batch the approvals"
+  end
+
+  test "on a phone the notes drawer shows the editor without widening the page" do
+    page.driver.browser.manage.window.resize_to(375, 812)
+    visit_ready
+
+    page.execute_script("document.querySelector(\"[data-session-notes-target='toggleButton']\").click()")
+    within "[data-session-notes-target='drawerPanel']" do
+      assert_selector ".ProseMirror h2", text: "Priority to-dos"
+    end
+    assert_equal page.evaluate_script("document.documentElement.clientWidth"),
+      page.evaluate_script("document.documentElement.scrollWidth")
+  end
+end
