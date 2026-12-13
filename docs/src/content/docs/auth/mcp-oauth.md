@@ -434,7 +434,8 @@ in project `zimmer-secrets-prod` (key ring `zimmer-oauth-client`, key `client-as
 
 Supported KMS algorithms are `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256` (RS256) and
 `EC_SIGN_P256_SHA256` (ES256). Zimmer reads the public key once per process and asks KMS for one
-`asymmetricSign` per token request.
+`asymmetricSign` per token request. A failed read is remembered for 30 seconds, so while the key or
+the service account is wrong, the public JWKS answers `503` without calling KMS on every request.
 
 Then opt a server in. In its catalog `oauth` block:
 

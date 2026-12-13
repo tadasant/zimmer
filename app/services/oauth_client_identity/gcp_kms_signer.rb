@@ -18,6 +18,10 @@ module OauthClientIdentity
   class GcpKmsSigner < Signer
     DEFAULT_API_BASE = "https://cloudkms.googleapis.com"
     REQUEST_TIMEOUT = 10
+    # How long a failed public-key read is remembered. /oauth-client/jwks.json is
+    # public and reads the key, so without this every request to it would retry the
+    # token mint and KMS, each with REQUEST_TIMEOUT, while the key or account is wrong.
+    RETRY_AFTER = 30
 
     ALGORITHMS = {
       "RSA_SIGN_PKCS1_2048_SHA256" => RS256,
@@ -74,23 +78,36 @@ module OauthClientIdentity
     private
 
     # The public key is immutable for a key version, so it is read once per
-    # process. A failure is not cached: the next call tries again.
+    # process. A failure is remembered for RETRY_AFTER seconds and raised again
+    # without calling KMS; after that the next call tries again.
     def load_public_key!
       return if @public_key
 
       @mutex.synchronize do
         return if @public_key
 
-        body = request(:get, "#{@api_base}/v1/#{@version_name}/publicKey")
+        failed_at, failure = @last_failure
+        raise failure if failed_at && monotonic_now - failed_at < RETRY_AFTER
+
+        read_public_key!
+      rescue Unavailable => e
+        @last_failure = [ monotonic_now, e ] unless failed_at && e.equal?(failure)
+        raise
+      end
+    end
+
+    def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    def read_public_key!
+      body = request(:get, "#{@api_base}/v1/#{@version_name}/publicKey")
         algorithm = ALGORITHMS[body["algorithm"]]
         unless algorithm
           raise Unavailable, "KMS key #{@version_name} has algorithm #{body['algorithm'].inspect}; " \
             "supported: #{ALGORITHMS.keys.join(', ')}"
         end
 
-        @alg = algorithm
-        @public_key = OpenSSL::PKey.read(body["pem"].to_s)
-      end
+      @alg = algorithm
+      @public_key = OpenSSL::PKey.read(body["pem"].to_s)
     rescue OpenSSL::PKey::PKeyError
       raise Unavailable, "KMS returned a public key for #{@version_name} that could not be read"
     end
