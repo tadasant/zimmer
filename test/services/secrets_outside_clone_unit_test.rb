@@ -203,6 +203,19 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
     ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs).settle_secret_placement!
   end
 
+  test "a brokered entry's token is read through its placeholder, on every runtime" do
+    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_S_AUTHORIZATION" => "Bearer fake-child-token" })
+
+    claude = ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    codex = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+
+    assert_equal "fake-child-token",
+      claude.send(:bearer_of, { "headers" => { "Authorization" => "${ZIMMER_MCP_S_AUTHORIZATION}" } })
+    assert_equal "fake-child-token",
+      codex.send(:bearer_of, { "env_http_headers" => { "Authorization" => "ZIMMER_MCP_S_AUTHORIZATION" } })
+    assert_equal "plain-token", claude.send(:bearer_of, { "headers" => { "Authorization" => "Bearer plain-token" } })
+  end
+
   test "cleanup removes the session's secrets directory" do
     SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "v" })
     assert Dir.exist?(SessionSecretsDirectory.path_for(@session.id))

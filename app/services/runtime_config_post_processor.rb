@@ -611,9 +611,17 @@ class RuntimeConfigPostProcessor
     end.positive?
   end
 
+  # With SecretsOutsideClone on, the header on disk is a placeholder (Claude Code,
+  # Pi) or a variable name in `env_http_headers` (Codex); the token is its
+  # recorded value either way.
   def bearer_of(entry)
-    headers = entry.is_a?(Hash) ? entry[http_headers_key] : nil
-    headers.is_a?(Hash) ? headers["Authorization"].to_s.delete_prefix("Bearer ") : nil
+    return nil unless entry.is_a?(Hash)
+
+    headers = entry[http_headers_key]
+    value = headers["Authorization"] if headers.is_a?(Hash)
+    forwarded = entry["env_http_headers"]
+    value = placeholder_values_on_record[forwarded["Authorization"]] if value.nil? && forwarded.is_a?(Hash)
+    restore_values_in!(value.to_s, placeholder_values_on_record).delete_prefix("Bearer ")
   end
 
   # This session's children, and, for a fork, its source's: the clone was copied.
