@@ -328,7 +328,7 @@ module SessionUid
   #
   # Before the first such command in a process, the process applies Lockdown, as the
   # worker does before its first isolated spawn. Web runs these commands too, when it
-  # prepares a fork or an unarchive: without it, web's own HOME stays 0700 and the
+  # prepares an unarchive of an isolated session: without it, web's own HOME stays 0700 and the
   # agent's uid cannot reach the clone at all, and with only that opened, agent code
   # run here could read whatever web's HOME leaves world-readable.
   #

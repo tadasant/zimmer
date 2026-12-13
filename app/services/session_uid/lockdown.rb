@@ -42,7 +42,7 @@ module SessionUid
     # still open to it; a lockdown that raises fails that spawn rather than being skipped.
     #
     # Agents run in the worker's container. Web needs it too, though: it runs git as
-    # an agent's uid in that agent's clone when it prepares a fork or an unarchive
+    # an agent's uid in that agent's clone when it prepares an unarchive
     # (SessionUid.as_owner_of, which applies it there), and that uid has to reach the
     # clone through web's own HOME.
     def ensure_applied!
