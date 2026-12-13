@@ -30,8 +30,10 @@ module Github
   # - Comments containing "[CC Says]" are attributed to "self" (the agent)
   # - All other comments are attributed to the author username
   #
-  # When a whitelisted user (tadasant, macoughl) makes a new comment,
-  # a follow-up prompt is automatically enqueued for the session.
+  # When a human GithubCommentAllowlist.may_wake? accepts makes a new comment, a
+  # follow-up prompt is automatically enqueued for the session. The deployment's
+  # GitHub App bot never wakes a session, whatever it writes: agent sessions post as
+  # that bot once GithubAppSessionTokens is on.
   #
   # `dispatch_state` records what the poller decided about each comment, so a comment
   # that never woke a session leaves a trace. It is one of:
@@ -47,8 +49,9 @@ module Github
   # comments are still recorded in custom_metadata; they just don't wake the session,
   # and they get no 👀 reaction.
   #
-  # Why agent-posted comments need their own check: every session's `gh` authenticates
-  # as the human, so authorship cannot separate them. AgentPostedGithubComment carries
+  # Why agent-posted comments need their own check: with session GitHub App tokens off
+  # (the default), every session's `gh` authenticates as the human, so authorship cannot
+  # separate them. AgentPostedGithubComment carries
   # what GitHub can't — the comment ids Zimmer watched its own sessions post. The check
   # is global rather than per-session because the loop it closes is: routing is by
   # tracked PR URL, so session A's comment was dispatched to session B, which had no
@@ -68,8 +71,8 @@ module Github
 
     # Reports posted by Zimmer's own PR automation, matched by the heading they open with.
     #
-    # These are published with `gh` authenticated as a human account -- the pr-merge-gate
-    # rating comes from `tadasant` -- and carry no AGENT_COMMENT_MARKER, so neither the
+    # With session GitHub App tokens off, these are published with `gh` authenticated as a
+    # human account -- the pr-merge-gate rating comes from `tadasant` -- and carry no AGENT_COMMENT_MARKER, so neither the
     # author whitelist nor the attribution check keeps them out. Recognizing them here, in
     # Zimmer, is deliberate: an automation should not have to remember to opt in with a
     # marker for the session it reports on to stay asleep.
@@ -217,7 +220,8 @@ module Github
     # A merged or closed PR's thread is over: the session has already been told the
     # PR merged (Github::PrStatusEvaluator), and the two things that arrive on a
     # thread afterwards are Zimmer's own automation and an agent's own note — which
-    # is the #214 loop, because `gh` in every session authenticates as the human and
+    # is the #214 loop, because `gh` in every session authenticates as the human (with
+    # session GitHub App tokens off) and
     # the prompt the poller builds asks the agent to reply on GitHub. Session 684 was
     # handed three such comments on tadasant/tadasant-internal#1751, the first of them
     # half an hour after that PR merged.
@@ -300,7 +304,7 @@ module Github
     # DISPATCH_DEFERRED, or "skipped:<reason>".
     def dispatch_state_for(comment_data, type:, tracking_started_at:)
       return "skipped:self_marker" if comment_data["attribution"] == "self"
-      return "skipped:author_not_whitelisted" unless GithubCommentAllowlist.trusted?(comment_data["author"])
+      return "skipped:author_not_whitelisted" unless GithubCommentAllowlist.may_wake?(comment_data["author"])
 
       ignored = ignored_reason(comment_data)
       return "skipped:#{ignored}" if ignored
@@ -319,8 +323,8 @@ module Github
 
     # The record of a Zimmer session having posted this comment, or nil.
     #
-    # This is the check the author name cannot make: `gh` in every session
-    # authenticates as the human, so an agent's comment and a human's comment are the
+    # This is the check the author name cannot make while session GitHub App tokens are
+    # off: `gh` in every session authenticates as the human, so an agent's comment and a human's comment are the
     # same `user.login`. TranscriptHooks::GithubCommentAuthorshipHook writes the row
     # when it sees the posting tool call; the lookup is global, so a comment posted by
     # one session is suppressed for every session tracking the PR.

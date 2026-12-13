@@ -4,6 +4,11 @@ name: Close outside pull requests
 # outside contributors (forks and non-members), pointing them at the issue tracker
 # instead. It deliberately does NOT close PRs from the repo owner, org members, or
 # collaborators, so the maintainer's own protected-`main`-via-PR workflow keeps working.
+# Nor does it close PRs from `tadasant-zimmer-agent[bot]`, the GitHub App this
+# deployment's agent sessions author PRs as once GithubAppSessionTokens is on: a bot's
+# author association is NONE or CONTRIBUTOR, so without the exemption every agent PR
+# would be closed on arrival. The exemption is that one login, not any bot or App —
+# anyone can install an App of their own and open a PR with it.
 #
 # Runs on `pull_request_target`, which executes in the BASE repo's context with a
 # token that can comment and close — a plain `pull_request` from a fork gets a
@@ -26,10 +31,13 @@ jobs:
   close:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Skip PRs from the owner / org members / collaborators, and Dependabot's
-    # dependency updates (.github/dependabot.yml) — only outside PRs are closed.
+    # Skip PRs from the owner / org members / collaborators, Dependabot's dependency
+    # updates (.github/dependabot.yml), and this deployment's agent App bot — only
+    # outside PRs are closed. test/config/pr_auto_close_workflow_test.rb evaluates
+    # this expression; keep it a chain of `!=` clauses joined by `&&`.
     if: >-
       github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'tadasant-zimmer-agent[bot]' &&
       github.event.pull_request.author_association != 'OWNER' &&
       github.event.pull_request.author_association != 'MEMBER' &&
       github.event.pull_request.author_association != 'COLLABORATOR'

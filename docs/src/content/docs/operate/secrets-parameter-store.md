@@ -1071,6 +1071,18 @@ cannot be *read* is not that case: it is a failed mint, handled as below.
 3. Deploy settings (not secrets): `ZIMMER_GITHUB_APP_ID` (the App's numeric id) and
    `ZIMMER_GITHUB_APP_SESSION_TOKENS=on` or `on_with_fallback`.
 
+**Agents' PRs and comments are then authored by the App's bot**, `<slug>[bot]`, not by a person.
+Two things in Zimmer depend on knowing that name, and they need to be ready before the switch goes on:
+
+- `ZIMMER_GITHUB_APP_SLUG` set to the App's slug. Without it the PR comment poller treats the bot as
+  an outsider and withholds its comment bodies from sessions' thread context. Whether it is set or
+  not, the bot never wakes a session; see
+  [What the PR comment poller acts on](/operate/background-jobs/#the-allowlist-covers-quoted-context-too-not-just-the-trigger).
+- `.github/workflows/pr-auto-close.yml` closes any PR whose author is not an owner, member,
+  collaborator or exempt login. A bot's author association is `NONE` or `CONTRIBUTOR`, so the
+  workflow exempts `tadasant-zimmer-agent[bot]` by name. A deployment whose App has a different slug,
+  working in a repository that carries this workflow, has to change that login.
+
 No installation id is configured: the backend looks it up per repository
 (`GET /repos/{owner}/{repo}/installation`), so one App installed on several owners just works.
 Optional: `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` mints tokens that reach every
