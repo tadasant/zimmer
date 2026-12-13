@@ -30,8 +30,10 @@ class FakeGithubAppApi
     @ttl = ttl
     @key = OpenSSL::PKey::RSA.new(2048)
     @private_key_pem = @key.to_pem
+    # app id => [public key, installations], for every App this stand-in answers as.
+    @apps = { APP_ID => [ @key.public_key, @installations ] }
     @calls = []
-    @minted = {} # token => { installation_id:, body: }
+    @minted = {} # token => { installation_id:, body:, app_id: }
     @revoked = []
     @failures = {}
     @mutex = Mutex.new
@@ -53,6 +55,20 @@ class FakeGithubAppApi
   def client
     GithubAppClient.new(app_id: APP_ID, private_key_pem: @private_key_pem, base_url: base_url,
                         open_timeout: 2, read_timeout: 5)
+  end
+
+  # Register a second App with its own key and its own installations, served from
+  # the same base URL (GitHub's API is one host for every App).
+  #
+  # @return [String] the new App's private key PEM
+  def add_app(app_id:, installations:)
+    key = OpenSSL::PKey::RSA.new(2048)
+    @mutex.synchronize { @apps[app_id.to_s] = [ key.public_key, installations ] }
+    key.to_pem
+  end
+
+  def client_for(app_id, pem)
+    GithubAppClient.new(app_id: app_id, private_key_pem: pem, base_url: base_url, open_timeout: 2, read_timeout: 5)
   end
 
   # Answer the next request whose method is `method` with `status`.
@@ -95,22 +111,29 @@ class FakeGithubAppApi
   def route(method, path, body, auth)
     case [ method, path ]
     in [ "GET", %r{\A/repos/([^/]+)/([^/]+)/installation\z} ]
-      return [ 401, { "message" => "Bad credentials" } ] unless valid_jwt?(auth)
+      app = jwt_app(auth)
+      return [ 401, { "message" => "Bad credentials" } ] unless app
 
-      id = @installations[Regexp.last_match(1).downcase]
+      id = @apps[app][1][Regexp.last_match(1).downcase]
       id ? [ 200, { "id" => id } ] : [ 404, { "message" => "Not Found" } ]
     in [ "GET", %r{\A/(orgs|users)/([^/]+)/installation\z} ]
-      return [ 401, { "message" => "Bad credentials" } ] unless valid_jwt?(auth)
+      app = jwt_app(auth)
+      return [ 401, { "message" => "Bad credentials" } ] unless app
 
       owner = Regexp.last_match(2).downcase
       kind = @user_owners.include?(owner) ? "users" : "orgs"
-      id = @installations[owner] if Regexp.last_match(1) == kind
+      id = @apps[app][1][owner] if Regexp.last_match(1) == kind
       id ? [ 200, { "id" => id } ] : [ 404, { "message" => "Not Found" } ]
     in [ "POST", %r{\A/app/installations/(\d+)/access_tokens\z} ]
-      return [ 401, { "message" => "Bad credentials" } ] unless valid_jwt?(auth)
+      app = jwt_app(auth)
+      return [ 401, { "message" => "Bad credentials" } ] unless app
+
+      installation_id = Regexp.last_match(1).to_i
+      # An App can mint only for its own installations.
+      return [ 404, { "message" => "Not Found" } ] unless @apps[app][1].value?(installation_id)
 
       token = "ghs_#{SecureRandom.alphanumeric(36)}"
-      @minted[token] = { installation_id: Regexp.last_match(1).to_i, body: JSON.parse(body) }
+      @minted[token] = { installation_id: installation_id, body: JSON.parse(body), app_id: app }
       [ 201, { "token" => token, "expires_at" => (Time.now.utc + @ttl).iso8601 } ]
     in [ "DELETE", "/installation/token" ]
       return [ 401, { "message" => "Bad credentials" } ] unless @minted.key?(auth) && !@revoked.include?(auth)
@@ -122,10 +145,16 @@ class FakeGithubAppApi
     end
   end
 
-  def valid_jwt?(token)
-    payload, header = JWT.decode(token, @key.public_key, true, algorithm: "RS256")
-    header["alg"] == "RS256" && payload["iss"] == APP_ID && payload["exp"] - payload["iat"] <= 600
+  # The App a JWT was signed by, verified against that App's own key; nil when none.
+  def jwt_app(token)
+    unverified, = JWT.decode(token, nil, false)
+    app = unverified["iss"].to_s
+    public_key = @apps.dig(app, 0)
+    return nil if public_key.nil?
+
+    payload, header = JWT.decode(token, public_key, true, algorithm: "RS256")
+    header["alg"] == "RS256" && payload["exp"] - payload["iat"] <= 600 ? app : nil
   rescue JWT::DecodeError
-    false
+    nil
   end
 end

@@ -118,4 +118,52 @@ class GithubAppSessionTokenJobsTest < ActiveJob::TestCase
     ENV.delete("ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS")
     api&.stop
   end
+
+  # A deployment with a per-owner App only: no default App id, so no default client.
+  def per_owner_only_clients
+    second_pem = @api.add_app(app_id: "777", installations: { "second-org" => 9 })
+    store = FakeParameterStore.new
+    store.seed_secret("ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG", second_pem)
+    GithubAppSessionTokens::Clients.new(env: { "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => "777" }, chain: store.chain)
+  end
+
+  def with_api_base
+    original = ENV["ZIMMER_GITHUB_APP_API_BASE_URL"]
+    ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = @api.base_url
+    yield
+  ensure
+    original.nil? ? ENV.delete("ZIMMER_GITHUB_APP_API_BASE_URL") : ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = original
+  end
+
+  test "revoke job: a per-owner-only deployment revokes at rest with that owner's App" do
+    with_api_base do
+      clients = per_owner_only_clients
+      session = sessions(:running)
+      token = GithubAppSessionTokens.mint_for_spawn!(session_id: session.id, repository: "second-org/repo", client: clients)
+      GithubAppSessionTokens.stubs(:clients).returns(clients)
+      session.update_columns(status: Session.statuses.fetch("needs_input"))
+
+      GithubAppSessionTokenRevokeJob.perform_now(session.id, 1.minute.from_now.iso8601(6))
+
+      assert_includes @api.revoked, token
+      refute GithubAppSessionToken.active.exists?(session_id: session.id)
+    end
+  end
+
+  test "refresh: an App that cannot be built is skipped with one warning, its rows left alone" do
+    with_api_base do
+      clients = per_owner_only_clients
+      session = sessions(:running)
+      GithubAppSessionTokens.mint_for_spawn!(session_id: session.id, repository: "second-org/repo", client: clients)
+      broken = GithubAppSessionTokens::Clients.new(env: { "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => "777" },
+                                                   chain: FakeParameterStore.new.chain)
+      ErrorReporter.expects(:report_message).never
+      Rails.logger.expects(:warn).with(includes("not refreshing second-org's tokens")).once
+      Rails.logger.stubs(:warn).with(Not(includes("not refreshing")))
+
+      GithubAppSessionTokenRefreshJob.perform_now(client: broken, now: 40.minutes.from_now)
+
+      assert_nil GithubAppSessionToken.active.find_by!(session_id: session.id).last_error
+    end
+  end
 end

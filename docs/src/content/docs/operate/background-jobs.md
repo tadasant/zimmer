@@ -1130,14 +1130,14 @@ two answers come from one module and differ for exactly one account:
 | Author | Wakes a session (`may_wake?`) | Body quoted as context (`trusted_context?`) |
 | --- | --- | --- |
 | A human in `GithubCommentAllowlist::HUMANS` | yes | yes |
-| The App bot, `<ZIMMER_GITHUB_APP_SLUG>[bot]` | **no** | yes |
+| An App bot: `<ZIMMER_GITHUB_APP_SLUG>[bot]`, or a per-owner App's `<ZIMMER_GITHUB_APP_SLUG__<OWNER>>[bot]` | **no** | yes |
 | Anyone else, including any other bot | no | no |
 
 The bot is the account agent sessions post as once
 [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions)
 are on. Letting it wake sessions would let agents trigger each other and themselves; withholding its
 bodies would hide a session's own earlier replies and the merge gate's verdicts from it. With
-`ZIMMER_GITHUB_APP_SLUG` unset there is no bot, and both questions get the same answer.
+no slug set there is no bot, and both questions get the same answer.
 
 The bot is matched in the spelling GitHub's REST API and webhooks use, `slug[bot]`, which is where
 every stored author comes from. GitHub's GraphQL API (and so `gh pr view --json comments`) spells

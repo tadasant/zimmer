@@ -20,9 +20,10 @@
 # bot, and it is then quoted into another session's prompt. That is no wider than
 # with the switch off, when sessions post as a human who may also wake sessions.
 #
-# The bot comes from GithubAppSessionTokens.bot_login (ZIMMER_GITHUB_APP_SLUG), so a
-# deployment whose App has a different slug works, and a deployment with no slug
-# configured trusts exactly HUMANS for both questions.
+# The bots come from GithubAppSessionTokens.bot_logins: the default App's
+# (ZIMMER_GITHUB_APP_SLUG) and every per-owner App's (ZIMMER_GITHUB_APP_SLUG__<OWNER>),
+# each matched exactly as "slug[bot]". A deployment with no slug configured trusts
+# exactly HUMANS for both questions.
 #
 # GitHub usernames are case-insensitive, so comparisons downcase. A blank or missing
 # author fails closed.
@@ -52,7 +53,7 @@ module GithubCommentAllowlist
   #
   # @param author [String, nil] a GitHub login
   def app_bot?(author, env: ENV)
-    bot = GithubAppSessionTokens.bot_login(env: env)
-    !bot.nil? && author.to_s.downcase == bot
+    login = author.to_s.downcase
+    !login.empty? && GithubAppSessionTokens.bot_logins(env: env).include?(login)
   end
 end

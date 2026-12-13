@@ -1091,11 +1091,37 @@ Two things in Zimmer depend on knowing that name, and they need to be ready befo
   [What the PR comment poller acts on](/operate/background-jobs/#the-allowlist-covers-quoted-context-too-not-just-the-trigger).
 - `.github/workflows/pr-auto-close.yml` closes any PR whose author is not an owner, member,
   collaborator or exempt login. A bot's author association is `NONE` or `CONTRIBUTOR`, so the
-  workflow exempts `tadasant-zimmer-agent[bot]` by name. A deployment whose App has a different slug,
-  working in a repository that carries this workflow, has to change that login.
+  workflow exempts `tadasant-zimmer-agent[bot]` by name. Further agent App bots go in the
+  `AGENT_APP_BOT_LOGINS` repository variable, a JSON array of exact logins such as
+  `["second-agent[bot]"]`; each is matched as a whole login. A value that is not a JSON array is
+  ignored, because `contains` on a string would match substrings. A deployment whose default App has a
+  different slug, working in a repository that carries this workflow, has to change that login.
 
 No installation id is configured: the backend looks it up per repository
 (`GET /repos/{owner}/{repo}/installation`), so one App installed on several owners just works.
+
+**More than one App.** An owner can have a GitHub App of its own instead of an installation of the
+default App, for example an organization that owns and controls its own App. It is configured with
+the owner-suffixed names the per-owner token map uses (the owner upper-cased, `-` folded to `_`):
+
+| Name | Where | Value |
+| --- | --- | --- |
+| `ZIMMER_GITHUB_APP_ID__<OWNER>` | deploy setting | that App's numeric id |
+| `ZIMMER_GITHUB_APP_SLUG__<OWNER>` | deploy setting | that App's slug, for its bot login |
+| `ZIMMER_GITHUB_APP_PRIVATE_KEY__<OWNER>` | this store only, `/zimmer/<env>/secrets/static/` | that App's PEM private key |
+
+Every token for that owner is minted, refreshed and revoked with that owner's App: a session whose
+clone belongs to it, and that owner as an entry in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`. Every
+other owner uses the default App, so a deployment that sets none of these behaves exactly as
+before. A per-owner App works with no default App configured. If the id is set but the key is not
+in the store, minting for that owner fails, naming the missing key. It never falls back to the
+default App, which is a different App with different installations. While it cannot be built, the
+refresh job leaves that owner's tokens to expire (one warning per run), and revoking still works,
+since a revoke authenticates as the token itself. Like the default key, a
+per-owner key is ignored in ENV and cleared from every agent environment
+(`CliSpawnEnv::SCRUBBED_SECRET_ENV_PREFIXES`). Each per-owner App's bot,
+`<ZIMMER_GITHUB_APP_SLUG__<OWNER>>[bot]`, is recognised by the PR comment poller alongside the
+default App's. Give each App the same [permissions](#short-lived-github-tokens-for-sessions).
 Optional: `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` mints tokens that reach every
 repository the owner's installation covers, rather than the session's own repository only.
 
@@ -1231,8 +1257,13 @@ previous stage's settings.
   the PR comment poller recognises the bot.
 - Decide `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` (default `repository`) and list cross-owner
   roots in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`.
-- Seed `GH_TOKEN` / `GH_TOKEN__<OWNER>` for any owner the App will not be installed on, if
-  sessions on those owners must keep working in stage 3 or under per-session uids.
+- For an owner that brings its own App rather than installing the default one: put that App's key
+  in the store as `ZIMMER_GITHUB_APP_PRIVATE_KEY__<OWNER>`, then set `ZIMMER_GITHUB_APP_ID__<OWNER>`
+  and `ZIMMER_GITHUB_APP_SLUG__<OWNER>` ([More than one App](#short-lived-github-tokens-for-sessions)).
+  Key first: an id without its key fails every mint for that owner. If agent PRs from that App
+  land in a repository carrying `pr-auto-close.yml`, add its bot to `AGENT_APP_BOT_LOGINS`.
+- Seed `GH_TOKEN` / `GH_TOKEN__<OWNER>` for any owner with no App at all, if sessions on those
+  owners must keep working in stage 3 or under per-session uids.
 
 **2. `ZIMMER_GITHUB_APP_SESSION_TOKENS=on_with_fallback`.** Every spawn mints. What breaks, and for
 whom:
@@ -1246,15 +1277,18 @@ whom:
   so there is no fallback. The `git` or `gh` error names the owner. Add the owner to the list
   (with the App installed there).
 - A further owner without an installation is skipped with a timeline warning; writes to it fail.
-- PRs and comments are authored by `<slug>[bot]`. `gh api user` fails.
+- An owner with an App id of its own but no key in the store cannot mint: its sessions fall back
+  (reported) and its further-owner entries are skipped.
+- PRs and comments are authored by `<slug>[bot]`, the slug of whichever App minted the token: an
+  owner's own App's bot for that owner's repositories. `gh api user` fails.
 
 Watch the fallback and not-configured reports until they stop.
 
 **3. `ZIMMER_GITHUB_APP_SESSION_TOKENS=on`.** No fallback. What breaks, and for whom:
 
-- A session whose own owner has no installation fails to spawn, naming why. There is no
-  long-lived token behind it, isolated or not. Install the App there first, or keep that owner's
-  sessions out of Zimmer.
+- A session whose own owner has no installation of the App that serves it (its own App, or the
+  default) fails to spawn, naming why. There is no long-lived token behind it, isolated or not.
+  Install that App there first, or keep that owner's sessions out of Zimmer.
 - Everything else behaves as in stage 2.
 
 To go back, deploy the previous stage's mode. Tokens already minted are revoked at rest or expire;

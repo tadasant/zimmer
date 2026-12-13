@@ -20,6 +20,8 @@ class CliSpawnEnvSecretScrubTest < ActiveSupport::TestCase
 
   SCRUBBED = CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS.keys.freeze
   INHERITED = CliSpawnEnv::INHERITED_SECRET_ENV_VARS.keys.freeze
+  # One name from each SCRUBBED_SECRET_ENV_PREFIXES family, as a deployment would set it.
+  PREFIXED = CliSpawnEnv::SCRUBBED_SECRET_ENV_PREFIXES.keys.map { |prefix| "#{prefix}SECOND_ORG" }.freeze
   REQUIRED_SCRUBS = %w[
     RAILS_MASTER_KEY SECRET_KEY_BASE API_KEYS OTEL_LOGS_EXPORTER_BEARER_TOKEN
     DATABASE_PASSWORD ZIMMER_OPERATOR_SSH_KEY ZIMMER_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON
@@ -35,8 +37,8 @@ class CliSpawnEnvSecretScrubTest < ActiveSupport::TestCase
     ENV["CLAUDE_SESSION_CONFIG_DIR"] = @config_base
     ClaudeTranscriptSource.stubs(:projects_root).returns(File.join(@config_base, "shared-projects"))
 
-    @saved_env = (SCRUBBED + INHERITED).index_with { |name| ENV[name] }
-    (SCRUBBED + INHERITED).each { |name| ENV[name] = sentinel(name) }
+    @saved_env = (SCRUBBED + INHERITED + PREFIXED).index_with { |name| ENV[name] }
+    (SCRUBBED + INHERITED + PREFIXED).each { |name| ENV[name] = sentinel(name) }
   end
 
   teardown do
@@ -48,6 +50,13 @@ class CliSpawnEnvSecretScrubTest < ActiveSupport::TestCase
 
   test "the secrets this program named are all scrubbed" do
     assert_empty REQUIRED_SCRUBS - SCRUBBED
+  end
+
+  test "a per-owner GitHub App key is scrubbed by its family, and nothing inherited is" do
+    assert CliSpawnEnv.scrubbed_secret_name?("ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG")
+    assert CliSpawnEnv.scrubbed_secret_name?("ZIMMER_GITHUB_APP_PRIVATE_KEY")
+    refute CliSpawnEnv.scrubbed_secret_name?("ZIMMER_GITHUB_APP_ID__SECOND_ORG")
+    INHERITED.each { |name| refute CliSpawnEnv.scrubbed_secret_name?(name), name }
   end
 
   test "no name is both scrubbed and inherited" do
@@ -102,7 +111,7 @@ class CliSpawnEnvSecretScrubTest < ActiveSupport::TestCase
     assert status.success?
     child = output.split("\0").to_h { |pair| pair.split("=", 2) }
 
-    leaked = SCRUBBED.select { |name| child.key?(name) || child.value?(sentinel(name)) }
+    leaked = (SCRUBBED + PREFIXED).select { |name| child.key?(name) || child.value?(sentinel(name)) }
     assert leaked.empty?, "scrubbed secrets reached the child process: #{leaked.join(', ')}"
     INHERITED.each do |name|
       assert child[name] == sentinel(name), "#{name} is documented as inherited, but the child does not have it"

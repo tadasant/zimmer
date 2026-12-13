@@ -235,7 +235,7 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
     (?:OPENAI|GH|GITHUB|SSH|AO|DATABASE|RAILS|GEM|NODE|LD|NPM_CONFIG|ANTHROPIC|CLAUDE)_[A-Z0-9_]*|BUNDLE[A-Z0-9_]*|RUBY[A-Z0-9_]*)\z/x
 
   def reserved_process_name?(name)
-    name.to_s.match?(RESERVED_PROCESS_NAME) || CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS.key?(name.to_s)
+    name.to_s.match?(RESERVED_PROCESS_NAME) || CliSpawnEnv.scrubbed_secret_name?(name)
   end
 
   # The elicitation variables: CliSpawnEnv#apply_elicitation_env gives the `codex`

@@ -543,7 +543,8 @@ on the session's next prepare.
 ## Session GitHub App tokens
 
 `ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
-`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` are read
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`, and every
+per-owner App's `ZIMMER_GITHUB_APP_ID__<OWNER>` and `ZIMMER_GITHUB_APP_SLUG__<OWNER>` are read
 the same way: `config/deploy.production.yml` and `config/deploy.staging.yml` render each one into
 both roles only when the deploy environment sets it, so a deployment that sets none of them is off
 and renders exactly what it did before. The App's private key is never among them; it is read from
@@ -551,6 +552,8 @@ the Parameter Store. Production's values are set in the private companion repo. 
 mode as the `github_app_session_tokens` input of `deploy-staging.yml` (off, on_with_fallback, on) and
 the rest from the `STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`,
 `STAGING_GITHUB_APP_REPOSITORY_SCOPE` and `STAGING_GITHUB_APP_EXTRA_OWNERS` repository variables.
+Staging's workflow carries the default App only; a per-owner App reaches staging only when the
+deploy environment itself sets its variables.
 What to set, in what order, and what breaks at each stage:
 [Turning on session GitHub App tokens](/operate/secrets-parameter-store/#turning-on-session-github-app-tokens).
 
@@ -1607,7 +1610,7 @@ means for a job.
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
-| `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, `dependabot[bot]`'s dependency updates, and PRs by `tadasant-zimmer-agent[bot]`, the GitHub App agent sessions author PRs as when [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions) are on, are left open), pointing them at the issue tracker. |
+| `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, `dependabot[bot]`'s dependency updates, and PRs by `tadasant-zimmer-agent[bot]`, the GitHub App agent sessions author PRs as when [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions) are on, or by any further agent App bot listed in the `AGENT_APP_BOT_LOGINS` repository variable, are left open), pointing them at the issue tracker. |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
 | `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the five base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
 | `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, the unpinned installers. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |

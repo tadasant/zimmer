@@ -380,7 +380,8 @@ class BundleInstallJob < ApplicationJob
   def bundler_env(bundle_path)
     clean_env = ENV.to_h
     clean_env.each_key do |k|
-      clean_env[k] = nil if k.start_with?("BUNDLE") || %w[RUBYOPT GEM_HOME GEM_PATH].include?(k)
+      clean_env[k] = nil if k.start_with?("BUNDLE") || %w[RUBYOPT GEM_HOME GEM_PATH].include?(k) ||
+                            CliSpawnEnv.scrubbed_secret_name?(k)
     end
     CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS.each_key { |name| clean_env[name] = nil }
     clean_env["BUNDLE_APP_CONFIG"] = File.join(working_directory, ".bundle")

@@ -21,8 +21,14 @@ class GithubAppSettingsDeliveryTest < ActiveSupport::TestCase
     GithubAppSessionTokens::EXTRA_OWNERS_VARIABLE => "upstream-org, gate-root:other-org"
   }.freeze
 
+  PER_OWNER = {
+    "ZIMMER_GITHUB_APP_ID__SECOND_ORG" => "777",
+    "ZIMMER_GITHUB_APP_SLUG__SECOND_ORG" => "second-agent"
+  }.freeze
+  PER_OWNER_KEY = "ZIMMER_GITHUB_APP_PRIVATE_KEY__SECOND_ORG"
+
   def render(config, overrides)
-    keys = SETTINGS.keys + [ GithubAppSessionTokens::PRIVATE_KEY_VARIABLE ]
+    keys = SETTINGS.keys + PER_OWNER.keys + [ GithubAppSessionTokens::PRIVATE_KEY_VARIABLE, PER_OWNER_KEY ]
     saved = keys.index_with { |key| ENV[key] }
     keys.each { |key| ENV.delete(key) }
     overrides.each { |key, value| ENV[key] = value }
@@ -53,6 +59,14 @@ class GithubAppSettingsDeliveryTest < ActiveSupport::TestCase
 
       assert_equal "42", clear[GithubAppSessionTokens::APP_ID_VARIABLE]
       (SETTINGS.keys - [ GithubAppSessionTokens::APP_ID_VARIABLE ]).each { |key| refute clear.key?(key) }
+    end
+
+    test "#{name} renders a per-owner App's id and slug when set, and never its key" do
+      rendered = render(config, PER_OWNER.merge(PER_OWNER_KEY => "PEM-SENTINEL"))
+
+      PER_OWNER.each { |key, value| assert_equal value, rendered.dig("env", "clear", key), key }
+      refute_includes rendered.to_s, "PEM-SENTINEL"
+      refute render(config, {}).dig("env", "clear").keys.any? { |key| key.include?("__") && key.include?("GITHUB_APP") }
     end
 
     test "#{name} never renders the App's private key, even when the deploy environment holds one" do
