@@ -45,6 +45,14 @@ On, an entry also needs Zimmer's
 (`ZIMMER_OAUTH_CLIENT_BASE_URL` and a signing key) and a grant a human connected on the **Token
 broker** page (`/token-broker`).
 
+Staging takes all three from `deploy-staging.yml`: the `token_broker` input (off, on), the
+`STAGING_OAUTH_CLIENT_BASE_URL` repository variable, and the `STAGING_OAUTH_CLIENT_SIGNING_KEYS`
+secret, base64 of one PEM private key, since staging has no KMS key. Each renders nothing when unset.
+Staging's catalog carries `strad-staging-echo`, strad staging's `echo` slug declared for the broker
+and with no static header, to rehearse against. strad staging must list Zimmer staging's
+`client_id` before Connect can succeed, and the origin must serve `/oauth-client/metadata.json`
+publicly, because strad fetches it at every authorization.
+
 :::caution[A deploy that loses the variable turns the broker off]
 Declaring entries are then authenticated as if they did not declare. While the catalog still carries
 their static header, sessions use it again. Once it does not, the entry has no credential at all: if
