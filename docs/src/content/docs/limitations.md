@@ -7390,11 +7390,13 @@ routes it, but no link in the app produces it.
 The [notes editor](/sessions/notes/) saves the note as it serializes its own document, so the first
 edit to an agent-written note re-spells anything the editor has one canonical form for: `*` and `+`
 bullets become `-`, `1)` becomes `1.`, `__bold__` and `_italic_` become `**bold**` and `*italic*`,
-`***` becomes `---`, setext headings (`Heading` over `===`) become `# Heading`, and reference-style
-links are inlined. A table's cells are padded to line up, with blank lines around it. Raw HTML,
-already shown as text, is saved with its `<` and `>` escaped as `&lt;` and `&gt;`, and a link with
-an unsafe scheme is saved as its text alone. Trailing blank lines are dropped. What the note *says*
-is kept. Only these spellings change, and only once someone edits the note.
+`***` becomes `---`, setext headings (`Heading` over `===`) become `# Heading`, reference-style
+links are inlined, and an autolink `<https://…>` becomes `[https://…](https://…)`. HTML entities are
+saved as the characters they stand for (`&amp;` as `&`, `&lt;tag&gt;` as `<tag>`), which still shows
+as the same text. A table's cells are padded to line up, with blank lines around it. A processing
+instruction (`<?php … ?>`) that starts a line ends its paragraph there. A link with an unsafe scheme
+is saved as its text alone, and trailing blank lines are dropped. What the note *says* is kept. Only
+these spellings change, and only once someone edits the note.
 
 ### The notes editor has no dark theme
 

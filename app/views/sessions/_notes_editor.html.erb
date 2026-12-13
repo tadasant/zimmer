@@ -18,11 +18,11 @@
             placeholder="Add notes about this session..."
   ><%= notes %></textarea>
   <div data-markdown-editor-target="surface" class="min-h-full flex flex-col">
-    <div data-markdown-editor-target="preview" class="notes-editor prose-notes">
+    <div data-markdown-editor-target="preview" class="notes-editor">
       <% if notes.present? %>
         <%= markdown(notes) %>
       <% else %>
-        <p class="text-gray-400">Add notes about this session…</p>
+        <p class="text-gray-400">Add notes about this session… (markdown shortcuts work: # heading, - list, [ ] to-do)</p>
       <% end %>
     </div>
   </div>

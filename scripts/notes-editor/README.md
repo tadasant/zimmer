@@ -16,6 +16,11 @@ packages on one version, and update the version comment on the pin in `config/im
 `test/system/session_notes_editor_test.rb` is the check that a rebuilt bundle still renders, keeps an
 agent's note unchanged through the editor, keeps HTML inert, and saves markdown.
 
-What the bundle adds on top of Tiptap is all in `entry.js`. Raw HTML is lexed as literal text.
-Links with unsafe schemes are read as plain text. Trailing blank lines are trimmed from the saved
-markdown.
+What the bundle adds on top of Tiptap is all in `entry.js`:
+
+- Raw HTML is lexed as literal text, using marked's own HTML tokenizers to decide what counts as HTML.
+- Links with unsafe schemes are read as plain text.
+- Text is escaped only where it has to be (`escapeText`), not wholesale.
+- Trailing blank lines are trimmed from the saved markdown.
+
+`entry.js` replaces `encodeTextForMarkdown` on `@tiptap/markdown`'s manager instance. That is an internal method, so check it still exists whenever you bump the version. The round-trip system test fails if it does not.

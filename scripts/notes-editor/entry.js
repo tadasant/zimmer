@@ -10,55 +10,19 @@ import { TableKit } from "@tiptap/extension-table"
 import Link from "@tiptap/extension-link"
 import Placeholder from "@tiptap/extension-placeholder"
 import { Markdown } from "@tiptap/markdown"
-import { Marked } from "marked"
+import { Marked, Tokenizer } from "marked"
 
-// Only these schemes survive as links. Notes are written by agents, so a
-// `javascript:` or `data:` href is refused rather than rendered clickable.
-const SAFE_PROTOCOL = /^(https?:|mailto:|#|\/(?!\/))/i
+// --- Links -----------------------------------------------------------------
+
+// A link is kept when it has no scheme at all (a relative path, `#anchor`,
+// `?query`) or one of these. Notes are written by agents, so a `javascript:`,
+// `data:` or `vbscript:` href is never made clickable.
+const SAFE_SCHEMES = new Set(["http", "https", "mailto"])
 
 export function isSafeHref(href) {
-  return typeof href === "string" && SAFE_PROTOCOL.test(href.trim())
-}
-
-// Raw HTML in a note is shown as the characters it is, never parsed: an agent's
-// `<script>` or `<img onerror>` is text on the page, the same way the server-side
-// renderer (MarkdownRenderer) escapes it. Without this, @tiptap/markdown hands
-// HTML to the schema's parser, which drops whatever it has no node for — so the
-// text would also silently vanish from the note the first time it was edited.
-// Autolinks (`<https://…>`, `<a@b.c>`) do not match: their name is not a tag name.
-const INLINE_TAG = /^(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|<!--[\s\S]*?-->)/
-const BLOCK_TAG = /^ {0,3}(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>\n]*)?\/?>|<!--)[^\n]*(?:\n(?![ \t]*(?:\n|$))[^\n]*)*/
-
-const htmlAsText = {
-  extensions: [
-    {
-      name: "notesBlockHtmlAsText",
-      level: "block",
-      start: (src) => src.match(/(^|\n) {0,3}</)?.index,
-      tokenizer(src) {
-        const match = BLOCK_TAG.exec(src)
-        if (!match) return undefined
-        const text = match[0].trim()
-        return { type: "paragraph", raw: match[0], text, tokens: [{ type: "text", raw: text, text }] }
-      }
-    },
-    {
-      name: "notesInlineHtmlAsText",
-      level: "inline",
-      start: (src) => src.indexOf("<"),
-      tokenizer(src) {
-        const match = INLINE_TAG.exec(src)
-        if (!match) return undefined
-        return { type: "text", raw: match[0], text: match[0] }
-      }
-    }
-  ]
-}
-
-function notesMarked() {
-  const marked = new Marked({ gfm: true })
-  marked.use(htmlAsText)
-  return marked
+  if (typeof href !== "string") return false
+  const scheme = /^\s*([a-z][a-z0-9+.-]*):/i.exec(href)
+  return !scheme || SAFE_SCHEMES.has(scheme[1].toLowerCase())
 }
 
 // A markdown link with an unsafe href is read as its text alone — the same thing
@@ -71,6 +35,137 @@ const SafeLink = Link.extend({
     return helpers.applyMark("link", content, { href: token.href, title: token.title || null })
   }
 })
+
+// --- Raw HTML ----------------------------------------------------------------
+
+// Raw HTML in a note is shown as the characters it is, never parsed: an agent's
+// `<script>` or `<img onerror>` is text on the page, the same way the server-side
+// renderer (MarkdownRenderer) escapes it. Without this, @tiptap/markdown hands
+// HTML to the schema's parser, which drops whatever it has no node for — so the
+// text would also vanish from the note the first time it was edited.
+//
+// marked's own HTML tokenizers decide what is HTML (every CommonMark form: tags,
+// comments, processing instructions, declarations, CDATA, and when a block may
+// interrupt a paragraph); their tokens are then handed on as text.
+const markedDefaults = new Tokenizer()
+
+const htmlAsText = {
+  tokenizer: {
+    html(src) {
+      const token = markedDefaults.html.call(this, src)
+      if (!token) return token
+      const text = token.raw.replace(/\n+$/, "")
+      return { type: "paragraph", raw: token.raw, text, tokens: [ { type: "text", raw: text, text, escaped: true } ] }
+    },
+    tag(src) {
+      const token = markedDefaults.tag.call(this, src)
+      if (!token) return token
+      return { type: "text", raw: token.raw, text: token.raw, escaped: true }
+    }
+  }
+}
+
+function notesMarked() {
+  const marked = new Marked({ gfm: true })
+  marked.use(htmlAsText)
+  return marked
+}
+
+// --- Serializing text ----------------------------------------------------------
+
+// @tiptap/markdown backslash-escapes every `\ ` * _ [ ] ~` and entity-encodes every
+// `& < >` in text. That keeps the markdown unambiguous, but it rewrites ordinary
+// agent prose on the first edit — `snake_case` to `snake\_case`, `R&D` to
+// `R&amp;D` — and agents then read it back that way. This escapes a character only
+// where leaving it bare could change what the markdown means.
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/
+const ENTITY = /^&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/i
+const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>/i
+const isSpace = (ch) => ch === undefined || /\s/.test(ch)
+const isWordChar = (ch) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch)
+
+export function escapeText(text) {
+  let out = ""
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    const prev = text[i - 1]
+    const next = text[i + 1]
+    const rest = text.slice(i)
+    const lineStart = i === 0 || prev === "\n"
+
+    if (lineStart) {
+      // Things that would turn the line into a block: `1. `, `- `, `+ `, `# `,
+      // `> `, or a line of `=`/`-` under another (a setext heading).
+      const ordered = /^(\d{1,9})([.)])(?=\s|$)/.exec(rest)
+      if (ordered) {
+        out += `${ordered[1]}\\${ordered[2]}`
+        i += ordered[0].length - 1
+        continue
+      }
+      if (/^(?:[-+](?=\s|$)|#{1,6}(?=\s|$)|>|=+[ \t]*(?:\n|$)|-+[ \t]*(?:\n|$))/.test(rest)) {
+        out += `\\${c}`
+        continue
+      }
+    }
+
+    switch (c) {
+      case "\\":
+        out += next !== undefined && ASCII_PUNCTUATION.test(next) ? "\\\\" : "\\"
+        break
+      case "`":
+        out += "\\`"
+        break
+      case "*":
+      case "_": {
+        // A delimiter with whitespace on both sides cannot open or close
+        // emphasis, nor can an underscore inside a word (`snake_case`).
+        const inert = (!lineStart && isSpace(prev) && isSpace(next)) || (c === "_" && isWordChar(prev) && isWordChar(next))
+        out += inert ? c : `\\${c}`
+        break
+      }
+      case "[":
+        // `[ ]` / `[x]` at the start of a list item would become a to-do, and
+        // `[x]: url` a link definition.
+        out += lineStart ? "\\[" : "["
+        break
+      case "]":
+        // Escaping the `]` of `[text](url)` / `[text][ref]` is what stops it
+        // being a link.
+        out += next === "(" || next === "[" || next === ":" ? "\\]" : "]"
+        break
+      case "~":
+        // Strikethrough needs a closing tilde; a lone `~5 min` is safe.
+        out += prev === "~" || text.indexOf("~", i + 1) !== -1 ? "\\~" : "~"
+        break
+      case "&":
+        out += ENTITY.test(rest) ? "&amp;" : "&"
+        break
+      case "<":
+        // Raw HTML is read back as text (htmlAsText), so only an autolink needs
+        // breaking.
+        out += AUTOLINK.test(rest) ? "&lt;" : "<"
+        break
+      default:
+        out += c
+    }
+  }
+  return out
+}
+
+const NotesMarkdown = Markdown.extend({
+  onBeforeCreate() {
+    this.parent?.()
+    const manager = this.editor.markdown
+    const original = manager.encodeTextForMarkdown.bind(manager)
+    manager.encodeTextForMarkdown = (text, node, parentNode) => {
+      const inCode = (parentNode?.type != null && manager.codeTypes.has(parentNode.type)) ||
+        (node.marks || []).some((m) => manager.codeTypes.has(typeof m === "string" ? m : m.type))
+      return inCode ? original(text, node, parentNode) : escapeText(text)
+    }
+  }
+})
+
+// --- The editor ----------------------------------------------------------------
 
 export function extensions({ placeholder = "" } = {}) {
   return [
@@ -92,21 +187,22 @@ export function extensions({ placeholder = "" } = {}) {
     TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: false } }),
     Placeholder.configure({ placeholder }),
-    Markdown.configure({ marked: notesMarked() })
+    NotesMarkdown.configure({ marked: notesMarked() })
   ]
 }
 
-// Mount an editor on `element` showing `markdown`. `onChange(markdown)` fires on
-// every edit the person makes — never for the initial load — so a note nobody
-// touched is never re-serialized and written back.
 // The editor's markdown, without the blank lines its trailing empty paragraph
 // (always present so you can click below a list or code block) serializes to.
 export function markdownOf(editor) {
   return editor.getMarkdown().replace(/\s+$/, "")
 }
 
+// Mount an editor on `element` showing `markdown`. `onChange(markdown)` fires for
+// every transaction that changes the document. That includes ones nobody typed
+// (ProseMirror appends a trailing paragraph on the first click), so the caller
+// compares against what was loaded before treating it as an edit.
 export function createNotesEditor(element, { markdown = "", placeholder = "", onChange, editorClass = "" } = {}) {
-  const editor = new Editor({
+  return new Editor({
     element,
     extensions: extensions({ placeholder }),
     content: markdown,
@@ -118,7 +214,6 @@ export function createNotesEditor(element, { markdown = "", placeholder = "", on
       onChange?.(markdownOf(editor))
     }
   })
-  return editor
 }
 
 // Replace the document without reporting it as an edit.

@@ -43,10 +43,13 @@ serialized back to markdown.
 
 ### What an edit does to an agent's note
 
-The editor saves only when you change something. Opening a note never writes it back. When you do
-edit, the whole note is serialized again, and for ordinary agent-written markdown (headings,
-nested numbered and bulleted lists, task lists, links, emphasis, inline code, code blocks, quotes)
-that is the same text that went in. A browser test round-trips a realistic agent note to prove it.
+The editor saves only when you change something. Opening a note, clicking into it, or selecting
+text never writes it back, and undoing your way back to the note as it loaded restores it
+byte-for-byte. When you do edit, the whole note is serialized again. For ordinary agent-written
+markdown (headings, nested numbered and bulleted lists, task lists, links, emphasis, inline code,
+code blocks, quotes, and prose with `snake_case`, `R&D` or `[draft]` in it) that is the same text
+that went in. A character is backslash-escaped only where leaving it bare would change what the
+markdown means. A browser test round-trips a realistic agent note to prove it.
 A few spellings do change. They are listed in
 [Limitations](/limitations/#editing-a-note-rewrites-a-few-markdown-spellings).
 
@@ -54,8 +57,9 @@ A few spellings do change. They are listed in
 
 Notes are written by agents, so their HTML is untrusted. In both renderings, raw HTML in a note
 (`<script>`, `<img onerror=…>`, `<b>`) shows as the characters it is and is never parsed. A link
-whose scheme is not `http`, `https` or `mailto` (a `javascript:` link, say) shows as its text,
-not as a link. The first rendering, before the editor loads, comes from the server's markdown
+with a scheme other than `http`, `https` or `mailto` (a `javascript:` or `data:` link, say) shows
+as its text, not as a link. Links with no scheme (`app/models/session.rb`, `#heading`, `?q=1`) stay
+links. The first rendering, before the editor loads, comes from the server's markdown
 renderer, the one transcripts use. The editor then replaces it with its own document, which can
 only hold the node types its schema knows.
 

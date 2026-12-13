@@ -55,9 +55,9 @@ export default class extends Controller {
 
   // Called on input - debounced auto-save
   onInput(event) {
-    // Sync value to all textareas so both mobile and desktop stay in sync
+    // Sync value to all textareas so both mobile and desktop stay in sync. Each
+    // textarea's markdown editor reloads from it on `markdown-editor:load`.
     const value = event.target.value
-    // (and their markdown editors, which reload from the textarea on this event)
     for (const textarea of this.textareaTargets) {
       if (textarea !== event.target) {
         textarea.value = value

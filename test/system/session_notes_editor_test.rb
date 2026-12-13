@@ -15,6 +15,8 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
 
     **Goal:** clear every session waiting on the laptop. Tracking in [PR #1770](https://github.com/tadasant/zimmer/pull/1770).
 
+    Touches `app/models/session.rb` and [the model](app/models/session.rb): snake_case_name, R&D, 5 * 3, [draft], ~2 min.
+
     ## Priority to-dos
 
     1. **Approve the custody grant** for `strad-hostd` — blocks 4 sessions
@@ -86,7 +88,23 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
       import("notes_editor").then((lib) => done(lib.roundTrip(note)))
     JS
     assert_equal NOTE.rstrip, round_tripped
-    assert_equal NOTE, @session.reload.session_notes, "opening the note must not write it back"
+  end
+
+  test "clicking into a note and reading it never saves it" do
+    stamp = 1.hour.ago.change(usec: 0)
+    @session.update_columns(session_notes_updated_at: stamp)
+    visit_ready
+
+    # ProseMirror appends a trailing paragraph after the closing code block on
+    # the first click — a document change nobody typed.
+    find(EDITOR).click
+    find("#{EDITOR} h2", text: "Priority to-dos").click
+    sleep 2.5 # past the 1.5s autosave debounce
+
+    @session.reload
+    assert_equal NOTE, @session.session_notes
+    assert_equal stamp, @session.session_notes_updated_at
+    assert_no_selector "[data-session-notes-target='status']", text: /Unsaved|Saving|Saved/, visible: :all
   end
 
   test "agent-written HTML stays text and unsafe links are not links" do
