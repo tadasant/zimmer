@@ -442,3 +442,54 @@ turbo-frame#session_detail[busy]:not(:has(> [data-drawer-skeleton])):not(:has(fo
   border-radius: 0.5rem;
   box-shadow: 0 10px 25px rgb(0 0 0 / 0.2);
 }
+
+/* Session notes, rendered and edited in place (markdown_editor_controller.js).
+   The same rules style the server-rendered preview and the live editor, so the
+   swap from one to the other does not jump. Sized for a 20rem side panel: a
+   notes heading should read as a section label, not a page title. */
+.notes-editor {
+  @apply flex-1 text-sm text-gray-800 leading-relaxed;
+  overflow-wrap: break-word;
+  min-height: 100%;
+  cursor: text;
+
+  & > :first-child { @apply mt-0; }
+  & > :last-child { @apply mb-0; }
+  & p { @apply my-2; }
+  & h1 { @apply text-base font-bold text-gray-900 mt-4 mb-2; }
+  & h2 { @apply text-[0.9375rem] font-semibold text-gray-900 mt-4 mb-1.5; }
+  & h3, & h4, & h5, & h6 { @apply text-sm font-semibold text-gray-900 mt-3 mb-1; }
+  & strong { @apply font-semibold text-gray-900; }
+  & a { @apply text-indigo-600 underline decoration-indigo-300 underline-offset-2; cursor: pointer; }
+  & ul { @apply list-disc pl-5 my-2; }
+  & ol { @apply list-decimal pl-5 my-2; }
+  & li { @apply my-0.5; }
+  & li > p { @apply my-0; }
+  & li > ul, & li > ol { @apply my-0.5; }
+  & blockquote { @apply border-l-2 border-gray-300 pl-3 my-2 text-gray-600; }
+  & code { @apply rounded bg-gray-200/70 px-1 py-0.5 font-mono text-[0.85em] text-gray-900; }
+  & pre { @apply my-2 overflow-x-auto rounded-md bg-gray-900 p-3 text-xs text-gray-100; }
+  & pre code { @apply bg-transparent p-0 text-inherit; }
+  & hr { @apply my-4 border-gray-200; }
+  & table { @apply my-2 w-full border-collapse text-xs; }
+  & th, & td { @apply border border-gray-200 px-2 py-1 text-left align-top; }
+  & th { @apply bg-gray-100 font-semibold; }
+  & .table-wrapper, & .tableWrapper { @apply overflow-x-auto; }
+
+  /* Task lists: the editor writes ul[data-type=taskList]; the server renderer
+     writes GFM's <li><input type=checkbox>. */
+  & ul[data-type="taskList"] { @apply list-none pl-0; }
+  & ul[data-type="taskList"] li { @apply flex items-start gap-2; }
+  & ul[data-type="taskList"] li > label { @apply mt-0.5 flex-shrink-0 select-none; }
+  & ul[data-type="taskList"] li > div { @apply flex-1 min-w-0; }
+  & ul[data-type="taskList"] li > div > p { @apply my-0; }
+  & ul[data-type="taskList"] li > label { @apply relative; }
+  & ul[data-type="taskList"] li[data-checked="true"] > div { @apply text-gray-400 line-through; }
+  & li:has(> input[type="checkbox"]) { @apply list-none -ml-5; }
+  & input[type="checkbox"] { @apply h-3.5 w-3.5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500; }
+
+  & p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    @apply pointer-events-none float-left h-0 text-gray-400;
+  }
+}
