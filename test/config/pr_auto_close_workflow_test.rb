@@ -79,6 +79,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   test "it still runs only on opened and reopened PRs, from the base repo's context" do
     on = YAML.load_file(WORKFLOW)[true]
 
+    assert_equal [ "pull_request_target" ], on.keys
     assert_equal %w[opened reopened], on.dig("pull_request_target", "types")
   end
 end

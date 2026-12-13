@@ -1142,8 +1142,7 @@ bodies would hide a session's own earlier replies and the merge gate's verdicts 
 The bot is matched in the spelling GitHub's REST API and webhooks use, `slug[bot]`, which is where
 every stored author comes from. GitHub's GraphQL API (and so `gh pr view --json comments`) spells
 the same account `slug`, without the suffix; on a REST record that bare spelling belongs to a user
-account that merely shares the name, so it is not trusted unless a caller says its login came from
-GraphQL (`GithubCommentAllowlist.app_bot?(login, graphql: true)`).
+account that merely shares the name, so it is deliberately not trusted.
 
 A comment from outside the context list keeps its author line and loses its body:
 

@@ -14,8 +14,11 @@
 # Every account that may wake a session is also trusted as context, so an outsider
 # who cannot trigger a session still cannot place chosen text in one by commenting
 # on a PR that a trusted human later replies to. The App bot is the only account
-# trusted as context and not for waking, and it is not an outsider: only Zimmer's
-# own sessions hold tokens for it.
+# trusted as context and not for waking: only Zimmer's own sessions hold tokens for
+# it. "Trusted as context" means "written by a Zimmer session", not "written by a
+# trusted principal" — a session that read a stranger's text can repeat it as the
+# bot, and it is then quoted into another session's prompt. That is no wider than
+# with the switch off, when sessions post as a human who may also wake sessions.
 #
 # The bot comes from GithubAppSessionTokens.bot_login (ZIMMER_GITHUB_APP_SLUG), so a
 # deployment whose App has a different slug works, and a deployment with no slug
@@ -39,23 +42,17 @@ module GithubCommentAllowlist
     may_wake?(author) || app_bot?(author, env: env)
   end
 
-  # Whether +author+ is this deployment's GitHub App bot.
+  # Whether +author+ is this deployment's GitHub App bot, as REST and webhooks spell
+  # it: "slug[bot]". Every author Zimmer stores comes from one of those.
   #
-  # REST and webhooks spell a bot "slug[bot]"; GraphQL spells it "slug". The bare
-  # spelling is accepted only when the caller says its login came from GraphQL
-  # (+graphql: true+), because on a REST record a bare "slug" is a different account:
-  # a user whose login merely equals the slug, which is not something the App's owner
-  # controls. Zimmer's stored comment authors all come from REST or webhooks.
+  # GraphQL (and so `gh pr view --json comments`) spells the same account "slug",
+  # without the suffix. That spelling is deliberately not matched: on a REST record a
+  # bare "slug" is a different account, a user whose login merely equals the slug,
+  # which the App's owner does not control.
   #
   # @param author [String, nil] a GitHub login
-  # @param graphql [Boolean] the login came from GitHub's GraphQL API
-  def app_bot?(author, env: ENV, graphql: false)
+  def app_bot?(author, env: ENV)
     bot = GithubAppSessionTokens.bot_login(env: env)
-    return false if bot.nil?
-
-    login = author.to_s.downcase
-    return true if login == bot
-
-    graphql && login == bot.delete_suffix("[bot]")
+    !bot.nil? && author.to_s.downcase == bot
   end
 end

@@ -2406,6 +2406,11 @@ bot, matched only as `slug[bot]`. If `ZIMMER_GITHUB_APP_SLUG` is unset or wrong 
 App tokens are on, the bot's comments are treated as an outsider's: sessions see that they replied
 and not what they said, and the merge gate's verdicts arrive with their bodies withheld.
 
+Trusting the bot as context means trusting that a Zimmer session wrote the comment, not that its
+text is safe. A session that read a stranger's issue or comment can repeat that text as the bot, and
+the next session to quote the thread receives it as trusted context. That is no wider than with the
+switch off, when sessions post as a human account that can also wake sessions.
+
 The `diff_hunk` on an inline review comment is still interpolated into the prompt verbatim. GitHub
 builds it from the PR's own branch rather than from anything the commenter typed, so the text is
 code Zimmer's own agent usually wrote — but it is untrusted-adjacent on a PR from a fork, and

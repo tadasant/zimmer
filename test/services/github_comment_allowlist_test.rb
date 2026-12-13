@@ -30,7 +30,7 @@ class GithubCommentAllowlistTest < ActiveSupport::TestCase
         "#{login.inspect} must be answered as before the split"
     end
     refute GithubCommentAllowlist.trusted_context?(REST_BOT, env: UNCONFIGURED)
-    refute GithubCommentAllowlist.app_bot?(REST_BOT, env: UNCONFIGURED, graphql: true)
+    refute GithubCommentAllowlist.app_bot?(REST_BOT, env: UNCONFIGURED)
   end
 
   test "the App bot never wakes a session, in either spelling" do
@@ -45,10 +45,7 @@ class GithubCommentAllowlistTest < ActiveSupport::TestCase
     assert GithubCommentAllowlist.app_bot?(REST_BOT, env: CONFIGURED)
   end
 
-  test "the GraphQL spelling is the bot only when the caller says the login came from GraphQL" do
-    assert GithubCommentAllowlist.app_bot?(GRAPHQL_BOT, env: CONFIGURED, graphql: true)
-    assert GithubCommentAllowlist.app_bot?(REST_BOT, env: CONFIGURED, graphql: true)
-
+  test "the bare (GraphQL) spelling is not the bot on a stored record" do
     # On a REST record, a bare login equal to the slug is a user account, not the App.
     refute GithubCommentAllowlist.app_bot?(GRAPHQL_BOT, env: CONFIGURED)
     refute GithubCommentAllowlist.trusted_context?(GRAPHQL_BOT, env: CONFIGURED)

@@ -159,8 +159,7 @@ module GithubAppSessionTokens
   # GraphQL (and so `gh pr view --json comments`) spells the same account without
   # the suffix. Every author Zimmer stores comes from REST or a webhook, which carry
   # the suffix, so this is the spelling to compare against; see
-  # GithubCommentAllowlist.app_bot? for why the bare one is not accepted there by
-  # default.
+  # GithubCommentAllowlist.app_bot? for why the bare one is not accepted.
   #
   # @return [String, nil] nil when no slug is configured
   def bot_login(env: ENV)
