@@ -116,6 +116,7 @@ Rails.application.routes.draw do
     resources :mcp_event_webhook_subscriptions, only: [ :index, :show ]
     # Read-only: PiSessionKeys owns every row (see PiProviderKeyDashboard).
     resources :pi_provider_keys, only: [ :index, :show ]
+    resources :github_app_session_tokens, only: [ :index, :show ]
     resources :mcp_oauth_credentials
     resources :mcp_oauth_pending_flows
     # Read-only: the token broker creates, revokes and deletes every row, and a

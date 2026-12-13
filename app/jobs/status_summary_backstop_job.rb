@@ -140,7 +140,9 @@ class StatusSummaryBackstopJob < ApplicationJob
   RETRY_INTERVAL = 30.minutes
 
   # Backstop on the candidate scan itself. #candidates already filters to rows
-  # that are due, so in steady state this is nowhere near reached — it is here so
+  # that are due — in steady state, the sessions at rest whose stamp lapsed in the
+  # last SWEEP_INTERVAL, so roughly SWEEP_INTERVAL / RETRY_INTERVAL of the action
+  # queue per sweep, and this is reached only by a large fleet — it is here so
   # that a pathological fleet (thousands of sessions at rest, all due at once
   # after a long outage) cannot turn one sweep into an unbounded scan. A sweep
   # that hits it says so, because a silently truncated sweep reads as "nothing
@@ -292,15 +294,19 @@ class StatusSummaryBackstopJob < ApplicationJob
   # Two things keep this cheap enough to run every five minutes.
   #
   # **Due-ness is a WHERE, not a filter in Ruby.** A session examined inside
-  # RETRY_INTERVAL is excluded by the database, so the steady state — every
-  # session at rest already carrying a fresh stamp — returns no rows at all
-  # rather than the whole action queue. #due? still has the final say (it also
+  # RETRY_INTERVAL is excluded by the database, so a sweep returns only the
+  # sessions whose stamp has lapsed rather than the whole action queue. That is
+  # not "no rows" in steady state: every stamp lapses RETRY_INTERVAL after it was
+  # written, so every session at rest is re-examined on that cadence for as long
+  # as it stays at rest. That is why an examination must read nothing heavier
+  # than the row (#stored_line_count). #due? still has the final say (it also
   # refuses a generation that is in flight, which is a two-column predicate not
   # worth expressing here), but it is now deciding over a handful of rows.
   #
   # **`transcript` is left out of the SELECT**, because it is by far the largest
-  # column in the schema — megabytes on a long session. Only #needs_repair? needs
-  # it, and it fetches it one row at a time. The columns are qualified because the
+  # column in the schema — megabytes on a long session. #needs_repair? reads the
+  # row's line counter instead, and fetches the column only for a row the chunk
+  # backfill has not reached. The columns are qualified because the
   # join puts a second `id`, `created_at` and `updated_at` in scope.
   #
   # `preload` rather than a second query per row: the record each candidate needs
@@ -308,7 +314,8 @@ class StatusSummaryBackstopJob < ApplicationJob
   #
   # Neither ordering column is indexed, and neither was under the recency-only
   # ordering: the sort runs over what the due-ness `WHERE` left behind, which in
-  # steady state is nothing and under SCAN_LIMIT is at most a few hundred rows.
+  # steady state is the sessions whose stamp lapsed since the last sweep and under
+  # SCAN_LIMIT is at most a few hundred rows.
   #
   # SCAN_LIMIT and the fairness term point the same way, and it is worth being
   # explicit about the one case where that bites: while more due never-examined
@@ -360,20 +367,48 @@ class StatusSummaryBackstopJob < ApplicationJob
   # A session with no transcript is refused first, for the same reason
   # SessionStateMachine#enqueue_status_summary_refresh refuses it: there is
   # nothing to summarize, so the generator would decline and the sweep would have
-  # spent a slot learning that.
+  # spent a slot learning that. A purged transcript counts as none: its chunks are
+  # gone, so there is nothing for a generation to read either.
   def needs_repair?(session, record)
-    line_count = Session.transcript_line_count(transcript_of(session))
+    line_count = stored_line_count(session)
     return false if line_count.zero?
     return true if record.nil?
 
     record.stale?(line_count)
   end
 
-  # The one column #candidates deliberately did not select, fetched for the
-  # single row that needs it.
-  # Re-read through the model rather than `pick(:transcript)`: the transcript is
-  # assembled from `session_transcript_chunks` now, and the column that name refers
-  # to holds only the rows the backfill has not reached (#110).
+  # The transcript's line count, read off the row (`sessions.transcript_line_count`,
+  # kept by ChunkedTranscript on every write) rather than by counting newlines in
+  # the transcript itself.
+  #
+  # **This is the sweep's whole cost, and it was paid in transcript bytes** (#329).
+  # Every session at rest falls due again RETRY_INTERVAL after it was last looked
+  # at, so a fleet with a few hundred sessions in `needs_input` or `failed` has the
+  # sweep re-examining up to SCAN_LIMIT of them every SWEEP_INTERVAL, forever —
+  # and each examination used to assemble the session's whole transcript out of
+  # `session_transcript_chunks` (megabytes on a long session) only to count its
+  # lines. On 2026-12-12 those whole-transcript reads were the dominant slow query
+  # on the database, at 5-7s each, while this job held one of the `default`
+  # lane's four threads for minutes and the lane backed up behind it.
+  #
+  # A row the chunk backfill has not reached keeps its transcript in the legacy
+  # column, which #candidates deliberately did not select, and its counter is not
+  # authoritative — only that row is re-read whole.
+  def stored_line_count(session)
+    # A row whose counters vouch for chunks that are not there (a purge that lost
+    # its marker) is not caught here and costs one refused generation per
+    # RETRY_INTERVAL. Asking the chunk table about every row to catch it is the
+    # per-session read this method exists to avoid.
+    return 0 if session.transcript_purged?
+    # A positive stored byte size is what makes the chunk table authoritative
+    # (ChunkedTranscript#chunked_transcript?); zero means the legacy column, or none.
+    return session.transcript_line_count if session[:transcript_byte_size].to_i.positive?
+
+    Session.transcript_line_count(transcript_of(session))
+  end
+
+  # The legacy transcript column #candidates deliberately did not select, fetched
+  # for the single not-yet-backfilled row that needs it (#110).
   def transcript_of(session) = Session.find_by(id: session.id)&.transcript
 
   # Whether the runtime's login pool has nothing left to run a fork on — which
@@ -394,7 +429,7 @@ class StatusSummaryBackstopJob < ApplicationJob
   end
 
   # Stamps the session BEFORE the decision to enqueue, so the cost of examining
-  # it — including reading its transcript — is paid once per RETRY_INTERVAL
+  # it is paid once per RETRY_INTERVAL
   # whatever the answer turns out to be. Answers whether the stamp landed: the
   # caller will not spend an enqueue on a session it could not record examining.
   #

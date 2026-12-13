@@ -59,6 +59,38 @@ routes, `Trigger#follow_up_session!`, `EnqueuedMessageDrainJob`, `Sessions::Mess
 `Session#claim_system_recovery_turn!`, which is what stops a recovery sweep enqueuing a second turn
 against a session that already has one queued.
 
+### A queued message keeps the thread it was handed off on
+
+The `agents` lane dequeues by GoodJob priority, then by age, and an ordinary turn carries priority 0.
+A turn that ends with a message queued behind it hands off: it enqueues the next turn and exits,
+releasing its thread. At priority 0 that new row would join the back of the lane and the released
+thread would go to whatever row is oldest, so on a full pool every queued message would cost the
+session a fresh wait for a thread. A router with two follow-ups queued behind a running turn sat in
+`waiting` for four minutes between them that way (https://zimmer.tadasant.com/sessions/33206).
+
+So the handoff turn is enqueued at `EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY` (−10),
+ahead of every ordinary turn and behind a [Force](#force-taking-a-thread-off-somebody-elses-turn)
+(−100), and the thread the outgoing turn releases goes to the session's own next turn. Only a caller
+that is about to release an `agents` thread asks for it — `AgentSessionJob`, at the end of a turn
+and when a queued message takes over from a recovery nudge, passes
+`process_next_message(releasing_agents_thread: true)`. That is the one place a thread is known to come
+free the moment the row lands, so nothing queued loses a thread it would otherwise have had; it waits
+as it would if the outgoing turn had run a little longer. Every other path that delivers a queued
+message — `EnqueuedMessageDrainJob` after a pause, a recovery sweep, an interrupt — enqueues at the
+default.
+
+The run is capped at `MAX_CONSECUTIVE_PRIORITY_HANDOFFS` (3) per session. The session records it under
+`queued_handoff_streak` in its metadata, with the job id of the turn the last priority handoff
+enqueued; the run continues only while that turn is the one handing off again, so any other turn in
+between ends it. A fourth consecutive handoff is enqueued at priority 0, behind everything already
+waiting, and the count starts again. The cap is per session, not per thread: several sessions with
+long queues can each keep their thread for three turns before any of those threads goes back to the
+lane.
+
+The priority stays on the row for the job's lifetime, so a `retry_on` re-run of a handoff turn, or a
+deploy-interrupted one GoodJob re-runs, also sorts ahead of the lane. Both are rare and each is one
+turn.
+
 **Which states can take a turn at all is a separate question with one answer:
 `Session#accepts_follow_up?`.** `running`, `waiting` and `needs_input` take one; `failed` and
 `archived` do not. The REST and MCP follow-up doors ask it, and so do `Sessions::InterruptService`

@@ -29,6 +29,18 @@ class Github::OrphanedPrConflictSweepTest < ActiveSupport::TestCase
     assert Github::OrphanedPrConflictSweep.watched?(archived)
   end
 
+  # The sweep runs every two minutes; the free-text columns it never reads stay
+  # out of its rows (#329).
+  test "the swept rows leave out the transcript and the prompt" do
+    end_session(@session, :archived, ended: 2.days.ago)
+
+    row = Github::OrphanedPrConflictSweep.candidates.find(@session.id)
+
+    refute row.has_attribute?(:prompt)
+    refute row.has_attribute?(:transcript)
+    assert row.has_attribute?(:custom_metadata)
+  end
+
   test "a producer that ended before the cutover is never watched" do
     Github::OrphanedPrConflictSweep.stubs(:watched_since).returns(1.day.ago)
     archived = end_session(@session, :archived, ended: 2.days.ago)

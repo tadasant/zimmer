@@ -33,6 +33,49 @@ class EnqueuedMessageProcessorService
   # as not stale and delivered — the same fail-open answer an unreadable PR gets.
   STALENESS_SWEEP_BUDGET_SECONDS = 25
 
+  # GoodJob priority for the turn a handoff enqueues: ahead of the 0 every other
+  # `agents` job carries, behind Sessions::ForceTurnStart::FORCED_JOB_PRIORITY.
+  #
+  # The handoff runs on a worker thread that is about to be released: the outgoing
+  # AgentSessionJob enqueues the next turn here and then exits. The `agents` lane
+  # dequeues by priority, then by age, so at priority 0 the new row joins the BACK of
+  # the queue and the thread the session just gave up goes to whichever row is oldest.
+  # On a saturated pool every queued message then costs a full wait for a thread. A
+  # router with two follow-ups queued behind its turn sat in `waiting` for four
+  # minutes between them while it had held a thread only seconds earlier
+  # (https://zimmer.tadasant.com/sessions/33206). At this priority the released thread
+  # picks the handoff turn next, so the session keeps the thread it already had.
+  #
+  # Only a caller that says it is releasing an `agents` thread gets it
+  # (`process_next_message(releasing_agents_thread: true)`, which only AgentSessionJob
+  # passes), and only on the handoff branch. That is the one place where a thread is
+  # known to come free the moment the row lands, so nothing queued loses a thread it
+  # would otherwise have had: it waits for the next one, as it would if the outgoing
+  # turn had simply run longer. Every other caller — the post-pause drain, recovery,
+  # an interrupt — enqueues at the default.
+  #
+  # The priority stays on the row for its lifetime, so a `retry_on` re-run of the same
+  # job, or a deploy-interrupted row GoodJob re-runs, keeps its place ahead of the
+  # lane too. Both are rare and each is a single turn.
+  HANDOFF_JOB_PRIORITY = -10
+
+  # How many handoffs in a row a session may keep its thread across before the next
+  # one goes to the back of the queue.
+  #
+  # This caps what a session with a long queue can take from the rest of the pool. A
+  # session handing off this many turns in a row has had one thread for all of them;
+  # the next turn waits in line like everyone else's, and the count starts again. Three
+  # covers the usual case, a human or router sending a few follow-ups while a turn
+  # runs, without letting a queue that keeps being refilled hold a thread forever.
+  MAX_CONSECUTIVE_PRIORITY_HANDOFFS = 3
+
+  # Session metadata recording the current run of priority handoffs:
+  # `{ "count" => n, "job_id" => the ActiveJob id of the turn the last one enqueued }`.
+  # The run continues only while the outgoing turn IS that job, so any other turn in
+  # between (a pause and a fresh resume, a re-enqueue, a restart) ends it with no
+  # reset hook on any other path.
+  HANDOFF_STREAK_KEY = "queued_handoff_streak"
+
   attr_reader :session, :log_buffer, :broadcast_service
 
   # @param revalidate [Boolean] whether to re-read poller notices against GitHub
@@ -69,8 +112,12 @@ class EnqueuedMessageProcessorService
   #    for a worker belongs (the handoff branch writes that state directly)
   # 5. Delete the message and enqueue a new job with the message content
   #
+  # @param releasing_agents_thread [Boolean] true only when the caller is an
+  #   AgentSessionJob that exits on its `agents` thread right after the handoff, so
+  #   the next turn can be queued to take that thread (HANDOFF_JOB_PRIORITY). The
+  #   session being `running` is not proof of that on its own.
   # @return [Boolean] true if a message was processed, false otherwise
-  def process_next_message
+  def process_next_message(releasing_agents_thread: false)
     drop_stale_messages
 
     message = nil
@@ -240,9 +287,11 @@ class EnqueuedMessageProcessorService
           # `waiting` because that is what is true from here until a worker picks
           # the job up below: the outgoing turn's process has exited and the next
           # turn is a row in the `agents` queue. Leaving it `running` across this
-          # window is the handoff half of #1040 — and it is not a short window on a
-          # busy deployment, because the new job joins the BACK of a queue that may
-          # already be deeper than the pool.
+          # window is the handoff half of #1040. The window is usually short, since
+          # the new job is queued to take the thread the outgoing turn releases
+          # (HANDOFF_JOB_PRIORITY), but not always: past the streak cap, or from a
+          # caller that is not releasing a thread, the new job joins the BACK of a
+          # queue that may already be deeper than the pool.
           #
           # `update!` rather than `update_columns` for exactly that reason: the
           # status really changed, so the card has to re-broadcast. It is a direct
@@ -250,11 +299,13 @@ class EnqueuedMessageProcessorService
           # `running` on purpose (see Session#claim_system_recovery_turn!), and
           # SpotSessionHold#return_to_queue! already returns a running session to
           # the queue the same way.
+          outgoing_job_id = session.running_job_id
           session.update!(
             status: :waiting,
             running_job_id: nil,
             last_timeline_entry_at: Time.current
           )
+          handoff_streak = next_handoff_streak(outgoing_job_id)
         end
 
         # Log the message being sent
@@ -290,12 +341,19 @@ class EnqueuedMessageProcessorService
         # Enqueue job to continue the session with the captured message content.
         # Attachments stored on the EnqueuedMessage ride along so queued messages
         # deliver images/files exactly the same way as immediate follow-ups.
-        AgentSessionJob.enqueue_with_prompt(
+        #
+        # A handoff keeps the worker thread the outgoing turn is about to release
+        # (see HANDOFF_JOB_PRIORITY), until the streak cap sends one turn to the back.
+        prioritize = releasing_agents_thread && handoff_from_running
+        keep_thread = prioritize && handoff_streak <= MAX_CONSECUTIVE_PRIORITY_HANDOFFS
+        job = AgentSessionJob.enqueue_with_prompt(
           session.id,
           message_content,
           images: message_images,
-          files: message_files
+          files: message_files,
+          priority: keep_thread ? HANDOFF_JOB_PRIORITY : nil
         )
+        record_handoff_streak(keep_thread ? handoff_streak : nil, job) if prioritize
       end
 
       flush_log_buffer
@@ -316,6 +374,39 @@ class EnqueuedMessageProcessorService
   end
 
   private
+
+  # The position of this handoff in the session's current run of priority handoffs:
+  # one more than the recorded count when the turn handing off is the one the last
+  # priority handoff enqueued, otherwise 1.
+  def next_handoff_streak(outgoing_job_id)
+    streak = session.metadata&.dig(HANDOFF_STREAK_KEY)
+    return 1 unless streak.is_a?(Hash) && outgoing_job_id.present? && streak["job_id"] == outgoing_job_id
+
+    streak["count"].to_i + 1
+  end
+
+  # Record the run for the next handoff to continue, or clear it when this handoff
+  # went to the back of the queue. That handoff is what ends the run.
+  def record_handoff_streak(count, job)
+    job_id = job.respond_to?(:job_id) ? job.job_id : nil
+    if count && job_id
+      session.merge_metadata!(HANDOFF_STREAK_KEY => { "count" => count, "job_id" => job_id })
+      add_log(
+        "Queued the next turn ahead of the agents lane, so it can take the worker thread this one " \
+          "is releasing (#{count} of #{MAX_CONSECUTIVE_PRIORITY_HANDOFFS} in a row)",
+        level: "info"
+      )
+    else
+      session.remove_metadata!([ HANDOFF_STREAK_KEY ]) if session.metadata&.key?(HANDOFF_STREAK_KEY)
+      if count.nil?
+        add_log(
+          "This session has kept its worker thread across #{MAX_CONSECUTIVE_PRIORITY_HANDOFFS} queued " \
+            "messages in a row, so this turn waits in line for a thread like any other",
+          level: "info"
+        )
+      end
+    end
+  end
 
   # Get the session's held follow-up out of the way of the message we just claimed,
   # without losing either of them.

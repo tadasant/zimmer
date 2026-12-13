@@ -66,7 +66,11 @@ class AgentSessionJob < ApplicationJob
   #   AgentSessionJob.enqueue_with_prompt(session.id, "What's in this image?", images: [
   #     { path: "/tmp/image.png", media_type: "image/png" }
   #   ])
-  def self.enqueue_with_prompt(session_id, prompt, images: nil, files: nil, delay: nil)
+  #
+  # @param priority [Integer, nil] GoodJob priority for the row (smaller runs first;
+  #   every other `agents` job carries 0). Only the queued-message handoff passes one —
+  #   see EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY.
+  def self.enqueue_with_prompt(session_id, prompt, images: nil, files: nil, delay: nil, priority: nil)
     raise ArgumentError, "session_id cannot be nil" if session_id.nil?
     raise ArgumentError, "prompt must be a String" unless prompt.is_a?(String)
     raise ArgumentError, "prompt cannot be blank" if prompt.blank?
@@ -75,7 +79,10 @@ class AgentSessionJob < ApplicationJob
     options[:images] = images if images.present?
     options[:files] = files if files.present?
 
-    target = delay ? set(wait: delay) : self
+    job_options = {}
+    job_options[:wait] = delay if delay
+    job_options[:priority] = priority unless priority.nil?
+    target = job_options.any? ? set(**job_options) : self
 
     if options.any?
       target.perform_later(session_id, prompt, **options)
@@ -4206,7 +4213,8 @@ class AgentSessionJob < ApplicationJob
     processor = EnqueuedMessageProcessorService.new(
       session, log_buffer: log_buffer, broadcast_service: broadcast_service || BroadcastService.new
     )
-    unless processor.process_next_message
+    # This job stands down on its `agents` thread the moment the handoff lands.
+    unless processor.process_next_message(releasing_agents_thread: true)
       log_buffer.add(
         "A queued message was waiting, but the turn could not be handed to it — continuing with the " \
         "recovery nudge instead. Anything still queued goes out at the end of this turn.",
@@ -4815,14 +4823,15 @@ class AgentSessionJob < ApplicationJob
   # Check for and process the next enqueued message if available
   #
   # Delegates to EnqueuedMessageProcessorService for the actual processing.
-  # This method is called after a session transitions to needs_input state.
+  # Called at the end of a turn, before the pause; this job exits on its `agents`
+  # thread as soon as the handoff lands, so the next turn may take that thread.
   #
   # @param session [Session] The session to check for enqueued messages
   # @param log_buffer [LogBuffer] Buffer for logging
   # @return [Boolean] true if a message was processed, false otherwise
   def process_next_enqueued_message_if_available(session, log_buffer)
     processor = EnqueuedMessageProcessorService.new(session, log_buffer: log_buffer, broadcast_service: @broadcast_service)
-    processor.process_next_message
+    processor.process_next_message(releasing_agents_thread: true)
   end
 
   # Hand this job's ending off to a queued message instead of pausing, when one is
@@ -6334,7 +6343,7 @@ class AgentSessionJob < ApplicationJob
     return stderr_position unless stderr_log_path && @file_system.exists?(stderr_log_path)
     return stderr_position if File.size(stderr_log_path) < stderr_position
 
-    File.open(stderr_log_path, "r") do |file|
+    SessionUid::PathGuard.open(stderr_log_path, "r") do |file|
       file.seek(stderr_position)
       while (line = file.gets)
         next if line.strip.empty?
