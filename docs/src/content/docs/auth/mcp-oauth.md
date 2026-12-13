@@ -425,13 +425,17 @@ until the edge opens both. That is a Terraform change in the edge configuration,
 | Variable | Value |
 | --- | --- |
 | `ZIMMER_OAUTH_CLIENT_BASE_URL` | The public origin, e.g. `https://zimmer.tadasant.com`. The `client_id`, `jwks_uri` and the redirect URI are built from it, **never from the request's `Host`**. It must be `https` (`http` only for `localhost`) and must not have a path. Set it to the origin `APP_HOST` names: the document lists `<base>/mcp_oauth/callback` as its only redirect, and if that is not the callback `APP_HOST` produces, the flow falls back to paste-back. |
-| `ZIMMER_OAUTH_CLIENT_KMS_KEY_VERSIONS` | Production. Comma-separated KMS `cryptoKeyVersion` resource names (`projects/P/locations/L/keyRings/R/cryptoKeys/K/cryptoKeyVersions/N`). The first one signs; all of them are published. Zimmer calls KMS as the [Parameter Store resolver's service account](/operate/secrets-parameter-store/) (`ZIMMER_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON`), which therefore needs `roles/cloudkms.signer` and `roles/cloudkms.publicKeyViewer` on that one key. |
+| `ZIMMER_OAUTH_CLIENT_KMS_KEY_VERSIONS` | Production. Comma-separated KMS `cryptoKeyVersion` resource names (`projects/P/locations/L/keyRings/R/cryptoKeys/K/cryptoKeyVersions/N`). The first one signs; all of them are published. Zimmer calls KMS as the [Parameter Store resolver's service account](/operate/secrets-parameter-store/) (`ZIMMER_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON`), which therefore needs `roles/cloudkms.signer` and `roles/cloudkms.publicKeyViewer` on that one key. Agent sessions never inherit this variable (`CliSpawnEnv`). |
 | `ZIMMER_OAUTH_CLIENT_SIGNING_KEYS` | Development, tests and the open-source build. Comma-separated private keys, each a PEM or base64 of a PEM: RSA of 2048 bits or more, or EC P-256. `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \| base64 -w0`. If both are set, KMS wins. Agent sessions never inherit this variable (`CliSpawnEnv`). |
 | `ZIMMER_OAUTH_CLIENT_NAME` | Optional `client_name`; defaults to `Zimmer`. |
 
+The Tadasant production deployment sets both in `config/deploy.production.yml`, with an ES256 key
+in project `zimmer-secrets-prod` (key ring `zimmer-oauth-client`, key `client-assertion`).
+
 Supported KMS algorithms are `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256` (RS256) and
 `EC_SIGN_P256_SHA256` (ES256). Zimmer reads the public key once per process and asks KMS for one
-`asymmetricSign` per token request.
+`asymmetricSign` per token request. A failed read is remembered for 30 seconds, so while the key or
+the service account is wrong, the public JWKS answers `503` without calling KMS on every request.
 
 Then opt a server in. In its catalog `oauth` block:
 

@@ -76,6 +76,9 @@ module CliSpawnEnv
     "ZIMMER_TOKEN_BROKER_ENABLED" =>
       "Not a secret: the token broker's switch, which is this deployment's. A Zimmer booted from " \
       "a session's clone would inherit it on, with no grant, and drop every declaring server.",
+    "ZIMMER_OAUTH_CLIENT_KMS_KEY_VERSIONS" =>
+      "Not a secret: names the KMS key Zimmer's OAuth client identity signs with, which is this " \
+      "deployment's. A Zimmer booted from a session's clone must not present that identity.",
     "ZIMMER_GITHUB_APP_PRIVATE_KEY" =>
       "Mints a token for any repository the GitHub App is installed on. GithubAppSessionTokens " \
       "reads it from the store only; a session gets one short-lived token minted from it.",

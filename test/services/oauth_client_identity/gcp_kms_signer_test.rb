@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "jwt"
+require "mocha/minitest"
 
 # The KMS signer over real HTTP against FakeGcpKms: the access token is minted
 # through ParameterStore::ServiceAccount exactly as the Parameter Store resolver
@@ -93,6 +94,32 @@ class OauthClientIdentity::GcpKmsSignerTest < ActiveSupport::TestCase
     @kms = FakeGcpKms.start(key: OpenSSL::PKey::RSA.new(2048), algorithm: "RSA_SIGN_PSS_2048_SHA256")
 
     assert_raises(OauthClientIdentity::Unavailable) { OauthClientIdentity.jwks(env_for(@kms)) }
+  end
+
+  # The JWKS endpoint is public and reads the key: a wrong key or account must not
+  # turn every request to it into a fresh round trip to Google.
+  test "a failed public-key read is remembered for a while, then tried again" do
+    @kms = FakeGcpKms.start(key: OpenSSL::PKey::RSA.new(2048), algorithm: "RSA_SIGN_PSS_2048_SHA256")
+    env = env_for(@kms)
+    key_reads = -> { @kms.paths.count { |p| p.end_with?("/publicKey") } }
+
+    3.times { assert_raises(OauthClientIdentity::Unavailable) { OauthClientIdentity.jwks(env) } }
+    assert_equal 1, key_reads.call
+
+    @kms.algorithm = "EC_SIGN_P256_SHA256"
+    @kms.instance_variable_set(:@key, OpenSSL::PKey::EC.generate("prime256v1"))
+    travel_monotonic(OauthClientIdentity::GcpKmsSigner::RETRY_AFTER + 1) do
+      assert_equal 1, OauthClientIdentity.jwks(env)[:keys].size
+    end
+    assert_equal 2, key_reads.call
+  end
+
+  def travel_monotonic(seconds, &block)
+    now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    OauthClientIdentity::GcpKmsSigner.any_instance.stubs(:monotonic_now).returns(now + seconds)
+    block.call
+  ensure
+    OauthClientIdentity::GcpKmsSigner.any_instance.unstub(:monotonic_now)
   end
 
   test "with no service account configured it cannot sign, and says which variable is missing" do
