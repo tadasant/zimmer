@@ -455,7 +455,27 @@ module CliSpawnEnv
 
     SessionUid.apply_env(env_vars, @session_uid_context)
     @logger.info "Session runs as uid #{@session_uid_context.uid} (SessionUid)"
+    warn_isolated_without_github(env_vars)
     env_vars
+  end
+
+  # An isolated session has GitHub only through what its environment carries: a GitHub
+  # App token (and its credential file) or a token from the long-lived map. The
+  # worker's stored `gh auth login` is a file only the app's uid can read, and it is
+  # deliberately not handed over: it reaches every organization the account is in.
+  # So a session that got neither says so on its timeline, rather than failing at its
+  # first `git push` with nothing to explain why.
+  def warn_isolated_without_github(env_vars)
+    return if env_vars[GithubTokens::DEFAULT_VARIABLE].present?
+    return unless @zimmer_session_id.to_s.match?(/\A\d+\z/)
+
+    Log.create!(session_id: @zimmer_session_id, level: "warning",
+                content: "[GitHub] This session runs as its own uid and has no GitHub credential: no GitHub App " \
+                         "token was minted for its repository and no GH_TOKEN is seeded for its owner. The " \
+                         "worker's stored gh login is not shared with isolated sessions. See \"Turning on " \
+                         "session GitHub App tokens\" in the secrets and Parameter Store guide.")
+  rescue StandardError => e
+    @logger.warn "Could not record the missing GitHub credential: #{e.class}"
   end
 
   # The context #apply_session_uid_env computed for this spawn, consumed once so a reused
@@ -573,7 +593,8 @@ module CliSpawnEnv
 
     repository = GithubAppSessionTokens.repository_for_working_directory(working_dir)
     token = repository && GithubAppSessionTokens.mint_for_spawn!(session_id: @zimmer_session_id,
-                                                                 repository: repository, client: client)
+                                                                 repository: repository, client: client,
+                                                                 extra_owners: github_app_extra_owners)
     GithubAppSessionTokens.session_env(token: token, repository: repository, session_id: @zimmer_session_id)
                           .each { |key, value| env_vars[key] = value unless env_vars[key].present? }
     # The token itself is never logged.
@@ -588,6 +609,12 @@ module CliSpawnEnv
 
     report_github_app_fallback(e)
     false
+  end
+
+  # The further owners this session's agent root is configured to get a token for.
+  def github_app_extra_owners
+    root = Session.find_by(id: @zimmer_session_id)&.metadata&.dig("agent_root_key") if @zimmer_session_id.to_s.match?(/\A\d+\z/)
+    GithubAppSessionTokens.extra_owners(agent_root: root)
   end
 
   def report_github_app_not_configured(mode)

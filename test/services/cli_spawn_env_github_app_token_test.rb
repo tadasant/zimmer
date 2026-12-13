@@ -191,4 +191,21 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
   test "the App's private key is scrubbed from every session" do
     assert CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS.key?("ZIMMER_GITHUB_APP_PRIVATE_KEY")
   end
+
+  test "on: the session also gets a token for each further owner its agent root is configured for" do
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
+    @session.update_columns(metadata: (@session.metadata || {}).merge("agent_root_key" => "gate"))
+    ENV["ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS"] = "gate:other-org, other-root:never"
+    GithubAppSessionTokens.stubs(:client).returns(api.client)
+    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("tadasant/zimmer")
+
+    host.apply!({}, "/clone")
+
+    assert File.exist?(GithubAppSessionTokens.extra_credential_file(@session.id, "other-org"))
+    refute File.exist?(GithubAppSessionTokens.extra_credential_file(@session.id, "never"))
+  ensure
+    ENV.delete("ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS")
+    api&.stop
+  end
 end

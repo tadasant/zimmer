@@ -83,4 +83,81 @@ class GithubAppCredentialScriptsTest < ActiveSupport::TestCase
 
     assert_includes out.lines.map(&:chomp), "GH_TOKEN=ghs_fromspawn"
   end
+
+  # --- other owners ----------------------------------------------------------------
+
+  def helper_with_stderr(env, path:)
+    stdout, stderr, status = Open3.capture3(base_env.merge(env), HELPER, "get",
+                                            stdin_data: "protocol=https\nhost=github.com\npath=#{path}\n\n",
+                                            unsetenv_others: true)
+    assert status.success?
+    [ stdout[/^password=(.*)$/, 1], stderr ]
+  end
+
+  def shim_with_stderr(env, *args)
+    stdout, stderr, status = Open3.capture3(base_env.merge("ZIMMER_REAL_GH" => @fake_gh).merge(env), SHIM, *args,
+                                            unsetenv_others: true)
+    assert status.success?
+    [ stdout.lines.map(&:chomp).find { |l| l.start_with?("GH_TOKEN=") }, stderr ]
+  end
+
+  def with_owner_file
+    File.write(File.join(@dir, "owner-upstream-org"), "ghs_upstream\n")
+  end
+
+  APP = ROUTED.merge("GH_TOKEN" => "ghs_fromspawn").freeze
+
+  test "git: another owner's App token file answers for that owner only" do
+    with_owner_file
+    env = APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file)
+
+    assert_equal "ghs_upstream", helper(env, path: "Upstream-Org/repo.git")
+    assert_equal "ghs_fromfile", helper(env, path: "tadasant/zimmer.git")
+  end
+
+  test "git: an owner the session holds nothing for gets no token and a message naming it" do
+    token, stderr = helper_with_stderr(APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file), path: "elsewhere/repo.git")
+
+    assert_nil token
+    assert_match "no GitHub credential for elsewhere", stderr
+    assert_match "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS", stderr
+  end
+
+  test "git: a session not on App tokens says nothing new for an unknown owner" do
+    _token, stderr = helper_with_stderr(ROUTED, path: "elsewhere/repo.git")
+
+    assert_empty stderr
+  end
+
+  test "gh: the target owner picks the token, from every place a call names it" do
+    with_owner_file
+    env = APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file)
+
+    [
+      [ "pr", "merge", "1", "-R", "upstream-org/repo" ],
+      [ "pr", "create", "--repo=Upstream-Org/repo" ],
+      [ "pr", "view", "https://github.com/upstream-org/repo/pull/3" ],
+      [ "api", "-X", "POST", "repos/upstream-org/repo/issues/3/labels" ],
+      [ "api", "/repos/upstream-org/repo" ]
+    ].each do |args|
+      assert_equal "GH_TOKEN=ghs_upstream", shim_with_stderr(env, *args).first, args.join(" ")
+    end
+    assert_equal "GH_TOKEN=ghs_upstream", shim_with_stderr(env.merge("GH_REPO" => "upstream-org/repo"), "pr", "list").first
+    assert_equal "GH_TOKEN=ghs_fromfile", shim_with_stderr(env, "pr", "view", "1").first
+    assert_equal "GH_TOKEN=ghs_fromfile", shim_with_stderr(env, "pr", "view", "-R", "tadasant/zimmer").first
+  end
+
+  test "gh: GH_TOKEN__<OWNER> in the session's environment wins for its owner" do
+    with_owner_file
+    env = APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file, "GH_TOKEN__UPSTREAM_ORG" => "ghp_mapped")
+
+    assert_equal "GH_TOKEN=ghp_mapped", shim_with_stderr(env, "pr", "list", "-R", "upstream-org/repo").first
+  end
+
+  test "gh: an owner the session holds nothing for runs anyway, after a message naming it" do
+    token, stderr = shim_with_stderr(APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file), "pr", "list", "-R", "elsewhere/x")
+
+    assert_equal "GH_TOKEN=ghs_fromspawn", token
+    assert_match "no GitHub credential for elsewhere", stderr
+  end
 end

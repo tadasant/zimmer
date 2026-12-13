@@ -1071,6 +1071,17 @@ cannot be *read* is not that case: it is a failed mint, handled as below.
 3. Deploy settings (not secrets): `ZIMMER_GITHUB_APP_ID` (the App's numeric id) and
    `ZIMMER_GITHUB_APP_SESSION_TOKENS=on` or `on_with_fallback`.
 
+**Where the settings come from.** Rails reads them from the container's environment only.
+`config/deploy.production.yml` and `config/deploy.staging.yml` render each of
+`ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` from the
+deploy environment into the environment web and the worker share, and only when it is set. A
+deployment that sets none of them renders exactly what it did before they existed, which is off.
+The private key is never one of them. On staging, the `Deploy staging` workflow's
+`github_app_session_tokens` input sets the mode, and the repository variables
+`STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`, `STAGING_GITHUB_APP_REPOSITORY_SCOPE` and
+`STAGING_GITHUB_APP_EXTRA_OWNERS` set the rest.
+
 **Agents' PRs and comments are then authored by the App's bot**, `<slug>[bot]`, not by a person.
 Two things in Zimmer depend on knowing that name, and they need to be ready before the switch goes on:
 
@@ -1102,6 +1113,35 @@ must be granted at least these, or GitHub refuses every mint:
 | Commit statuses | read | `gh pr checks` |
 | Metadata | read | required by every App |
 
+**Other owners.** A token is minted from one owner's installation, so it cannot write to a
+repository of another owner. Some sessions need to. A gate or maintenance root cloned from one
+owner labels, comments on or merges PRs in another owner's repositories. A fork root pushes to its
+fork and opens the PR upstream. For those, `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` lists the
+further owners a session also gets a token for. It is comma-separated, and each entry is `owner`
+(every session) or `agent_root:owner` (that root's sessions only):
+
+```
+ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS=gate-root:upstream-org,fork-root:upstream-org
+```
+
+Each further owner's token is minted at spawn alongside the session's own, with the same
+permissions. It covers every repository the App's installation on that owner covers, because no
+single repository is known, so an entry is a deliberate widening. It is refreshed and revoked like
+the session's own and recorded as a row whose repository is `owner/*`. The owner is looked up with
+`GET /orgs/{owner}/installation`, then `GET /users/{owner}/installation`.
+
+The list is the operator's, never derived from the clone. A session can add a git remote for any
+repository, and its credential must not widen because it did.
+
+An entry whose owner has no installation of the App gets no token. The spawn goes on, even in mode
+`on`, which fails a spawn only for the session's own owner. The session's timeline gets a warning
+naming the owner, and every `git` or `gh` call about that owner prints a line naming it. There is
+deliberately no fallback to the long-lived map for a further owner: a fine-grained token in the
+session's environment for each further owner is what the long-lived path already gives, and
+mixing the two would hide which one a call used. Install the App on that owner instead. The one
+exception is a clone whose own env file sets `GH_TOKEN__<OWNER>`, which wins for that owner, as it
+does everywhere.
+
 **How the token reaches the session.** It is the session's `GH_TOKEN`, with the same routing
 variables around it as the long-lived token (`ZIMMER_GITHUB_DEFAULT_OWNER` pinned to the session's
 owner, every `GH_TOKEN__*` unset, `GH_CONFIG_DIR` at a directory with no login). It is also written
@@ -1111,6 +1151,29 @@ that file before the hour is up. `bin/zimmer-git-credential` (git) and `bin/zimm
 `/usr/local/bin/gh` ahead of `/usr/bin/gh`, read the file on every call, so a turn of any length
 stays authenticated. Without the variable, `bin/zimmer-gh` runs the real `gh` with its environment
 untouched.
+
+Both pick the token by the owner a call is about. For `git`, that is the owner in the URL. For
+`gh`, it is the owner named by `-R`/`--repo`, `GH_REPO`, a `https://github.com/<owner>/...`
+argument, or a `gh api` path that starts `repos/<owner>/`. A further owner's token is the file
+`owner-<owner>` beside the session's own. A `gh` call that names no repository is about the clone
+and gets the session's own token. So a cross-owner `gh` call has to name its repository; `gh`'s own
+remote resolution in a fork (which prefers an `upstream` remote) is not followed.
+
+**Isolated sessions** (`ZIMMER_SESSION_UID`). The credential directory is a per-session directory
+like the clone: `SessionUid::Lockdown` leaves `~/.zimmer/github-app-credentials` traverse-only (0711),
+`SessionUid::Sandbox` hands the session's own directory to its uid before every spawn, and every
+rewrite after that is chowned to the same uid before it replaces the old file
+(`GithubAppCredentialFile`). The file is 0600 and its directory 0700, both owned by the session's
+uid, so no other session's uid can read or list them. The app reads a file back without following
+a symlink, so a link the session plants cannot point it at the app's own files.
+
+An isolated session has GitHub only through what its environment carries: an App token, or a token
+from the long-lived map (`GH_TOKEN`, narrowed to its owner, with routing on). The worker's stored
+`gh auth login` is a file only the app's uid can read, and it is **deliberately not shared**: it
+reaches every organization the account belongs to, which is the access the uid boundary exists to
+take away. So in `on_with_fallback` an isolated session whose mint failed falls back to its owner's
+`GH_TOKEN` if one is seeded, and to nothing otherwise. A session left with no credential gets a
+warning on its timeline saying so.
 
 **Lifecycle.**
 
@@ -1145,6 +1208,52 @@ switch a running session to the long-lived token: its credential file goes stale
 repository, scope, installation id, a SHA-256 fingerprint of the token (never the token),
 `expires_at`, `ended_at`, `end_reason` (`superseded`, `refreshed`, `revoked_at_rest`,
 `session_gone`, `expired`) and `last_error`. Read them at `/supervisor/github_app_session_tokens`.
+
+#### Turning on session GitHub App tokens
+
+What an operator sets, in order. Each stage is a deploy; each can be rolled back by deploying the
+previous stage's settings.
+
+**0. Off (the default).** Nothing set. Sessions use the long-lived token map, or the worker's stored
+`gh auth login` when no map is seeded. Nothing breaks, and nothing changes.
+
+**1. Prepare, still off.** No session is affected.
+
+- Create the GitHub App with the [permissions below](#short-lived-github-tokens-for-sessions),
+  install it on every owner sessions write to, and put its private key in the store as
+  `ZIMMER_GITHUB_APP_PRIVATE_KEY`.
+- Set `ZIMMER_GITHUB_APP_ID` and `ZIMMER_GITHUB_APP_SLUG`. The slug alone already changes one thing:
+  the PR comment poller recognises the bot.
+- Decide `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` (default `repository`) and list cross-owner
+  roots in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`.
+- Seed `GH_TOKEN` / `GH_TOKEN__<OWNER>` for any owner the App will not be installed on, if
+  sessions on those owners must keep working in stage 3 or under per-session uids.
+
+**2. `ZIMMER_GITHUB_APP_SESSION_TOKENS=on_with_fallback`.** Every spawn mints. What breaks, and for
+whom:
+
+- A session whose own owner has no installation falls back to the long-lived token. Each fallback
+  is reported (`github-app-session-token-fallback`) and put on its timeline. Without per-session
+  uids it keeps working as before. With them, it works only if that owner has a seeded `GH_TOKEN`;
+  the stored login is not shared.
+- A session that writes to another owner's repository and is not covered by
+  `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` now fails those writes, because its own mint succeeded,
+  so there is no fallback. The `git` or `gh` error names the owner. Add the owner to the list
+  (with the App installed there).
+- A further owner without an installation is skipped with a timeline warning; writes to it fail.
+- PRs and comments are authored by `<slug>[bot]`. `gh api user` fails.
+
+Watch the fallback and not-configured reports until they stop.
+
+**3. `ZIMMER_GITHUB_APP_SESSION_TOKENS=on`.** No fallback. What breaks, and for whom:
+
+- A session whose own owner has no installation fails to spawn, naming why. There is no
+  long-lived token behind it, isolated or not. Install the App there first, or keep that owner's
+  sessions out of Zimmer.
+- Everything else behaves as in stage 2.
+
+To go back, deploy the previous stage's mode. Tokens already minted are revoked at rest or expire;
+the refresh job settles them with the switch off.
 
 **What changes when it is on.** PRs, comments and labels a session makes are authored by the App's
 bot account (`<app-slug>[bot]`), not the account that owns the long-lived token. Commit author and

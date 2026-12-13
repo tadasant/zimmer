@@ -540,6 +540,20 @@ that passes it. Nothing else is needed:
 prepare. To turn it off, deploy without it. A config written while it was on gets its values back
 on the session's next prepare.
 
+## Session GitHub App tokens
+
+`ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` are read
+the same way: `config/deploy.production.yml` and `config/deploy.staging.yml` render each one into
+both roles only when the deploy environment sets it, so a deployment that sets none of them is off
+and renders exactly what it did before. The App's private key is never among them; it is read from
+the Parameter Store. Production's values are set in the private companion repo. Staging takes the
+mode as the `github_app_session_tokens` input of `deploy-staging.yml` (off, on_with_fallback, on) and
+the rest from the `STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`,
+`STAGING_GITHUB_APP_REPOSITORY_SCOPE` and `STAGING_GITHUB_APP_EXTRA_OWNERS` repository variables.
+What to set, in what order, and what breaks at each stage:
+[Turning on session GitHub App tokens](/operate/secrets-parameter-store/#turning-on-session-github-app-tokens).
+
 ## Ops actions ship with the deploy
 
 **Nothing Zimmer needs done in production requires a shell on the box.** A feature is not finished

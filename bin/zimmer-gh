@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
-# `gh`, with a session's GitHub App token read fresh on every call.
+# `gh`, with a session's GitHub App token read fresh on every call, for the owner the
+# call is about.
 #
 # Installed as /usr/local/bin/gh (Dockerfile), which PATH puts ahead of the real
 # binary at /usr/bin/gh.
 #
-# A session running on a GitHub App installation token (GithubAppSessionTokens) has
+# A session running on GitHub App installation tokens (GithubAppSessionTokens) has
 # ZIMMER_GITHUB_APP_CREDENTIAL_FILE naming a file the backend rewrites before the
 # token's hour is up. Its GH_TOKEN was fixed when the process started, so this sets
 # GH_TOKEN from the file for this one `gh` child. Every other process — including
 # every session not on an App token, where the variable is unset — runs the real
 # `gh` with its environment untouched.
+#
+# A token covers one owner. When the call names a repository of another owner, the
+# token for that owner is used instead: GH_TOKEN__<OWNER> when the session's
+# environment has one, else the App token file `owner-<owner>` beside the session's
+# own (ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS). The owner is read from, in order:
+#
+#   -R/--repo OWNER/REPO, GH_REPO, a https://github.com/OWNER/... argument, and
+#   `gh api` paths starting repos/OWNER/.
+#
+# A call that names none of those is about the session's own repository, as gh itself
+# resolves it from the clone, and gets the session's own token. A call about an owner
+# the session holds nothing for runs anyway (public data still reads), after a line on
+# stderr naming that owner.
 #
 # The token goes only into the child's environment: never argv, never a log.
 set -u
@@ -17,11 +31,57 @@ set -u
 real_gh="${ZIMMER_REAL_GH:-/usr/bin/gh}"
 credential_file="${ZIMMER_GITHUB_APP_CREDENTIAL_FILE:-}"
 
-if [ -n "$credential_file" ] && [ -r "$credential_file" ]; then
-  token="$(tr -d '[:space:]' < "$credential_file")"
-  if [ -n "$token" ]; then
-    GH_TOKEN="$token" exec "$real_gh" "$@"
+[ -n "$credential_file" ] || exec "$real_gh" "$@"
+
+owner_of() {
+  local slug="${1#https://github.com/}"
+  slug="${slug#github.com/}"
+  case "$slug" in */*) printf '%s' "${slug%%/*}" ;; esac
+}
+
+target=""
+previous=""
+for arg in "$@"; do
+  case "$previous" in
+    -R|--repo) target="$(owner_of "$arg")"; break ;;
+  esac
+  case "$arg" in
+    --repo=*) target="$(owner_of "${arg#--repo=}")"; break ;;
+    https://github.com/*/*) target="$(owner_of "$arg")"; break ;;
+  esac
+  previous="$arg"
+done
+if [ -z "$target" ] && [ "${1:-}" = "api" ]; then
+  for arg in "${@:2}"; do
+    case "$arg" in
+      repos/*/*|/repos/*/*) path="${arg#/}"; path="${path#repos/}"; target="${path%%/*}"; break ;;
+    esac
+  done
+fi
+if [ -z "$target" ] && [ -n "${GH_REPO:-}" ]; then
+  target="$(owner_of "$GH_REPO")"
+fi
+[[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ ]] || target=""
+
+own_owner="${ZIMMER_GITHUB_DEFAULT_OWNER:-}"
+token=""
+if [ -z "$target" ] || [ "${target,,}" = "${own_owner,,}" ]; then
+  [ -r "$credential_file" ] && token="$(tr -d '[:space:]' < "$credential_file")"
+else
+  variable="GH_TOKEN__$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"
+  token="${!variable:-}"
+  owner_file="${credential_file%/*}/owner-${target,,}"
+  if [ -z "$token" ] && [ -r "$owner_file" ]; then
+    token="$(tr -d '[:space:]' < "$owner_file")"
   fi
+  if [ -z "$token" ]; then
+    printf 'zimmer-gh: this session has no GitHub credential for %s. Its GitHub App token covers %s; for another owner, install the GitHub App there and add it to ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS.\n' \
+      "$target" "${own_owner:-its own repository}" >&2
+  fi
+fi
+
+if [ -n "$token" ]; then
+  GH_TOKEN="$token" exec "$real_gh" "$@"
 fi
 
 exec "$real_gh" "$@"

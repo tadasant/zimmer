@@ -7926,10 +7926,15 @@ in the store reads as configured there, and a session that selects it fails with
 - **An explicit `GH_TOKEN=… gh …` inside a session.** The `gh` shim replaces it with the session's
   own token while the credential file exists.
 - **Other repositories.** With the default `repository` scope, a session's token reaches its own
-  repository only: `gh` against a sibling repository, a fork, or a third-party upstream fails, and
-  the `public-github-write-guard` hook cannot read another repository's visibility. Set
-  `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to widen it to the installation, and
-  install the App on every owner sessions work in.
+  repository only: `gh` against a sibling repository fails, and the `public-github-write-guard` hook
+  cannot read another repository's visibility. Set
+  `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to widen it to the installation.
+- **Other owners.** A session reaches another owner's repositories only when the operator lists that
+  owner in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` and the App is installed there. Such a token covers
+  the App's whole installation on that owner, whatever the repository scope. An owner without an
+  installation has no fallback to the long-lived map. A cross-owner `gh` call has to name its
+  repository (`-R`, `GH_REPO`, a URL, or a `gh api repos/...` path); the shim does not follow `gh`'s
+  own preference for an `upstream` remote.
 - **Authorship.** PRs, comments and labels are authored by `<app-slug>[bot]`. Anything that
   trusts or filters by author has to know that login first.
 - **Warm processes.** The warm process pool is off while the switch is on, so router sessions start
@@ -7937,9 +7942,14 @@ in the store reads as configured there, and a session that selects it fails with
 - **The backend.** Pollers, `GithubCli` and `GithubSearchService` stay on the long-lived token,
   which the backend is allowed to hold. So does the stored `gh auth login` credential on the box,
   which a session running as the same user can still read from disk.
-- **Sessions share a uid.** Every session runs as the same user, so a session that goes looking can
-  read another session's credential file under `~/.zimmer/github-app-credentials/`. Each token is
-  scoped and short-lived, but the files are not isolated from one another.
+- **Sessions share a uid without `ZIMMER_SESSION_UID`.** Every session then runs as the same user,
+  so a session that goes looking can read another session's credential file under
+  `~/.zimmer/github-app-credentials/`. Each token is scoped and short-lived, but the files are not
+  isolated from one another. With per-session uids each session's directory is its own uid's.
+- **Isolated sessions do not get the stored login.** With `ZIMMER_SESSION_UID`, a session whose mint
+  failed (`on_with_fallback`) or that has no App token falls back only to a seeded `GH_TOKEN` for
+  its owner. The worker's `gh auth login` is not shared, so without a seeded token it has no GitHub
+  credential at all, and its timeline says so.
 - **The private key is in the store, not in a KMS.** The worker reads it to sign each App JWT. A
   KMS-held key that only signs would keep it out of the worker's memory too.
 
