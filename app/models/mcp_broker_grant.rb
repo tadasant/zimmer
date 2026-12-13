@@ -47,6 +47,10 @@ class McpBrokerGrant < ApplicationRecord
   # safe to show — it never carries a token.
   class Unusable < StandardError; end
 
+  # Set by .store_consent! on the grant it returns when that consent replaced one
+  # whose tokens could not be decrypted, so the callback can say what is left upstream.
+  attr_accessor :replaced_unreadable
+
   def self.for_authorization_server(origin)
     find_by(authorization_server: TokenBroker.normalize_origin(origin))
   end
@@ -67,6 +71,12 @@ class McpBrokerGrant < ApplicationRecord
   def self.store_consent!(pending_flow, tokens)
     discovered = pending_flow.mcp_server_config.is_a?(Hash) ? pending_flow.mcp_server_config : {}
     grant = find_or_initialize_by(authorization_server: pending_flow.broker_authorization_server)
+    # Rails compares the old values on save, which would raise for tokens that no
+    # longer decrypt; a new consent replaces such a grant outright.
+    if grant.persisted? && !grant.readable?
+      grant.discard_unreadable!
+      grant = new(authorization_server: pending_flow.broker_authorization_server, replaced_unreadable: true)
+    end
     resource = pending_flow.resource.presence || pending_flow.server_url
     moved = grant.persisted? && (grant.resource != resource || grant.client_id != pending_flow.client_id)
     grant.update!(
@@ -92,6 +102,44 @@ class McpBrokerGrant < ApplicationRecord
 
   def active? = status == "active"
 
+  # Whether the stored tokens can be decrypted. They cannot after the Active Record
+  # encryption key changed (a rotated SECRET_KEY_BASE, or a database restored into a
+  # deployment with another one). The row is then the only record of a grant that
+  # nobody can use or revoke from here: every caller treats it as unusable and lets a
+  # human replace it, rather than raising from deep inside a page or a session's start.
+  # A missing key is a configuration fault, not this, and still raises.
+  def readable?
+    access_token
+    refresh_token
+    true
+  rescue ActiveRecord::Encryption::Errors::Decryption
+    false
+  end
+
+  def unreadable_message
+    "the token broker's grant for #{authorization_server} cannot be decrypted: the encryption key " \
+      "(SECRET_KEY_BASE) changed since it was stored. Disconnect it and connect it again on Zimmer's " \
+      "Token broker page."
+  end
+
+  # Forget a grant whose tokens cannot be decrypted, and every token minted under it.
+  # None of them can be revoked, because revoking needs the token: the children expire
+  # on their own (TokenBroker::SESSION_TOKEN_TTL at most), and the parent stays valid at
+  # the authorization server until it is revoked there.
+  #
+  # Raw deletes, so nothing decrypts or validates a token on the way.
+  #
+  # @return [Integer] how many child tokens were forgotten
+  def discard_unreadable!
+    transaction do
+      children = McpBrokeredToken.where(mcp_broker_grant_id: id).delete_all
+      self.class.where(id: id).delete_all
+      Rails.logger.warn("[McpBrokerGrant] forgot the unreadable grant for #{authorization_server} and " \
+        "#{children} token(s) minted under it; revoke the grant at #{authorization_server} if it is still listed there")
+      children
+    end
+  end
+
   def access_token_fresh?(now: Time.current)
     access_token.present? && (access_token_expires_at.nil? || access_token_expires_at > now + REFRESH_MARGIN)
   end
@@ -102,6 +150,7 @@ class McpBrokerGrant < ApplicationRecord
   # @return [String]
   # @raise [Unusable]
   def access_token!(client: TokenBroker::Client.new)
+    raise Unusable, unreadable_message unless readable?
     raise Unusable, unusable_message unless active?
     return access_token if access_token_fresh?
 

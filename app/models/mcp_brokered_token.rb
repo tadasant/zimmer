@@ -17,9 +17,14 @@
 #   expired         it ran out before a revocation landed — which is the
 #                   designed fallback, not a failure: an unrevoked child
 #                   simply stops working at `expires_at`
+#   unreadable      it cannot be decrypted (the encryption key changed), so it
+#                   cannot be revoked; it stops working at `expires_at`
 class McpBrokeredToken < ApplicationRecord
   PURPOSES = %w[session backend].freeze
-  STATES = %w[live revoke_pending revoked expired].freeze
+  # `unreadable`: the token cannot be decrypted (the encryption key changed since it
+  # was stored), so it can be neither revoked nor redacted by value. It expires on its
+  # own at `expires_at`; the row is kept until then and for RETENTION after.
+  STATES = %w[live revoke_pending revoked expired unreadable].freeze
 
   # Retry spacing for a failed revocation, by attempt number. The last value
   # repeats until the token expires, at which point retrying is pointless.
@@ -49,10 +54,28 @@ class McpBrokeredToken < ApplicationRecord
 
   def expired?(now = Time.current) = expires_at <= now
 
+  # Whether the token can be decrypted. See McpBrokerGrant#readable?.
+  def readable?
+    token
+    true
+  rescue ActiveRecord::Encryption::Errors::Decryption
+    false
+  end
+
+  # Close a row whose token cannot be decrypted. Written without validating or
+  # decrypting anything, because both would raise.
+  def mark_unreadable!(now: Time.current)
+    message = "the token cannot be decrypted (the encryption key changed), so it cannot be revoked; " \
+      "it expires on its own at #{expires_at.utc.iso8601}"
+    update_columns(state: "unreadable", last_revoke_error: message, next_revoke_attempt_at: nil, updated_at: now)
+  end
+
   # Ask for this token to be revoked. Idempotent, and cheap: it only marks the
   # row. TokenBroker.revoke! (inline, or from the sweep) does the network call.
+  # A token that cannot be decrypted is closed as `unreadable` instead.
   def request_revoke!(now: Time.current)
     return unless state == "live"
+    return mark_unreadable!(now: now) unless readable?
 
     update!(state: "revoke_pending", revoke_requested_at: now, next_revoke_attempt_at: now)
   end

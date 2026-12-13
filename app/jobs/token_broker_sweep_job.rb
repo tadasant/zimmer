@@ -12,7 +12,8 @@
 #    is attempted. One that keeps failing is retried until the token expires,
 #    and then closed as `expired`: an unrevoked child simply stops working.
 # 4. Rows that are revoked or expired and older than
-#    McpBrokeredToken::RETENTION are deleted.
+#    McpBrokeredToken::RETENTION are deleted. An `unreadable` row is deleted
+#    RETENTION after it expired, since until then the token still works.
 #
 # Idempotent, and free when the broker has never been used: the first query
 # finds no rows and the job returns.
@@ -35,6 +36,9 @@ class TokenBrokerSweepJob < ApplicationJob
     revoked = due.count { |row| TokenBroker.revoke!(row, now: now) }
 
     McpBrokeredToken.where(state: %w[revoked expired]).where("updated_at < ?", now - McpBrokeredToken::RETENTION).delete_all
+    # An unreadable token stays valid upstream until it expires, so its row is kept
+    # until then, and for the same retention after.
+    McpBrokeredToken.where(state: "unreadable").where("expires_at < ?", now - McpBrokeredToken::RETENTION).delete_all
 
     Rails.logger.info("[TokenBrokerSweepJob] revoked #{revoked} of #{due.size} due brokered token(s)") if due.any?
   end

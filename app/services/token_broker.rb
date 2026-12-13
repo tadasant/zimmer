@@ -293,7 +293,7 @@ module TokenBroker
     scope = declaration.scopes.join(" ")
     cached = ->(at) {
       grant.brokered_tokens.for_backend.live.where(scope: scope)
-        .where("expires_at > ?", at + BACKEND_TOKEN_MIN_REMAINING).order(expires_at: :desc).first
+        .where("expires_at > ?", at + BACKEND_TOKEN_MIN_REMAINING).order(expires_at: :desc).detect(&:readable?)
     }
     hit = cached.call(now)
     return hit.token if hit
@@ -341,6 +341,11 @@ module TokenBroker
   # @return [Boolean] whether the revocation landed
   def revoke!(row, client: Client.new, now: Time.current)
     return false unless row.state == "revoke_pending"
+
+    unless row.readable?
+      row.mark_unreadable!(now: now)
+      return false
+    end
 
     if row.expired?(now)
       row.update!(state: "expired", next_revoke_attempt_at: nil)
@@ -396,6 +401,7 @@ module TokenBroker
       raise MintError, "no token broker grant exists for #{origin} yet — a human has to connect it once " \
         "on Zimmer's Token broker page before #{names} can be used"
     end
+    raise MintError, grant.unreadable_message unless grant.readable?
     raise MintError, grant.unusable_message unless grant.active?
 
     mismatched = declarations.reject { |d| d.resource == TokenBroker.normalize_resource(grant.resource) }

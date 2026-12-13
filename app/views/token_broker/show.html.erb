@@ -78,7 +78,9 @@
           <section class="rounded-lg border border-gray-200 bg-white overflow-hidden" data-authorization-server="<%= server[:origin] %>">
             <div class="px-4 py-3 border-b border-gray-200 flex flex-wrap items-center gap-2 justify-between">
               <h2 class="font-mono text-sm text-gray-900 break-all"><%= server[:origin] %></h2>
-              <% if grant&.active? %>
+              <% if server[:unreadable] %>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">Unreadable</span>
+              <% elsif grant&.active? %>
                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">Connected</span>
               <% elsif grant %>
                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">Needs consent again</span>
@@ -94,6 +96,12 @@
                   last renewed <%= grant.last_refreshed_at ? "#{time_ago_in_words(grant.last_refreshed_at)} ago" : "never" %>.
                   Scope: <span class="font-mono text-xs break-all"><%= grant.scope.presence || "not reported" %></span>.
                 </p>
+                <% if server[:unreadable] %>
+                  <p class="text-red-700 break-words">
+                    Zimmer cannot decrypt this grant: the encryption key (<span class="font-mono text-xs">SECRET_KEY_BASE</span>)
+                    changed since it was stored. Nothing mints from it. Disconnect it, then Connect again.
+                  </p>
+                <% end %>
                 <% if grant.last_error.present? %>
                   <p class="text-red-700 break-words">Last error: <%= grant.last_error %></p>
                 <% end %>
@@ -101,6 +109,12 @@
                   Live tokens: <%= server[:live_session_tokens] %> for sessions, <%= server[:live_backend_tokens] %> for Zimmer itself.
                   Revocations pending: <%= server[:pending_revocations] %><%= " (#{server[:failing_revocations]} retrying)" if server[:failing_revocations].positive? %>.
                 </p>
+                <% if server[:unreadable_tokens].positive? %>
+                  <p class="text-amber-700 break-words">
+                    <%= pluralize(server[:unreadable_tokens], "token") %> could not be decrypted, so Zimmer could not revoke
+                    <%= server[:unreadable_tokens] == 1 ? "it" : "them" %>. Still valid until <%= server[:unreadable_until].utc.strftime("%Y-%m-%d %H:%M UTC") %>.
+                  </p>
+                <% end %>
                 <% if server[:last_revoke_error].present? %>
                   <p class="text-amber-700 break-words">Last revocation error: <%= server[:last_revoke_error] %>. It is retried until the token expires on its own.</p>
                 <% end %>
@@ -124,7 +138,7 @@
             </div>
 
             <div class="px-4 py-3 bg-gray-50 border-t border-gray-200 flex flex-wrap gap-2">
-              <% if @identity_enabled %>
+              <% if @identity_enabled && !server[:unreadable] %>
                 <%= button_to (grant ? "Reconnect" : "Connect"), connect_token_broker_path,
                       params: { authorization_server: server[:origin] },
                       class: "inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700" %>
