@@ -331,6 +331,15 @@ env:
     # entry that cannot get a token is left out of every session. Dropping this line
     # turns it off. See "Cutover" in docs/src/content/docs/auth/token-broker.md.
     ZIMMER_TOKEN_BROKER_ENABLED: "false"
+    # Zimmer's own OAuth client identity toward MCP servers (OauthClientIdentity): the
+    # public origin its client_id is built from (must match APP_HOST), and the KMS key
+    # version that signs its private_key_jwt assertions. Not secrets: the private key never
+    # leaves KMS, and Zimmer calls it as the Parameter Store resolver's service account,
+    # which holds roles/cloudkms.signer and publicKeyViewer on this one key only. These
+    # serve /oauth-client/metadata.json and /oauth-client/jwks.json; no server uses the
+    # identity until its catalog `oauth` block opts in. Dropping both turns it off.
+    ZIMMER_OAUTH_CLIENT_BASE_URL: https://zimmer.tadasant.com
+    ZIMMER_OAUTH_CLIENT_KMS_KEY_VERSIONS: projects/zimmer-secrets-prod/locations/global/keyRings/zimmer-oauth-client/cryptoKeys/client-assertion/cryptoKeyVersions/1
     # Zimmer never writes to that store. The pages that depend on a store secret
     # (/live, the Inference page's Pi tab) link this console to set it instead.
     ZIMMER_STORE_CONSOLE_URL: https://strad.tadasant.com/ui/secrets

@@ -429,6 +429,9 @@ until the edge opens both. That is a Terraform change in the edge configuration,
 | `ZIMMER_OAUTH_CLIENT_SIGNING_KEYS` | Development, tests and the open-source build. Comma-separated private keys, each a PEM or base64 of a PEM: RSA of 2048 bits or more, or EC P-256. `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \| base64 -w0`. If both are set, KMS wins. Agent sessions never inherit this variable (`CliSpawnEnv`). |
 | `ZIMMER_OAUTH_CLIENT_NAME` | Optional `client_name`; defaults to `Zimmer`. |
 
+The Tadasant production deployment sets both in `config/deploy.production.yml`, with an ES256 key
+in project `zimmer-secrets-prod` (key ring `zimmer-oauth-client`, key `client-assertion`).
+
 Supported KMS algorithms are `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256` (RS256) and
 `EC_SIGN_P256_SHA256` (ES256). Zimmer reads the public key once per process and asks KMS for one
 `asymmetricSign` per token request.
