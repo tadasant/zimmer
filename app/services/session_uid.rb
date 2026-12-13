@@ -325,9 +325,20 @@ module SessionUid
   # @param env [Hash] variables the caller passes explicitly
   # @return [Array(Array<String>, Hash, Hash)] argv, env, extra Process.spawn options;
   #   the inputs unchanged (and no extra options) when `dir` is not agent-owned
+  #
+  # Before the first such command in a process, the process applies Lockdown, as the
+  # worker does before its first isolated spawn. Web runs these commands too, when it
+  # prepares an unarchive of an isolated session: without it, web's own HOME stays 0700 and the
+  # agent's uid cannot reach the clone at all, and with only that opened, agent code
+  # run here could read whatever web's HOME leaves world-readable.
+  #
+  # @raise [SystemCallError] when the lockdown cannot be applied: the command must not
+  #   run as the agent in a process whose files are still open to it
   def as_owner_of(dir, command, env = {})
     uid = owner_uid_for(dir)
     return [ command, env, {} ] if uid.nil?
+
+    Lockdown.ensure_applied!
 
     session = Session.find_by(agent_uid: uid)
     home = session ? SessionHomeDirectory.path_for(session.id) : "/nonexistent"

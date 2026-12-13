@@ -4,8 +4,9 @@ module SessionUid
   # Takes "group" and "other" access off everything of the app's that an isolated
   # session has no business reading, and leaves exactly the paths it needs traversable.
   #
-  # Runs once per worker process, before its first isolated spawn (#ensure_applied!),
-  # which only happens with the flag on and the capabilities it grants. It never runs, and
+  # Runs once per process: in the worker before its first isolated spawn, and in any
+  # process (web too) before it first runs a command as an agent (#ensure_applied!).
+  # Either happens only with the flag on and the capabilities it grants. It never runs, and
   # nothing it does happens, on a deployment that does not set ZIMMER_SESSION_UID=1.
   #
   # The shape it leaves behind:
@@ -40,8 +41,10 @@ module SessionUid
     # calls this, so a worker never starts an isolated session with the app's files
     # still open to it; a lockdown that raises fails that spawn rather than being skipped.
     #
-    # Only the worker needs it. Agents run in the worker's container: they share the
-    # durable volumes with web, but never see web's own HOME.
+    # Agents run in the worker's container. Web needs it too, though: it runs git as
+    # an agent's uid in that agent's clone when it prepares an unarchive
+    # (SessionUid.as_owner_of, which applies it there), and that uid has to reach the
+    # clone through web's own HOME.
     def ensure_applied!
       MUTEX.synchronize do
         return if @applied

@@ -202,6 +202,39 @@ class SessionUidTest < ActiveSupport::TestCase
     end
   end
 
+  # Web runs git as an agent when it prepares a fork or an unarchive. It has to lock
+  # its own files first, as the worker does, or that uid cannot reach the clone
+  # through web's 0700 HOME (found on the staging rehearsal, session 33468).
+  test "a command run as an agent applies the lockdown first, in whichever process runs it" do
+    applied = 0
+    SessionUid.stub(:owner_uid_for, 20_001) do
+      SessionUid::Lockdown.stub(:ensure_applied!, -> { applied += 1 }) do
+        argv, _env, extra = SessionUid.as_owner_of("/clone", [ "git", "status" ])
+
+        assert_equal 1, applied
+        assert_equal "setpriv", argv.first
+        assert_includes argv, "--reuid=20001"
+        assert_equal({ unsetenv_others: true }, extra)
+      end
+    end
+  end
+
+  test "a command is not run as an agent when the lockdown cannot be applied" do
+    SessionUid.stub(:owner_uid_for, 20_001) do
+      SessionUid::Lockdown.stub(:ensure_applied!, -> { raise Errno::EPERM, "chmod" }) do
+        assert_raises(Errno::EPERM) { SessionUid.as_owner_of("/clone", [ "git", "status" ]) }
+      end
+    end
+  end
+
+  test "a command in a directory no agent owns never applies the lockdown" do
+    SessionUid.stub(:owner_uid_for, nil) do
+      SessionUid::Lockdown.stub(:ensure_applied!, -> { flunk "lockdown applied for an app-owned directory" }) do
+        assert_equal [ [ "git", "status" ], {}, {} ], SessionUid.as_owner_of("/clone", [ "git", "status" ])
+      end
+    end
+  end
+
   test "git_target_dir reads -C before cwd" do
     assert_equal "/c", SessionUid.git_target_dir([ "git", "-C", "/c", "status" ], "/cwd")
     assert_equal "/cwd", SessionUid.git_target_dir([ "git", "status" ], "/cwd")
