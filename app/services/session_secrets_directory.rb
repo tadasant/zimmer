@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "securerandom"
 
 # Where a session's resolved secrets live when SecretsOutsideClone is on: one
 # directory per session, outside its clone, readable by the app alone.
@@ -14,6 +15,10 @@ require "json"
 # 0600. The app reads both files when it spawns the runtime and hands their values
 # to the process environment (CliSpawnEnv#load_env_file); the runtime never reads
 # them itself.
+#
+# Real file I/O, never a FileSystemAdapter: this directory is not part of any
+# clone, and a write must be a rename so a spawn reading concurrently never sees
+# half a file.
 #
 # Under SessionUid the session runs as its own uid and this directory is not one
 # of the roots SessionUid::Sandbox hands over, so the session cannot read it at
@@ -45,41 +50,42 @@ module SessionSecretsDirectory
     File.join(base, session_id.to_s)
   end
 
-  # Write one file, creating the directories 0700 and the file 0600.
-  #
-  # `perm:` sets the mode on a file this call creates, so it is never briefly
-  # readable under the umask; the chmod covers a file that already existed.
-  def write!(session_id, filename, content, file_system:)
+  # Write one file atomically: a 0600 staging file in the same directory, renamed
+  # over the old one. The base is created 0700 if it does not exist; an existing
+  # base keeps its mode.
+  def write!(session_id, filename, content)
+    FileUtils.mkdir_p(base, mode: DIR_MODE) unless File.directory?(base)
     dir = path_for(session_id)
-    file_system.mkdir_p(dir)
-    file_system.chmod(DIR_MODE, base)
-    file_system.chmod(DIR_MODE, dir)
+    FileUtils.mkdir_p(dir, mode: DIR_MODE)
+    File.chmod(DIR_MODE, dir)
+
     path = File.join(dir, filename)
-    file_system.write(path, content, perm: FILE_MODE)
-    file_system.chmod(FILE_MODE, path)
+    staging = File.join(dir, ".#{filename}.#{Process.pid}.#{SecureRandom.hex(4)}")
+    File.open(staging, File::WRONLY | File::CREAT | File::EXCL, FILE_MODE) { |file| file.write(content) }
+    File.rename(staging, path)
     path
+  ensure
+    FileUtils.rm_f(staging) if staging && File.exist?(staging)
   end
 
   # @return [String, nil] the file's content, nil when it does not exist
-  def read(session_id, filename, file_system:)
+  def read(session_id, filename)
     return nil if session_id.blank?
 
     path = File.join(path_for(session_id), filename)
-    file_system.exists?(path) ? file_system.read(path).to_s : nil
+    File.exist?(path) ? File.read(path) : nil
   end
 
-  def exists?(session_id, filename, file_system:)
-    session_id.present? && file_system.exists?(File.join(path_for(session_id), filename))
-  end
-
-  # @return [Hash{String=>String}] the values behind the session's MCP placeholders
-  def mcp_env(session_id, file_system:)
-    raw = read(session_id, MCP_ENV_FILENAME, file_system: file_system)
+  # @return [Hash{String=>String}] the values behind the session's MCP
+  #   placeholders; empty when there are none or the file cannot be read (logged)
+  def mcp_env(session_id)
+    raw = read(session_id, MCP_ENV_FILENAME)
     return {} if raw.blank?
 
     parsed = JSON.parse(raw)
     parsed.is_a?(Hash) ? parsed.select { |key, value| key.is_a?(String) && value.is_a?(String) } : {}
-  rescue JSON::ParserError
+  rescue JSON::ParserError, SystemCallError => e
+    Rails.logger.warn "[SessionSecretsDirectory] Could not read #{MCP_ENV_FILENAME} for session #{session_id}: #{e.class}"
     {}
   end
 
@@ -88,25 +94,25 @@ module SessionSecretsDirectory
   # session's own.
   #
   # @return [Hash{String=>String}]
-  def mcp_env_on_record(session, file_system:)
-    metadata = session.metadata.is_a?(Hash) ? session.metadata : {}
+  def mcp_env_on_record(session)
+    metadata = session.respond_to?(:metadata) && session.metadata.is_a?(Hash) ? session.metadata : {}
     [ metadata["forked_from_session_id"], session.id ].compact.reduce({}) do |values, id|
-      values.merge(mcp_env(id, file_system: file_system))
+      values.merge(mcp_env(id))
     end
   end
 
   # @param values [Hash{String=>String}]
-  def write_mcp_env!(session_id, values, file_system:)
-    write!(session_id, MCP_ENV_FILENAME, "#{JSON.pretty_generate(values.sort.to_h)}\n", file_system: file_system)
+  def write_mcp_env!(session_id, values)
+    write!(session_id, MCP_ENV_FILENAME, "#{JSON.pretty_generate(values.sort.to_h)}\n")
   end
 
   # What the runtime process gets from this directory. The MCP values win over the
   # scoped secrets on a shared name: they are what the MCP config was written for.
   #
   # @return [Hash{String=>String}]
-  def spawn_env(session_id, file_system:)
-    session_env = read(session_id, SESSION_ENV_FILENAME, file_system: file_system)
-    (session_env ? EnvFile.parse(session_env) : {}).merge(mcp_env(session_id, file_system: file_system))
+  def spawn_env(session_id)
+    session_env = read(session_id, SESSION_ENV_FILENAME)
+    (session_env ? EnvFile.parse(session_env) : {}).merge(mcp_env(session_id))
   end
 
   # Remove a session's secrets directory. Never raises: called from cleanup paths

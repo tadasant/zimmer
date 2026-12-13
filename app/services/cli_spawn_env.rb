@@ -140,7 +140,7 @@ module CliSpawnEnv
   def load_session_secrets
     return {} unless SecretsOutsideClone.enabled? && @zimmer_session_id.present?
 
-    env_vars = SessionSecretsDirectory.spawn_env(@zimmer_session_id, file_system: @file_system)
+    env_vars = SessionSecretsDirectory.spawn_env(@zimmer_session_id)
     @logger.info "Loaded #{env_vars.size} environment variables from the session's secrets directory, outside the clone"
     env_vars
   rescue => e

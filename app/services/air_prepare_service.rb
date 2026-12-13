@@ -64,8 +64,9 @@ class AirPrepareService
   AIR_CLI_VERSION = "0.13.0"
 
   # The AIR extension that resolves `${VAR}` from the environment during
-  # `air prepare`. Left out when SecretsOutsideClone is on.
-  SECRETS_TRANSFORM_EXTENSION = %r{\A@pulsemcp/air-secrets-env(?:@[^/]+)?\z}
+  # `air prepare`, matched loosely (a version suffix, a local path to it) so that
+  # leaving it out fails closed. Left out when SecretsOutsideClone is on.
+  SECRETS_TRANSFORM_EXTENSION = /air-secrets-env/
 
   # Hard wall-clock cap for a single `air prepare` invocation. AIR shells out to
   # `git clone` for the catalog repo (tadasant/zimmer-catalog) over HTTPS to github.com;
@@ -571,6 +572,7 @@ class AirPrepareService
     guard_injected_files!
     write_env_file!
     post_processor.ensure_baseline!
+    post_processor.settle_secret_placement!
     artifact_bridge.write!
     write_system_prompt_file!
   end
@@ -782,7 +784,10 @@ class AirPrepareService
     end
 
     env = SecretsLoader.all
-    on_record = session&.id.present? ? SessionSecretsDirectory.mcp_env_on_record(session, file_system: file_system) : {}
+    on_record = session&.id.present? ? SessionSecretsDirectory.mcp_env_on_record(session) : {}
+    # Only Zimmer's own names: a name recorded under its own spelling (Codex
+    # forwarding) is SecretsLoader's to supply, fresh.
+    on_record = on_record.select { |name, _| name.start_with?(McpSecretPlaceholders::PREFIX) }
     env = on_record.merge(env) if on_record.any?
     env.merge("AIR_CONFIG" => AirCatalogService.effective_air_json_path)
   end

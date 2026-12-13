@@ -62,8 +62,7 @@ module McpJsonConfigFormat
   # where it stands:
   #
   # - a header Zimmer wrote as a literal (the self-session API key, a brokered
-  #   bearer token) is replaced whole, unless it is one Zimmer knows carries no
-  #   credential;
+  #   bearer token, the signed elicitation address) is replaced whole;
   # - an env variable whose value is a known secret, or whose name says it is one,
   #   is replaced whole;
   # - a known secret value inside any other string is replaced where it appears.
@@ -73,7 +72,7 @@ module McpJsonConfigFormat
     headers = entry[http_headers_key]
     if headers.is_a?(Hash)
       headers.each do |header, value|
-        next unless value.is_a?(String) && value.present? && placeholders.secret_header?(header)
+        next unless value.is_a?(String) && value.present?
 
         hidden = placeholders.hide_known_values(value)
         headers[header] = placeholders.placeholder?(hidden) ? hidden : placeholders.placeholder_for(value, name, header)
@@ -95,8 +94,13 @@ module McpJsonConfigFormat
     end
 
     entry["args"] = entry["args"].map { |arg| placeholders.hide_known_values(arg) } if entry["args"].is_a?(Array)
-    %w[url command].each do |field|
+    (%w[url command] & expandable_fields).each do |field|
       entry[field] = placeholders.hide_known_values(entry[field]) if entry[field].is_a?(String)
     end
+  end
+
+  # Claude Code expands `${VAR}` in these fields of a server entry.
+  def expandable_fields
+    %w[command args env url headers]
   end
 end

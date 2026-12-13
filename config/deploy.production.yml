@@ -194,6 +194,13 @@ env:
     ZIMMER_SESSION_UID_ROOTS: <%= ENV.fetch("ZIMMER_SESSION_UID_ROOTS", "").to_json %>
     ZIMMER_SESSION_UID_DOCKER: "<%= ENV.fetch("ZIMMER_SESSION_UID_DOCKER", "0") %>"
 <% end %>
+<% secrets_outside_clone = ENV.fetch("ZIMMER_SECRETS_OUTSIDE_CLONE", "").strip %>
+<% unless secrets_outside_clone.empty? %>
+    # Keeps resolved secrets out of session clones (SecretsOutsideClone). Here
+    # rather than on a role: web prepares forks and unarchives, the worker the
+    # rest, and both must agree. Unset in the deploy environment renders nothing.
+    ZIMMER_SECRETS_OUTSIDE_CLONE: "<%= secrets_outside_clone %>"
+<% end %>
     # Per-session memory bound, in MB (SessionMemoryCgroup). Each agent session gets its
     # own cgroup with this memory.max, so a runaway command exhausts its own budget and
     # the kernel's kill lands inside the session that caused it -- rather than inside the

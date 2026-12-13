@@ -885,15 +885,22 @@ away from the agent:
   through its environment.
 - **Transcripts keep what they already hold.** A value an agent printed before the switch was on is
   still in that transcript.
-- **Some Codex fields cannot be forwarded.** Codex reads no placeholder. A secret in a stdio
-  server's `args` or a server's `url`, or one env name two servers read with different values, is
-  written into `.codex/config.toml` as a value, and the prepare logs a warning naming it. No catalog
-  entry has either shape today.
+- **Some fields cannot be forwarded.** Codex reads no placeholder, and Pi reads none in `command`. A
+  secret in such a field is written into the config as a value, and so is a Codex env name that the
+  session's own environment sets or clears (`GITHUB_TOKEN`, `DATABASE_URL`, …) or that two servers read
+  with different values. The prepare logs a warning naming each. No catalog entry has any of these
+  shapes today.
+- **A Codex server's credential reaches the whole `codex` process.** Codex forwards a stdio variable
+  only under the name its server reads, so `SLACK_BOT_TOKEN` for one server is in the environment of
+  every command the agent runs. With the switch off it was in that server's table in the config file
+  instead.
 - **Hook configs are left unresolved.** `air prepare` runs without its secrets transform, which also
   resolved `${VAR}` inside hook definitions. A hook command still works, since its shell expands
   `${VAR}` from the environment. A `${VAR}` anywhere else in a hook's config is passed through as
   written. No catalog hook uses one today.
 - **The warm router process stands down** while the switch is on, so router sessions start cold.
+- **Staging's deploy workflow has no input for it yet.** Turning it on there means setting the
+  variable in the deploy environment by hand.
 - **It has not run in production.** Each runtime has been seen sending a placeholder's value from its
   environment (Claude Code 2.1.346, Codex 0.146.0, Pi 0.84.4 with `pi-mcp-adapter`), against a local
   listener and fake values.

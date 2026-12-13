@@ -268,6 +268,22 @@ class RuntimeConfigPostProcessor
 
   # --- SecretsOutsideClone. ---
 
+  # Bring the config on disk in line with the switch, on the path that may not
+  # have written it: #ensure_baseline! returns early when it injected nothing.
+  # With the switch on, every value still in the file becomes a placeholder; with
+  # it off, a placeholder left by an earlier prepare gets its value back. A
+  # session that was never prepared with the switch on reads one missing file and
+  # writes nothing.
+  def settle_secret_placement!
+    return unless file_system.exists?(config_path)
+    return if !secrets_outside_clone? && placeholder_values_on_record.none? { |name, _| name.start_with?(McpSecretPlaceholders::PREFIX) }
+
+    config = read_or_synthesize_config
+    resolve_secrets!(servers_map(config)) if secrets_outside_clone?
+    persist_config!(config)
+  end
+  public :settle_secret_placement!
+
   # Whether this prepare keeps resolved secrets out of the clone.
   def secrets_outside_clone?
     return @secrets_outside_clone if defined?(@secrets_outside_clone)
@@ -284,7 +300,8 @@ class RuntimeConfigPostProcessor
   def secret_placeholders
     @secret_placeholders ||= McpSecretPlaceholders.new(
       interpolator: secrets_interpolator,
-      previous: placeholder_values_on_record
+      previous: placeholder_values_on_record,
+      known: { "ELICITATION_URL" => ElicitationEndpoint.session_url(session.id) }
     )
   end
 
@@ -295,9 +312,12 @@ class RuntimeConfigPostProcessor
     # In name order, so a value two entries share gets the same name on every
     # prepare, whatever order the config file kept them in.
     servers.sort_by { |name, _| name.to_s }.each do |name, entry|
-      externalize_entry_secrets!(name.to_s, entry) if entry.is_a?(Hash)
+      next unless entry.is_a?(Hash)
+
+      externalize_entry_secrets!(name.to_s, entry)
+      inline_unexpandable!(name.to_s, entry)
     end
-    SessionSecretsDirectory.write_mcp_env!(session.id, secret_placeholders.values, file_system: file_system)
+    SessionSecretsDirectory.write_mcp_env!(session.id, secret_placeholders.values)
     Rails.logger.info "[#{self.class.name}] Kept #{secret_placeholders.values.size} MCP secret value(s) " \
       "out of #{File.basename(config_path)}: the runtime reads them from its environment"
   end
@@ -307,9 +327,28 @@ class RuntimeConfigPostProcessor
     raise NotImplementedError, "#{self.class} must implement #externalize_entry_secrets!"
   end
 
+  # The fields of a server entry this runtime expands `${VAR}` in.
+  def expandable_fields
+    raise NotImplementedError, "#{self.class} must implement #expandable_fields"
+  end
+
+  # A placeholder in a field the runtime does not expand would reach the server as
+  # literal text, so that field gets its value back, as it would with the switch
+  # off, and the prepare says so.
+  def inline_unexpandable!(name, entry)
+    (entry.keys - expandable_fields).each do |field|
+      revealed = secret_placeholders.reveal_deep(entry[field])
+      next if revealed == entry[field]
+
+      entry[field] = revealed
+      Rails.logger.warn "[#{self.class.name}] Wrote a secret value into #{name}'s #{field}: " \
+        "this runtime cannot read #{field} from its environment"
+    end
+  end
+
   # The values behind placeholders an earlier prepare wrote.
   def placeholder_values_on_record
-    @placeholder_values_on_record ||= SessionSecretsDirectory.mcp_env_on_record(session, file_system: file_system)
+    @placeholder_values_on_record ||= SessionSecretsDirectory.mcp_env_on_record(session)
   end
 
   # With the switch turned back off, a config written while it was on still names

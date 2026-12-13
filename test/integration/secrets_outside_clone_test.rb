@@ -51,9 +51,10 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     test "#{runtime}: no file under the working folder holds a secret value" do
       repo = prepare!(runtime)
 
+      secrets = SECRET_VALUES + [ ElicitationEndpoint.session_url(@session.id) ]
       leaks = files_under(repo).filter_map do |path|
         content = File.binread(path)
-        found = SECRET_VALUES.select { |value| content.include?(value) }
+        found = secrets.select { |value| content.include?(value) }
         "#{path.delete_prefix("#{repo}/")}: #{found.join(', ')}" if found.any?
       end
       assert_empty leaks, "resolved secrets written into the clone"
@@ -108,6 +109,17 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     end
   end
 
+  test "codex: turned off after a secret rotated, the config gets the new value, not the recorded one" do
+    repo = prepare!("codex")
+    SecretsLoader.stubs(:all).returns(FAKE_SECRETS.merge("SLACK_BOT_TOKEN" => "fake-rotated-slack-token"))
+
+    ENV.delete(SecretsOutsideClone::MODE_VARIABLE)
+    AirPrepareService.new(session: @session, working_directory: repo).prepare!
+
+    config = TomlRB.parse(File.read(File.join(repo, ".codex", "config.toml")))
+    assert_equal "fake-rotated-slack-token", config.dig("mcp_servers", "slack-workspace", "env", "SLACK_BOT_TOKEN")
+  end
+
   test "an operator's own lines in the clone's .env survive, and Zimmer's leave it" do
     repo = File.join(@root, "claude_code")
     FileUtils.mkdir_p(repo)
@@ -126,7 +138,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     assert_equal FAKE_SECRETS["SLACK_BOT_TOKEN"], env["SLACK_BOT_TOKEN"]
   end
 
-  test "air prepare runs without the secrets transform and without a single secret in its environment" do
+  test "air prepare runs without the secrets transform, and Zimmer hands it no secret" do
     repo = File.join(@root, "claude_code")
     FileUtils.mkdir_p(repo)
     update_session("claude_code")
@@ -166,10 +178,12 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     @session.reload
   end
 
+  # The two steps of every runtime's spawn that carry what a prepare wrote: the
+  # session's secrets, and the elicitation address the process is given.
   def spawn_env(repo)
     adapter = ClaudeCliAdapter.new
     adapter.zimmer_session_id = @session.id
-    adapter.send(:load_env_file, repo)
+    adapter.send(:apply_elicitation_env, adapter.send(:load_env_file, repo))
   end
 
   # The servers each runtime ends up talking to, recovered from the clone's config

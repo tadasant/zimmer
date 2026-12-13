@@ -40,7 +40,7 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
 
     assert result.outside_clone
     assert_not @fs.exists?("/clone/.env")
-    written = SessionSecretsDirectory.read(@session.id, "session.env", file_system: @fs)
+    written = SessionSecretsDirectory.read(@session.id, "session.env")
     assert_equal({ "SLACK_BOT_TOKEN" => "fake-slack-token-value" }, EnvFile.parse(written))
   end
 
@@ -54,8 +54,8 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
   end
 
   test "the spawn environment carries the outside-clone values, with the clone's .env on top" do
-    SessionSecretsDirectory.write!(@session.id, "session.env", "SLACK_BOT_TOKEN=\"fake-slack-token-value\"\nOVERRIDDEN=\"a\"\n", file_system: @fs)
-    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "fake-mcp-value" }, file_system: @fs)
+    SessionSecretsDirectory.write!(@session.id, "session.env", "SLACK_BOT_TOKEN=\"fake-slack-token-value\"\nOVERRIDDEN=\"a\"\n")
+    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "fake-mcp-value" })
     @fs.write("/clone/.env", "OVERRIDDEN=b\n")
 
     env = spawn_env("/clone")
@@ -66,7 +66,7 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
   end
 
   test "with the switch off, the spawn environment ignores the secrets directory" do
-    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "fake-mcp-value" }, file_system: @fs)
+    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "fake-mcp-value" })
     ENV.delete(SecretsOutsideClone::MODE_VARIABLE)
 
     assert_equal({}, spawn_env("/clone"))
@@ -100,11 +100,11 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
 
   test "a forked session resolves the placeholders its parent's config left behind" do
     parent_id = @session.id + 1
-    SessionSecretsDirectory.write_mcp_env!(parent_id, { "ZIMMER_MCP_P" => "fake-parent-value" }, file_system: @fs)
+    SessionSecretsDirectory.write_mcp_env!(parent_id, { "ZIMMER_MCP_P" => "fake-parent-value" })
     @session.metadata = { "forked_from_session_id" => parent_id }
 
     assert_equal({ "ZIMMER_MCP_P" => "fake-parent-value" },
-      SessionSecretsDirectory.mcp_env_on_record(@session, file_system: @fs))
+      SessionSecretsDirectory.mcp_env_on_record(@session))
   end
 
   test "Codex: two servers reading one env name with different values cannot both forward it" do
@@ -120,19 +120,91 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
     assert_equal({ "API_KEY" => "fake-value-two" }, second["env"], "the second keeps its value inline")
   end
 
-  test "Codex: a header carrying a credential becomes an env_http_headers name" do
+  test "Codex: every header becomes an env_http_headers name" do
     processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
-    entry = { "url" => "https://x.test/mcp", "http_headers" => { "X-API-Key" => "fake-api-key-value",
-                                                                  "X-Elicitation-Url" => "https://z.test/e" } }
+    entry = { "url" => "https://x.test/mcp", "http_headers" => { "X-API-Key" => "fake-api-key-value" } }
 
     processor.send(:externalize_entry_secrets!, "x", entry)
 
     assert_equal({ "X-API-Key" => "ZIMMER_MCP_X_X_API_KEY" }, entry["env_http_headers"])
-    assert_equal({ "X-Elicitation-Url" => "https://z.test/e" }, entry["http_headers"])
+    assert_nil entry["http_headers"]
+  end
+
+  test "Codex: a server's env name the session's own environment sets is never exported to it" do
+    processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    entry = { "command" => "x", "env" => { "GITHUB_TOKEN" => "fake-server-github-token", "DATABASE_URL" => "postgres://u:fake-db-password@h/d" } }
+    SecretsLoader.stubs(:all).returns(FAKE_SECRETS.merge("DB_PASSWORD" => "fake-db-password"))
+
+    processor.send(:externalize_entry_secrets!, "x", entry)
+
+    assert_nil entry["env_vars"]
+    assert_equal "fake-server-github-token", entry.dig("env", "GITHUB_TOKEN")
+    assert_equal "postgres://u:fake-db-password@h/d", entry.dig("env", "DATABASE_URL")
+    assert_not processor.send(:secret_placeholders).values.key?("GITHUB_TOKEN")
+  end
+
+  test "Codex: the elicitation variables are forwarded, and the process supplies them" do
+    processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    url = ElicitationEndpoint.session_url(@session.id)
+    entry = { "command" => "x", "env" => { "ELICITATION_REQUEST_URL" => url, "ELICITATION_TTL_MS" => "1000" } }
+
+    processor.send(:externalize_entry_secrets!, "x", entry)
+
+    assert_equal [ "ELICITATION_REQUEST_URL" ], entry["env_vars"]
+    assert_equal({ "ELICITATION_TTL_MS" => "1000" }, entry["env"])
+    assert_empty processor.send(:secret_placeholders).values
+  end
+
+  test "Pi: a secret in command, which Pi does not expand, is written as its value and logged" do
+    processor = PiMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    entry = { "command" => "${SLACK_BOT_TOKEN}", "args" => [ "${SLACK_BOT_TOKEN}" ] }
+
+    processor.send(:secret_placeholders).resolve_entry!(entry)
+    processor.send(:inline_unexpandable!, "x", entry)
+
+    assert_equal "fake-slack-token-value", entry["command"]
+    assert_equal [ "${ZIMMER_MCP_SLACK_BOT_TOKEN}" ], entry["args"]
+  end
+
+  test "Claude: the signed elicitation address is a secret like any other" do
+    processor = ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    url = ElicitationEndpoint.session_url(@session.id)
+    entry = { "type" => "http", "url" => "https://x.test", "headers" => { "X-Elicitation-Url" => url },
+              "env" => { "ELICITATION_REQUEST_URL" => url } }
+
+    processor.send(:externalize_entry_secrets!, "x", entry)
+
+    assert_equal "${ZIMMER_MCP_ELICITATION_URL}", entry.dig("headers", "X-Elicitation-Url")
+    assert_equal "${ZIMMER_MCP_ELICITATION_URL}", entry.dig("env", "ELICITATION_REQUEST_URL")
+  end
+
+  test "the baseline path settles a config it did not rewrite: on, values leave the file; off, they come back" do
+    path = File.join("/clone", McpJsonConfigFormat::MCP_CONFIG_FILENAME)
+    literal = { "mcpServers" => { "zimmer" => { "type" => "http", "url" => "https://z.test/mcp",
+                                                "headers" => { "X-API-Key" => "fake-left-by-off-mode" } } } }
+    @fs.write(path, JSON.generate(literal))
+
+    ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs).settle_secret_placement!
+
+    assert_not_includes @fs.read(path), "fake-left-by-off-mode"
+    assert_equal [ "fake-left-by-off-mode" ], SessionSecretsDirectory.mcp_env(@session.id).values
+
+    ENV.delete(SecretsOutsideClone::MODE_VARIABLE)
+    ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs).settle_secret_placement!
+
+    assert_equal "fake-left-by-off-mode", JSON.parse(@fs.read(path)).dig("mcpServers", "zimmer", "headers", "X-API-Key")
+  end
+
+  test "the baseline path leaves a never-switched-on session's config untouched with the switch off" do
+    ENV.delete(SecretsOutsideClone::MODE_VARIABLE)
+    @fs.write(File.join("/clone", McpJsonConfigFormat::MCP_CONFIG_FILENAME), "{}")
+    @fs.expects(:write).never
+
+    ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs).settle_secret_placement!
   end
 
   test "cleanup removes the session's secrets directory" do
-    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "v" }, file_system: RealFileSystemAdapter.new)
+    SessionSecretsDirectory.write_mcp_env!(@session.id, { "ZIMMER_MCP_X" => "v" })
     assert Dir.exist?(SessionSecretsDirectory.path_for(@session.id))
 
     SessionSecretsDirectory.cleanup_for(@session.id)

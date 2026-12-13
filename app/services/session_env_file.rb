@@ -87,9 +87,7 @@ class SessionEnvFile
     # directory, and the clone's `.env` keeps only what Zimmer does not own. A
     # `.env` left with nothing in it was Zimmer's alone, and is removed.
     def write_outside_clone!(session, path, scoped, managed_names, file_system)
-      SessionSecretsDirectory.write!(
-        session.id, SessionSecretsDirectory::SESSION_ENV_FILENAME, render(scoped, []), file_system: file_system
-      )
+      SessionSecretsDirectory.write!(session.id, SessionSecretsDirectory::SESSION_ENV_FILENAME, render(scoped, []))
       return unless file_system.exists?(path)
 
       preserved = preserved_lines(path, file_system, managed_names)

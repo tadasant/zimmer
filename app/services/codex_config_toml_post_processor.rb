@@ -119,29 +119,31 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
   end
 
   # Every name an entry forwards from the `codex` process environment
-  # (`env_vars`, `env_http_headers`, `bearer_token_env_var`) whose value
-  # SecretsLoader holds is supplied to that environment under its own name, since
-  # that is the name Codex reads. SecretsLoader has one value per name, so two
-  # entries forwarding the same name never disagree.
+  # (`env_vars`, `env_http_headers`, `bearer_token_env_var`) is supplied to that
+  # environment under its own name, since that is the name Codex reads: from
+  # SecretsLoader, or else from the record of an earlier prepare, for a name this
+  # runtime forwarded itself in an entry that prepare wrote and this one kept.
   def supply_forwarded_secrets!(entry)
     forwarded_env_vars = entry["env_vars"].is_a?(Array) ? entry["env_vars"] : []
     forwarded_headers = entry["env_http_headers"].is_a?(Hash) ? entry["env_http_headers"].values : []
     names = (forwarded_env_vars + forwarded_headers + [ entry["bearer_token_env_var"] ]).grep(String)
 
     names.uniq.each do |var|
-      value = SecretsLoader.get(var)
+      value = SecretsLoader.get(var) || placeholder_values_on_record[var]
       secret_placeholders.register_exact(var, value) unless value.nil?
     end
   end
 
   # Codex expands no placeholder anywhere, so it gets names instead of values:
   #
-  # - a header that carries a credential moves from `http_headers` to
-  #   `env_http_headers`, under a `ZIMMER_MCP_*` variable holding the whole value;
-  # - an env variable that carries one moves from `env` to `env_vars`, forwarded
-  #   under its own name, which is the name the server reads;
-  # - a credential in `args` or `url` cannot be forwarded at all. It is written as
-  #   a value, and logged, because that is the one shape Codex leaves no way around.
+  # - every header moves from `http_headers` to `env_http_headers`, under a
+  #   `ZIMMER_MCP_*` variable holding the whole value;
+  # - an env variable that carries a credential moves from `env` to `env_vars`,
+  #   forwarded under its own name, which is the name the server reads. A name the
+  #   session's own environment sets or clears, or one two servers read with
+  #   different values, keeps its value in the file, logged;
+  # - a credential anywhere else (`args`, `url`) cannot be forwarded at all.
+  #   #inline_unexpandable! writes it as a value, and logs it.
   def externalize_entry_secrets!(name, entry)
     placeholders = secret_placeholders
 
@@ -149,7 +151,7 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
     if headers.is_a?(Hash)
       headers.keys.each do |header|
         value = headers[header]
-        next unless value.is_a?(String) && value.present? && placeholders.secret_header?(header)
+        next unless value.is_a?(String) && value.present?
 
         forwarded = (entry["env_http_headers"] ||= {})
         forwarded[header] = placeholders.register(placeholders.reveal(value), name, header)
@@ -166,8 +168,14 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
         next unless placeholders.carries_secret?(value) || placeholders.secret_env_name?(key)
 
         revealed = placeholders.reveal(value)
-        if placeholders.register_exact(key, revealed)
-          entry["env_vars"] = (entry["env_vars"].is_a?(Array) ? entry["env_vars"] : []) | [ key ]
+        if process_supplied?(key, revealed)
+          forward_env_var!(entry, key)
+          env.delete(key)
+        elsif reserved_process_name?(key)
+          env[key] = revealed
+          warn_inlined(name, "env.#{key}", "#{key} is a name the session's own environment sets or clears")
+        elsif placeholders.register_exact(key, revealed)
+          forward_env_var!(entry, key)
           env.delete(key)
         else
           env[key] = revealed
@@ -176,16 +184,33 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
       end
       entry.delete("env") if env.empty?
     end
-
-    entry["args"] = entry["args"].map { |arg| inline_unforwardable(name, "args", arg) } if entry["args"].is_a?(Array)
-    entry["url"] = inline_unforwardable(name, "url", entry["url"]) if entry["url"].is_a?(String)
   end
 
-  def inline_unforwardable(name, field, value)
-    return value unless value.is_a?(String) && secret_placeholders.placeholder?(value)
+  # Codex expands nothing; every remaining field gets its value back.
+  def expandable_fields
+    []
+  end
 
-    warn_inlined(name, field, "Codex cannot read #{field} from its environment")
-    secret_placeholders.reveal(value)
+  # Names a forwarded variable must never take: Codex would export the server's
+  # value to the whole `codex` process, where it would replace what the spawn
+  # environment sets (a GitHub token, the elicitation address) or survive what it
+  # clears (DATABASE_*, Zimmer's own secrets).
+  RESERVED_PROCESS_NAME = /\A(?:PATH|HOME|SHELL|USER|LOGNAME|LANG|PWD|TMPDIR|CODEX_HOME|PARALLEL_WORKERS|
+    (?:OPENAI|GH|GITHUB|SSH|AO|DATABASE|RAILS|GEM|NODE|LD|NPM_CONFIG|ANTHROPIC|CLAUDE)_[A-Z0-9_]*|BUNDLE[A-Z0-9_]*|RUBY[A-Z0-9_]*)\z/x
+
+  def reserved_process_name?(name)
+    name.to_s.match?(RESERVED_PROCESS_NAME) || CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS.key?(name.to_s)
+  end
+
+  # The elicitation variables: CliSpawnEnv#apply_elicitation_env gives the `codex`
+  # process the same values (both read ElicitationEndpoint.spawn_env, and both let
+  # the clone's own env file override it), so forwarding them records nothing.
+  def process_supplied?(name, value)
+    elicitation_env[name] == value
+  end
+
+  def forward_env_var!(entry, name)
+    entry["env_vars"] = (entry["env_vars"].is_a?(Array) ? entry["env_vars"] : []) | [ name ]
   end
 
   def warn_inlined(name, field, reason)
@@ -207,7 +232,12 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
       next unless forwarded.is_a?(Hash)
 
       forwarded.keys.each do |header|
-        value = values[forwarded[header]]
+        name = forwarded[header].to_s
+        # Only Zimmer's own names. A name the catalog forwards (`ZIMMER_PROD_API_KEY`)
+        # is inlined fresh from SecretsLoader by the switched-off path.
+        next unless name.start_with?(McpSecretPlaceholders::PREFIX)
+
+        value = values[name]
         next if value.nil?
 
         (entry["http_headers"] ||= {})[header] = value

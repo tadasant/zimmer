@@ -33,9 +33,6 @@ class McpSecretPlaceholders
   # short value would match by accident, and short values are not credentials.
   MIN_MATCH_LENGTH = 8
 
-  # Headers Zimmer writes that carry no credential, left literal.
-  NON_SECRET_HEADERS = [ RuntimeConfigPostProcessor::ELICITATION_URL_HEADER ].map(&:downcase).freeze
-
   # An env variable whose name says it holds a credential is externalized even
   # when its value matches nothing Zimmer knows.
   SECRET_ENV_NAME_PATTERN = /TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH/i
@@ -47,11 +44,14 @@ class McpSecretPlaceholders
   # @param previous [Hash{String=>String}] the values behind the placeholders
   #   already in the config, from an earlier prepare (and a fork's parent)
   # @param store [Hash{String=>String}] SecretsLoader.all
+  # @param known [Hash{String=>String}] other values to keep out of the file,
+  #   by the name to give them: the session's signed elicitation address
   # @param logger [#warn]
-  def initialize(interpolator:, previous: {}, store: SecretsLoader.all, logger: Rails.logger)
+  def initialize(interpolator:, previous: {}, store: SecretsLoader.all, known: {}, logger: Rails.logger)
     @interpolator = interpolator
     @previous = previous.to_h
     @store = store.to_h
+    @known = known.to_h
     @logger = logger
     @values = {}
   end
@@ -60,16 +60,24 @@ class McpSecretPlaceholders
   # Pass 1: the SecretsInterpolator interface, writing placeholders.
   # ---------------------------------------------------------------------------
 
+  # Every string in the entry, not only the fields SecretsInterpolator covers:
+  # with the switch off, AIR's transform resolved all of them and its validation
+  # refused any left over, and `--skip-validation` takes that check away. A field
+  # the runtime cannot expand gets its value back at write time
+  # (RuntimeConfigPostProcessor#inline_unexpandable!).
   def resolve_entry!(entry)
-    resolve_hash_values!(entry.fetch("env", {}))
-    resolve_hash_values!(entry.fetch("headers", {}))
-
-    if entry["args"].is_a?(Array)
-      entry["args"] = entry["args"].map { |arg| arg.is_a?(String) ? resolve(arg) : arg }
+    entry.each_key do |key|
+      value = entry[key]
+      if HASH_FIELDS.include?(key) && value.is_a?(Hash)
+        resolve_hash_values!(value)
+      else
+        entry[key] = resolve_deep(value)
+      end
     end
-
-    entry["url"] = resolve(entry["url"]) if entry["url"].is_a?(String)
   end
+
+  # The fields resolved with SecretsInterpolator#resolve_hash_values!'s contract.
+  HASH_FIELDS = %w[env headers http_headers].freeze
 
   # Same contract as SecretsInterpolator#resolve_hash_values!, including dropping
   # a key whose value resolves to blank.
@@ -83,6 +91,15 @@ class McpSecretPlaceholders
       else
         hash.delete(key)
       end
+    end
+  end
+
+  def resolve_deep(node)
+    case node
+    when String then resolve(node)
+    when Array then node.map { |item| resolve_deep(item) }
+    when Hash then node.transform_values { |item| resolve_deep(item) }
+    else node
     end
   end
 
@@ -152,12 +169,17 @@ class McpSecretPlaceholders
     str.gsub(OWN_PLACEHOLDER_PATTERN) { @values.fetch(Regexp.last_match(1), Regexp.last_match(0)) }
   end
 
-  def placeholder?(str)
-    str.is_a?(String) && str.match?(OWN_PLACEHOLDER_PATTERN)
+  def reveal_deep(node)
+    case node
+    when String then reveal(node)
+    when Array then node.map { |item| reveal_deep(item) }
+    when Hash then node.transform_values { |item| reveal_deep(item) }
+    else node
+    end
   end
 
-  def secret_header?(header)
-    !NON_SECRET_HEADERS.include?(header.to_s.downcase)
+  def placeholder?(str)
+    str.is_a?(String) && str.match?(OWN_PLACEHOLDER_PATTERN)
   end
 
   def secret_env_name?(name)
@@ -175,6 +197,8 @@ class McpSecretPlaceholders
 
   def placeholder_for_variable(var_name, default_value, token)
     if var_name.start_with?(PREFIX)
+      return token if @values.key?(var_name)
+
       if @previous.key?(var_name)
         claim_exact(var_name, @previous[var_name])
       else
@@ -183,8 +207,10 @@ class McpSecretPlaceholders
       return token
     end
 
-    value = @store[var_name].presence || @interpolator.get_env_value(var_name).presence
-    return placeholder_for(value, var_name) if value
+    # SecretsLoader as AIR's transform read it, empty string included; then the
+    # interpolator chain as SecretsInterpolator#resolve reads it.
+    value = @store.key?(var_name) ? @store[var_name] : @interpolator.get_env_value(var_name).presence
+    return placeholder_for(value, var_name) unless value.nil?
     return default_value if default_value
 
     # Raises the interpolator's own MissingVariableError, message included.
@@ -214,7 +240,8 @@ class McpSecretPlaceholders
   def known_values
     placed = @values.map { |name, value| [ value, [ name.delete_prefix(PREFIX) ] ] }
     stored = @store.filter_map { |name, value| [ value, [ name ] ] if value.is_a?(String) }
-    (placed + stored)
+    extra = @known.filter_map { |name, value| [ value, [ name ] ] if value.is_a?(String) }
+    (placed + extra + stored)
       .select { |value, _| value.length >= MIN_MATCH_LENGTH }
       .uniq(&:first)
       .sort_by { |value, _| -value.length }

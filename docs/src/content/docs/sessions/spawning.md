@@ -1195,13 +1195,14 @@ Off by default. With it off, a prepare writes every MCP credential into the clon
 scoped secrets. Anything that searches the working folder reads them. A `grep -r` run from a
 subdirectory never sees the repository's `.gitignore`, and it reads hidden files.
 
-Set `ZIMMER_SECRETS_OUTSIDE_CLONE=1` on the worker and nothing under the working folder holds a
-resolved value:
+Set `ZIMMER_SECRETS_OUTSIDE_CLONE=1` on web and worker (the deploy config renders it into both; see
+[Deploying](/operate/deploying/#secrets-outside-the-clone)) and nothing under the working folder
+holds a resolved value, with the exceptions below:
 
 | | Off (default) | On |
 | --- | --- | --- |
 | `air prepare` | resolves `${VAR}` from `SecretsLoader` with `@pulsemcp/air-secrets-env` | runs from an air.json without that extension, with `--skip-validation`, and gets no secret except the catalog provider's token |
-| Claude Code, Pi: `.mcp.json` | values | `${ZIMMER_MCP_*}` placeholders, which both runtimes expand from their own environment in `headers`, `env`, `args` and `url` |
+| Claude Code, Pi: `.mcp.json` | values | `${ZIMMER_MCP_*}` placeholders, which both runtimes expand from their own environment in `headers`, `env`, `args` and `url` (Claude Code also in `command`) |
 | Codex: `.codex/config.toml` | values in `http_headers` and `env` | variable names: `env_http_headers`, `env_vars`, `bearer_token_env_var`. Codex expands no placeholder |
 | The session's scoped secrets | `<clone>/.env` | `<base>/<session id>/session.env` |
 | The values behind the config | (in the config) | `<base>/<session id>/mcp-env.json` |
@@ -1214,21 +1215,29 @@ session, the stale-clone sweep and the trash.
 
 How the values are found doesn't change. `McpSecretPlaceholders` resolves each `${VAR}` from the
 same sources as the off path, in the same order: `SecretsLoader`, then the agent-surface interpolator
-chain, then the default. A variable nobody holds fails the session with the same
+chain, then the default. It resolves every field of an entry, since `--skip-validation` takes away
+AIR's check for leftovers. A variable nobody holds fails the session with the same
 `SecretResolutionError`. What Zimmer itself writes as a literal goes to the environment too: the
-self-session API key, a browser link's token, a brokered bearer token, anything in a header (but
-not `X-Elicitation-Url`), and any env variable whose value is a known secret or whose name says it
-is one. One value gets one name however many servers carry it. Names are derived in server order,
-so a re-prepare writes the same bytes.
+self-session API key, a browser link's token, a brokered bearer token, the session's signed
+elicitation address, anything in a header, and any env variable whose value is a known secret or
+whose name says it is one. One value gets one name however many servers carry it. Names are derived
+in server order, so a re-prepare writes the same bytes.
 
-Codex can only forward a stdio variable under the name its server reads. If two servers read one
-name with different values, the second keeps its value in the file, and the prepare logs it. A
-secret in a Codex `args` or `url` is written as a value too, and logged: Codex has no way to read
-those from its environment.
+The exceptions, each logged when it happens:
 
-Turning the switch off again is safe. A config written while it was on still names placeholders,
-so their recorded values are restored before anything resolves the config, and they join `air
-prepare`'s environment. A forked session resolves its parent's placeholders the same way.
+- **A field the runtime does not expand gets its value back.** Pi does not expand `command`; Codex
+  expands nothing.
+- **Codex can only forward a stdio variable under the name its server reads**, and that name goes
+  into the whole `codex` process environment. A name the session's own environment sets or clears
+  (`GITHUB_TOKEN`, `OPENAI_*`, `DATABASE_*`, Zimmer's own secrets and the like) keeps its value in
+  the file, and so does a name two servers read with different values. The `ELICITATION_*` variables
+  are forwarded with nothing recorded, because the spawn already gives the process the same values.
+
+Turning the switch off again is safe. Placeholders left by a config written while it was on get
+their recorded values back before anything resolves the config, including on the baseline path
+that may not rewrite the file, and they join `air prepare`'s environment. A name Codex forwarded
+under its own spelling is not restored from the record; the off path inlines it fresh from
+`SecretsLoader`. A forked session resolves its parent's placeholders the same way.
 
 The [warm router process](#the-warm-router-process) stands down while the switch is on. Its
 environment is fixed before the session it serves exists, and that environment is now where the
