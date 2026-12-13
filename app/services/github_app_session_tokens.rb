@@ -327,8 +327,10 @@ module GithubAppSessionTokens
   # interleave: the credential file and the one active row always agree.
   def with_session_lock(session_id, &block)
     GithubAppSessionToken.transaction do
-      GithubAppSessionToken.connection.execute(
-        "SELECT pg_advisory_xact_lock(#{Integer(LOCK_NAMESPACE)}, #{Integer(session_id) & 0x7fffffff})"
+      GithubAppSessionToken.connection.select_value(
+        GithubAppSessionToken.sanitize_sql_array(
+          [ "SELECT pg_advisory_xact_lock(?, ?)", LOCK_NAMESPACE, Integer(session_id) & 0x7fffffff ]
+        )
       )
       block.call
     end
