@@ -143,7 +143,8 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
   #   session's own environment sets or clears, or one two servers read with
   #   different values, keeps its value in the file, logged;
   # - a credential anywhere else (`args`, `url`) cannot be forwarded at all.
-  #   #inline_unexpandable! writes it as a value, and logs it.
+  #   #inline_unexpandable! writes it as a value, and logs it. The exception is
+  #   AIR's `sh -c` shim, whose script the shell expands (#inline_unexpandable!).
   def externalize_entry_secrets!(name, entry)
     placeholders = secret_placeholders
 
@@ -189,6 +190,30 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
   # Codex expands nothing; every remaining field gets its value back.
   def expandable_fields
     []
+  end
+
+  # AIR's Codex adapter rebinds a renamed or partial stdio variable
+  # (`OP_SERVICE_ACCOUNT_TOKEN = "${OP_TOKEN_TADAS_RO}"`) inside a `sh -c` shim:
+  # `command = "sh"`, `args = ["-c", "OP_SERVICE_ACCOUNT_TOKEN=\"${...}\" exec '...'"]`.
+  # Codex does not expand that script, but the shell it launches does, from the
+  # server's environment. So a placeholder in the script stays a placeholder, and
+  # Codex forwards its value under that name through `env_vars`, the same way it
+  # forwards every other value. Any other field still gets its value back.
+  def inline_unexpandable!(name, entry)
+    return super unless shell_shim?(entry)
+
+    script = entry["args"][1]
+    script.scan(McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN).flatten.uniq.each do |placeholder|
+      forward_env_var!(entry, placeholder)
+    end
+    entry["args"] = nil
+    super
+    entry["args"] = [ "-c", script ]
+  end
+
+  def shell_shim?(entry)
+    entry["command"] == "sh" && entry["args"].is_a?(Array) && entry["args"].size == 2 &&
+      entry["args"][0] == "-c" && entry["args"][1].is_a?(String)
   end
 
   # Names a forwarded variable must never take: Codex would export the server's
