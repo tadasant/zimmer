@@ -70,6 +70,12 @@ module GithubAppSessionTokens
   PRIVATE_KEY_VARIABLE = "ZIMMER_GITHUB_APP_PRIVATE_KEY"
   REPOSITORY_SCOPE_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE"
   CREDENTIAL_FILE_VARIABLE = "ZIMMER_GITHUB_APP_CREDENTIAL_FILE"
+  # The App's slug (the name in https://github.com/apps/<slug>). Not needed to mint;
+  # it names the bot account a session's PRs and comments are authored by, so the
+  # PR comment poller can tell them apart from a human's (GithubCommentAllowlist).
+  APP_SLUG_VARIABLE = "ZIMMER_GITHUB_APP_SLUG"
+  # What an App slug is made of: lowercase letters, digits and hyphens.
+  APP_SLUG_PATTERN = /\A[a-z0-9][a-z0-9-]*\z/
 
   MODES = %w[off on on_with_fallback].freeze
 
@@ -140,6 +146,27 @@ module GithubAppSessionTokens
   end
 
   def app_id(env: ENV) = env[APP_ID_VARIABLE].to_s.strip.presence
+
+  # @return [String, nil] the configured App slug, lowercased; nil when unset or not
+  #   shaped like a slug (so a typo widens nothing)
+  def app_slug(env: ENV)
+    raw = env[APP_SLUG_VARIABLE].to_s.strip.downcase
+    raw.match?(APP_SLUG_PATTERN) ? raw : nil
+  end
+
+  # The App's bot login as GitHub's REST API spells it, e.g. "my-app[bot]".
+  #
+  # GraphQL (and so `gh pr view --json comments`) spells the same account without
+  # the suffix. Every author Zimmer stores comes from REST or a webhook, which carry
+  # the suffix, so this is the spelling to compare against; see
+  # GithubCommentAllowlist.app_bot? for why the bare one is not accepted there by
+  # default.
+  #
+  # @return [String, nil] nil when no slug is configured
+  def bot_login(env: ENV)
+    slug = app_slug(env: env)
+    slug && "#{slug}[bot]"
+  end
 
   # The App's private key, from the Parameter Store link only.
   #

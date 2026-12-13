@@ -311,7 +311,7 @@ class GithubCommentPromptBuilderTest < ActiveSupport::TestCase
     assert_includes context, "_[body withheld"
   end
 
-  test "the builder and the dispatch gate share one allowlist" do
+  test "anyone the dispatch gate lets wake a session is quoted as context too" do
     @session.update!(custom_metadata: {
       "github_pull_request_urls" => [ "https://github.com/owner/repo/pull/123" ],
       "github_comments" => {
@@ -332,12 +332,53 @@ class GithubCommentPromptBuilderTest < ActiveSupport::TestCase
     )
     builder = GithubCommentPromptBuilder.new(session: @session, comment_info: comment_info)
 
-    # Withheld while the shared allowlist excludes them...
+    # Withheld while the allowlist's humans exclude them...
     refute_includes builder.send(:fetch_pr_comment_thread_context, comment_info[:data]), "Newly trusted body"
 
-    # ...and quoted the moment that one list -- the same one dispatch consults -- includes them.
-    GithubCommentAllowlist.stubs(:trusted?).with("someone-new").returns(true)
+    # ...and quoted the moment the list dispatch consults lets them wake a session.
+    GithubCommentAllowlist.stubs(:may_wake?).returns(false)
+    GithubCommentAllowlist.stubs(:may_wake?).with("someone-new").returns(true)
     assert_includes builder.send(:fetch_pr_comment_thread_context, comment_info[:data]), "**someone-new:** Newly trusted body"
+  end
+
+  test "the agent App bot's replies and gate verdicts are quoted once its slug is configured" do
+    @session.update!(custom_metadata: {
+      "github_pull_request_urls" => [ "https://github.com/owner/repo/pull/123" ],
+      "github_comments" => {
+        "https://github.com/owner/repo/pull/123" => {
+          "pr_comments" => [
+            { "id" => 1, "author" => "tadasant-zimmer-agent[bot]", "body" => "## 🚀 Merge gate: HELD", "created_at" => "2025-01-01T12:00:00Z" },
+            { "id" => 2, "author" => "tadasant-zimmer-agent", "body" => "Bare-spelled body", "created_at" => "2025-01-01T12:05:00Z" }
+          ],
+          "review_comments" => [
+            { "id" => 10, "author" => "tadasant-zimmer-agent[bot]", "body" => "Fixed in abc123", "created_at" => "2025-01-01T12:01:00Z" }
+          ]
+        }
+      }
+    })
+    pr_info = build_comment_info(type: "pr", body: "New comment", author: "tadasant", created_at: "2025-01-01T12:15:00Z")
+    review_info = build_comment_info(type: "review", body: "Still wrong", author: "tadasant", in_reply_to_id: 10, created_at: "2025-01-01T12:15:00Z")
+
+    with_app_slug("tadasant-zimmer-agent") do
+      pr_context = GithubCommentPromptBuilder.new(session: @session, comment_info: pr_info)
+        .send(:fetch_pr_comment_thread_context, pr_info[:data])
+      review_context = GithubCommentPromptBuilder.new(session: @session, comment_info: review_info)
+        .send(:fetch_thread_context, review_info[:data])
+
+      assert_includes pr_context, "**tadasant-zimmer-agent[bot]:** ## 🚀 Merge gate: HELD"
+      assert_includes review_context, "**tadasant-zimmer-agent[bot]:** Fixed in abc123"
+      # Stored authors come from REST, where a bare login equal to the slug is a
+      # user account, not the App: withheld.
+      refute_includes pr_context, "Bare-spelled body"
+      assert_includes pr_context, "**tadasant-zimmer-agent:** _[body withheld"
+    end
+
+    with_app_slug(nil) do
+      pr_context = GithubCommentPromptBuilder.new(session: @session, comment_info: pr_info)
+        .send(:fetch_pr_comment_thread_context, pr_info[:data])
+
+      refute_includes pr_context, "Merge gate: HELD", "with no slug configured the bot is an outsider, as before"
+    end
   end
 
   test "actionable? is false on a public repo we don't control" do
@@ -737,6 +778,14 @@ class GithubCommentPromptBuilderTest < ActiveSupport::TestCase
     status = Minitest::Mock.new
     status.expect(:success?, false)
     status
+  end
+
+  def with_app_slug(slug)
+    original = ENV.fetch("ZIMMER_GITHUB_APP_SLUG", nil)
+    slug.nil? ? ENV.delete("ZIMMER_GITHUB_APP_SLUG") : ENV["ZIMMER_GITHUB_APP_SLUG"] = slug
+    yield
+  ensure
+    original.nil? ? ENV.delete("ZIMMER_GITHUB_APP_SLUG") : ENV["ZIMMER_GITHUB_APP_SLUG"] = original
   end
 
   def build_comment_info(type:, body:, author:, path: nil, line: nil, diff_hunk: nil, in_reply_to_id: nil, created_at: "2025-01-01T12:00:00Z")

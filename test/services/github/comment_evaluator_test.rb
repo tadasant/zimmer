@@ -179,18 +179,14 @@ class Github::CommentEvaluatorTest < ActiveSupport::TestCase
     assert_equal 0, @session_with_pr.enqueued_messages.count
   end
 
-  test "the dispatch gate reads the shared allowlist so it cannot diverge from prompt context" do
-    assert_includes GithubCommentAllowlist::USERS, "tadasant"
-    assert_includes GithubCommentAllowlist::USERS, "macoughl"
-    assert_equal 2, GithubCommentAllowlist::USERS.size
+  test "the dispatch gate reads the allowlist's wake list, and keeps no list of its own" do
+    assert_equal %w[macoughl tadasant], GithubCommentAllowlist::HUMANS.sort
 
-    # The job holds no list of its own: dispatch and GithubCommentPromptBuilder's
-    # thread context must always answer "is this author trusted?" the same way.
     refute Github::CommentEvaluator.const_defined?(:WHITELISTED_USERS, false),
       "Github::CommentEvaluator must not keep a second copy of the allowlist"
 
-    GithubCommentAllowlist.stubs(:trusted?).returns(false)
-    GithubCommentAllowlist.stubs(:trusted?).with("someone-new").returns(true)
+    GithubCommentAllowlist.stubs(:may_wake?).returns(false)
+    GithubCommentAllowlist.stubs(:may_wake?).with("someone-new").returns(true)
 
     job = Github::CommentEvaluator.new
 
@@ -201,6 +197,31 @@ class Github::CommentEvaluatorTest < ActiveSupport::TestCase
     formerly_trusted = { "author" => "tadasant", "attribution" => "tadasant", "id" => 2, "body" => "hi", "created_at" => 1.hour.ago.iso8601 }
     assert_equal "skipped:author_not_whitelisted",
       job.send(:dispatch_state_for, formerly_trusted, type: "pr", tracking_started_at: nil)
+  end
+
+  test "the agent App bot never wakes a session, in either spelling, configured or not" do
+    job = Github::CommentEvaluator.new
+    original = ENV.fetch("ZIMMER_GITHUB_APP_SLUG", nil)
+
+    [ "tadasant-zimmer-agent", nil ].each do |slug|
+      slug.nil? ? ENV.delete("ZIMMER_GITHUB_APP_SLUG") : ENV["ZIMMER_GITHUB_APP_SLUG"] = slug
+
+      [ "tadasant-zimmer-agent[bot]", "tadasant-zimmer-agent" ].each_with_index do |login, i|
+        %w[pr review].each do |type|
+          comment = { "author" => login, "attribution" => login, "id" => 100 + i, "body" => "Please also fix X", "created_at" => 1.hour.ago.iso8601 }
+          assert_equal "skipped:author_not_whitelisted",
+            job.send(:dispatch_state_for, comment, type: type, tracking_started_at: nil),
+            "#{login} (#{type}, slug #{slug.inspect}) must not wake a session"
+        end
+      end
+
+      human = { "author" => "tadasant", "attribution" => "tadasant", "id" => 200, "body" => "Please also fix X", "created_at" => 1.hour.ago.iso8601 }
+      refute_equal "skipped:author_not_whitelisted",
+        job.send(:dispatch_state_for, human, type: "pr", tracking_started_at: nil),
+        "a human still wakes the session with slug #{slug.inspect}"
+    end
+  ensure
+    original.nil? ? ENV.delete("ZIMMER_GITHUB_APP_SLUG") : ENV["ZIMMER_GITHUB_APP_SLUG"] = original
   end
 
   test "AGENT_COMMENT_MARKER is the expected string" do

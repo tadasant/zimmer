@@ -2393,13 +2393,18 @@ Tracked in [#50](https://github.com/tadasant/zimmer/issues/50), with the mechani
 ### Quoted PR comment context is allowlisted; the diff hunk is not
 
 The [PR comment poller](/operate/background-jobs/#the-allowlist-covers-quoted-context-too-not-just-the-trigger)
-withholds the *body* of any quoted comment whose author is outside `GithubCommentAllowlist`, because
+withholds the *body* of any quoted comment whose author `GithubCommentAllowlist` does not trust as context, because
 a body is prose a stranger typed. Two things it does not cover:
 
 An outside contributor's legitimate thread context goes into the same bin. A session woken by a
 comment on a PR that a non-allowlisted person also commented on sees who spoke and not what they
 said, and is told not to fetch it. That is the accepted cost of the gate, and the only way back is
-to add the account to the allowlist — the same decision as letting them wake sessions.
+to add the account to the allowlist's humans — the same decision as letting them wake sessions.
+
+The one account trusted as context but never allowed to wake a session is the deployment's GitHub App
+bot, matched only as `slug[bot]`. If `ZIMMER_GITHUB_APP_SLUG` is unset or wrong while session GitHub
+App tokens are on, the bot's comments are treated as an outsider's: sessions see that they replied
+and not what they said, and the merge gate's verdicts arrive with their bodies withheld.
 
 The `diff_hunk` on an inline review comment is still interpolated into the prompt verbatim. GitHub
 builds it from the PR's own branch rather than from anything the commenter typed, so the text is

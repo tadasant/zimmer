@@ -30,8 +30,10 @@ module Github
   # - Comments containing "[CC Says]" are attributed to "self" (the agent)
   # - All other comments are attributed to the author username
   #
-  # When a whitelisted user (tadasant, macoughl) makes a new comment,
-  # a follow-up prompt is automatically enqueued for the session.
+  # When a human GithubCommentAllowlist.may_wake? accepts makes a new comment, a
+  # follow-up prompt is automatically enqueued for the session. The deployment's
+  # GitHub App bot never wakes a session, whatever it writes: agent sessions post as
+  # that bot once GithubAppSessionTokens is on.
   #
   # `dispatch_state` records what the poller decided about each comment, so a comment
   # that never woke a session leaves a trace. It is one of:
@@ -300,7 +302,7 @@ module Github
     # DISPATCH_DEFERRED, or "skipped:<reason>".
     def dispatch_state_for(comment_data, type:, tracking_started_at:)
       return "skipped:self_marker" if comment_data["attribution"] == "self"
-      return "skipped:author_not_whitelisted" unless GithubCommentAllowlist.trusted?(comment_data["author"])
+      return "skipped:author_not_whitelisted" unless GithubCommentAllowlist.may_wake?(comment_data["author"])
 
       ignored = ignored_reason(comment_data)
       return "skipped:#{ignored}" if ignored
