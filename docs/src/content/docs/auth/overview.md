@@ -344,8 +344,22 @@ block in Rails credentials if there is one, otherwise three keys derived from `s
 Rotating `secret_key_base` makes the twins unreadable. While the plaintext is still written that needs
 no step: every read takes the plaintext, an unreadable twin reads as empty (`UnreadableTwinAsNil`), so
 saves and refreshes work, and a twin is re-encrypted under the new key the next time its token is
-written. Before the contract phase, pin the derived values as
-explicit keys. The token broker's rows have no plaintext:
+written. A save that writes no token leaves it unreadable. The `RepairEncryptedTwinsAfterKeyChange`
+post-deploy task re-encrypts every unreadable, missing or stale twin from its plaintext and logs one
+line of counts per attribute, never a value:
+
+```text
+[RepairEncryptedTwinsAfterKeyChange] mcp_oauth_credentials.access_token_ciphertext checked=12 unreadable=12 missing=0 stale=0 repaired=12 unrepairable=0
+```
+
+It also counts the broker's unreadable rows, which it cannot repair. A post-deploy task runs once, so
+after a later rotation, ship a new task file that calls `EncryptedTwins.repair!` the same way.
+
+The contract phase must not start while any twin is faulty, because it would destroy the only
+readable copy. `EncryptedTwins.assert_ready_for_contract!` raises with the counts until every twin
+decrypts to its plaintext, and CI (`TwinContractGuardTest`) fails a migration or post-deploy task
+that touches the plaintext columns without calling it first. Before the contract phase, also pin the
+derived values as explicit keys. The token broker's rows have no plaintext:
 [rotating with the broker in use](/auth/token-broker/#rotating-secret_key_base) does need a step.
 
 Everything else in `db/schema.rb` is still plain:
