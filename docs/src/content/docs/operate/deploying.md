@@ -518,7 +518,8 @@ the worker as root, so unsetting the variable also works there. On a deployment 
 Docker an unset variable starts the worker as uid 1000. Nothing then chowns the files back, and
 those sessions can't read their own clones. After one deploy at `0`, unsetting is safe.
 
-The modes the worker tightened (`/home/rails` at 0711, the app's files at 0700 or 0600) all still
+The modes the worker tightened, and web too once it has prepared a fork or an unarchive of an isolated
+session (`/home/rails` at 0711, the app's files at 0700 or 0600), all still
 let uid 1000 in, so nothing else needs undoing.
 
 ## Secrets outside the clone
