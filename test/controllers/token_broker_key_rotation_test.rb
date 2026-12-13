@@ -129,6 +129,14 @@ class TokenBrokerKeyRotationTest < ActionDispatch::IntegrationTest
       assert_equal "unreadable", row.state
       assert_match(/cannot be decrypted.*expires on its own/, row.last_revoke_error)
       assert_empty @strad.revocations
+
+      # Still valid upstream, so the page says so, even over a readable grant.
+      readable = @strad.create_grant!(authorization_server: "https://other.example.com")
+      McpBrokeredToken.update_all(mcp_broker_grant_id: readable.id)
+      McpBrokerGrant.where(id: @grant.id).delete_all
+      get token_broker_path
+      assert_includes response.body, "1 token could not be decrypted"
+      assert_includes response.body, row.expires_at.utc.strftime("%Y-%m-%d %H:%M UTC")
     end
   end
 
@@ -165,6 +173,7 @@ class TokenBrokerKeyRotationTest < ActionDispatch::IntegrationTest
       assert_includes response.body, "Unreadable"
       assert_includes response.body, "cannot decrypt this grant"
       refute_includes response.body, "Connected"
+      refute_includes response.body, "Reconnect", "Disconnect first, so the old grant's fate is said out loud"
     end
   end
 
@@ -201,6 +210,7 @@ class TokenBrokerKeyRotationTest < ActionDispatch::IntegrationTest
       get mcp_oauth_callback_path, params: { state: flow.state, code: "the-code" }
 
       assert_redirected_to token_broker_path
+      assert_match(/replaced a grant Zimmer could no longer decrypt.*revoke it on #{Regexp.escape(FakeStrad::ORIGIN)}'s own grants page/, flash[:notice])
       grant = McpBrokerGrant.sole
       assert grant.readable?
       assert_equal [ "strad_oat_parentnew", "strad_ort_parentnew", "active" ], [ grant.access_token, grant.refresh_token, grant.status ]

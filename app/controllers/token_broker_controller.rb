@@ -35,6 +35,8 @@ class TokenBrokerController < ApplicationController
         live_session_tokens: tokens.for_sessions.live.unexpired.count,
         live_backend_tokens: tokens.for_backend.live.unexpired.count,
         pending_revocations: tokens.revoke_pending.count,
+        unreadable_tokens: tokens.where(state: "unreadable").unexpired.count,
+        unreadable_until: tokens.where(state: "unreadable").unexpired.maximum(:expires_at),
         failing_revocations: tokens.revoke_pending.where("revoke_attempts > 0").count,
         last_revoke_error: tokens.revoke_pending.where.not(last_revoke_error: nil).order(updated_at: :desc).pick(:last_revoke_error)
       }

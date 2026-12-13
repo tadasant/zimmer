@@ -47,6 +47,10 @@ class McpBrokerGrant < ApplicationRecord
   # safe to show — it never carries a token.
   class Unusable < StandardError; end
 
+  # Set by .store_consent! on the grant it returns when that consent replaced one
+  # whose tokens could not be decrypted, so the callback can say what is left upstream.
+  attr_accessor :replaced_unreadable
+
   def self.for_authorization_server(origin)
     find_by(authorization_server: TokenBroker.normalize_origin(origin))
   end
@@ -71,7 +75,7 @@ class McpBrokerGrant < ApplicationRecord
     # longer decrypt; a new consent replaces such a grant outright.
     if grant.persisted? && !grant.readable?
       grant.discard_unreadable!
-      grant = new(authorization_server: pending_flow.broker_authorization_server)
+      grant = new(authorization_server: pending_flow.broker_authorization_server, replaced_unreadable: true)
     end
     resource = pending_flow.resource.presence || pending_flow.server_url
     moved = grant.persisted? && (grant.resource != resource || grant.client_id != pending_flow.client_id)

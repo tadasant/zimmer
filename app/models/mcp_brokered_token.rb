@@ -17,6 +17,8 @@
 #   expired         it ran out before a revocation landed — which is the
 #                   designed fallback, not a failure: an unrevoked child
 #                   simply stops working at `expires_at`
+#   unreadable      it cannot be decrypted (the encryption key changed), so it
+#                   cannot be revoked; it stops working at `expires_at`
 class McpBrokeredToken < ApplicationRecord
   PURPOSES = %w[session backend].freeze
   # `unreadable`: the token cannot be decrypted (the encryption key changed since it
@@ -52,8 +54,6 @@ class McpBrokeredToken < ApplicationRecord
 
   def expired?(now = Time.current) = expires_at <= now
 
-  # Ask for this token to be revoked. Idempotent, and cheap: it only marks the
-  # row. TokenBroker.revoke! (inline, or from the sweep) does the network call.
   # Whether the token can be decrypted. See McpBrokerGrant#readable?.
   def readable?
     token
@@ -70,6 +70,9 @@ class McpBrokeredToken < ApplicationRecord
     update_columns(state: "unreadable", last_revoke_error: message, next_revoke_attempt_at: nil, updated_at: now)
   end
 
+  # Ask for this token to be revoked. Idempotent, and cheap: it only marks the
+  # row. TokenBroker.revoke! (inline, or from the sweep) does the network call.
+  # A token that cannot be decrypted is closed as `unreadable` instead.
   def request_revoke!(now: Time.current)
     return unless state == "live"
     return mark_unreadable!(now: now) unless readable?

@@ -121,13 +121,16 @@ unusable rather than failing:
 - Sessions run without the brokered entries, never on their static header, and the session's log
   names the cause. So does the entry's row on Connectors.
 - **Disconnect** forgets the grant and every token under it, without revoking anything, because
-  revoking needs the token. **Connect** replaces it with a new grant.
+  revoking needs the token. **Connect** then creates a new grant. The page offers no Reconnect on an
+  unreadable grant; a consent that does replace one says so.
 - A child token that cannot be decrypted is marked `unreadable`: it cannot be revoked and expires on
-  its own, within six hours. Its row is kept until then and for a week after.
+  its own, within six hours. The page counts such tokens and says until when they stay valid. While
+  the grant is in place, the row is kept until then and for a week after; Disconnect deletes it.
 
 :::caution[What a rotation without Disconnect leaves upstream]
 The old parent grant stays valid at the authorization server until it expires or is revoked there.
-After Disconnect, revoke it on the authorization server's own grants page. Zimmer's message says so.
+After Disconnect, or a consent that replaced it, revoke it on the authorization server's own grants
+page. Zimmer's message says so in both cases.
 :::
 
 ## Opting an entry in

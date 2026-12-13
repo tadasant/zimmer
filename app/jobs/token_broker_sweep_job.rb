@@ -12,7 +12,8 @@
 #    is attempted. One that keeps failing is retried until the token expires,
 #    and then closed as `expired`: an unrevoked child simply stops working.
 # 4. Rows that are revoked or expired and older than
-#    McpBrokeredToken::RETENTION are deleted.
+#    McpBrokeredToken::RETENTION are deleted. An `unreadable` row is deleted
+#    RETENTION after it expired, since until then the token still works.
 #
 # Idempotent, and free when the broker has never been used: the first query
 # finds no rows and the job returns.

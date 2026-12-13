@@ -493,7 +493,7 @@ class McpOauthController < ApplicationController
       return
     end
 
-    McpBrokerGrant.store_consent!(pending_flow, tokens)
+    grant = McpBrokerGrant.store_consent!(pending_flow, tokens)
     pending_flow.destroy
 
     Rails.logger.info "[McpOauthController] Token broker grant stored for #{origin}"
@@ -501,6 +501,11 @@ class McpOauthController < ApplicationController
       "Connected the token broker to #{origin}. Sessions with brokered entries there get their own short-lived token from their next turn."
     else
       "Connected the token broker to #{origin}. The broker is off on this deployment (#{TokenBroker::ENABLED_ENV}), so nothing changes for sessions until it is turned on."
+    end
+    if grant.replaced_unreadable
+      flash[:notice] += " It replaced a grant Zimmer could no longer decrypt (the encryption key changed), so that grant " \
+        "was not revoked: revoke it on #{origin}'s own grants page. Tokens minted under it expire on their own " \
+        "within #{TokenBroker::SESSION_TOKEN_TTL.inspect}."
     end
     redirect_to token_broker_path
   end
