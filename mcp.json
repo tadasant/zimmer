@@ -239,6 +239,15 @@
     "type": "streamable-http",
     "url": "https://mcp.notion.com/mcp"
   },
+  "strad-staging-echo": {
+    "title": "strad staging echo (token broker rehearsal)",
+    "description": "The echo server on strad's STAGING gateway, authenticated only by the session token broker. For rehearsing the broker on Zimmer staging; inert (no credential) wherever ZIMMER_TOKEN_BROKER_ENABLED is off.",
+    "type": "streamable-http",
+    "url": "https://staging.strad.tadasant.com/mcp?servers=echo",
+    "brokered_auth": {
+      "scopes": ["slug:echo"]
+    }
+  },
   "secrets-service-account": {
     "title": "Secrets Service Account",
     "description": "Strad-hosted secrets MCP server — read Zimmer's own parameter/secret inventory through strad.",

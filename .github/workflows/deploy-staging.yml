@@ -62,6 +62,16 @@ on:
         options: [ "off", "on" ]
         required: false
         default: "off"
+      token_broker:
+        description: >-
+          The session token broker (ZIMMER_TOKEN_BROKER_ENABLED). "off" leaves it unset;
+          "on" sets it on both roles. Turn it on only after the authorization server is
+          Connected on /token-broker. Needs the OAuth client identity
+          (STAGING_OAUTH_CLIENT_BASE_URL variable + STAGING_OAUTH_CLIENT_SIGNING_KEYS secret).
+        type: choice
+        options: [ "off", "on" ]
+        required: false
+        default: "off"
       remove_cloudflared:
         description: >-
           Take the optional Cloudflare Tunnel connector off the droplet (and its token).
@@ -643,6 +653,12 @@ jobs:
           # Secrets outside the clone: empty (the default) renders nothing, so the
           # config is exactly what it was without the switch.
           ZIMMER_SECRETS_OUTSIDE_CLONE: ${{ inputs.secrets_outside_clone == 'on' && '1' || '' }}
+          # The token broker and the OAuth client identity it needs. The origin is a
+          # repository variable (not a secret); the signing key is a secret. Either unset
+          # leaves the identity off, and the broker cannot connect.
+          ZIMMER_TOKEN_BROKER_ENABLED: ${{ inputs.token_broker == 'on' && 'true' || '' }}
+          ZIMMER_OAUTH_CLIENT_BASE_URL: ${{ vars.STAGING_OAUTH_CLIENT_BASE_URL }}
+          STAGING_OAUTH_CLIENT_SIGNING_KEYS: ${{ secrets.STAGING_OAUTH_CLIENT_SIGNING_KEYS }}
           # Pin the domain to this host inside the containers (config/deploy.yml). On
           # staging DNS already points at this box, so this changes where nothing goes --
           # it is armed here so that the mechanism production needs behind the optional

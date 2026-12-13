@@ -114,6 +114,21 @@ env:
     # rest, and both must agree. Unset in the deploy environment renders nothing.
     ZIMMER_SECRETS_OUTSIDE_CLONE: "<%= secrets_outside_clone %>"
 <% end %>
+<% token_broker = ENV.fetch("ZIMMER_TOKEN_BROKER_ENABLED", "").strip %>
+<% unless token_broker.empty? %>
+    # The session token broker's switch (TokenBroker.enabled?). Here rather than on a
+    # role, so web and worker flip in the same deploy. Unset renders nothing, which is
+    # off. See "Cutover" in docs/src/content/docs/auth/token-broker.md.
+    ZIMMER_TOKEN_BROKER_ENABLED: "<%= token_broker %>"
+<% end %>
+<% oauth_client_base_url = ENV.fetch("ZIMMER_OAUTH_CLIENT_BASE_URL", "").strip %>
+<% unless oauth_client_base_url.empty? %>
+    # Zimmer's own OAuth client identity (OauthClientIdentity): the public origin its
+    # client_id is built from. Staging signs with a local key
+    # (ZIMMER_OAUTH_CLIENT_SIGNING_KEYS, below) rather than production's KMS key.
+    # Without both, the identity is off and nothing serves /oauth-client/*.
+    ZIMMER_OAUTH_CLIENT_BASE_URL: "<%= oauth_client_base_url %>"
+<% end %>
     # Per-session memory bound, in MB (SessionMemoryCgroup) -- production's mechanism,
     # sized for staging's 2g worker rather than copied from its 4096. A bound at or above
     # the container cap is not a bound: the container would OOM first and the per-session
@@ -228,6 +243,10 @@ env:
     - SENTRY_DSN_BACKEND
     - OTEL_LOGS_EXPORTER_ENDPOINT
     - OTEL_LOGS_EXPORTER_BEARER_TOKEN
+    # Base64 of the PEM private key behind staging's OAuth client identity
+    # (OauthClientIdentity::KeySet). Blank leaves the identity off. CliSpawnEnv keeps
+    # it out of agent sessions' environment. See .kamal/secrets.staging.
+    - ZIMMER_OAUTH_CLIENT_SIGNING_KEYS
 
 # Staging's data stores run as Kamal accessories on the same droplet (throwaway;
 # they hold nothing durable). Production instead points DATABASE_HOST at the
