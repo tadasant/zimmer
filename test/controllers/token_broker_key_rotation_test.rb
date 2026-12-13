@@ -69,6 +69,40 @@ class TokenBrokerKeyRotationTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a missing encryption key is a configuration fault for a token too" do
+    with_a_grant_and_a_child do
+      ActiveRecord::Encryption::Cipher.any_instance.stubs(:decrypt).raises(ActiveRecord::Encryption::Errors::Configuration, "no key")
+      assert_raises(ActiveRecord::Encryption::Errors::Configuration) { McpBrokeredToken.sole.readable? }
+    end
+  end
+
+  test "the grant itself refuses to hand out an access token it cannot decrypt, whoever asks" do
+    with_a_grant_and_a_child do
+      error = assert_raises(McpBrokerGrant::Unusable) { McpBrokerGrant.sole.access_token! }
+      assert_match(/cannot be decrypted/, error.message)
+      assert_empty @strad.requests
+    end
+  end
+
+  # A readable grant with an unreadable cached child: a database restored from a
+  # backup taken under the old key, then re-consented from a dump of the grant.
+  test "Zimmer's own calls skip a cached token they cannot decrypt and mint a fresh one" do
+    with_oauth_client_identity do
+      @strad.create_grant!
+      server = ServersConfig.find("image-diff")
+      first = TokenBroker.backend_token(server)
+      provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new("the key this deployment had before")
+      other = ActiveRecord::Encryption::Encryptor.new.encrypt(first, key_provider: provider)
+      McpBrokeredToken.connection.execute(McpBrokeredToken.sanitize_sql([ "UPDATE mcp_brokered_tokens SET token = ?", other ]))
+
+      second = TokenBroker.backend_token(server)
+
+      assert_not_equal first, second
+      assert_equal 2, @strad.exchanges.size
+      assert_equal "unreadable", McpBrokeredToken.order(:id).first.state, "the unreadable one is closed, not left live"
+    end
+  end
+
   test "a session fails closed and names the cause, without calling strad" do
     with_a_grant_and_a_child do
       result = TokenBroker.mint_for_session(@session, %w[image-diff])
