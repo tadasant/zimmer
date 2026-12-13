@@ -143,6 +143,52 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
     assert_not processor.send(:secret_placeholders).values.key?("GITHUB_TOKEN")
   end
 
+  # AIR's Codex adapter writes a renamed stdio variable as a `sh -c` shim: double-quoted
+  # rebindings the shell expands, then `exec` and the single-quoted original command.
+  test "Codex: an AIR shim keeps its rebinding placeholders and forwards them; the exec part gets values" do
+    processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    servers = { "x" => {
+      "command" => "sh",
+      "args" => [ "-c", "SERVER_TOKEN=\"${SLACK_BOT_TOKEN}\" exec 'mcp-server' '--other' '${OTHER}'" ],
+      "env_vars" => [ "SLACK_BOT_TOKEN" ]
+    } }
+
+    processor.send(:resolve_secrets!, servers)
+    processor.send(:write_secret_values!, servers)
+
+    entry = servers["x"]
+    script = entry["args"][1]
+    assert_equal "-c", entry["args"][0]
+    assert_not_includes script, "fake-slack-token-value"
+    placeholder = script[McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN, 1]
+    assert placeholder, "the rebinding names a placeholder: #{script}"
+    assert_includes entry["env_vars"], placeholder
+    assert_equal "fake-slack-token-value", SessionSecretsDirectory.mcp_env(@session.id)[placeholder]
+    assert_equal "SERVER_TOKEN=\"${#{placeholder}}\" exec 'mcp-server' '--other' 'fake-other-value'", script,
+      "single quotes are not expanded, so the exec part carries its value as before"
+  end
+
+  test "Codex: a sh -c script AIR did not write keeps the general rule, and its secret is written as a value" do
+    processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    servers = { "x" => { "command" => "sh", "args" => [ "-c", "mcp-server --token '${SLACK_BOT_TOKEN}'" ] } }
+
+    processor.send(:resolve_secrets!, servers)
+    processor.send(:write_secret_values!, servers)
+
+    assert_equal [ "-c", "mcp-server --token 'fake-slack-token-value'" ], servers["x"]["args"]
+    assert_nil servers["x"]["env_vars"]
+  end
+
+  test "Codex: a secret in args that is not a shell shim is still written as its value" do
+    processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
+    servers = { "x" => { "command" => "mcp-server", "args" => [ "--token", "${SLACK_BOT_TOKEN}" ] } }
+
+    processor.send(:resolve_secrets!, servers)
+    processor.send(:write_secret_values!, servers)
+
+    assert_equal [ "--token", "fake-slack-token-value" ], servers["x"]["args"]
+  end
+
   test "Codex: the elicitation variables are forwarded, and the process supplies them" do
     processor = CodexConfigTomlPostProcessor.new(session: @session, working_directory: "/clone", file_system: @fs)
     url = ElicitationEndpoint.session_url(@session.id)
