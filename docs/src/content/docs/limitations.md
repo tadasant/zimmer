@@ -888,10 +888,11 @@ away from the agent:
 - **Some fields cannot be forwarded.** Codex reads no placeholder, and Pi reads none in `command`. A
   secret in such a field is written into the config as a value, and so is a Codex env name that the
   session's own environment sets or clears (`GITHUB_TOKEN`, `DATABASE_URL`, …) or that two servers read
-  with different values. The prepare logs a warning naming each. One common shape is handled: AIR
-  writes a renamed or partial stdio variable (`OP_SERVICE_ACCOUNT_TOKEN = "${OP_TOKEN_RO}"`) for
-  Codex as a `sh -c` shim, and the shell expands that script, so its placeholder stays in the file
-  and Codex forwards the value through `env_vars`.
+  with different values. The prepare logs a warning naming each. One shape is handled: AIR writes a
+  renamed or partial stdio variable (`OP_SERVICE_ACCOUNT_TOKEN = "${OP_TOKEN_RO}"`) for Codex as a
+  `sh -c` shim whose double-quoted rebindings the shell expands, so those keep their placeholder and
+  Codex forwards the value through `env_vars` (into the whole `codex` process, as below). A secret in
+  the shim's single-quoted command or args after `exec` is still written as a value.
 - **A Codex server's credential reaches the whole `codex` process.** Codex forwards a stdio variable
   only under the name its server reads, so `SLACK_BOT_TOKEN` for one server is in the environment of
   every command the agent runs. With the switch off it was in that server's table in the config file

@@ -193,27 +193,38 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
   end
 
   # AIR's Codex adapter rebinds a renamed or partial stdio variable
-  # (`OP_SERVICE_ACCOUNT_TOKEN = "${OP_TOKEN_TADAS_RO}"`) inside a `sh -c` shim:
-  # `command = "sh"`, `args = ["-c", "OP_SERVICE_ACCOUNT_TOKEN=\"${...}\" exec '...'"]`.
-  # Codex does not expand that script, but the shell it launches does, from the
-  # server's environment. So a placeholder in the script stays a placeholder, and
-  # Codex forwards its value under that name through `env_vars`, the same way it
-  # forwards every other value. Any other field still gets its value back.
-  def inline_unexpandable!(name, entry)
-    return super unless shell_shim?(entry)
+  # (`OP_SERVICE_ACCOUNT_TOKEN = "${OP_TOKEN_RO}"`) inside a `sh -c` shim:
+  #
+  #   command = "sh"
+  #   args = ["-c", "OP_SERVICE_ACCOUNT_TOKEN=\"${...}\" exec 'server' '--flag'"]
+  #
+  # Codex does not expand that script, but the shell it launches expands the
+  # double-quoted rebindings before `exec`, from the server's environment. So a
+  # placeholder there stays a placeholder, and Codex forwards its value under that
+  # name through `env_vars`, the same way it forwards every other value. What
+  # follows `exec` is single-quoted, which the shell does not expand, so it gets its
+  # value back like any other field. A `sh -c` script AIR did not write in this
+  # shape is left to the general rule.
+  AIR_SHIM_SCRIPT = /\A((?:[A-Za-z_][A-Za-z0-9_]*="(?:[^"\\$`]|\\.|\$\{[A-Za-z_][A-Za-z0-9_]*\})*" )+)(exec .*)\z/m
 
-    script = entry["args"][1]
-    script.scan(McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN).flatten.uniq.each do |placeholder|
+  def inline_unexpandable!(name, entry)
+    match = air_shim_script(entry)
+    return super unless match
+
+    rebindings, launch = match[1], match[2]
+    rebindings.scan(McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN).flatten.uniq.each do |placeholder|
       forward_env_var!(entry, placeholder)
     end
-    entry["args"] = nil
+    entry["args"] = [ "-c", launch ]
     super
-    entry["args"] = [ "-c", script ]
+    entry["args"] = [ "-c", "#{rebindings}#{entry['args'][1]}" ]
   end
 
-  def shell_shim?(entry)
-    entry["command"] == "sh" && entry["args"].is_a?(Array) && entry["args"].size == 2 &&
-      entry["args"][0] == "-c" && entry["args"][1].is_a?(String)
+  def air_shim_script(entry)
+    return nil unless entry["command"] == "sh" && entry["args"].is_a?(Array) && entry["args"].size == 2
+    return nil unless entry["args"][0] == "-c" && entry["args"][1].is_a?(String)
+
+    entry["args"][1].match(AIR_SHIM_SCRIPT)
   end
 
   # Names a forwarded variable must never take: Codex would export the server's
