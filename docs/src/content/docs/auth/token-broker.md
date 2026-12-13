@@ -109,14 +109,25 @@ that covers every declared slug.
 
 The broker's grants and tokens are encrypted with a key derived from `SECRET_KEY_BASE` (unless the
 credentials file pins one) and have no plaintext copy. **Before rotating it, Disconnect every
-authorization server on `/token-broker`. After the deploy, Connect them again.** While nothing is
+authorization server on `/token-broker`. After the deploy, Connect them again.** That way every grant
+and child token is revoked at the authorization server while Zimmer can still read it. While nothing is
 connected, declaring entries are left out of sessions if the switch is on.
 
-:::danger[If the key was rotated without disconnecting]
-The grant cannot be decrypted. Sessions run without the brokered entries, never on their static header,
-but Connect, Disconnect, the supervisor pages and the sweep all raise, so there is no way to recover
-from the UI: the rows have to be deleted. Live child tokens cannot be revoked and expire on their own,
-within six hours. This must be fixed before a deployment turns the broker on.
+If the key changed without that, the grant and its tokens cannot be decrypted, and Zimmer treats them as
+unusable rather than failing:
+
+- `/token-broker` shows the grant as **Unreadable**, and the supervisor pages say its tokens cannot be
+  decrypted.
+- Sessions run without the brokered entries, never on their static header, and the session's log
+  names the cause. So does the entry's row on Connectors.
+- **Disconnect** forgets the grant and every token under it, without revoking anything, because
+  revoking needs the token. **Connect** replaces it with a new grant.
+- A child token that cannot be decrypted is marked `unreadable`: it cannot be revoked and expires on
+  its own, within six hours. Its row is kept until then and for a week after.
+
+:::caution[What a rotation without Disconnect leaves upstream]
+The old parent grant stays valid at the authorization server until it expires or is revoked there.
+After Disconnect, revoke it on the authorization server's own grants page. Zimmer's message says so.
 :::
 
 ## Opting an entry in

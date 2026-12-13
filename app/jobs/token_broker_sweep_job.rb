@@ -35,6 +35,9 @@ class TokenBrokerSweepJob < ApplicationJob
     revoked = due.count { |row| TokenBroker.revoke!(row, now: now) }
 
     McpBrokeredToken.where(state: %w[revoked expired]).where("updated_at < ?", now - McpBrokeredToken::RETENTION).delete_all
+    # An unreadable token stays valid upstream until it expires, so its row is kept
+    # until then, and for the same retention after.
+    McpBrokeredToken.where(state: "unreadable").where("expires_at < ?", now - McpBrokeredToken::RETENTION).delete_all
 
     Rails.logger.info("[TokenBrokerSweepJob] revoked #{revoked} of #{due.size} due brokered token(s)") if due.any?
   end

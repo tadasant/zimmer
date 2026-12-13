@@ -31,6 +31,7 @@ class TokenBrokerController < ApplicationController
         origin: origin,
         declarations: declarations.fetch(origin, []),
         grant: grant,
+        unreadable: grant.present? && !grant.readable?,
         live_session_tokens: tokens.for_sessions.live.unexpired.count,
         live_backend_tokens: tokens.for_backend.live.unexpired.count,
         pending_revocations: tokens.revoke_pending.count,
@@ -122,6 +123,15 @@ class TokenBrokerController < ApplicationController
     return redirect_with_error("Zimmer holds no token broker grant for that server.") unless grant
 
     origin = grant.authorization_server
+    unless grant.readable?
+      children = grant.discard_unreadable!
+      flash[:notice] = "Forgot the grant for #{origin}: its tokens could not be decrypted, because the encryption " \
+        "key changed since it was stored, so Zimmer could not revoke them. #{children} token(s) minted under it " \
+        "expire on their own within #{TokenBroker::SESSION_TOKEN_TTL.inspect}. Revoke the grant on #{origin}'s own " \
+        "grants page if it is still listed there, then Connect again."
+      return redirect_to token_broker_path
+    end
+
     grant.brokered_tokens.live.find_each(&:request_revoke!)
     revoked = begin
       grant.refresh_token.present? && TokenBroker::Client.new.revoke(grant, grant.refresh_token, token_type_hint: "refresh_token")
