@@ -14,6 +14,9 @@ require "tmpdir"
 # golden recorded from `main` before the switch was added. The spawn environment
 # the clone's `.env` contributes is compared the same way.
 #
+# Paths and the signed elicitation address (its token is signed with this
+# machine's key) are normalized to placeholders before comparing.
+#
 # The goldens name real catalog servers, so a catalog change to one of them shows
 # up here. When that is the only difference, regenerate with
 # `REGENERATE_SECRETS_OFF_GOLDEN=1 bin/rails test <this file>` and review the diff.
@@ -107,8 +110,11 @@ class SecretsOutsideCloneOffGoldenTest < ActiveSupport::TestCase
     adapter.send(:load_env_file, repo).sort.to_h
   end
 
+  # The elicitation address carries a token signed with this machine's key, so
+  # it differs between machines while being the same value in every file.
   def normalize(content, repo)
     content.gsub(repo, "<WORKING_DIRECTORY>").gsub(@root, "<ROOT>")
+      .gsub(ElicitationEndpoint.session_url(@session.id), "<ELICITATION_URL>")
   end
 
   def git(repo, *args)

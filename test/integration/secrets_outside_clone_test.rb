@@ -105,7 +105,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
 
       golden = JSON.parse(File.read(GOLDEN_DIR.join("#{runtime}.json")))
       config = runtime == "codex" ? File.join(".codex", "config.toml") : ".mcp.json"
-      assert_equal golden.dig("files", config, "content"), File.read(File.join(repo, config)).gsub(repo, "<WORKING_DIRECTORY>")
+      assert_equal golden.dig("files", config, "content"), normalize_text(File.read(File.join(repo, config)), repo)
     end
   end
 
@@ -232,7 +232,12 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
   end
 
   def normalize(node, repo)
-    JSON.parse(JSON.generate(node).gsub(repo, "<WORKING_DIRECTORY>"))
+    JSON.parse(normalize_text(JSON.generate(node), repo))
+  end
+
+  # Paths, and the elicitation address, whose token is signed with this machine's key.
+  def normalize_text(text, repo)
+    text.gsub(repo, "<WORKING_DIRECTORY>").gsub(ElicitationEndpoint.session_url(@session.id), "<ELICITATION_URL>")
   end
 
   def snapshot(repo)
