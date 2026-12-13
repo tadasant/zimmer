@@ -186,7 +186,9 @@ class RuntimeConfigPostProcessor
   # auto-injections against a real server table regardless of whether an explicit
   # MCP server produced a file on disk.
   def read_or_synthesize_config
-    file_system.exists?(config_path) ? parse_config(file_system.read(config_path)) : empty_config
+    config = file_system.exists?(config_path) ? parse_config(file_system.read(config_path)) : empty_config
+    restore_placeholder_values!(config) unless secrets_outside_clone?
+    config
   end
 
   # --- Format-specific hooks: each concrete runtime implements these. ---
@@ -259,8 +261,79 @@ class RuntimeConfigPostProcessor
   # config lives in a subdirectory (e.g. Codex's .codex/config.toml) work even
   # when AIR did not create the file (ensure_baseline! path).
   def persist_config!(config)
+    write_secret_values!(servers_map(config)) if secrets_outside_clone?
     file_system.mkdir_p(File.dirname(config_path))
     file_system.write(config_path, serialize_config(config))
+  end
+
+  # --- SecretsOutsideClone. ---
+
+  # Whether this prepare keeps resolved secrets out of the clone.
+  def secrets_outside_clone?
+    return @secrets_outside_clone if defined?(@secrets_outside_clone)
+
+    @secrets_outside_clone = SecretsOutsideClone.enabled? && session&.id.present?
+  end
+
+  # What resolves a server entry's `${VAR}`s: the values themselves, or, with the
+  # switch on, placeholders whose values go to the process environment.
+  def secrets_resolver
+    secrets_outside_clone? ? secret_placeholders : secrets_interpolator
+  end
+
+  def secret_placeholders
+    @secret_placeholders ||= McpSecretPlaceholders.new(
+      interpolator: secrets_interpolator,
+      previous: placeholder_values_on_record
+    )
+  end
+
+  # Turn every literal secret left in the config into a placeholder, then record
+  # the values outside the clone. The values are written first, so the config on
+  # disk never names a placeholder its session has no value for.
+  def write_secret_values!(servers)
+    # In name order, so a value two entries share gets the same name on every
+    # prepare, whatever order the config file kept them in.
+    servers.sort_by { |name, _| name.to_s }.each do |name, entry|
+      externalize_entry_secrets!(name.to_s, entry) if entry.is_a?(Hash)
+    end
+    SessionSecretsDirectory.write_mcp_env!(session.id, secret_placeholders.values, file_system: file_system)
+    Rails.logger.info "[#{self.class.name}] Kept #{secret_placeholders.values.size} MCP secret value(s) " \
+      "out of #{File.basename(config_path)}: the runtime reads them from its environment"
+  end
+
+  # The runtime's own way of taking a credential out of one entry.
+  def externalize_entry_secrets!(_name, _entry)
+    raise NotImplementedError, "#{self.class} must implement #externalize_entry_secrets!"
+  end
+
+  # The values behind placeholders an earlier prepare wrote.
+  def placeholder_values_on_record
+    @placeholder_values_on_record ||= SessionSecretsDirectory.mcp_env_on_record(session, file_system: file_system)
+  end
+
+  # With the switch turned back off, a config written while it was on still names
+  # placeholders. Put their values back before anything resolves the config, so
+  # turning the switch off never strands a running session.
+  def restore_placeholder_values!(config)
+    return if session&.id.blank?
+
+    values = placeholder_values_on_record
+    return if values.empty?
+
+    servers_map(config).each_value do |entry|
+      restore_values_in!(entry, values) if entry.is_a?(Hash)
+    end
+  end
+
+  def restore_values_in!(node, values)
+    case node
+    when Hash then node.each { |key, value| node[key] = restore_values_in!(value, values) }
+    when Array then node.map! { |value| restore_values_in!(value, values) }
+    when String
+      node.gsub(McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN) { values.fetch(Regexp.last_match(1), Regexp.last_match(0)) }
+    else node
+    end
   end
 
   # --- Shared, format-agnostic logic. ---

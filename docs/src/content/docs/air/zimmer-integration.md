@@ -324,6 +324,13 @@ what AIR resolves lands in a config the agent can read, and
 AIR then fails the prepare if any `${VAR}` survived, which Zimmer catches as a graceful,
 non-paging `SecretResolutionError`.
 
+With [`ZIMMER_SECRETS_OUTSIDE_CLONE`](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone)
+on, none of that happens inside AIR. Zimmer runs `air prepare` from a copy of the air.json without
+`@pulsemcp/air-secrets-env` (written to `tmp/`, with its sources anchored to the original's
+directory), passes `--skip-validation`, and gives it no secret but the catalog provider's token. The
+post-processor resolves every `${VAR}` itself and raises the same `SecretResolutionError` for one
+nobody holds.
+
 ### Injected files stay out of the clone's commits
 
 What a prepare writes is runtime state, and some of it holds credentials in plain text:

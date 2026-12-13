@@ -847,10 +847,11 @@ What it does not do:
 
 - **`git add -f` still stages them.** The guard is an exclude, not a lock. An agent that forces a
   file in publishes what is in it.
-- **The credentials are still in the files as literal text.** The post-processors resolve every
-  `${VAR}` into the value it names, and the strad bearer token and the session's `X-API-Key` among
-  them. Having the runtime resolve headers from its environment at launch would leave nothing
-  worth leaking. That change touches all three runtimes' config formats and has not been made.
+- **The credentials are still in the files as literal text, unless a switch says otherwise.** By
+  default the post-processors resolve every `${VAR}` into the value it names, and the strad bearer
+  token and the session's `X-API-Key` among them.
+  [`ZIMMER_SECRETS_OUTSIDE_CLONE`](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone)
+  has each runtime read them from its environment at launch instead. It is off by default.
 - **A tracked `AGENTS.md` still takes Zimmer's section.** On Codex, Zimmer appends the orchestrator
   prompt to a repository's own `AGENTS.md`, and `git commit -a` commits that. The prompt is not a
   credential, but it is not the repository's either.
@@ -864,6 +865,38 @@ What it does not do:
   overwrite it. `git update-index --no-skip-worktree <path>` releases it. That includes a tracked
   `.claude/settings.json`. AIR writes its hook entries into that file, so a session's own edits to
   it stop showing in `git status` too.
+
+### Secrets outside the clone are still in the agent's environment
+
+[`ZIMMER_SECRETS_OUTSIDE_CLONE`](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone)
+keeps resolved secrets out of every file under a session's working folder. It does not take them
+away from the agent:
+
+- **The values are in the runtime's process environment**, so `env`, `printenv` and
+  `/proc/self/environ` show them, and so does every Bash command the agent runs. On Claude Code and
+  Pi, stdio MCP servers inherit that whole environment. The self-session API key used to be only in
+  the session's MCP config; with the switch on it is in the environment instead. The agent could
+  read it before and can read it now. What changes is that a search of the working folder no longer
+  finds it. Short-lived per-session credentials are what shrink this, not where the value is put.
+- **Without [per-session uids](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production)
+  the secrets directory is readable by path.** The agent runs as the app's own user, so it can open
+  `~/.zimmer/session-secrets/<id>/` if it goes looking. Under `ZIMMER_SESSION_UID` that directory is
+  not handed to the session's uid, so the session cannot read it at all. The values still reach it
+  through its environment.
+- **Transcripts keep what they already hold.** A value an agent printed before the switch was on is
+  still in that transcript.
+- **Some Codex fields cannot be forwarded.** Codex reads no placeholder. A secret in a stdio
+  server's `args` or a server's `url`, or one env name two servers read with different values, is
+  written into `.codex/config.toml` as a value, and the prepare logs a warning naming it. No catalog
+  entry has either shape today.
+- **Hook configs are left unresolved.** `air prepare` runs without its secrets transform, which also
+  resolved `${VAR}` inside hook definitions. A hook command still works, since its shell expands
+  `${VAR}` from the environment. A `${VAR}` anywhere else in a hook's config is passed through as
+  written. No catalog hook uses one today.
+- **The warm router process stands down** while the switch is on, so router sessions start cold.
+- **It has not run in production.** Each runtime has been seen sending a placeholder's value from its
+  environment (Claude Code 2.1.346, Codex 0.146.0, Pi 0.84.4 with `pi-mcp-adapter`), against a local
+  listener and fake values.
 
 ### A clone's `.env` is scoped to its artifacts, which is not the same as scoped to what it can reach
 

@@ -19,6 +19,10 @@ require "tmpdir"
 # secrets store — SecretsInterpolator.for_agent_surface) and applies Zimmer-specific
 # tweaks (server injection, env retargeting, the elicitation address) in the
 # runtime's native config format.
+#
+# With SecretsOutsideClone on, AIR resolves nothing: it runs without its secrets
+# transform, and the post-processor writes placeholders whose values reach the
+# runtime through its environment. See SecretsOutsideClone.
 class AirPrepareService
   class AirPrepareError < StandardError; end
 
@@ -58,6 +62,10 @@ class AirPrepareService
   end
 
   AIR_CLI_VERSION = "0.13.0"
+
+  # The AIR extension that resolves `${VAR}` from the environment during
+  # `air prepare`. Left out when SecretsOutsideClone is on.
+  SECRETS_TRANSFORM_EXTENSION = %r{\A@pulsemcp/air-secrets-env(?:@[^/]+)?\z}
 
   # Hard wall-clock cap for a single `air prepare` invocation. AIR shells out to
   # `git clone` for the catalog repo (tadasant/zimmer-catalog) over HTTPS to github.com;
@@ -316,6 +324,35 @@ class AirPrepareService
         # last-known-good snapshot instead of leaking a 500 from a view render.
         raise AirPrepareError, "AIR CLI installation failed (#{e.class}: #{e.message})"
       end
+    end
+
+    # The air.json to prepare with when AIR must not resolve secrets: the given
+    # one minus the `@pulsemcp/air-secrets-env` extension, with its relative
+    # sources anchored to the original's directory so it can live in `tmp/`.
+    # Named for its content, so concurrent processes writing the same config write
+    # the same bytes to the same name; the write goes through a rename, so a
+    # reader never sees half a file.
+    #
+    # @return [String] the path to use as AIR_CONFIG
+    # @raise [AirPrepareError] when no such config can be written; preparing with
+    #   the transform instead would write resolved values into the clone
+    def air_config_without_secrets_transform(air_json_path)
+      parsed = JSON.parse(File.read(air_json_path))
+      extensions = Array(parsed["extensions"])
+      parsed["extensions"] = extensions.reject { |entry| entry.to_s.match?(SECRETS_TRANSFORM_EXTENSION) }
+      content = AirCatalogRefRewriter.absolutize_sources(JSON.generate(parsed), base_dir: File.dirname(air_json_path))
+
+      digest = Digest::SHA256.hexdigest(content)[0, 16]
+      path = Rails.root.join("tmp", "air.without-secrets-transform.#{digest}.json").to_s
+      return path if File.exist?(path) && File.read(path) == content
+
+      FileUtils.mkdir_p(File.dirname(path))
+      staging = "#{path}.#{Process.pid}.#{SecureRandom.hex(4)}"
+      File.write(staging, content)
+      File.rename(staging, path)
+      path
+    rescue JSON::ParserError, SystemCallError => e
+      raise AirPrepareError, "Could not write an air.json without the secrets transform (#{e.class}: #{e.message})"
     end
 
     # Run `air --version` to verify the binary is functional.
@@ -596,7 +633,7 @@ class AirPrepareService
 
     # Names, never values — this line lands in the Rails log.
     Rails.logger.info(
-      "[AirPrepareService] Scoped .env to #{result.key_names.size} of " \
+      "[AirPrepareService] Scoped #{result.outside_clone ? 'the session secrets file' : '.env'} to #{result.key_names.size} of " \
       "#{result.available_count} secret(s): #{result.summary}"
     )
   rescue StandardError => e
@@ -703,6 +740,10 @@ class AirPrepareService
     cmd += hooks.flat_map { |id| [ "--hook", air_reference(:hooks, id) ] } if hooks.present?
     plugins = selection[:catalog_plugins]
     cmd += plugins.flat_map { |id| [ "--plugin", air_reference(:plugins, id) ] } if plugins.present?
+    # With SecretsOutsideClone on, AIR leaves every `${VAR}` as it found it and the
+    # post-processor resolves them, so AIR's own check for unresolved ones would
+    # refuse every config that has a credential in it.
+    cmd << "--skip-validation" if secrets_outside_clone?
 
     Rails.logger.info "[AirPrepareService] Running: #{cmd.join(' ')}"
 
@@ -714,12 +755,40 @@ class AirPrepareService
     # Never the secrets store: what AIR resolves lands in the runtime's MCP
     # config, which the agent can read, and agents never get the store's
     # secrets. See SecretProviders.agent_surface_chain.
-    env = SecretsLoader.all.merge("AIR_CONFIG" => AirCatalogService.effective_air_json_path)
+    env = air_prepare_env
 
     catch_up_catalog_cache!(env)
     run_air_prepare_command!(cmd, env)
 
     Rails.logger.info "[AirPrepareService] AIR prepare completed successfully"
+  end
+
+  # The environment `air prepare` runs in.
+  #
+  # With SecretsOutsideClone on, AIR gets no secret: it runs from an air.json
+  # without the `@pulsemcp/air-secrets-env` transform, so it writes every `${VAR}`
+  # into the clone as a placeholder, and only the catalog provider's credentials
+  # (which AIR uses itself and never writes anywhere).
+  #
+  # With it off, AIR resolves from SecretsLoader, as it always has. A session
+  # prepared while the switch was on has `${ZIMMER_MCP_*}` placeholders in its
+  # config; their recorded values join the environment so AIR resolves those too
+  # rather than refusing the config, which is what lets the switch be turned off.
+  def air_prepare_env
+    if secrets_outside_clone?
+      return AirCatalogService.provider_credentials_env.merge(
+        "AIR_CONFIG" => self.class.air_config_without_secrets_transform(AirCatalogService.effective_air_json_path)
+      )
+    end
+
+    env = SecretsLoader.all
+    on_record = session&.id.present? ? SessionSecretsDirectory.mcp_env_on_record(session, file_system: file_system) : {}
+    env = on_record.merge(env) if on_record.any?
+    env.merge("AIR_CONFIG" => AirCatalogService.effective_air_json_path)
+  end
+
+  def secrets_outside_clone?
+    SecretsOutsideClone.enabled? && session&.id.present?
   end
 
   # The session's artifact selection — `mcp_servers`, `catalog_skills`,

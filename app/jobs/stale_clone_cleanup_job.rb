@@ -328,6 +328,14 @@ class StaleCloneCleanupJob < ApplicationJob
       cleaned_anything = true
     end
 
+    # The session's resolved secrets (SecretsOutsideClone) go with the clone they
+    # were written for.
+    if session_secrets_exist?(session.id)
+      SessionSecretsDirectory.cleanup_for(session.id)
+      Rails.logger.info "[StaleCloneCleanupJob] Cleaned stale secrets dir for session #{session.id}"
+      cleaned_anything = true
+    end
+
     cleaned_anything
   end
 

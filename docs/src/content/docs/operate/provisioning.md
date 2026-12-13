@@ -575,6 +575,11 @@ Every agent session's clone gets a `.env` (mode `0600`, gitignored) holding secr
 loaded into the agent CLI's process environment by `CliSpawnEnv#load_env_file`, and on Claude Code the
 stdio MCP servers the CLI spawns inherit it.
 
+With [`ZIMMER_SECRETS_OUTSIDE_CLONE`](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone)
+on, the same scoped secrets are written to `session.env` in the session's secrets directory, outside
+the clone, and reach the process environment the same way. The clone's `.env` keeps only lines
+Zimmer does not manage, and is removed when none are left.
+
 **It is not the whole bundle.** A session gets the secrets *its own artifacts declare*, computed by
 `SessionSecretScope`:
 

@@ -908,6 +908,9 @@ class AirCatalogService
       Rails.logger.warn "[AirCatalogService] could not load AIR_GITHUB_TOKEN from secrets: #{e.class}: #{e.message}"
       {}
     end
+    # AirPrepareService hands `air prepare` exactly these when SecretsOutsideClone
+    # keeps every other secret away from it.
+    public :provider_credentials_env
 
     # Rewrite the base air.json with the pin set and persist it to tmp/. Returns
     # the path to the generated file — or the base path itself when the pins

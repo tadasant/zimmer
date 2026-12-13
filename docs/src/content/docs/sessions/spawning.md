@@ -1188,6 +1188,55 @@ root in a throwaway container. It uses the entrypoint's real capability set and 
 and `wrap` argv, and asserts that the session can't read the worker's environ, the app's
 credentials or another session's file.
 
+## Secrets outside the clone (`ZIMMER_SECRETS_OUTSIDE_CLONE`)
+
+Off by default. With it off, a prepare writes every MCP credential into the clone as its value:
+`.mcp.json` (Claude Code, Pi) or `.codex/config.toml` (Codex), plus a `.env` holding the session's
+scoped secrets. Anything that searches the working folder reads them. A `grep -r` run from a
+subdirectory never sees the repository's `.gitignore`, and it reads hidden files.
+
+Set `ZIMMER_SECRETS_OUTSIDE_CLONE=1` on the worker and nothing under the working folder holds a
+resolved value:
+
+| | Off (default) | On |
+| --- | --- | --- |
+| `air prepare` | resolves `${VAR}` from `SecretsLoader` with `@pulsemcp/air-secrets-env` | runs from an air.json without that extension, with `--skip-validation`, and gets no secret except the catalog provider's token |
+| Claude Code, Pi: `.mcp.json` | values | `${ZIMMER_MCP_*}` placeholders, which both runtimes expand from their own environment in `headers`, `env`, `args` and `url` |
+| Codex: `.codex/config.toml` | values in `http_headers` and `env` | variable names: `env_http_headers`, `env_vars`, `bearer_token_env_var`. Codex expands no placeholder |
+| The session's scoped secrets | `<clone>/.env` | `<base>/<session id>/session.env` |
+| The values behind the config | (in the config) | `<base>/<session id>/mcp-env.json` |
+| How the runtime gets them | `.env`, read by `CliSpawnEnv` | both files, read by `CliSpawnEnv#load_env_file` into the process environment |
+
+`<base>` is `~/.zimmer/session-secrets` in production (a sibling of the clones base), or
+`ZIMMER_SESSION_SECRETS_DIR`. Directories are `0700` and files `0600`. Nothing reads them but the
+app, at spawn. The directory goes with the session's other per-session directories: a deleted
+session, the stale-clone sweep and the trash.
+
+How the values are found doesn't change. `McpSecretPlaceholders` resolves each `${VAR}` from the
+same sources as the off path, in the same order: `SecretsLoader`, then the agent-surface interpolator
+chain, then the default. A variable nobody holds fails the session with the same
+`SecretResolutionError`. What Zimmer itself writes as a literal goes to the environment too: the
+self-session API key, a browser link's token, a brokered bearer token, anything in a header (but
+not `X-Elicitation-Url`), and any env variable whose value is a known secret or whose name says it
+is one. One value gets one name however many servers carry it. Names are derived in server order,
+so a re-prepare writes the same bytes.
+
+Codex can only forward a stdio variable under the name its server reads. If two servers read one
+name with different values, the second keeps its value in the file, and the prepare logs it. A
+secret in a Codex `args` or `url` is written as a value too, and logged: Codex has no way to read
+those from its environment.
+
+Turning the switch off again is safe. A config written while it was on still names placeholders,
+so their recorded values are restored before anything resolves the config, and they join `air
+prepare`'s environment. A forked session resolves its parent's placeholders the same way.
+
+The [warm router process](#the-warm-router-process) stands down while the switch is on. Its
+environment is fixed before the session it serves exists, and that environment is now where the
+session's MCP credentials live.
+
+What this does not close is in [Secrets outside the clone are still in the agent's
+environment](/limitations/#secrets-outside-the-clone-are-still-in-the-agents-environment).
+
 ## The spawn environment
 
 Shared scrubbing (`CliSpawnEnv`):
@@ -1197,6 +1246,9 @@ Shared scrubbing (`CliSpawnEnv`):
   rewritten on every prepare so it stays in step with the session's server list. The rule, and the
   three ways back out of a narrowing, are in
   [What reaches a session clone's `.env`](/operate/provisioning/#what-reaches-a-session-clones-env).
+  With [`ZIMMER_SECRETS_OUTSIDE_CLONE`](#secrets-outside-the-clone-zimmer_secrets_outside_clone) on,
+  the same secrets and the values behind the MCP config's placeholders come from the session's
+  secrets directory outside the clone, and a `.env` in the clone applies on top.
 - Clears inherited env vars — `DATABASE_*`, `RAILS_ENV`, `GEM_*`, `RUBY*`, and a sweep of
   everything prefixed `BUNDLE*`. Without this the agent would inherit Zimmer's own database
   credentials and Ruby toolchain. Then every name in `CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS`,
