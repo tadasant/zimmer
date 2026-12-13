@@ -777,6 +777,15 @@ jobs:
             echo "::warning::Staging boots fine and every \${VAR} resolves from staging.yml.enc as before --"
             echo "::warning::the store link is simply absent. The Connectors page names the reason."
           fi
+          # The token broker needs Zimmer's OAuth client identity: an origin and a key.
+          # Without either, the deploy is healthy but Connect can never succeed.
+          if [ -n "${ZIMMER_OAUTH_CLIENT_BASE_URL:-}" ] && [ -n "${STAGING_OAUTH_CLIENT_SIGNING_KEYS:-}" ]; then
+            echo "✅ OAuth client identity ON (${ZIMMER_OAUTH_CLIENT_BASE_URL}/oauth-client/metadata.json)"
+          elif [ -n "${ZIMMER_TOKEN_BROKER_ENABLED:-}" ]; then
+            echo "::warning::token_broker is on but the OAuth client identity is off: set the"
+            echo "::warning::STAGING_OAUTH_CLIENT_BASE_URL variable and the STAGING_OAUTH_CLIENT_SIGNING_KEYS"
+            echo "::warning::secret, or Connect on /token-broker cannot succeed."
+          fi
           # Same reasoning as the SSH key: unset is survivable and completely
           # invisible from outside a session -- the app boots healthy and only the
           # first `git commit` fails, with an error nobody is watching for.

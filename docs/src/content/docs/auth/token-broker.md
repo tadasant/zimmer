@@ -45,13 +45,17 @@ On, an entry also needs Zimmer's
 (`ZIMMER_OAUTH_CLIENT_BASE_URL` and a signing key) and a grant a human connected on the **Token
 broker** page (`/token-broker`).
 
-Staging takes all three from `deploy-staging.yml`: the `token_broker` input (off, on), the
-`STAGING_OAUTH_CLIENT_BASE_URL` repository variable, and the `STAGING_OAUTH_CLIENT_SIGNING_KEYS`
-secret, base64 of one PEM private key, since staging has no KMS key. Each renders nothing when unset.
-Staging's catalog carries `strad-staging-echo`, strad staging's `echo` slug declared for the broker
-and with no static header, to rehearse against. strad staging must list Zimmer staging's
-`client_id` before Connect can succeed, and the origin must serve `/oauth-client/metadata.json`
-publicly, because strad fetches it at every authorization.
+Staging takes these from `deploy-staging.yml`. The `token_broker` input (off, on) is the switch. The
+`STAGING_OAUTH_CLIENT_BASE_URL` repository variable is the identity's origin. The
+`STAGING_OAUTH_CLIENT_SIGNING_KEYS` secret is base64 of one PEM private key, since staging has no KMS
+key. The switch and the origin render nothing when unset, and a blank key leaves the identity off.
+An input applies only to the deploy that passes it, so every staging deploy must pass
+`token_broker=on` again to keep the broker on. Staging's catalog carries `strad-staging-echo`, strad
+staging's `echo` slug, declared for the broker with no static header, to rehearse against. With the
+switch off, its row on Connectors carries the "broker is off" note. With it on, its presence makes
+every reused-clone spawn on staging prepare again, as any declared entry does. strad staging must list
+Zimmer staging's `client_id` before Connect can succeed, and the origin must serve
+`/oauth-client/metadata.json` publicly, because strad fetches it at every authorization.
 
 :::caution[A deploy that loses the variable turns the broker off]
 Declaring entries are then authenticated as if they did not declare. While the catalog still carries

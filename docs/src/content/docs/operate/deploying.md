@@ -533,7 +533,8 @@ render it into **both** roles only when the deploy environment sets it. Web prep
 unarchives and the worker prepares everything else, so the two must agree. Unset, the rendered
 config is exactly what it was before the variable existed. Production's deploy environment is set in
 the private companion repo, so turning it on there is a change in that repo. Staging takes it as the
-`secrets_outside_clone` input of `deploy-staging.yml` (off, on). Nothing else is needed:
+`secrets_outside_clone` input of `deploy-staging.yml` (off, on), which applies only to the deploy
+that passes it. Nothing else is needed:
 `~/.zimmer/session-secrets` is created on first use, and a running session moves over on its next
 prepare. To turn it off, deploy without it. A config written while it was on gets its values back
 on the session's next prepare.
