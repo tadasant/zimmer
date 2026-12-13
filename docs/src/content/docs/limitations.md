@@ -7759,8 +7759,11 @@ that relies on them, with nothing to replace them yet:
   (`CliSpawnEnv#apply_github_token`). `air prepare` inherits the environment, and the agent-surface
   interpolator's last link is the environment, so a `${GH_TOKEN}` in an MCP config resolves from it
   too. Removing the store link breaks `gh` and `git push` in every
-  session. The fix is a short-lived token per session, for example a GitHub App installation token
-  minted by the backend.
+  session. The fix is built but **off by default**:
+  [short-lived GitHub tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions)
+  mints a GitHub App installation token per session. Until a deployment creates the App, puts its
+  private key in the store and sets `ZIMMER_GITHUB_APP_SESSION_TOKENS=on`, sessions still get the
+  long-lived token. `on_with_fallback` gives a turn whose mint failed the long-lived token, reported.
 - **Pi's provider key.** `PiRuntimeAdapter#apply_provider_key` resolves `OPENROUTER_API_KEY` through
   the full chain into the Pi process's environment. Pi calls OpenRouter itself, so the key has to be
   in its process. The fix is built but **off by default**:
@@ -7773,6 +7776,33 @@ that relies on them, with nothing to replace them yet:
 The Connectors page also still resolves through the full chain. A server whose `${VAR}` lives only
 in the store reads as configured there, and a session that selects it fails with
 `air_secret_unresolvable`.
+
+### What short-lived GitHub tokens do not cover
+
+- **A `${GH_TOKEN}` in an MCP config.** The agent-surface interpolator resolves it from the worker's
+  environment at `air prepare`, which is still the long-lived token. Only the session process's own
+  `GH_TOKEN` is replaced.
+- **Anything that read `$GH_TOKEN` at spawn and is not `git` or `gh`.** A script calling `curl` with
+  it holds a token that dies after an hour. `git` and `gh` read the refreshed credential file.
+- **An explicit `GH_TOKEN=… gh …` inside a session.** The `gh` shim replaces it with the session's
+  own token while the credential file exists.
+- **Other repositories.** With the default `repository` scope, a session's token reaches its own
+  repository only: `gh` against a sibling repository, a fork, or a third-party upstream fails, and
+  the `public-github-write-guard` hook cannot read another repository's visibility. Set
+  `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to widen it to the installation, and
+  install the App on every owner sessions work in.
+- **Authorship.** PRs, comments and labels are authored by `<app-slug>[bot]`. Anything that
+  trusts or filters by author has to know that login first.
+- **Warm processes.** The warm process pool is off while the switch is on, so router sessions start
+  cold.
+- **The backend.** Pollers, `GithubCli` and `GithubSearchService` stay on the long-lived token,
+  which the backend is allowed to hold. So does the stored `gh auth login` credential on the box,
+  which a session running as the same user can still read from disk.
+- **Sessions share a uid.** Every session runs as the same user, so a session that goes looking can
+  read another session's credential file under `~/.zimmer/github-app-credentials/`. Each token is
+  scoped and short-lived, but the files are not isolated from one another.
+- **The private key is in the store, not in a KMS.** The worker reads it to sign each App JWT. A
+  KMS-held key that only signs would keep it out of the worker's memory too.
 
 ### What short-lived Pi keys do not cover
 

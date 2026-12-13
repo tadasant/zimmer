@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "mocha/minitest"
+
+# GithubAppSessionTokenRefreshJob and GithubAppSessionTokenRevokeJob, against a local
+# fake of GitHub's App endpoints.
+class GithubAppSessionTokenJobsTest < ActiveJob::TestCase
+  setup do
+    @api = FakeGithubAppApi.start(installations: { "tadasant" => 42 })
+    @client = @api.client
+    @dir = Dir.mktmpdir("gh-app-creds")
+    GithubAppSessionTokens.stubs(:credential_base).returns(@dir)
+    @original_mode = ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"]
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
+  end
+
+  teardown do
+    @api.stop
+    FileUtils.rm_rf(@dir)
+    @original_mode.nil? ? ENV.delete("ZIMMER_GITHUB_APP_SESSION_TOKENS") : ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = @original_mode
+  end
+
+  def mint(session)
+    GithubAppSessionTokens.mint_for_spawn!(session_id: session.id, repository: "tadasant/zimmer", client: @client)
+  end
+
+  test "refresh: nothing minted means no GitHub call and no client" do
+    GithubAppSessionTokens.expects(:client).never
+
+    GithubAppSessionTokenRefreshJob.perform_now
+    assert_empty @api.calls
+  end
+
+  test "refresh: a live session's token near expiry is replaced; one with time left is not" do
+    session = sessions(:running)
+    first = mint(session)
+
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client)
+    assert_equal first, File.read(GithubAppSessionTokens.credential_file(session.id)), "55+ minutes left: untouched"
+
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client, now: 40.minutes.from_now)
+    refute_equal first, File.read(GithubAppSessionTokens.credential_file(session.id))
+    assert_equal 1, GithubAppSessionToken.active.where(session_id: session.id).count
+  end
+
+  test "refresh: with the switch turned off, a live session's token is left to expire" do
+    session = sessions(:running)
+    first = mint(session)
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "off"
+
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client, now: 40.minutes.from_now)
+
+    assert_equal first, File.read(GithubAppSessionTokens.credential_file(session.id))
+  end
+
+  test "refresh: a session at rest has its token revoked after the grace, and one that is gone too" do
+    at_rest = sessions(:archived)
+    token = mint(at_rest)
+
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client)
+    assert GithubAppSessionToken.active.exists?(session_id: at_rest.id), "inside the grace"
+
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client, now: 10.minutes.from_now)
+    assert_includes @api.revoked, token
+    assert_equal "revoked_at_rest", GithubAppSessionToken.find_by!(session_id: at_rest.id).end_reason
+
+    gone = GithubAppSessionToken.create!(session_id: 99_999_999, repository: "tadasant/zimmer", repository_scope: "repository",
+                                         installation_id: 42, token_fingerprint: "f" * 64, expires_at: 1.minute.ago,
+                                         created_at: 1.hour.ago)
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client)
+    assert_equal "expired", gone.reload.end_reason
+  end
+
+  test "revoke job: the at-rest hook revokes the token when the session leaves running" do
+    session = sessions(:running)
+    token = mint(session)
+
+    assert_enqueued_with(job: GithubAppSessionTokenRevokeJob) { session.update!(status: "needs_input") }
+    GithubAppSessionTokens.stubs(:client).returns(@client)
+    perform_enqueued_jobs(only: GithubAppSessionTokenRevokeJob)
+
+    assert_includes @api.revoked, token
+    refute File.exist?(GithubAppSessionTokens.credential_file(session.id))
+  end
+
+  test "revoke job: a session leaving an approval wait has its token revoked too" do
+    session = sessions(:running)
+    mint(session)
+    session.update!(status: "needs_input", metadata: (session.metadata || {}).merge("blocked_on_elicitation" => true))
+    assert GithubAppSessionTokens.session_live?(session), "an approval wait keeps the process, and its token"
+
+    assert_enqueued_with(job: GithubAppSessionTokenRevokeJob) { session.update!(status: "archived") }
+  end
+
+  test "revoke job: a session holding no token enqueues nothing" do
+    assert_no_enqueued_jobs(only: GithubAppSessionTokenRevokeJob) { sessions(:running).update!(status: "needs_input") }
+  end
+end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_100100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -439,6 +439,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_100100) do
     t.index ["payload"], name: "index_gate_decisions_on_payload", using: :gin
     t.index ["source_key"], name: "index_gate_decisions_on_source_key", unique: true
     t.index ["writing_session_id"], name: "index_gate_decisions_on_writing_session_id"
+  end
+
+  create_table "github_app_session_tokens", force: :cascade do |t|
+    t.bigint "session_id", null: false
+    t.string "repository", null: false
+    t.string "repository_scope", null: false
+    t.bigint "installation_id", null: false
+    t.string "token_fingerprint", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "ended_at"
+    t.string "end_reason"
+    t.text "last_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["session_id"], name: "index_github_app_session_tokens_active", unique: true, where: "(ended_at IS NULL)"
+    t.index ["token_fingerprint"], name: "index_github_app_session_tokens_on_token_fingerprint", unique: true
   end
 
   create_table "github_pr_signals", force: :cascade do |t|

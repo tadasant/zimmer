@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# `gh`, with a session's GitHub App token read fresh on every call.
+#
+# Installed as /usr/local/bin/gh (Dockerfile), which PATH puts ahead of the real
+# binary at /usr/bin/gh.
+#
+# A session running on a GitHub App installation token (GithubAppSessionTokens) has
+# ZIMMER_GITHUB_APP_CREDENTIAL_FILE naming a file the backend rewrites before the
+# token's hour is up. Its GH_TOKEN was fixed when the process started, so this sets
+# GH_TOKEN from the file for this one `gh` child. Every other process — including
+# every session not on an App token, where the variable is unset — runs the real
+# `gh` with its environment untouched.
+#
+# The token goes only into the child's environment: never argv, never a log.
+set -u
+
+real_gh="${ZIMMER_REAL_GH:-/usr/bin/gh}"
+credential_file="${ZIMMER_GITHUB_APP_CREDENTIAL_FILE:-}"
+
+if [ -n "$credential_file" ] && [ -r "$credential_file" ]; then
+  token="$(tr -d '[:space:]' < "$credential_file")"
+  if [ -n "$token" ]; then
+    GH_TOKEN="$token" exec "$real_gh" "$@"
+  fi
+fi
+
+exec "$real_gh" "$@"
