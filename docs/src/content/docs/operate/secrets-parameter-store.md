@@ -1127,7 +1127,9 @@ ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS=gate-root:upstream-org,fork-root:upstream
 Each further owner's token is minted at spawn alongside the session's own, with the same
 permissions. It covers every repository the App's installation on that owner covers, because no
 single repository is known, so an entry is a deliberate widening. It is refreshed and revoked like
-the session's own and recorded as a row whose repository is `owner/*`. The owner is looked up with
+the session's own and recorded as a row whose repository is `owner/*`. Taking an owner out of the
+list takes effect within ten minutes for running sessions: the refresh job revokes that owner's
+token instead of re-minting it. The owner is looked up with
 `GET /orgs/{owner}/installation`, then `GET /users/{owner}/installation`.
 
 The list is the operator's, never derived from the clone. A session can add a git remote for any
@@ -1153,8 +1155,10 @@ stays authenticated. Without the variable, `bin/zimmer-gh` runs the real `gh` wi
 untouched.
 
 Both pick the token by the owner a call is about. For `git`, that is the owner in the URL. For
-`gh`, it is the owner named by `-R`/`--repo`, `GH_REPO`, a `https://github.com/<owner>/...`
-argument, or a `gh api` path that starts `repos/<owner>/`. A further owner's token is the file
+`gh`, it is the owner named by `-R`/`--repo`, a `https://github.com/<owner>/...` argument that is
+not a flag's value, `gh repo clone <owner>/...`, a `gh api` path that starts `repos/<owner>/`, or
+`GH_REPO`, in that order. A call about an owner the session holds nothing for runs on the session's
+own token, after a line naming the owner. A further owner's token is the file
 `owner-<owner>` beside the session's own. A `gh` call that names no repository is about the clone
 and gets the session's own token. So a cross-owner `gh` call has to name its repository; `gh`'s own
 remote resolution in a fork (which prefers an `upstream` remote) is not followed.
@@ -1164,8 +1168,9 @@ like the clone: `SessionUid::Lockdown` leaves `~/.zimmer/github-app-credentials`
 `SessionUid::Sandbox` hands the session's own directory to its uid before every spawn, and every
 rewrite after that is chowned to the same uid before it replaces the old file
 (`GithubAppCredentialFile`). The file is 0600 and its directory 0700, both owned by the session's
-uid, so no other session's uid can read or list them. The app reads a file back without following
-a symlink, so a link the session plants cannot point it at the app's own files.
+uid, so no other session's uid can read or list them. Because the session owns the directory, the
+app treats every name in it as hostile: a rewrite chowns through the open descriptor, never the
+path, and a read never follows a symlink, never blocks on a FIFO and reads at most 4 KiB.
 
 An isolated session has GitHub only through what its environment carries: an App token, or a token
 from the long-lived map (`GH_TOKEN`, narrowed to its owner, with routing on). The worker's stored

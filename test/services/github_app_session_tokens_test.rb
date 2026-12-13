@@ -329,4 +329,37 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
 
     assert_nil GithubAppSessionTokens.read_credential(path)
   end
+
+  test "reading a credential never blocks on a FIFO, never reads a directory, and reads a bounded amount" do
+    fifo = File.join(@dir, "fifo")
+    File.mkfifo(fifo)
+    assert_nil Timeout.timeout(5) { GithubAppSessionTokens.read_credential(fifo) }
+    assert_nil GithubAppSessionTokens.read_credential(@dir)
+
+    huge = File.join(@dir, "huge")
+    File.write(huge, "a" * 100_000)
+    assert_equal GithubAppCredentialFile::MAX_BYTES, GithubAppSessionTokens.read_credential(huge).bytesize
+  end
+
+  test "a refresh that loses the race to a spawn revokes what it minted and records nothing" do
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+    stale = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+    current = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client)
+
+    refute GithubAppSessionTokens.refresh!(stale, client: @client)
+
+    assert_equal current, File.read(GithubAppSessionTokens.credential_file(@session.id))
+    assert_equal 1, GithubAppSessionToken.active.where(session_id: @session.id).count
+    assert_equal [ current ], @api.live_tokens, "the losing refresh's token was revoked"
+  end
+
+  test "a further owner the operator has taken out of the list is recognised, per root" do
+    row = GithubAppSessionToken.new(session_id: @session.id, repository: "other-org/*")
+    @session.metadata = { "agent_root_key" => "gate" }
+
+    refute GithubAppSessionTokens.unconfigured_extra?(row, @session, env: { "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS" => "gate:other-org" })
+    assert GithubAppSessionTokens.unconfigured_extra?(row, @session, env: { "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS" => "fork:other-org" })
+    assert GithubAppSessionTokens.unconfigured_extra?(row, @session, env: {})
+    refute GithubAppSessionTokens.unconfigured_extra?(GithubAppSessionToken.new(repository: "tadasant/zimmer"), @session, env: {})
+  end
 end

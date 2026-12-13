@@ -9,6 +9,9 @@
 #     than REFRESH_BEFORE left → mint a replacement and rewrite the credential
 #     file. The git credential helper and the `gh` shim read that file on every
 #     call, so a turn of any length keeps working.
+#   * session live, but the row is a further owner's token (`owner/*`) whose owner
+#     the operator has taken out of ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS → revoke
+#     it now rather than at the session's next spawn.
 #   * session at rest or gone, and the token older than REST_GRACE → revoke it and
 #     delete the file. This retries every revoke the at-rest hook missed or failed.
 #
@@ -33,7 +36,9 @@ class GithubAppSessionTokenRefreshJob < ApplicationJob
 
     GithubAppSessionToken.active.order(:expires_at).find_each do |record|
       session = Session.find_by(id: record.session_id)
-      if GithubAppSessionTokens.session_live?(session)
+      if GithubAppSessionTokens.session_live?(session) && GithubAppSessionTokens.unconfigured_extra?(record, session)
+        GithubAppSessionTokens.revoke!(record, reason: "superseded", client: client, now: now)
+      elsif GithubAppSessionTokens.session_live?(session)
         next unless refreshing && record.expires_at <= now + GithubAppSessionTokens::REFRESH_BEFORE
 
         GithubAppSessionTokens.refresh!(record, client: client, now: now)

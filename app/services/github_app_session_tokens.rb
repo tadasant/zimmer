@@ -292,6 +292,16 @@ module GithubAppSessionTokens
 
   def owner_wide?(repository) = repository.to_s.end_with?("/#{OWNER_WIDE}")
 
+  # Whether a row is a further owner's token the operator has since taken out of
+  # EXTRA_OWNERS_VARIABLE for this session's root. The refresh job revokes such a row
+  # rather than keep re-minting a write token for an owner nobody configured any more.
+  def unconfigured_extra?(record, session, env: ENV)
+    return false unless owner_wide?(record.repository)
+
+    owner = GithubTokens.owner_from_slug(record.repository).to_s.downcase
+    !extra_owners(agent_root: session&.metadata&.dig("agent_root_key"), env: env).include?(owner)
+  end
+
   # The file a row's token is in.
   def credential_path(record)
     if owner_wide?(record.repository)
@@ -345,7 +355,8 @@ module GithubAppSessionTokens
     own.first.token
   end
 
-  # Replace a live session's token before it expires. The old token is not revoked:
+  # Replace a live session's token before it expires. False when the mint failed, or
+  # when a spawn superseded the row while this was minting (the new token is revoked). The old token is not revoked:
   # a process that read it at spawn may still be using it, and it expires on its own
   # within REFRESH_BEFORE.
   # @return [Boolean] true when a new token was written
@@ -353,7 +364,6 @@ module GithubAppSessionTokens
     minted = mint_token(record.repository, client)
     record!(session_id: record.session_id, minted: [ [ record.repository, minted ] ], client: client,
             ending: "refreshed", now: now, replacing: record)
-    true
   rescue MintError => e
     record.update_columns(last_error: e.message.truncate(500), updated_at: now)
     message = "Could not refresh the GitHub App token for session #{record.session_id}: #{e.message}"
@@ -488,6 +498,8 @@ module GithubAppSessionTokens
   rescue GithubAppClient::Error => e
     hint = e.not_found? ? " (is the GitHub App installed on #{owner}?)" : ""
     raise MintError, "#{e.message}#{hint}"
+  rescue ArgumentError => e
+    raise MintError, e.message
   end
 
   # Record minted tokens and write their files, under the session's lock.
@@ -497,8 +509,15 @@ module GithubAppSessionTokens
   #
   # @param minted [Array<Array(String, Array(GithubAppClient::Minted, String))>]
   #   [repository, [minted, scope]] pairs
+  # @return [Boolean] false when `replacing` was ended by someone else first (a spawn
+  #   superseded it while this minted); the tokens just minted are revoked then
   def record!(session_id:, minted:, client:, ending:, now:, replacing: nil)
     with_session_lock(session_id) do
+      if replacing && !replacing.reload.active?
+        revoke_minted(minted, client)
+        next false
+      end
+
       ended = GithubAppSessionToken.active.where(session_id: session_id)
       if ending == "superseded"
         revoke_superseded(session_id, client)
@@ -516,15 +535,20 @@ module GithubAppSessionTokens
       end
       # Last, so a failed row write leaves the files as they were.
       rows.zip(minted) { |row, (_repository, (token, _scope))| GithubAppCredentialFile.write(credential_path(row), token.token) }
+      true
     end
   rescue StandardError => e
     # A token nothing records would live out its hour unrevoked. Revoke them now.
+    revoke_minted(minted, client)
+    raise MintError, "could not record the minted token: #{e.class}"
+  end
+
+  def revoke_minted(minted, client)
     minted.each do |_repository, (token, _scope)|
       client.revoke_installation_token(token.token)
     rescue GithubAppClient::Error
       nil
     end
-    raise MintError, "could not record the minted token: #{e.class}"
   end
-  private_class_method :record!, :mint_token
+  private_class_method :record!, :mint_token, :revoke_minted
 end

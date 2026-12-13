@@ -33,19 +33,31 @@ module GithubAppCredentialFile
     File.chmod(0o700, dir)
     owner = File.stat(dir)
     tmp = File.join(dir, ".#{File.basename(path)}.#{SecureRandom.hex(6)}")
-    File.open(tmp, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |f| f.write(token) }
-    File.chown(owner.uid, owner.gid, tmp) unless owner.uid == Process.euid
+    File.open(tmp, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0o600) do |f|
+      # Through the descriptor (fchown), never the path: the directory is the session's,
+      # so between a close and a path-based chown it could swap `tmp` for a symlink and
+      # have the worker's CAP_CHOWN hand it any file in the container.
+      f.chown(owner.uid, owner.gid) unless owner.uid == Process.euid
+      f.write(token)
+    end
     File.rename(tmp, path)
   ensure
     FileUtils.rm_f(tmp) if tmp && File.exist?(tmp)
   end
 
-  # The token in `path`, or nil. Never follows a symlink: once the directory is a
-  # session's, the session could plant one pointing at a file only the app can read.
+  # Longer than any installation token; a file bigger than this is not one.
+  MAX_BYTES = 4096
+
+  # The token in `path`, or nil. Once the directory is a session's, the session can
+  # plant anything at that name, so this never follows a symlink, never blocks on a
+  # FIFO (NONBLOCK, then only a regular file is read) and never reads more than
+  # MAX_BYTES of a file the session made huge.
   def read(path)
-    token = File.open(path, File::RDONLY | File::NOFOLLOW, &:read).to_s.strip
+    token = File.open(path, File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |f|
+      f.stat.file? ? f.read(MAX_BYTES).to_s.strip : ""
+    end
     token.empty? ? nil : token
-  rescue SystemCallError
+  rescue SystemCallError, IOError
     nil
   end
 

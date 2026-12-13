@@ -15,15 +15,19 @@
 # A token covers one owner. When the call names a repository of another owner, the
 # token for that owner is used instead: GH_TOKEN__<OWNER> when the session's
 # environment has one, else the App token file `owner-<owner>` beside the session's
-# own (ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS). The owner is read from, in order:
+# own (ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS). The owner is the first of:
 #
-#   -R/--repo OWNER/REPO, GH_REPO, a https://github.com/OWNER/... argument, and
-#   `gh api` paths starting repos/OWNER/.
+#   1. -R/--repo OWNER/REPO (also -ROWNER/REPO and --repo=OWNER/REPO), or a
+#      https://github.com/OWNER/... argument that is not a flag's value, whichever
+#      comes first;
+#   2. `gh repo clone OWNER/REPO`;
+#   3. a `gh api` path starting repos/OWNER/;
+#   4. GH_REPO.
 #
 # A call that names none of those is about the session's own repository, as gh itself
 # resolves it from the clone, and gets the session's own token. A call about an owner
-# the session holds nothing for runs anyway (public data still reads), after a line on
-# stderr naming that owner.
+# the session holds nothing for runs anyway on the session's own fresh token (public
+# data still reads), after a line on stderr naming that owner.
 #
 # The token goes only into the child's environment: never argv, never a log.
 set -u
@@ -47,10 +51,16 @@ for arg in "$@"; do
   esac
   case "$arg" in
     --repo=*) target="$(owner_of "${arg#--repo=}")"; break ;;
-    https://github.com/*/*) target="$(owner_of "$arg")"; break ;;
+    -R?*) target="$(owner_of "${arg#-R}")"; break ;;
+    https://github.com/*/*)
+      # A URL after a flag is that flag's value (`--body <url>`), not the target.
+      case "$previous" in -*) ;; *) target="$(owner_of "$arg")"; break ;; esac ;;
   esac
   previous="$arg"
 done
+if [ -z "$target" ] && [ "${1:-}" = "repo" ] && [ "${2:-}" = "clone" ] && [ -n "${3:-}" ]; then
+  target="$(owner_of "$3")"
+fi
 if [ -z "$target" ] && [ "${1:-}" = "api" ]; then
   for arg in "${@:2}"; do
     case "$arg" in
@@ -75,6 +85,7 @@ else
     token="$(tr -d '[:space:]' < "$owner_file")"
   fi
   if [ -z "$token" ]; then
+    [ -r "$credential_file" ] && token="$(tr -d '[:space:]' < "$credential_file")"
     printf 'zimmer-gh: this session has no GitHub credential for %s. Its GitHub App token covers %s; for another owner, install the GitHub App there and add it to ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS.\n' \
       "$target" "${own_owner:-its own repository}" >&2
   fi

@@ -455,7 +455,7 @@ module CliSpawnEnv
 
     SessionUid.apply_env(env_vars, @session_uid_context)
     @logger.info "Session runs as uid #{@session_uid_context.uid} (SessionUid)"
-    warn_isolated_without_github(env_vars)
+    warn_isolated_without_github(env_vars, working_dir)
     env_vars
   end
 
@@ -465,15 +465,24 @@ module CliSpawnEnv
   # deliberately not handed over: it reaches every organization the account is in.
   # So a session that got neither says so on its timeline, rather than failing at its
   # first `git push` with nothing to explain why.
-  def warn_isolated_without_github(env_vars)
+  #
+  # Once per session: a session with no credential has none on every turn, and the
+  # first warning says everything. A clone that is not a github.com repository needs
+  # no credential and gets no warning.
+  def warn_isolated_without_github(env_vars, working_dir)
     return if env_vars[GithubTokens::DEFAULT_VARIABLE].present?
     return unless @zimmer_session_id.to_s.match?(/\A\d+\z/)
 
-    Log.create!(session_id: @zimmer_session_id, level: "warning",
-                content: "[GitHub] This session runs as its own uid and has no GitHub credential: no GitHub App " \
-                         "token was minted for its repository and no GH_TOKEN is seeded for its owner. The " \
-                         "worker's stored gh login is not shared with isolated sessions. See \"Turning on " \
-                         "session GitHub App tokens\" in the secrets and Parameter Store guide.")
+    owner = GithubTokens.owner_for_working_directory(working_dir)
+    return if owner.nil?
+
+    content = "[GitHub] This session runs as its own uid and has no GitHub credential for #{owner}: " +
+              (GithubAppSessionTokens.enabled_mode? ? "no GitHub App token was minted for its repository, and " : "") +
+              "no GH_TOKEN is seeded for #{owner}. The worker's stored gh login is not shared with isolated " \
+              "sessions. See \"Turning on session GitHub App tokens\" in the secrets and Parameter Store guide."
+    return if Log.where(session_id: @zimmer_session_id, level: "warning").where("content LIKE ?", "[GitHub] This session runs as its own uid%").exists?
+
+    Log.create!(session_id: @zimmer_session_id, level: "warning", content: content)
   rescue StandardError => e
     @logger.warn "Could not record the missing GitHub credential: #{e.class}"
   end

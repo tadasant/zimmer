@@ -96,4 +96,26 @@ class GithubAppSessionTokenJobsTest < ActiveJob::TestCase
   test "revoke job: a session holding no token enqueues nothing" do
     assert_no_enqueued_jobs(only: GithubAppSessionTokenRevokeJob) { sessions(:running).update!(status: "needs_input") }
   end
+
+  test "refresh: a further owner taken out of the list is revoked at once, not re-minted" do
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    session = sessions(:running)
+    ENV["ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS"] = "other-org"
+    GithubAppSessionTokens.mint_for_spawn!(session_id: session.id, repository: "tadasant/zimmer", client: api.client,
+                                           extra_owners: %w[other-org])
+    extra = File.read(GithubAppSessionTokens.extra_credential_file(session.id, "other-org"))
+
+    GithubAppSessionTokenRefreshJob.perform_now(client: api.client)
+    assert File.exist?(GithubAppSessionTokens.extra_credential_file(session.id, "other-org")), "still configured: kept"
+
+    ENV.delete("ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS")
+    GithubAppSessionTokenRefreshJob.perform_now(client: api.client)
+
+    assert_includes api.revoked, extra
+    refute File.exist?(GithubAppSessionTokens.extra_credential_file(session.id, "other-org"))
+    assert_equal [ "tadasant/zimmer" ], GithubAppSessionToken.active.where(session_id: session.id).pluck(:repository)
+  ensure
+    ENV.delete("ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS")
+    api&.stop
+  end
 end

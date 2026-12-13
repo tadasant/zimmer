@@ -154,10 +154,20 @@ class GithubAppCredentialScriptsTest < ActiveSupport::TestCase
     assert_equal "GH_TOKEN=ghp_mapped", shim_with_stderr(env, "pr", "list", "-R", "upstream-org/repo").first
   end
 
-  test "gh: an owner the session holds nothing for runs anyway, after a message naming it" do
+  test "gh: an owner the session holds nothing for runs anyway on the fresh own token, after a message naming it" do
     token, stderr = shim_with_stderr(APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file), "pr", "list", "-R", "elsewhere/x")
 
-    assert_equal "GH_TOKEN=ghs_fromspawn", token
+    assert_equal "GH_TOKEN=ghs_fromfile", token
     assert_match "no GitHub credential for elsewhere", stderr
+  end
+
+  test "gh: a URL that is a flag's value is not the target; -ROWNER/REPO and repo clone are" do
+    with_owner_file
+    env = APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file)
+
+    assert_equal "GH_TOKEN=ghs_fromfile",
+                 shim_with_stderr(env, "pr", "comment", "5", "--body", "https://github.com/upstream-org/repo/issues/1").first
+    assert_equal "GH_TOKEN=ghs_upstream", shim_with_stderr(env, "pr", "list", "-Rupstream-org/repo").first
+    assert_equal "GH_TOKEN=ghs_upstream", shim_with_stderr(env, "repo", "clone", "upstream-org/repo").first
   end
 end
