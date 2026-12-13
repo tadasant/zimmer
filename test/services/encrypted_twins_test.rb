@@ -139,6 +139,21 @@ class EncryptedTwinsTest < ActiveSupport::TestCase
     assert_equal 0, stats["mcp_oauth_credentials.refresh_token_ciphertext unrepairable"]
   end
 
+  test "a run resumed after its slice ran out of time counts every row once" do
+    twins_written_under_the_old_key
+    rows = McpOauthCredential.count
+    rotate_secret_key_base!
+    entry = PostDeployTask::Registry.all.find { |e| e.task_name == TASK }
+    run = PostDeployTaskRun.create!(version: "#{entry.version}-#{SecureRandom.hex(4)}", name: entry.task_name, status: "pending")
+    assert run.claim!(owner: "test")
+
+    assert_equal PostDeployTask::CONTINUE, entry.task_class.new(run: run, deadline: 1.minute.ago).up
+    assert_nil entry.task_class.new(run: run.reload).up
+
+    assert_equal rows, run.reload.stats["mcp_oauth_credentials.access_token_ciphertext checked"]
+    assert_equal rows, run.stats["mcp_oauth_credentials.access_token_ciphertext repaired"]
+  end
+
   test "zero rows: the task succeeds and reports zeros" do
     McpBrokeredToken.delete_all
     McpBrokerGrant.delete_all

@@ -22,8 +22,15 @@
 # - .repair! (run by the RepairEncryptedTwinsAfterKeyChange post-deploy task) brings
 #   every row into line from its plaintext;
 # - .assert_ready_for_contract! fails closed, with counts, while any twin is faulty.
-#   Every contract step calls it first (TwinContractGuardTest fails CI on a
-#   migration or post-deploy task that touches the plaintext columns without it).
+#   Both contract steps call it first: the read switch (from a post-deploy task it
+#   ships with) and the step that NULLs the plaintext (TwinContractGuardTest fails
+#   CI on a migration or post-deploy task that NULLs it without the guard). It cannot
+#   pass once the plaintext is NULL, which is the point: it gates that step, not the
+#   later column drop.
+#
+# .repair! uses McpOauthCredential#mirror_plaintext_secrets!, which the first
+# contract step removes; after that the plaintext is no longer a source of truth and
+# there is nothing to repair from.
 #
 # Neither ever logs or returns a secret: only counts.
 module EncryptedTwins

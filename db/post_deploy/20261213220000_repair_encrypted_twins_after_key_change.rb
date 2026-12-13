@@ -11,6 +11,8 @@
 # - McpBrokerGrant#access_token / #refresh_token and McpBrokeredToken#token have no
 #   plaintext copy. Counted only: a grant is recovered by Disconnect and Connect on
 #   /token-broker, a child token expires on its own (docs: auth/token-broker.md).
+#   Only tokens still in use (live, revoke_pending) are counted; expired, revoked and
+#   already-unreadable rows need nothing.
 #
 # A post-deploy task rather than a migration: it needs the application's
 # encryption keys and the model's write path.
@@ -31,7 +33,9 @@ class RepairEncryptedTwinsAfterKeyChange < PostDeployTask
     outcome = sweep(McpOauthCredential.all, batch_size: 200) do |batch|
       counts = EncryptedTwins.empty_counts
       batch.each { |credential| EncryptedTwins.repair!(credential, counts) }
-      checkpoint!(**accumulate(counts))
+      # Counts and cursor in one write, so a slice that dies before it is swept
+      # again rather than counted twice.
+      checkpoint!(cursor: cursor.merge("sweep_last_id" => batch.last.id), **accumulate(counts))
     end
     return outcome if outcome == CONTINUE
 
@@ -56,7 +60,7 @@ class RepairEncryptedTwinsAfterKeyChange < PostDeployTask
 
   def broker_counts
     grants = McpBrokerGrant.find_each.map { |grant| [ grant, unreadable_attributes(grant, %i[access_token refresh_token]) ] }
-    tokens = McpBrokeredToken.find_each.map { |token| [ token, unreadable_attributes(token, %i[token]) ] }
+    tokens = McpBrokeredToken.where(state: %w[live revoke_pending]).find_each.map { |token| [ token, unreadable_attributes(token, %i[token]) ] }
 
     out = {}
     { "mcp_broker_grants" => [ grants, %i[access_token refresh_token] ],

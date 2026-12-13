@@ -135,6 +135,9 @@ unusable rather than failing:
 - **Disconnect** forgets the grant and every token under it, without revoking anything, because
   revoking needs the token. **Connect** then creates a new grant. The page offers no Reconnect on an
   unreadable grant; a consent that does replace one says so.
+- The `RepairEncryptedTwinsAfterKeyChange` post-deploy task logs how many grants and in-use child
+  tokens it found unreadable (see [Almost nothing is encrypted at rest](/auth/overview/#almost-nothing-is-encrypted-at-rest)). It cannot repair them:
+  they have no other copy.
 - A child token that cannot be decrypted is marked `unreadable`: it cannot be revoked and expires on
   its own, within six hours. The page counts such tokens and says until when they stay valid. While
   the grant is in place, the row is kept until then and for a week after; Disconnect deletes it.
