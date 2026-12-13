@@ -76,6 +76,11 @@ class McpOauthCredential < ApplicationRecord
   # and whatever calls it: to the mirror a NULL plaintext means a cleared secret,
   # so once plaintext is being NULLed it would erase the only copy.
   #
+  # Each contract step calls EncryptedTwins.assert_ready_for_contract! first: it
+  # fails closed while any twin is unreadable (a changed SECRET_KEY_BASE), missing
+  # or stale, and TwinContractGuardTest fails CI on a step that does not call it.
+  # EncryptedTwins.repair! is the fix it points to.
+  #
   # The keys come from config/initializers/active_record_encryption.rb.
   SECRET_COLUMNS = %w[access_token refresh_token client_secret].freeze
 
