@@ -25,8 +25,11 @@ class EncryptedTwinsTest < ActiveSupport::TestCase
     @context.key_provider = ActiveRecord::Encryption::DerivedSecretKeyProvider.new(primary)
   end
 
-  def raw(credential, column)
-    McpOauthCredential.where(id: credential.id).pick(column)
+  # The stored bytes. `pick` would decrypt an encrypted column.
+  def raw(credential, column) = raw_column(McpOauthCredential, credential.id, column)
+
+  def raw_column(model, id, column)
+    model.connection.select_value(model.sanitize_sql([ "SELECT #{column} FROM #{model.table_name} WHERE id = ?", id ]))
   end
 
   def twins_written_under_the_old_key
@@ -153,7 +156,7 @@ class EncryptedTwinsTest < ActiveSupport::TestCase
   test "broker rows have no source of truth: counted unrepairable and left alone" do
     grant = McpBrokerGrant.create!(authorization_server: "https://strad.example.com", token_endpoint: "https://strad.example.com/t",
       resource: "https://strad.example.com/mcp", client_id: "c", access_token: "a", refresh_token: "r")
-    before = McpBrokerGrant.where(id: grant.id).pick(:access_token)
+    before = raw_column(McpBrokerGrant, grant.id, :access_token)
     rotate_secret_key_base!
 
     stats, log = run_task
@@ -161,7 +164,7 @@ class EncryptedTwinsTest < ActiveSupport::TestCase
     assert_equal 1, stats["mcp_broker_grants.access_token unreadable"]
     assert_equal 1, stats["mcp_broker_grants.access_token unrepairable"]
     assert_equal 0, stats["mcp_broker_grants.access_token repaired"]
-    assert_equal before, McpBrokerGrant.where(id: grant.id).pick(:access_token)
+    assert_equal before, raw_column(McpBrokerGrant, grant.id, :access_token)
     assert_match(/mcp_broker_grants\.access_token checked=1 unreadable=1 repaired=0 unrepairable=1/, log)
   end
 end
