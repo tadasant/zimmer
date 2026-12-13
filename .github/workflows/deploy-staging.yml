@@ -52,6 +52,26 @@ on:
         type: string
         required: false
         default: ""
+      secrets_outside_clone:
+        description: >-
+          Keep resolved secrets out of session clones (ZIMMER_SECRETS_OUTSIDE_CLONE).
+          "off" leaves it unset, which renders the config exactly as before; "on"
+          sets it on both roles. Turning it off again needs no special deploy: a
+          config written while it was on gets its values back on the next prepare.
+        type: choice
+        options: [ "off", "on" ]
+        required: false
+        default: "off"
+      token_broker:
+        description: >-
+          The session token broker (ZIMMER_TOKEN_BROKER_ENABLED). "off" leaves it unset;
+          "on" sets it on both roles. Turn it on only after the authorization server is
+          Connected on /token-broker. Needs the OAuth client identity
+          (STAGING_OAUTH_CLIENT_BASE_URL variable + STAGING_OAUTH_CLIENT_SIGNING_KEYS secret).
+        type: choice
+        options: [ "off", "on" ]
+        required: false
+        default: "off"
       remove_cloudflared:
         description: >-
           Take the optional Cloudflare Tunnel connector off the droplet (and its token).
@@ -630,6 +650,15 @@ jobs:
           # Per-session uids: empty (the default) renders the config exactly as before.
           ZIMMER_SESSION_UID: ${{ inputs.session_uid == 'on' && '1' || (inputs.session_uid == 'rollback' && '0' || '') }}
           ZIMMER_SESSION_UID_ROOTS: ${{ inputs.session_uid_roots }}
+          # Secrets outside the clone: empty (the default) renders nothing, so the
+          # config is exactly what it was without the switch.
+          ZIMMER_SECRETS_OUTSIDE_CLONE: ${{ inputs.secrets_outside_clone == 'on' && '1' || '' }}
+          # The token broker and the OAuth client identity it needs. The origin is a
+          # repository variable (not a secret); the signing key is a secret. Either unset
+          # leaves the identity off, and the broker cannot connect.
+          ZIMMER_TOKEN_BROKER_ENABLED: ${{ inputs.token_broker == 'on' && 'true' || '' }}
+          ZIMMER_OAUTH_CLIENT_BASE_URL: ${{ vars.STAGING_OAUTH_CLIENT_BASE_URL }}
+          STAGING_OAUTH_CLIENT_SIGNING_KEYS: ${{ secrets.STAGING_OAUTH_CLIENT_SIGNING_KEYS }}
           # Pin the domain to this host inside the containers (config/deploy.yml). On
           # staging DNS already points at this box, so this changes where nothing goes --
           # it is armed here so that the mechanism production needs behind the optional
@@ -747,6 +776,15 @@ jobs:
             echo "::warning::Parameter Store is OFF: STAGING_ZIMMER_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON is unset."
             echo "::warning::Staging boots fine and every \${VAR} resolves from staging.yml.enc as before --"
             echo "::warning::the store link is simply absent. The Connectors page names the reason."
+          fi
+          # The token broker needs Zimmer's OAuth client identity: an origin and a key.
+          # Without either, the deploy is healthy but Connect can never succeed.
+          if [ -n "${ZIMMER_OAUTH_CLIENT_BASE_URL:-}" ] && [ -n "${STAGING_OAUTH_CLIENT_SIGNING_KEYS:-}" ]; then
+            echo "✅ OAuth client identity ON (${ZIMMER_OAUTH_CLIENT_BASE_URL}/oauth-client/metadata.json)"
+          elif [ -n "${ZIMMER_TOKEN_BROKER_ENABLED:-}" ]; then
+            echo "::warning::token_broker is on but the OAuth client identity is off: set the"
+            echo "::warning::STAGING_OAUTH_CLIENT_BASE_URL variable and the STAGING_OAUTH_CLIENT_SIGNING_KEYS"
+            echo "::warning::secret, or Connect on /token-broker cannot succeed."
           fi
           # Same reasoning as the SSH key: unset is survivable and completely
           # invisible from outside a session -- the app boots healthy and only the
