@@ -765,6 +765,49 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
     t.index ["variable", "created_at"], name: "index_managed_secret_writes_on_variable_and_created_at"
   end
 
+  create_table "mcp_broker_grants", force: :cascade do |t|
+    t.string "authorization_server", null: false
+    t.string "issuer"
+    t.string "token_endpoint", null: false
+    t.string "revocation_endpoint"
+    t.string "resource", null: false
+    t.string "client_id", null: false
+    t.text "access_token"
+    t.text "refresh_token"
+    t.datetime "access_token_expires_at"
+    t.string "scope"
+    t.string "status", default: "active", null: false
+    t.text "last_error"
+    t.datetime "last_refreshed_at"
+    t.datetime "consented_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["authorization_server"], name: "index_mcp_broker_grants_on_authorization_server", unique: true
+  end
+
+  create_table "mcp_brokered_tokens", force: :cascade do |t|
+    t.bigint "mcp_broker_grant_id", null: false
+    t.bigint "session_id"
+    t.string "purpose", null: false
+    t.string "label", null: false
+    t.string "scope", null: false
+    t.text "token", null: false
+    t.string "state", default: "live", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "revoke_requested_at"
+    t.datetime "next_revoke_attempt_at"
+    t.datetime "revoked_at"
+    t.integer "revoke_attempts", default: 0, null: false
+    t.text "last_revoke_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["mcp_broker_grant_id", "purpose", "scope", "state"], name: "index_mcp_brokered_tokens_on_grant_purpose_scope_state"
+    t.index ["mcp_broker_grant_id"], name: "index_mcp_brokered_tokens_on_mcp_broker_grant_id"
+    t.index ["session_id", "state"], name: "index_mcp_brokered_tokens_on_session_id_and_state"
+    t.index ["session_id"], name: "index_mcp_brokered_tokens_on_session_id"
+    t.index ["state", "next_revoke_attempt_at"], name: "index_mcp_brokered_tokens_on_state_and_next_revoke_attempt_at"
+  end
+
   create_table "mcp_event_webhook_subscriptions", force: :cascade do |t|
     t.bigint "trigger_condition_id"
     t.string "token", null: false
@@ -796,7 +839,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
     t.string "credential_key", null: false
     t.string "client_id", null: false
     t.string "client_secret"
-    t.text "access_token", null: false
+    t.text "access_token"
     t.text "refresh_token"
     t.datetime "expires_at"
     t.string "scopes"
@@ -805,6 +848,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
     t.datetime "updated_at", null: false
     t.string "resource"
     t.boolean "refresh_token_unsupported", default: false, null: false
+    t.text "access_token_ciphertext"
+    t.text "refresh_token_ciphertext"
+    t.text "client_secret_ciphertext"
     t.index ["credential_key"], name: "index_mcp_oauth_credentials_on_credential_key", unique: true
     t.index ["server_name", "server_url"], name: "index_mcp_oauth_credentials_on_server_name_and_server_url", unique: true
   end
@@ -828,6 +874,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
     t.datetime "updated_at", null: false
     t.string "resource"
     t.boolean "manual", default: false, null: false
+    t.string "broker_authorization_server"
     t.index ["expires_at"], name: "index_mcp_oauth_pending_flows_on_expires_at"
     t.index ["session_id", "server_name"], name: "index_mcp_oauth_pending_flows_on_session_id_and_server_name", unique: true
     t.index ["session_id"], name: "index_mcp_oauth_pending_flows_on_session_id"
@@ -1897,6 +1944,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_230000) do
   add_foreign_key "live_setting_changes", "live_conversations", on_delete: :nullify
   add_foreign_key "live_usage_events", "live_conversations", on_delete: :nullify
   add_foreign_key "logs", "sessions", on_delete: :cascade
+  add_foreign_key "mcp_brokered_tokens", "mcp_broker_grants", on_delete: :cascade
+  add_foreign_key "mcp_brokered_tokens", "sessions", on_delete: :nullify
   add_foreign_key "mcp_event_webhook_subscriptions", "trigger_conditions", on_delete: :nullify
   add_foreign_key "mcp_oauth_pending_flows", "sessions", on_delete: :cascade
   add_foreign_key "merge_attestations", "human_messages", on_delete: :nullify
