@@ -34,8 +34,7 @@ class FakeEventsMcpServer
   attr_accessor :page_size
   # The delivery modes `events/list` advertises; add "webhook" to exercise webhook mode.
   attr_accessor :delivery
-  # The optional `title` on the event type `events/list` describes; nil sends none, as a server
-  # built before the spec added it does.
+  # The optional `title` on the event type `events/list` describes; nil sends none.
   attr_accessor :descriptor_title
   # A JSON-RPC error to answer events/subscribe with, e.g. [-32027, "CallbackEndpointError", {"reason" => "challenge_failed"}].
   attr_accessor :refuse_subscribe

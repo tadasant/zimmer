@@ -45,9 +45,15 @@ class McpEvents::ClientTest < ActiveSupport::TestCase
     assert_nil McpEvents::Sources.send(:from_cache, source.to_h.merge("events" => [ descriptor.to_h.except("title") ])).events.sole.title
   end
 
-  test "ignores a title that is not a string" do
+  test "ignores a title that is not a string or is blank, and strips one that is padded" do
     @server.descriptor_title = { "en" => "Slack message posted" }
     assert_nil @client.list_events.sole.title
+
+    @server.descriptor_title = "   "
+    assert_nil @client.list_events.sole.title
+
+    @server.descriptor_title = "  Slack message posted "
+    assert_equal "Slack message posted", @client.list_events.sole.title
   end
 
   test "polls from now, then from a cursor" do

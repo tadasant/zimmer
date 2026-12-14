@@ -32,7 +32,7 @@ format changes, strad changes first, and Zimmer accepts both shapes for one rele
 | --- | --- |
 | Capability under `capabilities.extensions["io.modelcontextprotocol/events"]` | Read from the `initialize` result (see deviations) |
 | `events/list` with `nextCursor` paging | `McpEvents::Client#list_events`, up to 10 pages |
-| An event type's optional `title` (published copy) | Kept on the descriptor; the trigger form shows it, and shows `name` when it is absent. A title that is not a string is dropped |
+| An event type's optional `title` (published copy) | Kept on the descriptor; the trigger form shows it, and shows `name` when it is absent. A title that is not a string, or is blank, is dropped; surrounding whitespace is stripped |
 | `events/poll` (`name`, `arguments`, `cursor`, `maxEvents`) | `McpEvents::Client#poll`, 50 events a request |
 | `null` cursor means "from now" | Used to baseline a new condition |
 | `hasMore` | Followed for up to 5 pages a tick |
@@ -151,4 +151,4 @@ Zimmer's `POST /mcp` publishes `session.message` and `session.state_changed`
   change triggers `notifications/events/list_changed` (out of scope: not implemented); the delivery-mode
   bullets became links (editorial). `ext-events` also now publishes `schema/beta/schema.ts` and
   `schema/beta/schema.json`, a structural JSON Schema (non-normative; not adopted). No wire-breaking
-  change. Strad already serves `title` on its event types.
+  change. Strad serves `title` on its event types from tadasant/strad PR 661.
