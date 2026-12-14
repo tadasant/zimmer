@@ -255,12 +255,14 @@ export default class extends Controller {
         events.forEach((descriptor) => {
           const option = document.createElement("option")
           option.value = descriptor.name
-          option.textContent = descriptor.description || descriptor.name
+          // The spec's optional display name, then the description; a datalist shows the name as the value.
+          option.textContent = [ descriptor.title, descriptor.description ].filter(Boolean).join(" — ") || descriptor.name
           list.appendChild(option)
         })
         const described = events.map((descriptor) => {
           const args = Object.keys((descriptor.inputSchema && descriptor.inputSchema.properties) || {})
-          return `${descriptor.name}${args.length ? ` (arguments: ${args.join(", ")})` : ""}`
+          const label = descriptor.title ? `${descriptor.title} (${descriptor.name})` : descriptor.name
+          return `${label}${args.length ? ` — arguments: ${args.join(", ")}` : ""}`
         })
         setStatus(events.length ? `Publishes: ${described.join("; ")}` : `${server} publishes no events right now.`)
       })

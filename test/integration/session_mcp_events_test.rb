@@ -52,6 +52,7 @@ class SessionMcpEventsTest < ActionDispatch::IntegrationTest
   test "lists both event types with schemas" do
     events = rpc("events/list")["result"]["events"]
     assert_equal %w[session.message session.state_changed], events.map { |event| event["name"] }
+    assert_equal [ "Session message", "Session state changed" ], events.map { |event| event["title"] }
     events.each do |event|
       assert_equal [ "poll" ], event["delivery"]
       assert event["inputSchema"]["properties"].key?("session_id")

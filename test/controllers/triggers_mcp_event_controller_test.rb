@@ -139,13 +139,16 @@ class TriggersMcpEventControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "both surfaces answer which servers publish events" do
+    @server.descriptor_title = "Slack message posted"
     get mcp_event_sources_triggers_path(server: "slack-zimmer"), as: :json
     assert_response :success
     assert_equal [ FakeEventsMcpServer::EVENT_NAME ], response.parsed_body["sources"].sole["events"].map { |event| event["name"] }
+    assert_equal "Slack message posted", response.parsed_body["sources"].sole["events"].sole["title"]
 
     get mcp_event_sources_api_v1_triggers_path(server: "slack-zimmer"), headers: { "X-API-Key" => @api_key }, as: :json
     assert_response :success
     assert response.parsed_body["publishes_events"]
+    assert_equal "Slack message posted", response.parsed_body["sources"].sole["events"].sole["title"]
 
     get mcp_event_sources_api_v1_triggers_path(server: "no-such-server"), headers: { "X-API-Key" => @api_key }, as: :json
     assert_response :service_unavailable

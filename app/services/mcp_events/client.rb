@@ -14,8 +14,15 @@ module McpEvents
   # extension off the `initialize` result, which is what strad answers today. The pin page records
   # that deviation.
   class Client < McpApps::Client
-    # One event type, as `events/list` described it.
-    Descriptor = Data.define(:name, :description, :delivery, :input_schema, :payload_schema) do
+    # One event type, as `events/list` described it. `title` is its optional display name: nil when
+    # the server sends none, or one that is not a non-blank string. The trigger form then shows the
+    # name, as the spec says a client should.
+    Descriptor = Data.define(:name, :title, :description, :delivery, :input_schema, :payload_schema) do
+      def initialize(name:, description:, delivery:, input_schema:, payload_schema:, title: nil)
+        super(name:, title: title.is_a?(String) ? title.strip.presence : nil, description:, delivery:,
+              input_schema:, payload_schema:)
+      end
+
       def pollable?
         delivery.include?("poll")
       end
@@ -25,7 +32,7 @@ module McpEvents
       end
 
       def to_h
-        { "name" => name, "description" => description, "delivery" => delivery,
+        { "name" => name, **(title ? { "title" => title } : {}), "description" => description, "delivery" => delivery,
           "inputSchema" => input_schema, "payloadSchema" => payload_schema }
       end
     end
@@ -186,6 +193,7 @@ module McpEvents
       delivery = Array(raw["delivery"]).map(&:to_s)
       Descriptor.new(
         name: name,
+        title: raw["title"],
         description: raw["description"].to_s,
         delivery: delivery,
         input_schema: raw["inputSchema"].is_a?(Hash) ? raw["inputSchema"] : {},
