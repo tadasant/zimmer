@@ -7,7 +7,8 @@ description: Which revision of the MCP Events extension (SEP-3415) Zimmer's mcp_
 extension**, SEP-3415. It merged as Final on 2026-11-19, and the extension can still be revised. This page is
 the pin: the revision the code was written against, as a client and, for
 [its own sessions' events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events), as a server, which parts of it are built, and where the code
-departs from it on purpose. `McpEvents::SPEC_REVISION` holds the same revision.
+departs from it on purpose. `McpEvents::SPEC_REVISION` holds the same SEP revision, and
+`McpEvents::PUBLISHED_SPEC_REVISION` the revision of the published copy.
 
 **Before changing anything under `McpEvents`, `SessionEvents`, `Mcp::EventsExtension`, `McpEventTriggerPollerJob` or the `mcp_event`
 condition, check whether the SEP has moved past this pin.** If it has, bring the code, its tests and
@@ -21,7 +22,8 @@ format changes, strad changes first, and Zimmer accepts both shapes for one rele
 | --- | --- |
 | Proposal | SEP-3415, "Events Extension" (status Final, Extensions Track; merged 2026-11-19) |
 | Source | `seps/3415-events-extension.md` on `main` of `modelcontextprotocol/modelcontextprotocol`, with a docs copy that has the same body at `docs/seps/3415-events-extension.mdx`. Diff against the landed text from now on, not the closed PR |
-| Revision | `bbc31f8` (2026-11-20). The normative text is also published at `specification/beta/events/events.mdx` in `modelcontextprotocol/ext-events`; check both |
+| Revision | `bbc31f8` (2026-11-20) |
+| Published copy | `specification/beta/events/events.mdx` in `modelcontextprotocol/ext-events`, at `537c03d` (2026-12-11). It is edited apart from the SEP, so check both |
 | Extension id | `io.modelcontextprotocol/events` |
 
 ## What is implemented as a client
@@ -30,6 +32,7 @@ format changes, strad changes first, and Zimmer accepts both shapes for one rele
 | --- | --- |
 | Capability under `capabilities.extensions["io.modelcontextprotocol/events"]` | Read from the `initialize` result (see deviations) |
 | `events/list` with `nextCursor` paging | `McpEvents::Client#list_events`, up to 10 pages |
+| An event type's optional `title` (published copy) | Kept on the descriptor; the trigger form shows it, and shows `name` when it is absent. A title that is not a string is dropped |
 | `events/poll` (`name`, `arguments`, `cursor`, `maxEvents`) | `McpEvents::Client#poll`, 50 events a request |
 | `null` cursor means "from now" | Used to baseline a new condition |
 | `hasMore` | Followed for up to 5 pages a tick |
@@ -63,7 +66,7 @@ Zimmer's `POST /mcp` publishes `session.message` and `session.state_changed`
 | --- | --- |
 | Capability under `capabilities.extensions["io.modelcontextprotocol/events"]` | Declared on `initialize`, empty settings (`listChanged` false), only for a connection that can read sessions (`Mcp::EventsExtension`) |
 | `-32601` from a server that does not offer it | Yes: no `events/*` method is registered |
-| `events/list` | Both event types, one page, `delivery: ["poll"]` |
+| `events/list` | Both event types, one page, `delivery: ["poll"]`, each with a `title` ("Session message", "Session state changed") |
 | `events/poll` (`name`, `arguments`, `cursor`, `maxEvents`, `maxAgeMs`) | `SessionEvents::Feed`; `maxEvents` defaults to 50, at most 200 |
 | `null` cursor means "from now" | Yes |
 | `hasMore`, `nextPollMs` (5 seconds), `truncated` | Yes; `truncated` past 14 days of retention (what is kept is still served), past a `maxAgeMs` floor that skipped events, or on a cursor from a database whose transaction counter was reset |
@@ -140,3 +143,12 @@ Zimmer's `POST /mcp` publishes `session.message` and `session.state_changed`
 - **2026-11-24, still `bbc31f8`.** The SEP file has not changed since the pin, and neither has the
   `ext-events` copy (`main` compared with `c77b843`: identical). No drift to classify. The server half was
   implemented against this revision: `events/list` and `events/poll` on Zimmer's own `POST /mcp`.
+- **2026-12-14, SEP still `bbc31f8`; published copy `c77b843` → `537c03d`.** The SEP file on `main` has
+  not changed. The `ext-events` copy has. Changes, classified: an event type's descriptor gains an
+  optional `title`, "a human-readable name for display", and a client SHOULD display `name` when it is
+  absent (additive: Zimmer keeps it, shows it on the trigger form, and gives its own two event types
+  one; descriptors with and without it are both accepted); `title` joins the descriptor fields whose
+  change triggers `notifications/events/list_changed` (out of scope: not implemented); the delivery-mode
+  bullets became links (editorial). `ext-events` also now publishes `schema/beta/schema.ts` and
+  `schema/beta/schema.json`, a structural JSON Schema (non-normative; not adopted). No wire-breaking
+  change. Strad already serves `title` on its event types.

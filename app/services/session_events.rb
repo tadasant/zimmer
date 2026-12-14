@@ -45,6 +45,7 @@ module SessionEvents
     [
       {
         name: MESSAGE,
+        title: "Session message",
         description: "Fires when a session reports to whoever started it: it is done, has news or a question, or " \
                      "cannot do what it was given. The message is written by an agent.",
         delivery: [ "poll" ],
@@ -67,6 +68,7 @@ module SessionEvents
       },
       {
         name: STATE_CHANGED,
+        title: "Session state changed",
         description: "Fires when a session comes to rest in needs_input (and is still there after a short settle " \
                      "window), fails, or is archived.",
         delivery: [ "poll" ],

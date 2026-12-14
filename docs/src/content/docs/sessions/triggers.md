@@ -836,7 +836,8 @@ A server publishes events if its `initialize` result declares `io.modelcontextpr
 `capabilities.extensions`. `McpEventSourcesRefreshJob` asks every remote catalog server every six
 hours, and keeps the ones that declare it, with their event types, as a roster in the cache. The
 form's server field suggests from that roster. Choosing a server asks that one server live, and the
-event field then suggests its event types and says what arguments each takes. The same two reads are
+event field then suggests its event types, each by its `title` when the server gives one (by its name
+when it does not), and says what arguments each takes. The same two reads are
 `GET /api/v1/triggers/mcp_event_sources[?server=<name>]` and the `list_mcp_event_sources` MCP tool.
 
 Saving checks the configuration's shape: the server is a remote catalog server, the event name is

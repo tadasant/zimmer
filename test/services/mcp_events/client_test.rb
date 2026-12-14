@@ -27,6 +27,29 @@ class McpEvents::ClientTest < ActiveSupport::TestCase
     assert_equal({ "addressed_to_bot" => { "type" => "boolean" } }, descriptor.input_schema["properties"])
   end
 
+  test "an event type without a title has none, and its name stands in for display" do
+    descriptor = @client.list_events.sole
+    assert_nil descriptor.title
+    assert_not descriptor.to_h.key?("title")
+  end
+
+  test "keeps an event type's optional title, and round-trips it through the cached listing" do
+    @server.descriptor_title = "Slack message posted"
+    descriptor = @client.list_events.sole
+    assert_equal "Slack message posted", descriptor.title
+    assert_equal "Slack message posted", descriptor.to_h["title"]
+
+    source = McpEvents::Sources::Source.new(server_name: "slack", title: "Slack", events: [ descriptor ])
+    cached = McpEvents::Sources.send(:from_cache, source.to_h)
+    assert_equal "Slack message posted", cached.events.sole.title
+    assert_nil McpEvents::Sources.send(:from_cache, source.to_h.merge("events" => [ descriptor.to_h.except("title") ])).events.sole.title
+  end
+
+  test "ignores a title that is not a string" do
+    @server.descriptor_title = { "en" => "Slack message posted" }
+    assert_nil @client.list_events.sole.title
+  end
+
   test "polls from now, then from a cursor" do
     first = @client.poll(name: FakeEventsMcpServer::EVENT_NAME, arguments: {}, cursor: nil)
     assert_empty first.events

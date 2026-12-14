@@ -781,10 +781,10 @@ read sessions — it carries `get_session`, so the default surface, `sessions`, 
 `events/list` and `events/poll`. Any other connection is offered nothing and answers `events/*` with
 Method not found. A connection fenced by `allowed_agent_roots` gets those roots' events and no others.
 
-| Event | Fires when | Filters |
-| --- | --- | --- |
-| `session.message` | a session reports to whoever started it ([`message_parent`](#message_parent-the-action-with-no-target)) | `session_id`, `parent_session_id`, `reason` |
-| `session.state_changed` | a session comes to rest in `needs_input` (and is still there after the 30-second settle window), fails, or is archived | `session_id`, `parent_session_id`, `state` |
+| Event | Title | Fires when | Filters |
+| --- | --- | --- | --- |
+| `session.message` | Session message | a session reports to whoever started it ([`message_parent`](#message_parent-the-action-with-no-target)) | `session_id`, `parent_session_id`, `reason` |
+| `session.state_changed` | Session state changed | a session comes to rest in `needs_input` (and is still there after the 30-second settle window), fails, or is archived | `session_id`, `parent_session_id`, `state` |
 
 Every event carries `sessionId`, `parentSessionId`, `title`, `agentRoot` and `sessionUrl`. A
 `session.message` adds `reason` and `message`, cut at 10,000 characters with `messageTruncated` saying

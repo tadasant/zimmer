@@ -34,6 +34,9 @@ class FakeEventsMcpServer
   attr_accessor :page_size
   # The delivery modes `events/list` advertises; add "webhook" to exercise webhook mode.
   attr_accessor :delivery
+  # The optional `title` on the event type `events/list` describes; nil sends none, as a server
+  # built before the spec added it does.
+  attr_accessor :descriptor_title
   # A JSON-RPC error to answer events/subscribe with, e.g. [-32027, "CallbackEndpointError", {"reason" => "challenge_failed"}].
   attr_accessor :refuse_subscribe
   # deliveryStatus on every subscribe answer.
@@ -163,11 +166,12 @@ class FakeEventsMcpServer
   def descriptor
     {
       "name" => EVENT_NAME,
+      "title" => descriptor_title,
       "description" => "A message was posted in a conversation the bot is in.",
       "delivery" => delivery,
       "inputSchema" => { "type" => "object", "properties" => { "addressed_to_bot" => { "type" => "boolean" } } },
       "payloadSchema" => { "type" => "object", "properties" => { "channel_id" => { "type" => "string" }, "text" => { "type" => "string" } } }
-    }
+    }.compact
   end
 
   def subscribe(params)

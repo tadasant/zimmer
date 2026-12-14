@@ -18,15 +18,21 @@
 # the sender: the receiver's path gets a service-token policy the delivering server presents, and the
 # per-subscription HMAC is checked behind it (see limitations.md and triggers.md).
 #
-# SEP-3415 merged as Final on 2026-11-19. SPEC_REVISION is the commit this implementation was
-# checked against; docs/src/content/docs/sessions/mcp-events-spec-pin.md records what it covers and
-# where it deliberately deviates. Bring both up to date whenever the SEP moves.
+# SEP-3415 merged as Final on 2026-11-19. SPEC_REVISION is the SEP commit this implementation was
+# checked against, and PUBLISHED_SPEC_REVISION the commit of the published copy in
+# modelcontextprotocol/ext-events, which moves on its own; docs/src/content/docs/sessions/mcp-events-spec-pin.md
+# records what it covers and where it deliberately deviates. Bring all three up to date whenever
+# either text moves.
 module McpEvents
   # The extension's identifier, under `capabilities.extensions` in what a server declares.
   EXTENSION_ID = "io.modelcontextprotocol/events"
 
   # The SEP-3415 revision this implementation follows.
   SPEC_REVISION = "bbc31f8ded5762eae4df115b93942f5e71c8b3a7"
+
+  # The ext-events revision of the published specification (`specification/beta/events/events.mdx`)
+  # this implementation follows.
+  PUBLISHED_SPEC_REVISION = "537c03d0815f422ce2b347651185164d53abbd32"
 
   # The extension's error codes, by name. The SEP calls the numbers provisional, so nothing else
   # names them.

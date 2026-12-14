@@ -9,7 +9,8 @@ module Mcp
 
       description <<~DESC
         List the catalog MCP servers that publish events through the MCP Events extension (draft
-        SEP-3415), with each event type's `inputSchema` (the `arguments` an `mcp_event` trigger
+        SEP-3415), with each event type's optional `title` (its display name; show `name` when it
+        is absent), `inputSchema` (the `arguments` an `mcp_event` trigger
         condition sends with every poll) and `payloadSchema` (the fields a prompt template can name
         as `{{event.<field>|untrusted}}` or `{{event.<field>|id}}`).
 

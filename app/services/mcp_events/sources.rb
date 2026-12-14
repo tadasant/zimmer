@@ -125,7 +125,7 @@ module McpEvents
           title: hash["title"],
           events: Array(hash["events"]).map do |event|
             Client::Descriptor.new(
-              name: event["name"], description: event["description"], delivery: Array(event["delivery"]),
+              name: event["name"], title: event["title"], description: event["description"], delivery: Array(event["delivery"]),
               input_schema: event["inputSchema"] || {}, payload_schema: event["payloadSchema"] || {}
             )
           end
