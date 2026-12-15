@@ -60,14 +60,187 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
     end
   end
 
+  test "feeds stdin larger than a pipe buffer to a child that answers as it reads" do
+    data = "x" * 1_000_000
+    out, _err, status = BoundedSubprocess.run([ "cat" ], stdin_data: data, timeout: 10)
+
+    assert status.success?
+    assert_equal data.bytesize, out.bytesize
+  end
+
+  test "returns the output with a nil status when something else reaped the child" do
+    detach = Process.method(:detach)
+    reaped_first = ->(pid) { Process.wait(pid); detach.call(pid) }
+
+    out, _err, status = Process.stub(:detach, reaped_first) do
+      BoundedSubprocess.run([ "sh", "-c", "printf hi" ], timeout: 10)
+    end
+
+    assert_equal "hi", out
+    assert_nil status
+  end
+
+  # --- Children that outlast the deadline --------------------------------------------
+
+  test "raises at the deadline when SIGKILL does not end the child, and the child is reaped later" do
+    with_unkillable_child([ "sleep", "8" ]) do |error, elapsed, log, pid|
+      assert_operator elapsed, :<, 4
+      assert_includes error.message, "timed out after 1s"
+      assert_includes error.message, "has not exited"
+      assert pid, "the abandoned pid must be logged"
+      assert_includes log, "(sleep)"
+      assert process_exists?(pid)
+
+      Process.kill("KILL", pid)
+      # A zombie still answers signal 0, so this passes only once the pid is reaped.
+      assert_soon("the abandoned child was never reaped") { !process_exists?(pid) }
+    end
+  end
+
+  test "raises at the deadline when the child closes its output, then hangs and cannot be killed" do
+    with_unkillable_child([ "sh", "-c", "exec >&- 2>&-; exec sleep 8" ]) do |error, elapsed, _log, pid|
+      assert_operator elapsed, :<, 4
+      assert_includes error.message, "has not exited"
+      assert pid, "the abandoned pid must be logged"
+    end
+  end
+
+  test "a child it may not signal is abandoned rather than raising EPERM" do
+    with_unkillable_child([ "sleep", "8" ], kill: ->(*) { raise Errno::EPERM }) do |error, _elapsed, _log, pid|
+      assert_includes error.message, "has not exited"
+      assert pid, "the abandoned pid must be logged"
+    end
+  end
+
+  test "the abandonment log names the program without its arguments" do
+    with_unkillable_child([ "sh", "-c", "exec sleep 8 # s3cret" ]) do |_error, _elapsed, log, _pid|
+      assert_includes log, "(sh)"
+      refute_includes log, "s3cret"
+    end
+  end
+
+  test "kills a child that closes its output and then sleeps past the deadline" do
+    started = BoundedSubprocess.monotonic_now
+    error = assert_raises(BoundedSubprocess::TimeoutError) do
+      BoundedSubprocess.run([ "sh", "-c", "exec >&- 2>&-; exec sleep 8" ], timeout: 1)
+    end
+
+    assert_operator BoundedSubprocess.monotonic_now - started, :<, 4
+    assert_includes error.message, "process group killed"
+  end
+
+  test "a child that closes its output and exits before the deadline keeps its exit status" do
+    _out, _err, status = BoundedSubprocess.run(
+      [ "sh", "-c", "exec >&- 2>&-; sleep 0.3; exit 7" ], timeout: 10
+    )
+
+    assert_equal 7, status.exitstatus
+  end
+
+  test "an exception unwinding the run kills the child and closes its pipes" do
+    pid = nil
+    fds = open_fds
+    interrupted = ->(*) { pid = child_pids.last; raise Interrupt }
+
+    BoundedSubprocess.stub(:drain, interrupted) do
+      assert_raises(Interrupt) { BoundedSubprocess.run([ "sleep", "8" ], timeout: 10) }
+    end
+
+    assert pid
+    refute process_exists?(pid)
+    assert_equal fds, open_fds
+  end
+
+  test "neither normal runs nor timeouts leak descriptors, threads or children" do
+    run_both = lambda do
+      BoundedSubprocess.run([ "cat" ], stdin_data: "x", timeout: 10)
+      # Never reads its input, so the writer thread is blocked when the deadline arrives.
+      assert_raises(BoundedSubprocess::TimeoutError) do
+        BoundedSubprocess.run([ "sleep", "8" ], stdin_data: "x" * 1_000_000, timeout: 0.1)
+      end
+    end
+    run_both.call
+    fds, threads, children = open_fds, Thread.list.size, child_pids
+
+    3.times { run_both.call }
+
+    assert_equal fds, open_fds
+    assert_equal children, child_pids
+    assert_soon("threads leaked") { Thread.list.size <= threads }
+  end
+
+  test "stops starting a program while too many of its earlier children are stuck" do
+    release = Queue.new
+    stuck = Array.new(BoundedSubprocess::MAX_ABANDONED_PER_PROGRAM) { Thread.new { release.pop } }
+    abandoned = BoundedSubprocess.instance_variable_get(:@abandoned)
+    abandoned["true"].concat(stuck)
+
+    error = assert_raises(BoundedSubprocess::TimeoutError) { BoundedSubprocess.run([ "true" ], timeout: 10) }
+    assert_includes error.message, "still running after SIGKILL"
+    assert BoundedSubprocess.run([ "echo" ], timeout: 10).last.success?, "other programs still start"
+
+    release.close
+    stuck.each(&:join)
+    assert BoundedSubprocess.run([ "true" ], timeout: 10).last.success?, "starts resume once they exit"
+  ensure
+    release&.close
+    abandoned&.delete("true")
+  end
+
+  # Runs a child that signals cannot end: `kill` is stubbed, so the real process carries on
+  # as one blocked in the kernel would. Yields the error, elapsed seconds, log and abandoned
+  # pid, then kills the child for real.
+  def with_unkillable_child(command, kill: ->(*) { 1 })
+    log = StringIO.new
+    error = nil
+    started = BoundedSubprocess.monotonic_now
+    Rails.stub(:logger, ActiveSupport::Logger.new(log)) do
+      Process.stub(:kill, kill) do
+        error = assert_raises(BoundedSubprocess::TimeoutError) { BoundedSubprocess.run(command, timeout: 1) }
+      end
+    end
+    elapsed = BoundedSubprocess.monotonic_now - started
+    pid = log.string[/Abandoned pid (\d+)/, 1]&.to_i
+    yield error, elapsed, log.string, pid
+  ensure
+    Process.kill("KILL", pid) if pid && process_exists?(pid)
+  end
+
+  def process_exists?(pid)
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  end
+
+  def assert_soon(message)
+    limit = BoundedSubprocess.monotonic_now + 5
+    sleep 0.02 until (done = yield) || BoundedSubprocess.monotonic_now > limit
+    assert done, message
+  end
+
+  def open_fds = Dir.children("/proc/self/fd").size
+
+  # Direct children of this process, zombies included, in pid order.
+  def child_pids
+    Dir.glob("/proc/[0-9]*/stat").filter_map do |path|
+      stat = File.read(path)
+      stat.to_i if stat[/\) \S (\d+)/, 1].to_i == Process.pid
+    rescue Errno::ENOENT, Errno::ESRCH
+      nil
+    end.sort
+  end
+
   # --- Under per-session uids (SessionUid) -------------------------------------------
 
   def argv_under_session_uids(command, **options)
     started = nil
-    capture = ->(_env, *argv, _spawn_options) { started = argv; [ "", "", nil ] }
+    capture = ->(_env, *argv, _spawn_options) { started = argv; throw :spawned }
     SessionUid.stub(:enabled?, true) do
       SessionUid.stub(:ambient_capabilities?, true) do
-        Open3.stub(:popen3, capture) { BoundedSubprocess.run(command, timeout: 1, **options) }
+        Open3.stub(:popen3, capture) do
+          catch(:spawned) { BoundedSubprocess.run(command, timeout: 1, **options) }
+        end
       end
     end
     started
