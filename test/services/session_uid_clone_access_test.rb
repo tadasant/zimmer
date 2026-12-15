@@ -8,7 +8,7 @@ require "open3"
 # and rearrange while it works. Writes, deletes, a fork's copy, and the install of a
 # generated config. test/containers/session_uid_clone_access.rb is what runs.
 #
-# Like session_uid_boundary_test.rb it needs Docker, skips without it, and fails under CI.
+# Like session_uid_boundary_test.rb it needs Docker, and a missing one fails under CI.
 class SessionUidCloneAccessTest < ActiveSupport::TestCase
   IMAGE = "ruby:3.4.13-slim-bookworm"
   SCENARIO = "test/containers/session_uid_clone_access.rb"
@@ -17,13 +17,7 @@ class SessionUidCloneAccessTest < ActiveSupport::TestCase
   # the image's own Ruby.
   GEMS = %w[activesupport concurrent-ruby i18n tzinfo connection_pool securerandom].freeze
 
-  setup do
-    _out, _err, status = Open3.capture3("docker", "info")
-    unless status.success?
-      flunk "Docker is required for the clone access test under CI" if ENV["CI"].present?
-      skip "Docker is not available; the clone access test runs under CI"
-    end
-  end
+  setup { require_container_runtime! }
 
   test "nothing a session puts in its clone redirects what the app reads, writes, copies or installs" do
     out, err, status = run_scenario
