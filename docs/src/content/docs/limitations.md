@@ -9138,7 +9138,7 @@ cgroup-scoped one — the incident is still written to
 ## A hung start is ended, not prevented, and not every hang is covered
 
 `AgentFirstOutput` ends a turn whose process writes nothing for five minutes, and the host watchdog
-pages when [sysbox-fs stops answering](/operate/nested-docker/#when-sysbox-fs-stops-answering). Five
+pages when [sysbox-fs stops answering](/operate/nested-docker/#when-sysbox-fs-stops-answering). Four
 gaps remain.
 
 - **A sustained hang works through the queue.** Each turn that starts during one is ended after its
@@ -9150,9 +9150,6 @@ gaps remain.
   spawned does not watch it either, because it cannot tell when that process started.
 - **Pi sessions are not watched.** Pi's stdout is discarded and when its session file is first written
   has not been measured, so silence from it is not yet evidence.
-- **Only an agent's silence is bounded, not every child process.** A command run through
-  `BoundedSubprocess` can still hold its thread past its timeout when the child cannot be killed
-  ([#1797](https://github.com/tadasant/zimmer/issues/1797)).
 - **Health cannot show the worker's processes.** `/health` is served by the web container, so it reports
   that the `agents` lane is not starting work, not which processes are blocked
   ([#1796](https://github.com/tadasant/zimmer/issues/1796)).
