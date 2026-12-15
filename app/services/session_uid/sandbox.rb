@@ -188,25 +188,34 @@ module SessionUid
     def restored_copy?(shared_dir)
       return false unless Dir.children(shared_dir) == [ transcript_name ]
 
-      copy = PathGuard.read(File.join(shared_dir, transcript_name))
+      copy = PathGuard.binread(File.join(shared_dir, transcript_name))
       Session.transcript_line_count(copy) <= @session.transcript_line_count
     end
 
     # The transcript directory is named after the working directory, so a clone recreated at
     # another path starts an empty one. Give it the longest copy of this conversation the
-    # session has under its earlier names, which may hold turns the stored one lacks.
+    # session has under its earlier names, which may hold turns the stored one lacks. A
+    # shorter one already there is what an interrupted carry-over leaves.
     def carry_transcript_over(config_dir, private_dir)
       target = File.join(private_dir, transcript_name)
-      return if File.exist?(target) || File.symlink?(target)
+      earlier = Dir.glob(File.join(config_dir, ClaudeSessionConfigDirectory::PROJECTS_DIRNAME, "*", transcript_name)) - [ target ]
+      return if earlier.empty?
 
-      earlier = File.join(config_dir, ClaudeSessionConfigDirectory::PROJECTS_DIRNAME, "*", transcript_name)
-      longest = Dir.glob(earlier).filter_map { |path| readable_copy(path) }
-                   .max_by { |copy| Session.transcript_line_count(copy) }
-      PathGuard.write(target, longest, perm: 0o600) if longest
+      length = Session.transcript_line_count(readable_copy(target))
+      longest = nil
+      earlier.each do |path|
+        copy = readable_copy(path)
+        lines = Session.transcript_line_count(copy)
+        longest, length = copy, lines if lines > length
+      end
+      PathGuard.binwrite(target, longest) if longest
     end
 
+    # Bytes: a transcript cut off inside a character is still one to count and keep.
     def readable_copy(path)
-      PathGuard.read(path)
+      PathGuard.binread(path)
+    rescue Errno::ENOENT
+      nil
     rescue SystemCallError => e
       @logger.warn("[SessionUid] skipped a transcript of session #{@session.id}: #{e.message}")
       nil

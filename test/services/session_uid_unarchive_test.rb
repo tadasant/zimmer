@@ -72,6 +72,33 @@ class SessionUidUnarchiveTest < ActiveSupport::TestCase
     end
   end
 
+  test "the resume check brings the conversation to a new path, over a shorter copy or a cut-off one" do
+    cut_off = turns(4).b + "{\"type\":\"us\xE2\x82".b
+    isolated do
+      run_then_archive(on_disk: turns(4))
+      elsewhere = File.join(clones, "repo-main-2-ef567890")
+      make_clone(elsewhere)
+      partial = File.join(config_dir, "projects", File.basename(shared(elsewhere)))
+      FileUtils.mkdir_p(partial)
+      File.write(File.join(partial, "#{@session.session_id}.jsonl"), turns(1))
+      planted = File.join(config_dir, "projects", "planted")
+      FileUtils.mkdir_p(planted)
+      File.symlink("/proc/self/status", File.join(planted, "#{@session.session_id}.jsonl"))
+
+      assert AgentSessionJob.new.send(:restore_regressed_transcript_if_needed, @session, elsewhere)
+      spawn!(elsewhere)
+      assert_equal turns(4), File.read(resume_file(elsewhere))
+
+      File.binwrite(resume_file(elsewhere), cut_off)
+      @session.update!(status: :archived, archived_at: Time.current)
+      FileUtils.rm_rf(elsewhere)
+      TranscriptDirectoryReaper.reap_for_clone(elsewhere)
+      third = File.join(clones, "repo-main-3-0a1b2c3d")
+      unarchive(third)
+      assert_equal cut_off, File.binread(resume_file(third))
+    end
+  end
+
   test "the resume check restores into the session's own directory, and never over a longer copy" do
     [ [ turns(1), turns(2) ], [ turns(2), turns(2) ], [ turns(4), turns(4) ] ].each do |on_disk, expected|
       isolated do
@@ -127,7 +154,8 @@ class SessionUidUnarchiveTest < ActiveSupport::TestCase
       File.delete(own)
       File.symlink(victim, own)
 
-      GitCloneService.stub(:create_clone, ->(*, **) { make_clone(@clone) }) { UnarchiveSessionService.call(session: @session) }
+      result = GitCloneService.stub(:create_clone, ->(*, **) { make_clone(@clone) }) { UnarchiveSessionService.call(session: @session) }
+      refute result.success?
       assert_equal "app\n", File.read(victim)
 
       projects_dir = File.join(config_dir, "projects")

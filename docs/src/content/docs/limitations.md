@@ -2251,14 +2251,14 @@ uid of its own. Such a session can't read the worker's `/proc/<pid>/environ`, th
 session's clone, config, scratch or HOME. It also can't signal the worker or regain a capability.
 It is off by default. Here is what it does not do.
 
-- **No real Claude Code session has run across it.** On staging (2026-11-23, under sysbox) the app
+- **Little of it has been confirmed on a real deployment.** On staging (2026-11-23, under sysbox) the app
   booted with the flag on, the shipped code isolated throwaway session rows on the real image, a probe
   from inside them found nothing it should not reach, and rolling back returned every file to uid
-  1000. Staging had no Claude login, so a spawned Claude session, its transcript and MCP-log polling, a
-  follow-up turn and an unarchive were not exercised there. Tests cover an isolated run, an archive
-  that deletes the clone, the unarchive and the handover of the next turn, with the uid switch
-  stubbed. No run on a real deployment has confirmed that path. A production canary on one
-  throwaway root (`ZIMMER_SESSION_UID_ROOTS`) is still the first end-to-end run.
+  1000. Staging had no Claude login, so no Claude session was spawned there. Isolated Claude turns have
+  since run on one deployment, limited to a root in `ZIMMER_SESSION_UID_ROOTS`, where an unarchive
+  after the clone was deleted failed ([#1790](https://github.com/tadasant/zimmer/issues/1790)). Tests
+  cover the fix from the isolated run through the archive and unarchive to the next turn's handover,
+  with the uid switch stubbed. It has not been confirmed on a deployment.
 - **Only Claude Code.** Codex keeps one `CODEX_HOME` for every session: `auth.json`, which the account
   pool and the CLI both rotate, and every rollout. Pi keeps one `PI_CODING_AGENT_DIR`. Splitting those
   per session is its own change. Until then a deployment that isolates every root refuses both, and
