@@ -388,6 +388,11 @@ env:
     - RAILS_MASTER_KEY
     - API_KEYS
     - DATABASE_PASSWORD
+<% unless ENV.fetch("PROD_REDIS_PASSWORD", "").strip.empty? %>
+    # The app's Redis (AppRedis). Optional: with PROD_REDIS_PASSWORD unset in the deploy
+    # environment nothing about Redis renders differently.
+    - REDIS_PASSWORD
+<% end %>
     # The injected prod self-session MCP server calls this instance's own REST API.
     # SelfSessionInjector reads this name; prod's encrypted mcp_secrets carries it too.
     - ZIMMER_PROD_API_KEY
@@ -415,7 +420,17 @@ accessories:
   redis:
     image: redis:7
     host: <%= ENV["PRODUCTION_HOST"] %>
+<% if ENV.fetch("PROD_REDIS_PASSWORD", "").strip.empty? %>
     cmd: redis-server --appendonly yes
+<% else %>
+    # Starts Redis requiring REDIS_PASSWORD. A deploy does not recreate an accessory that
+    # exists, so on a running deployment RedisPasswordEnforcementJob sets it instead.
+    # Through the image's entrypoint, which drops to the redis user and fixes ownership.
+    env:
+      secret:
+        - REDIS_PASSWORD
+    cmd: sh -c 'exec docker-entrypoint.sh redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'
+<% end %>
     volumes:
       - zimmer_redisdata:/data
   # The Postgres agent sessions boot `bin/agent-dev` against. It exists because a

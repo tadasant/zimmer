@@ -165,7 +165,7 @@ class GithubRateLimitReportTest < ActiveSupport::TestCase
     remember_github_login("tadasant")
     assert_equal "tadasant", GithubTokenStatus.cached_login(TEST_GH_TOKEN)
 
-    Rails.cache.write(GithubTokenStatus.cache_key(TEST_GH_TOKEN), GithubTokenStatus::Probe.new(error: "GitHub answered HTTP 401"))
+    Rails.cache.write(GithubTokenStatus.cache_key(TEST_GH_TOKEN), GithubTokenStatus::Probe.new(error: "GitHub answered HTTP 401").to_h)
     assert_nil GithubTokenStatus.cached_login(TEST_GH_TOKEN)
     assert_nil GithubTokenStatus.cached_login(nil)
   end

@@ -453,6 +453,7 @@ DEPENDENCIES
   mcp
   minitest-mock
   mocha
+  msgpack (~> 1.2)
   pg (~> 1.6)
   propshaft
   puma (>= 5.0)

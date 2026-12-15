@@ -160,6 +160,7 @@ resize command.
 | `GHCR_PULL_TOKEN` | Kamal's registry login, so the droplet can pull the image |
 | `STAGING_SECRET_BASE` | Rails `SECRET_KEY_BASE` for staging |
 | `STAGING_DB_PASSWORD` | the staging Postgres accessory's password — a stable secret, deliberately *not* derived from `SECRET_KEY_BASE` (rotating the latter must stay safe; `POSTGRES_PASSWORD` only takes effect on first initdb) |
+| `STAGING_REDIS_PASSWORD` | optional. Makes the app's Redis require a password, so agent sessions cannot use it: [Closing the app's Redis to sessions](/operate/deploying/#closing-the-apps-redis-to-sessions) |
 | `STAGING_API_KEYS` | REST API and MCP keys (`API_KEYS`). The first entry is also the self-session key every staging agent session is handed. Each entry is revocable on `/settings/api_keys` without a redeploy |
 | `STAGING_RAILS_MASTER_KEY` | decrypts the committed `config/credentials/staging.yml.enc` (`mcp_secrets`: `SLACK_BOT_TOKEN`, `ENG_ALERTS_SLACK_CHANNEL_ID`). Optional — without it the deploy still succeeds, but Slack and every credential-bearing MCP server go quiet ([why](/limitations/#rails_master_key-is-optional-on-staging-and-silently-degrades-when-absent)) |
 | `STAGING_OTEL_LOGS_EXPORTER_ENDPOINT` / `STAGING_OTEL_LOGS_EXPORTER_BEARER_TOKEN` | ship staging's WARN/ERROR/FATAL logs over OTLP. **Both** are required — either one missing is a silent no-op ([observability](/operate/observability/)) |

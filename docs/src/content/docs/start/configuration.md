@@ -39,6 +39,7 @@ Everything in Zimmer reads them through `AirCatalogService`. Code that reads `ro
 | `SECRET_KEY_BASE` | Rails secret | ✅ (Kamal) |
 | `DATABASE_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SSLMODE` | Postgres | ✅ (Kamal) |
 | `REDIS_URL` | Cache | ✅ (Kamal) |
+| `REDIS_PASSWORD` | Optional. What the cache's Redis asks for: [Closing the app's Redis to sessions](/operate/deploying/#closing-the-apps-redis-to-sessions) | Kamal, only when the deployment sets one |
 | `API_KEYS` | REST API and MCP auth. Each entry gets a named row the first time it is used; revoke one, or mint more, on `/settings/api_keys` | ✅ (Kamal) |
 | `APP_HOST` | MCP OAuth redirect URI, and the mailer link host | ✅ (Kamal) |
 | `ZIMMER_PROD_BASE_URL` / `ZIMMER_STAGING_BASE_URL` | Externally-reachable base URL of this instance (e.g. `https://zimmer.your-domain.com`). `AppUrl` resolves it to build every absolute link Zimmer emits — session URLs in the orchestrator system prompt, "View trigger in Zimmer" alert links, MCP tool output, the MCP OAuth issuer, and the domain in the [Host allow-list](/operate/deploying/#the-host-allow-list). **Set this**: when unset it falls back to a non-functional `zimmer.example.com` placeholder and generated links break. The shipped deploy sets it in `config/deploy.{production,staging}.yml`; a self-hosted instance must set it to its own host | ✅ (Kamal) |
