@@ -299,13 +299,12 @@ class Session < ApplicationRecord
   # every open detail page in that lineage. The fresh GET path already computes
   # this correctly; this keeps already-open pages from staying on the solitary
   # snapshot they rendered before the child existed.
-  # Enqueued, never inline. The fan-out is O(lineage²) row loads and renders —
-  # see SessionProvenanceBroadcastJob — and running it in the callback put all of
-  # it inside the HTTP request that created the session, which is how a create
-  # that only queues work ended up tripping the reverse proxy's gateway timeout
-  # (#577). Every consumer is a Turbo Stream repainting an open tab, so a second
-  # of delay costs nothing and holding the request costs the caller its answer.
-  after_create_commit :enqueue_provenance_broadcast, if: -> { lineage_parent_id.present? }
+  # Names the spawner, which is already on those pages; the child is not.
+  #
+  # Inline in the create, so it has to stay one small message. Rendering the
+  # lineage's panels here is what once drove a create past the proxy's timeout (#577).
+  after_create_commit -> { broadcaster.provenance_changed(lineage_parent_candidate_ids) },
+                      if: -> { lineage_parent_id.present? }
 
   # Define the enum for status column - this provides helper methods and query scopes
   # AASM uses this enum for state transitions with enum: true option
@@ -3781,50 +3780,6 @@ class Session < ApplicationRecord
       SessionsController.render(partial: "sessions/goal_check_panel", locals: { agent_session: self })
     end
   end
-
-  # The enqueue side of the provenance fan-out. Public alongside the method it
-  # defers to, because the other two writers of a lineage edge (SessionUncleLink,
-  # HumanMessage) call it on the session they changed.
-  def enqueue_provenance_broadcast
-    SessionProvenanceBroadcastJob.perform_later(id)
-  rescue => e
-    # Swallowed for the same reason BroadcastService swallows a failed
-    # broadcast, and it matters more here: this runs from
-    # after_create_commit, so an exception propagates to the caller — and the
-    # caller is the HTTP request that just created the session. A failed enqueue
-    # would answer a committed create with a 500, which is precisely the
-    # "the write landed and the caller was told it failed" shape #577 is about.
-    # A panel that does not repaint is a stale open tab; nothing is lost.
-    Rails.logger.error "[Session] Enqueue provenance broadcast failed for session #{id}: #{e.message}"
-    ErrorReporter.report_exception(e, context: { session_id: id, broadcast: "provenance_change_enqueue" })
-  end
-  public :enqueue_provenance_broadcast
-
-  def broadcast_provenance_change_to_hierarchy
-    SessionHierarchy.new(self).session_ids.each do |viewer_id|
-      broadcaster.broadcast_html(
-        action: :replace,
-        stream: "session_#{viewer_id}_status",
-        target: "session_#{viewer_id}_provenance"
-      ) do
-        # Inside the block, so the lookup is covered by the same guard as the
-        # render: this fans out over a whole lineage from a background job, and a
-        # database blip partway through used to be swallowed with the rest. nil
-        # means the session went away between the hierarchy read and here, and
-        # the block returning nil is how the service is told to send nothing.
-        #
-        # Loaded through the hierarchy's own projection, not as a whole row. The
-        # partial reads exactly two things off this record — its id, and the
-        # human-message record it builds from its lineage — while a bare
-        # `Session.find_by` would detoast this viewer's whole `transcript` for
-        # every session in the lineage, once per session in the lineage. That is
-        # the quadratic in this method's own docstring, denominated in megabytes.
-        viewer = SessionHierarchy.graph_scope.find_by(id: viewer_id)
-        viewer && SessionsController.render(partial: "sessions/session_hierarchy", locals: { agent_session: viewer })
-      end
-    end
-  end
-  public :broadcast_provenance_change_to_hierarchy
 
   # Build locals hash for metadata partial broadcasts.
   # Includes the select data that the partial needs to render edit buttons.

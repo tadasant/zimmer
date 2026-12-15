@@ -12,6 +12,9 @@
 #   * session live, but the row is a further owner's token (`owner/*`) whose owner
 #     the operator has taken out of ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS → revoke
 #     it now rather than at the session's next spawn.
+#   * session live, but its own token is wider than the operator's configuration gives
+#     it (GithubAppSessionTokens.wider_than_configured?) → replace it with a narrow one
+#     now and revoke the wide one.
 #   * session at rest or gone, and the token older than REST_GRACE → revoke it and
 #     delete the file. This retries every revoke the at-rest hook missed or failed.
 #
@@ -39,7 +42,9 @@ class GithubAppSessionTokenRefreshJob < ApplicationJob
       if GithubAppSessionTokens.session_live?(session) && GithubAppSessionTokens.unconfigured_extra?(record, session)
         GithubAppSessionTokens.revoke!(record, reason: "superseded", client: client, now: now)
       elsif GithubAppSessionTokens.session_live?(session)
-        next unless refreshing && record.expires_at <= now + GithubAppSessionTokens::REFRESH_BEFORE
+        next unless refreshing
+        next unless record.expires_at <= now + GithubAppSessionTokens::REFRESH_BEFORE ||
+                    GithubAppSessionTokens.wider_than_configured?(record, session)
         next unless usable_app?(client, record)
 
         GithubAppSessionTokens.refresh!(record, client: client, now: now)

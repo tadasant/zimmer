@@ -49,7 +49,7 @@ esac
 # Loopback by default. Every session shares the worker container's network
 # namespace, so 127.0.0.1 already reaches this server from anything that needs it --
 # curl, Playwright, another process in the same container. Binding 0.0.0.0 would also
-# offer a dev app holding RAILS_MASTER_KEY and the real REDIS_URL to every other
+# offer a dev app, with whatever the session's environment holds, to every other
 # container on the Kamal bridge, which nothing here needs. Override deliberately.
 BINDING="${BINDING:-127.0.0.1}"
 

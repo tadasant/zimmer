@@ -77,8 +77,8 @@ on:
           Per-session GitHub App tokens (ZIMMER_GITHUB_APP_SESSION_TOKENS). "off" leaves
           it unset; "on_with_fallback" and "on" set it on both roles. Needs the
           STAGING_GITHUB_APP_ID variable and ZIMMER_GITHUB_APP_PRIVATE_KEY in staging's
-          Parameter Store. STAGING_GITHUB_APP_SLUG, STAGING_GITHUB_APP_REPOSITORY_SCOPE and
-          STAGING_GITHUB_APP_EXTRA_OWNERS are passed whenever set.
+          Parameter Store. STAGING_GITHUB_APP_SLUG, STAGING_GITHUB_APP_REPOSITORY_SCOPE,
+          STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS and STAGING_GITHUB_APP_EXTRA_OWNERS are passed whenever set.
         type: choice
         options: [ "off", "on_with_fallback", "on" ]
         required: false
@@ -676,6 +676,7 @@ jobs:
           ZIMMER_GITHUB_APP_ID: ${{ vars.STAGING_GITHUB_APP_ID }}
           ZIMMER_GITHUB_APP_SLUG: ${{ vars.STAGING_GITHUB_APP_SLUG }}
           ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE: ${{ vars.STAGING_GITHUB_APP_REPOSITORY_SCOPE }}
+          ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS: ${{ vars.STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS }}
           ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS: ${{ vars.STAGING_GITHUB_APP_EXTRA_OWNERS }}
           ZIMMER_OAUTH_CLIENT_BASE_URL: ${{ vars.STAGING_OAUTH_CLIENT_BASE_URL }}
           STAGING_OAUTH_CLIENT_SIGNING_KEYS: ${{ secrets.STAGING_OAUTH_CLIENT_SIGNING_KEYS }}
@@ -700,6 +701,8 @@ jobs:
           STAGING_SECRET_BASE: ${{ secrets.STAGING_SECRET_BASE }}
           STAGING_API_KEYS: ${{ secrets.STAGING_API_KEYS }}
           STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          # Optional: makes the app's Redis require a password (config/deploy.staging.yml).
+          STAGING_REDIS_PASSWORD: ${{ secrets.STAGING_REDIS_PASSWORD }}
           STAGING_RAILS_MASTER_KEY: ${{ secrets.STAGING_RAILS_MASTER_KEY }}
           # Base64 of the operator SSH private key (see .kamal/secrets.staging). Unset
           # is survivable: the app boots, but sessions get no SSH identity and every

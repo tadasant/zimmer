@@ -42,6 +42,9 @@
   <%= turbo_stream_from "session_#{@session.id}_timeline" %>
   <%= turbo_stream_from "session_#{@session.id}_status" %>
   <%= turbo_stream_from "session_#{@session.id}_elicitations" %>
+  <%# One stream for every session page: which sessions' lineage or human messages
+      changed. The provenance panel below decides whether that concerns it. %>
+  <%= turbo_stream_from BroadcastService::PROVENANCE_STREAM %>
 
   <% if @prefetched_detail %>
     <%# This body answered a background prefetch from the dashboard's list
@@ -269,7 +272,7 @@
         brings both disclosures, closed, with their one-line summaries. %>
     <%= turbo_frame_tag "session_#{@session.id}_provenance_panel",
                         src: provenance_panel_session_path(@session),
-                        data: { deferred_panel: true, controller: "disclosure-memory" } do %>
+                        data: { deferred_panel: true, controller: "disclosure-memory provenance-refresh" } do %>
       <%= render "sessions/provenance_skeleton" %>
     <% end %>
 

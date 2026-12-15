@@ -27,11 +27,21 @@ module Supervisor
       assert_response :success
     end
 
+    test "an update never moves a session to another repository" do
+      recorded = @session.git_root
+      patch supervisor_session_url(@session), params: {
+        session: { prompt: "Moved", git_root: "https://github.com/other-org/private.git", metadata: { agent_root_key: "gate" } }
+      }
+
+      assert_equal "Moved", @session.reload.prompt
+      assert_equal recorded, @session.git_root
+      assert_not_equal "gate", @session.metadata.to_h["agent_root_key"]
+    end
+
     test "should update session" do
       patch supervisor_session_url(@session), params: {
         session: {
           prompt: "Updated prompt",
-          git_root: @session.git_root,
           branch: @session.branch
         }
       }

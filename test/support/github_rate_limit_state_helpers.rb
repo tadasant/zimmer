@@ -35,6 +35,6 @@ module GithubRateLimitStateHelpers
   end
 
   def remember_github_login(login, token: TEST_GH_TOKEN)
-    Rails.cache.write(GithubTokenStatus.cache_key(token), GithubTokenStatus::Probe.new(login: login))
+    Rails.cache.write(GithubTokenStatus.cache_key(token), GithubTokenStatus::Probe.new(login: login).to_h)
   end
 end

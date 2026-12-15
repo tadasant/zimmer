@@ -497,4 +497,122 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
 
     2.times { assert_raises(GithubAppSessionTokens::MintError) { clients.for_owner("second-org") } }
   end
+
+  # --- scope per agent root ---------------------------------------------------------
+
+  ROOTS = "ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS"
+
+  def with_scope_roots(value)
+    original = ENV[ROOTS]
+    ENV[ROOTS] = value
+    yield
+  ensure
+    original.nil? ? ENV.delete(ROOTS) : ENV[ROOTS] = original
+  end
+
+  def place(root:, repository: "tadasant/zimmer")
+    @session.update_columns(git_root: "https://github.com/#{repository}.git",
+                            metadata: (@session.metadata || {}).merge("agent_root_key" => root))
+  end
+
+  def scope(env, repository: "tadasant/zimmer")
+    GithubAppSessionTokens.own_scope(session: @session, repository: repository, env: env)
+  end
+
+  test "own_scope: only a listed root is wide, and a root:owner entry only for that owner" do
+    place(root: "gate")
+    assert_equal "repository", scope({})
+    assert_equal "installation", scope({ ROOTS => " other , gate " })
+    assert_equal "installation", scope({ ROOTS => "gate : TadasAnt" })
+    assert_equal "repository", scope({ ROOTS => "gate:other-org" })
+    assert_equal "installation", scope({ "ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE" => "installation" })
+
+    [ "gat", "gate-2", "GATE", "*", ":", ",", ":tadasant", "gate:", "gate:tadasant/zimmer", "tadasant" ].each do |entry|
+      assert_equal "repository", scope({ ROOTS => entry }), entry.inspect
+    end
+  end
+
+  test "own_scope: a blank root, no session, or a repository other than the recorded one is never wide" do
+    place(root: "")
+    assert_equal "repository", scope({ ROOTS => ",:, " })
+    assert_equal "repository", GithubAppSessionTokens.own_scope(session: nil, repository: "tadasant/zimmer", env: { ROOTS => "gate" })
+
+    place(root: "gate")
+    assert_equal "repository", scope({ ROOTS => "gate" }, repository: "other-org/private")
+    @session.update_columns(git_root: "/srv/local/checkout")
+    assert_equal "repository", scope({ ROOTS => "gate" })
+  end
+
+  def mint_own(scope)
+    GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client, scope: scope)
+  end
+
+  test "refresh and revoke behave the same for both scopes" do
+    { "gate" => [ "installation", nil ], "ordinary" => [ "repository", [ "zimmer" ] ] }.each do |root, (scope, repositories)|
+      with_scope_roots("gate") do
+        place(root: root)
+        first = mint_own(scope)
+        row = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+        assert GithubAppSessionTokens.refresh!(row, client: @client)
+
+        path = GithubAppSessionTokens.credential_file(@session.id)
+        second = File.read(path)
+        refute_equal first, second
+        refute_includes @api.revoked, first
+        assert_equal "refreshed", row.reload.end_reason
+        assert_equal [ repositories ], [ @api.minted.fetch(second)[:body]["repositories"] ], scope
+
+        fresh = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+        assert_equal scope, fresh.repository_scope
+        assert GithubAppSessionTokens.revoke!(fresh, reason: "revoked_at_rest", client: @client)
+        assert_includes @api.revoked, second
+        refute File.exist?(path)
+      end
+    end
+  end
+
+  test "narrowing a running session replaces its own token, revokes the wide one, and leaves its other tokens" do
+    place(root: "gate")
+    @api.stop
+    @api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    @client = @api.client
+    wide = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer", client: @client,
+                                                  scope: "installation", extra_owners: [ "other-org" ])
+    row = GithubAppSessionToken.active.find_by!(session_id: @session.id, repository: "tadasant/zimmer")
+    with_scope_roots("gate") { refute GithubAppSessionTokens.wider_than_configured?(row, @session) }
+    assert GithubAppSessionTokens.wider_than_configured?(row, @session)
+
+    assert GithubAppSessionTokens.refresh!(row, client: @client)
+
+    narrow = File.read(GithubAppSessionTokens.credential_file(@session.id))
+    assert_equal [ "zimmer" ], @api.minted.fetch(narrow)[:body]["repositories"]
+    assert_equal [ wide ], @api.revoked
+    assert_equal "superseded", row.reload.end_reason
+    extra = GithubAppSessionToken.active.find_by!(session_id: @session.id, repository: "other-org/*")
+    refute GithubAppSessionTokens.wider_than_configured?(extra, @session), "a further owner's token is governed by its own list"
+  end
+
+  test "narrowing puts the new token in place before it revokes the old one" do
+    place(root: "gate")
+    wide = mint_own("installation")
+    row = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+    path = GithubAppSessionTokens.credential_file(@session.id)
+    at_revoke = nil
+    @client.define_singleton_method(:revoke_installation_token) { |token| at_revoke = [ token, File.read(path) ] }
+
+    assert GithubAppSessionTokens.refresh!(row, client: @client)
+
+    assert_equal wide, at_revoke.first
+    refute_equal wide, at_revoke.last
+    assert_equal File.read(path), at_revoke.last
+  end
+
+  test "every mint logs its repository and scope, never the token" do
+    lines = []
+    Rails.logger.stubs(:info).with { |line = nil| lines << line.to_s }
+    token = mint_own("installation")
+
+    assert(lines.any? { |line| line.include?("session #{@session.id}: token for tadasant/zimmer, scope installation") })
+    refute_includes lines.join, token
+  end
 end

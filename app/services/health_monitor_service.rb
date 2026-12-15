@@ -353,6 +353,7 @@ class HealthMonitorService
     retry_budget_health sigterm_retry_health api_error_retry_health
     post_deploy_task_health cron_health log_retention_health transcript_storage_health
     database_size_health inbound_event_health root_data_health operating_costs_health
+    redis_password_health
     warm_clone_pool_health warm_process_pool_health slack_fast_route_health trigger_poller_health security_health
   ].freeze
 
@@ -1333,6 +1334,22 @@ class HealthMonitorService
       degraded_since: cached&.dig("degraded_since"),
       checked_at: cached&.dig("checked_at")
     }
+  end
+
+  # Whether the cache's Redis refuses clients without REDIS_PASSWORD, as
+  # RedisPasswordEnforcementJob last found it. Not in the overall status: a deployment
+  # that sets no password has chosen that.
+  # @return [Hash]
+  def redis_password_health
+    last = RedisPasswordEnforcementJob.last_outcome if AppRedis.password
+    status, message =
+      if AppRedis.password.nil? then [ :unknown, "REDIS_PASSWORD is not set, so Redis asks for none" ]
+      elsif last.nil? then [ :unknown, "Not checked in the last #{RedisPasswordEnforcementJob::OUTCOME_TTL.inspect}" ]
+      elsif %w[enforced already_enforced].include?(last["outcome"]) then [ :healthy, "Redis requires the password" ]
+      else [ :warning, "Redis #{last["outcome"]}: see RedisPasswordEnforcementJob" ]
+      end
+
+    { status: HealthStatus.new(status: status, message: message), configured: !AppRedis.password.nil?, checked_at: last&.dig("checked_at") }
   end
 
   # Agent-runtime authentication health: does the current Claude account hold a

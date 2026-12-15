@@ -160,9 +160,18 @@ function carryDisclosureState(live, source) {
 }
 
 function replaceElement(live, source) {
+  if (inUse(live)) return null
+
+  return replaceRegion(live, source)
+}
+
+// Swap in the server's copy of one region, keeping the reader's open disclosures.
+// Returns the new element, or null when nothing differed. It does not ask whether the
+// region is in use, so it is only for one with no fields to lose: clicking a
+// disclosure open leaves the focus on its summary, and that must not pin it.
+export function replaceRegion(live, source) {
   carryDisclosureState(live, source)
   if (live.isEqualNode(source)) return null
-  if (inUse(live)) return null
 
   const replacement = document.importNode(source, true)
   live.replaceWith(replacement)

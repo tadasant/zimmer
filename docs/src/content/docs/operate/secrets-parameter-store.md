@@ -1074,13 +1074,14 @@ cannot be *read* is not that case: it is a failed mint, handled as below.
 **Where the settings come from.** Rails reads them from the container's environment only.
 `config/deploy.production.yml` and `config/deploy.staging.yml` render each of
 `ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
-`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` from the
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`
+and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` from the
 deploy environment into the environment web and the worker share, and only when it is set. A
 deployment that sets none of them renders exactly what it did before they existed, which is off.
 The private key is never one of them. On staging, the `Deploy staging` workflow's
 `github_app_session_tokens` input sets the mode, and the repository variables
-`STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`, `STAGING_GITHUB_APP_REPOSITORY_SCOPE` and
-`STAGING_GITHUB_APP_EXTRA_OWNERS` set the rest.
+`STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`, `STAGING_GITHUB_APP_REPOSITORY_SCOPE`,
+`STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS` and `STAGING_GITHUB_APP_EXTRA_OWNERS` set the rest.
 
 **Agents' PRs and comments are then authored by the App's bot**, `<slug>[bot]`, not by a person.
 Two things in Zimmer depend on knowing that name, and they need to be ready before the switch goes on:
@@ -1122,8 +1123,48 @@ per-owner key is ignored in ENV and cleared from every agent environment
 (`CliSpawnEnv::SCRUBBED_SECRET_ENV_PREFIXES`). Each per-owner App's bot,
 `<ZIMMER_GITHUB_APP_SLUG__<OWNER>>[bot]`, is recognised by the PR comment poller alongside the
 default App's. Give each App the same [permissions](#short-lived-github-tokens-for-sessions).
-Optional: `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` mints tokens that reach every
-repository the owner's installation covers, rather than the session's own repository only.
+
+**How far a token reaches.** By default (`repository` scope) a session's own token reaches the
+repository the session was created against and no other. Two settings widen it to `installation`
+scope, which is every repository of that owner the App is installed on:
+
+| Setting | Value | Who gets `installation` scope |
+| --- | --- | --- |
+| `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS` | comma-separated `agent_root` or `agent_root:owner` entries | sessions of the named agent roots; with `:owner`, only when the session's repository belongs to that owner |
+| `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` | one value | every session |
+
+Use the first for the few roots whose job is to act across repositories, such as a merge gate cloned
+from one repository that merges and labels PRs in several others. Nothing else gives those roots
+access while the default stays narrow: their own mint succeeds, so `on_with_fallback` never falls
+back, and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` skips a session's own owner. Prefer
+`agent_root:owner`, since a caller may start a root against a repository other than its own
+(`start_session` with both `agent_root` and `git_root`). `agent_root` is the root's catalog name, as
+the session records it. An entry that matches nothing, a typo included, leaves the scope narrow.
+
+A call about a sibling repository the token does not cover fails at GitHub, and `git` and `gh` print a
+line naming that repository and the setting.
+
+*A session cannot widen its own token.* The decision reads the operator's setting and two values
+recorded on the session's row when it was created, its agent root and its repository. No API or MCP
+tool changes either afterwards, and the `/supervisor` edit form offers neither. The clone's remotes, working directory, `custom_metadata` and
+`config` are never read, so pointing `origin` at another repository does not change what the next
+turn's token covers. Resuming, unarchiving and a trigger that reuses a session keep the row, and so
+the scope. A fork records no agent root, so a fork of a wide root's session is narrow.
+A session that holds an API key able to start sessions can start one *on* a listed root. That is
+already true of everything else a root carries, such as its MCP servers, and `allowed_agent_roots` on
+the connection is what limits it. The web UI's new-session form can too, so on a deployment without
+[web sign-in](/auth/overview/) any session that can reach the web UI can start one.
+
+The same limit as for every credential here applies: without `ZIMMER_SESSION_UID`, sessions share one uid, and
+a narrow session can read a wide one's credential file from disk. Per-session uids are what make the
+difference between the two scopes a boundary rather than a default.
+
+Taking a root off the list takes effect within ten minutes for running sessions: the refresh job
+replaces the current wide token with a narrow one, then revokes the wide one. A wide token that an earlier
+refresh had already replaced cannot be revoked, because only its fingerprint is kept, so a process
+still holding one from its spawn can use it until it expires, at most 25 minutes later. A root added to the list reaches a running
+session at its next refresh or turn. The repository line above is worked out at spawn, so it can lag a
+change that reaches a running session.
 
 **The permissions a session's token gets** (`GithubAppSessionTokens::SESSION_PERMISSIONS`). The App
 must be granted at least these, or GitHub refuses every mint:
@@ -1153,7 +1194,7 @@ ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS=gate-root:upstream-org,fork-root:upstream
 Each further owner's token is minted at spawn alongside the session's own, with the same
 permissions. It covers every repository the App's installation on that owner covers, because no
 single repository is known, so an entry is a deliberate widening. It is refreshed and revoked like
-the session's own and recorded as a row whose repository is `owner/*`. Taking an owner out of the
+the session's own and recorded as a row whose repository is `owner/*` and whose scope is `installation`. Taking an owner out of the
 list takes effect within ten minutes for running sessions: the refresh job revokes that owner's
 token instead of re-minting it. The owner is looked up with
 `GET /orgs/{owner}/installation`, then `GET /users/{owner}/installation`.
@@ -1183,7 +1224,8 @@ untouched.
 Both pick the token by the owner a call is about. For `git`, that is the owner in the URL. For
 `gh`, it is the owner named by `-R`/`--repo`, a `https://github.com/<owner>/...` argument that is
 not a flag's value, `gh repo clone <owner>/...`, a `gh api` path that starts `repos/<owner>/`, or
-`GH_REPO`, in that order. A call about an owner the session holds nothing for runs on the session's
+`GH_REPO`, in that order. A call about another repository of the session's own owner, under a
+`repository`-scope token, also runs, after a line naming that repository. A call about an owner the session holds nothing for runs on the session's
 own token, after a line naming the owner. A further owner's token is the file
 `owner-<owner>` beside the session's own. A `gh` call that names no repository is about the clone
 and gets the session's own token. So a cross-owner `gh` call has to name its repository; `gh`'s own
@@ -1229,7 +1271,12 @@ warning on its timeline saying so.
 
 - `on`: the spawn fails, naming why. The long-lived token is never used.
 - `on_with_fallback`: the turn runs on the long-lived token. Every fallback is reported (fingerprint
-  `github-app-session-token-fallback`) and written as a warning on the session's timeline.
+  `github-app-session-token-fallback`) and written as a warning on the session's timeline. The
+  long-lived token is the one for the owner recorded on the session, wherever `origin` points.
+
+A token GitHub minted but Zimmer could not store (its row or its credential file) is the exception: it
+fails the spawn in both modes. A session with its own uid owns its credential directory, so it could
+otherwise break that write to be handed the wider long-lived token.
 
 Either way the fallback is decided at spawn only. A refresh that keeps failing mid-turn does not
 switch a running session to the long-lived token: its credential file goes stale and `git` and
@@ -1238,7 +1285,9 @@ switch a running session to the long-lived token: its credential file goes stale
 **Seeing what it did.** Every minted token is a `github_app_session_tokens` row: session,
 repository, scope, installation id, a SHA-256 fingerprint of the token (never the token),
 `expires_at`, `ended_at`, `end_reason` (`superseded`, `refreshed`, `revoked_at_rest`,
-`session_gone`, `expired`) and `last_error`. Read them at `/supervisor/github_app_session_tokens`.
+`session_gone`, `expired`) and `last_error`. Read them at `/supervisor/github_app_session_tokens`,
+whose list shows each token's scope. The same is logged at every mint and refresh: `[GithubAppSessionTokens]
+session <id>: token for <owner>/<repo>, scope repository`.
 
 #### Turning on session GitHub App tokens
 
@@ -1255,8 +1304,10 @@ previous stage's settings.
   `ZIMMER_GITHUB_APP_PRIVATE_KEY`.
 - Set `ZIMMER_GITHUB_APP_ID` and `ZIMMER_GITHUB_APP_SLUG`. The slug alone already changes one thing:
   the PR comment poller recognises the bot.
-- Decide `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` (default `repository`) and list cross-owner
-  roots in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`.
+- Leave `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` unset (`repository`), list the roots that write
+  to several repositories of their own owner in `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`,
+  and list cross-owner roots in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`. See the
+  [worked example](#narrow-by-default-two-named-roots-wide).
 - For an owner that brings its own App rather than installing the default one: put that App's key
   in the store as `ZIMMER_GITHUB_APP_PRIVATE_KEY__<OWNER>`, then set `ZIMMER_GITHUB_APP_ID__<OWNER>`
   and `ZIMMER_GITHUB_APP_SLUG__<OWNER>` ([More than one App](#short-lived-github-tokens-for-sessions)).
@@ -1276,6 +1327,9 @@ whom:
   `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` now fails those writes, because its own mint succeeded,
   so there is no fallback. The `git` or `gh` error names the owner. Add the owner to the list
   (with the App installed there).
+- A session that writes to another repository of its own owner, under `repository` scope, fails those
+  writes for the same reason. The `git` or `gh` error names the repository. Add its root to
+  `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`.
 - A further owner without an installation is skipped with a timeline warning; writes to it fail.
 - An owner with an App id of its own but no key in the store cannot mint: its sessions fall back
   (reported) and its further-owner entries are skipped.
@@ -1298,6 +1352,31 @@ the refresh job settles them with the switch off.
 bot account (`<app-slug>[bot]`), not the account that owns the long-lived token. Commit author and
 committer still come from `ZIMMER_GIT_USER_NAME` / `ZIMMER_GIT_USER_EMAIL`. `gh api user` fails
 under an installation token. See [the limitations](/limitations/#what-short-lived-github-tokens-do-not-cover).
+
+##### Narrow by default, two named roots wide
+
+A deployment whose sessions each work in one repository, except `merge-gate`, which merges and labels
+PRs across `example-org`, and `release-root`, which tags releases there and also opens PRs in
+`upstream-org`:
+
+```
+ZIMMER_GITHUB_APP_SESSION_TOKENS=on_with_fallback
+ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS=merge-gate:example-org,release-root:example-org
+ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS=release-root:upstream-org
+```
+
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE` stays unset. With a clone of `example-org/app`:
+
+| Session's root | Token for `example-org` | Token for `upstream-org` |
+| --- | --- | --- |
+| `merge-gate` | every repository the App is installed on | none |
+| `release-root` | every repository the App is installed on | every repository the App is installed on |
+| any other, or none | `example-org/app` only | none |
+
+To check it after the deploy, start a session on `merge-gate` and one on any other root, and read
+`/supervisor/github_app_session_tokens`: the first row's scope is `installation`, the second's is
+`repository`. If `merge-gate` shows `repository`, the entry does not match the root's catalog name or
+its repository's owner.
 
 ## A writer identity, for the namespace migration
 

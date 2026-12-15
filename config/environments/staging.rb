@@ -1,6 +1,8 @@
 require "active_support/core_ext/integer/time"
 require_relative "../../app/services/air_catalog_ref_rewriter"
 require_relative "../../app/services/allowed_hosts"
+require_relative "../../lib/app_redis"
+require_relative "../../lib/signed_cache_coder"
 
 Rails.application.configure do
   # Settings specified here will take precedence over those in config/application.rb.
@@ -149,6 +151,9 @@ Rails.application.configure do
   # Redis cache store for staging
   config.cache_store = :redis_cache_store, {
     url: "#{ENV["REDIS_URL"]}/0",
+    **AppRedis.credentials,
+    # Never the Rails default, which is Marshal (lib/signed_cache_coder.rb).
+    coder: SignedCacheCoder.new,
     connect_timeout: 30,
     read_timeout: 5,
     write_timeout: 15,
