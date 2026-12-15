@@ -2255,7 +2255,9 @@ It is off by default. Here is what it does not do.
   booted with the flag on, the shipped code isolated throwaway session rows on the real image, a probe
   from inside them found nothing it should not reach, and rolling back returned every file to uid
   1000. Staging had no Claude login, so a spawned Claude session, its transcript and MCP-log polling, a
-  follow-up turn and an unarchive have not been exercised with the flag on. A production canary on one
+  follow-up turn and an unarchive were not exercised there. Tests cover an isolated run, an archive
+  that deletes the clone, the unarchive and the handover of the next turn, with the uid switch
+  stubbed. No run on a real deployment has confirmed that path. A production canary on one
   throwaway root (`ZIMMER_SESSION_UID_ROOTS`) is still the first end-to-end run.
 - **Only Claude Code.** Codex keeps one `CODEX_HOME` for every session: `auth.json`, which the account
   pool and the CLI both rotate, and every rollout. Pi keeps one `PI_CODING_AGENT_DIR`. Splitting those

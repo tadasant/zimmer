@@ -326,6 +326,28 @@ module SessionUid
     uid
   end
 
+  # Before the app restores a transcript: make the path it restores to lead into the
+  # session's own directory again, when the session has run isolated and so owns one.
+  # Archiving removes the link (TranscriptDirectoryReaper). Reading and writing that path
+  # then goes through PathGuard to the session's copy, which may be the longer one.
+  #
+  # A no-op with the flag off, out of scope, and for a session that never ran isolated,
+  # whose transcripts the first isolated spawn still moves.
+  #
+  # @raise [Unavailable, SystemCallError] when the link could not be made
+  def link_transcripts!(session, working_dir)
+    return unless enabled? && applies_to?(session)
+
+    config_dir = ClaudeSessionConfigDirectory.path_for(session.id)
+    return unless File.directory?(config_dir)
+
+    uid = PathGuard.owner(config_dir)
+    return unless agent_uid?(uid)
+
+    require_capabilities!(session)
+    Sandbox.new(session: session, uid: uid, working_dir: working_dir).link_transcripts!
+  end
+
   # Whether `session` should own its clone and does not yet: a clone from before the flag,
   # or before its root came into scope. For a reader with no business changing that.
   def clone_awaiting_handover?(session, clone_path)

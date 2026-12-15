@@ -1180,6 +1180,13 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   the shared tree gets a symlink to that session's transcript directory under the usual name. Every
   reader still opens `~/.claude/projects/<sanitized working dir>/`. MCP logs land under the session's
   HOME and get the same kind of link from `~/.cache/claude-cli-nodejs`.
+
+  Archiving removes the transcript link along with the clone and keeps the session's own directory. So
+  an unarchive, and the resume check at the start of a turn, put the link back
+  (`SessionUid.link_transcripts!`) before they compare or write a transcript. The session's copy is
+  kept when it is longer than the stored one. If the clone came back at another path, the longest copy
+  under the session's earlier paths is brought along. A real directory in the shared tree is replaced
+  only when all it holds is a transcript no longer than the stored one. Otherwise the spawn refuses.
 - **The argv.** `CliSpawnEnv#confine_session_command` wraps the runtime in
   `setpriv --reuid=N --regid=N --clear-groups --inh-caps=-all --ambient-caps=-all --no-new-privs`,
   with `umask 077` in front. That sits inside the memory-cgroup wrapper, so the process still joins
