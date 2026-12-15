@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "open3"
 require "set"
 
 # SessionUid — run an agent session's processes as a unix uid of its own.
@@ -87,6 +86,9 @@ module SessionUid
   # agent root, but its clone is a copy of its source's, so it is isolated whenever its
   # source would be.
   SCOPE_ROOT_KEY = "session_uid_scope_root"
+
+  # How long a command run as a session may take (#run_as_owner).
+  AS_OWNER_TIMEOUT_SECONDS = 300
 
   # Raised when a session in scope cannot be given its uid. The spawn fails rather
   # than running the session as the app's uid: an operator who turned the flag on is
@@ -461,12 +463,13 @@ module SessionUid
   # session controls: whatever they lead to, the command reaches no more than the session.
   # As the app, without its capabilities, when no session uid owns `dir`.
   #
-  # @param stdin [String] binary
+  # Always bounded: the session can stop a process that runs as its uid.
+  #
+  # @param stdin [String, nil] bytes
   # @return [Array(String, String, Process::Status)]
-  def run_as_owner(dir, command, stdin: "")
-    argv, env, extra = as_owner_of(dir, command)
-    argv = strip_capabilities(argv) if extra.empty?
-    Open3.capture3(env, *argv, stdin_data: stdin, binmode: true, chdir: "/", **extra)
+  # @raise [BoundedSubprocess::TimeoutError]
+  def run_as_owner(dir, command, stdin: nil, timeout: AS_OWNER_TIMEOUT_SECONDS)
+    BoundedSubprocess.run(command, as_owner_of: dir, cwd: "/", stdin_data: stdin, timeout: timeout)
   end
 
   # The directory a git argv acts on: the value after `-C`, else `cwd`.

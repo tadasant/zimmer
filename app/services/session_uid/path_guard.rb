@@ -138,7 +138,7 @@ module SessionUid
       end
 
       begin
-        uid ? verify_writable!(path, file) : refuse_isolated_target!(path, file)
+        uid ? verify_writable!(path, file, uid) : refuse_isolated_target!(path, file)
         file.truncate(0) if truncate
         give_to_session(file, uid)
       rescue StandardError
@@ -155,10 +155,10 @@ module SessionUid
     end
 
     # @return [Integer] bytes written
-    def write(path, content, **options)
-      return File.write(path, content, **options) if unguarded?(path)
+    def write(path, content, perm: 0o666)
+      return File.write(path, content, perm: perm) if unguarded?(path)
 
-      open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, options.fetch(:perm, 0o666)) { |file| file.write(content) }
+      open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, perm) { |file| file.write(content) }
     end
 
     def binwrite(path, content)
@@ -171,11 +171,10 @@ module SessionUid
     end
 
     def mkdir_p(path)
-      return FileUtils.mkdir_p(path) if unguarded?(path) || File.directory?(path)
-
-      located = locate(path)
-      uid = agent_owner(located.first)
+      located = unguarded?(path) ? nil : locate(path)
+      uid = located && agent_owner(located.first)
       return FileUtils.mkdir_p(path) if uid.nil?
+      return [ path ] if File.directory?(path)
 
       root, relative = resolve_inside(*located)
       walk(root, relative.split("/")) do |parent, name|
@@ -211,22 +210,21 @@ module SessionUid
     # steer it elsewhere. GNU rm walks by descriptor. Below an isolated session's root it
     # also runs as the session, and in any other session's tree without the app's
     # capabilities. Only a root itself is removed with them: that is an entry in a
-    # directory of the app's, and holds files of the session's.
+    # directory of the app's, and can hold files of the session's whoever owns it.
     def rm_rf(path)
       located = unguarded?(path) ? nil : locate(path)
       return FileUtils.rm_rf(path) if located.nil?
 
       root, relative = located
       command = [ "rm", "-rf", "--one-file-system", "--" ]
-      if agent_owner(root).nil?
-        Open3.capture3(*SessionUid.strip_capabilities(command + [ path.to_s ]))
-      elsif relative.empty?
+      if relative.empty?
         Open3.capture3(*command, root)
       else
         SessionUid.run_as_owner(root, command + [ File.join(root, relative) ])
       end
       [ path ]
-    rescue Errno::ENOENT
+    rescue BoundedSubprocess::TimeoutError => e
+      Rails.logger.warn "[SessionUid::PathGuard] Gave up deleting #{path}: #{e.message}"
       [ path ]
     end
 
@@ -299,25 +297,29 @@ module SessionUid
     def resolve_inside(root, relative, follow_last: true)
       return [ root, relative ] if relative.empty?
 
-      full = File.join(root, relative)
-      real = if follow_last && File.exist?(full)
-        File.realpath(full)
-      else
-        File.join(File.realpath(File.dirname(full)), File.basename(full))
+      # The longest part that exists is resolved; what is still to be made follows it.
+      existing = File.join(root, relative)
+      rest = []
+      until (follow_last || rest.any?) && File.exist?(existing)
+        rest.unshift(File.basename(existing))
+        existing = File.dirname(existing)
       end
+      real = File.join(File.realpath(existing), *rest)
       real_root = File.realpath(root)
       [ root, real.start_with?("#{real_root}/") ? real.delete_prefix("#{real_root}/") : relative ]
     rescue SystemCallError
       [ root, relative ]
     end
 
-    def verify_writable!(path, file)
+    # A file of the session's, or one the app made there, which has no second name.
+    def verify_writable!(path, file, uid)
       stat = file.stat
       raise Errno::EACCES, "#{path} is not a regular file" unless stat.file?
-      # One of the app's own files, reached by a second name.
-      return unless opened_owner(file) == APP_UID && stat.nlink > 1
 
-      raise Errno::EACCES, "#{path} is a hard link to a file of the app's; refusing to write it"
+      owner = opened_owner(file)
+      return if owner == uid || (owner == APP_UID && stat.nlink == 1)
+
+      raise Errno::EACCES, "#{path} is not the session's own file (owner #{owner}, #{stat.nlink} names); refusing to write it"
     end
 
     # For a tree the app owns, because its session runs as the app: that session may reach

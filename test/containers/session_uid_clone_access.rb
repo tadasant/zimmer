@@ -13,6 +13,8 @@ require "active_support"
 require "active_support/core_ext"
 require "fileutils"
 require "logger"
+require "open3"
+require "timeout"
 
 CLONES = "/srv/clones"
 HOMES = "/srv/homes"
@@ -40,7 +42,7 @@ module McpJsonConfigFormat
 end
 
 %w[
-  session_uid subprocess_status file_system_adapter real_file_system_adapter
+  session_uid bounded_subprocess subprocess_status file_system_adapter real_file_system_adapter
   session_uid/lockdown session_uid/path_guard session_uid/sandbox session_uid/clone_copy
   session_uid/staged_file_system session_uid/prepare_stage
 ].each { |name| require File.join("/app/app/services", name) }
@@ -193,6 +195,39 @@ check("a directory being swapped for a link never takes the app's writes out of 
   app_untouched
 end
 
+check("mkdir_p of a directory that exists never makes one outside the clone") do
+  as_session(FIRST, "cd #{first} && mkdir -p there-a/new && ln -s #{APP_DIR} there-b")
+  while_session_repeats(FIRST, "cd #{first}; mv -T there-a there; mv -T there there-a; mv -T there-b there; mv -T there there-b") do
+    6_000.times do
+      fs.mkdir_p(File.join(first, "there/new"))
+    rescue SystemCallError
+      nil
+    end
+  end
+  app_untouched
+end
+
+check("a directory is made below a link the repository ships") do
+  fs.mkdir_p(File.join(first, "inside/deep/er"))
+  File.directory?(File.join(first, "real/deep/er"))
+end
+
+check("a clone whose handover stopped half-way can still be removed") do
+  half = clone("half", FIRST)
+  as_session(FIRST, "cd #{half} && mkdir theirs && echo x > theirs/f")
+  system(*SessionUid::Sandbox.chown_command(FIRST, half))
+  File.chown(1000, 1000, half)
+  fs.rm_rf(half)
+  !File.exist?(half)
+end
+
+check("a command the session stops is given up on") do
+  Thread.new { sleep 1; as_session(FIRST, "for p in /proc/[0-9]*; do grep -qs 'sleep.60' $p/cmdline && kill -STOP ${p#/proc/}; done; true") }
+  Timeout.timeout(20) { SessionUid.run_as_owner(first, [ "sleep", "60" ], timeout: 3) }
+rescue BoundedSubprocess::TimeoutError
+  true
+end
+
 check("removing a whole clone leaves what its links name") do
   doomed = clone("doomed", FIRST)
   as_session(FIRST, "cd #{doomed} && mkdir -p a/b && echo x > a/b/c && chmod 0500 a && ln -s #{APP_DIR} link")
@@ -244,6 +279,26 @@ check("a source that changes while it is copied never puts the app's files in th
     end
   end
   Dir.glob(File.join(CLONES, "raced-*")).none? { |copy| leaked?(copy) } && app_untouched
+end
+
+check("a path left out is left out literally, and nothing is deleted through the copy") do
+  copy = File.join(CLONES, "omitted")
+  SessionUid::CloneCopy.call(source, copy, omit: [ "a/b/tool", "a/dir/keep" ])
+  !File.exist?(File.join(copy, "a/b/tool")) && File.symlink?(File.join(copy, "a/dir")) && app_untouched
+end
+
+check("a source that goes away part-way is not a shorter fork") do
+  going = clone("going", FIRST)
+  as_session(FIRST, "cd #{going} && i=0; while [ $i -lt 3000 ]; do echo $i > f$i; i=$((i+1)); done")
+  remover = Thread.new { sleep 0.005; File.rename(going, "#{going}.gone"); fs.rm_rf("#{going}.gone") }
+  begin
+    SessionUid::CloneCopy.call(going, File.join(CLONES, "going-copy"))
+    "the copy reported success with #{Dir.children(File.join(CLONES, 'going-copy')).size} files"
+  rescue Errno::ENOENT
+    true
+  ensure
+    remover.join
+  end
 end
 
 check("a source that is gone raises ENOENT") do
@@ -308,6 +363,26 @@ check("a later prepare removes only what Zimmer installed and the session droppe
     settings: json(work, ".claude/settings.json")["hooks"]["PreToolUse"].size == 1
   }
   facts.values.all? || facts
+end
+
+check("a prepare that finds no record of the earlier one keeps its hooks and skills") do
+  work = clone("forgotten", FIRST)
+  hooks = -> { json(work, ".claude/settings.json").fetch("hooks", {}).fetch("PreToolUse", []).flat_map { |group| group["hooks"].map { |hook| hook["_airHookId"] } } }
+  generate(work)
+  2.times do
+    FileUtils.rm_rf(File.join(APP_HOME, ".air"))
+    generate(work)
+  end
+  kept = hooks.call == [ "gate" ]
+  generate(work, skills: [], hooks: [])
+  facts = { kept: kept, dropped: hooks.call.empty?, hook: !File.exist?(File.join(work, ".claude/hooks/gate")), skill: !File.exist?(File.join(work, ".claude/skills/one")) }
+  facts.values.all? || facts
+end
+
+check("a config that is not valid UTF-8 does not stop the prepare") do
+  work = clone("bytes", FIRST)
+  as_session(FIRST, %q(cd %s && printf '{"mcpServers":{"own":{"command":"a\\377b"}}}' > .mcp.json) % work)
+  generate(work).eql?([ "own" ]) && json(work, ".mcp.json")["mcpServers"].key?("own")
 end
 
 check("links in place of the config are replaced or refused, and read nothing") do

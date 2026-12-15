@@ -471,7 +471,7 @@ class BundleInstallJob < ApplicationJob
   end
 
   def managed_bundle_config?
-    parsed = YAML.safe_load_file(bundle_config_path)
+    parsed = YAML.safe_load(SessionUid::PathGuard.read(bundle_config_path))
     parsed.is_a?(Hash) && parsed.keys.all? { |key| MANAGED_CONFIG_KEYS.include?(key) }
   rescue StandardError
     # Unparseable is not ours.

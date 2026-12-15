@@ -41,12 +41,13 @@ module BoundedSubprocess
   # @param as_owner_of [String, nil] a directory the command works in: where an isolated
   #   session owns it, the command runs as that session. A git command gets this from its
   #   `-C` or `cwd` without asking.
+  # @param stdin_data [String, nil] what the child reads on stdin, as bytes
   # @return [Array(String, String, Process::Status, nil)] stdout, stderr, status —
   #   the status is nil when the child was reaped by something else before
   #   `wait_thr`'s own waitpid ran (ECHILD). Read it through SubprocessStatus,
   #   which treats that case as a failure rather than dereferencing nil.
   # @raise [TimeoutError] if the deadline is exceeded
-  def run(command_array, timeout:, env: {}, cwd: nil, as_owner_of: nil)
+  def run(command_array, timeout:, env: {}, cwd: nil, as_owner_of: nil, stdin_data: nil)
     spawn_opts = { pgroup: true }
     spawn_opts[:chdir] = cwd if cwd
 
@@ -68,7 +69,7 @@ module BoundedSubprocess
     end
 
     Open3.popen3(env, *command_array, spawn_opts) do |stdin, stdout, stderr, wait_thr|
-      stdin.close
+      feed(stdin, stdin_data)
       out = +""
       err = +""
       buffers = { stdout => out, stderr => err }
@@ -95,6 +96,21 @@ module BoundedSubprocess
       end
 
       [ out, err, wait_thr.value ]
+    end
+  end
+
+  # Write the child's input from a thread of its own, so a child that answers before it has
+  # read everything cannot deadlock with the loop that drains it. popen3 closes the pipe
+  # when the run ends, which ends the thread whatever the child did.
+  def feed(stdin, data)
+    return stdin.close if data.nil?
+
+    Thread.new do
+      stdin.binmode
+      stdin.write(data)
+      stdin.close
+    rescue IOError, SystemCallError
+      nil
     end
   end
 

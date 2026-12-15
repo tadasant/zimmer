@@ -2313,15 +2313,10 @@ It is off by default. Here is what it does not do.
   rebuilt environment, which carries no token routing. Nothing in the app fetches or pushes from an
   isolated clone today; warm clones, which do, are the app's own.
 - **A clone out of scope is still the app's.** A session on a root outside `ZIMMER_SESSION_UID_ROOTS`
-  runs as uid 1000 and leaves a tree uid 1000 owns. The app's git and bundler run there as uid 1000 and
-  execute what its git config, hooks and Gemfile name, and `air prepare` runs in it directly, with the
-  deployment's MCP secrets in its environment unless
-  [`ZIMMER_SECRETS_OUTSIDE_CLONE`](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone)
-  is on. None of that gives the session a uid it lacks, since it already runs as uid 1000. What is
-  closed is the part that would reach further: those commands hold no capability, a fork of such a
-  clone is copied without them, and the app refuses to read or write through the clone into `/proc` or
-  an isolated session's file. An existence check or a listing is not refused. Isolating every root is
-  what removes the rest.
+  runs as uid 1000, so there is no boundary between it and what the app runs in its clone. Two things
+  are narrower than that: nothing the app runs there holds a capability, and the app refuses to read or
+  write through such a clone into `/proc` or an isolated session's file. Isolating every root is what
+  closes the rest.
 - **Some children keep the app's capabilities.** `BoundedSubprocess` always strips them, and so do
   session spawns, `DockerCleanupJob`, `BundleInstallJob`, Live mode and headless inference. Children
   started another way, none of them in a clone, still inherit them: the catalog's `air resolve`, the

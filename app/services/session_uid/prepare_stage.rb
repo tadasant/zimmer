@@ -29,7 +29,9 @@ module SessionUid
   # earlier prepare installed and the session no longer selects is removed, and everything
   # else in the session's files stays. The record of what was installed is AIR's own
   # manifest for the working directory, in AIR's format, so a deployment that turns the
-  # flag off hands AIR a true one.
+  # flag off hands AIR a true one. A new container, the other role and a fork start
+  # without that record, so the clone is asked too (#hooks_of_ours, #skill_of_ours?). What
+  # the session can say there decides only what is replaced in its own clone.
   #
   # Claude Code only, like isolation itself (SessionUid::ISOLATED_RUNTIMES).
   class PrepareStage
@@ -109,15 +111,17 @@ module SessionUid
       # Like AIR: an existing skill directory is left as it is, and so is a hook directory
       # Zimmer did not install.
       new_skills = skills.reject { |id| present.include?(File.join(SKILLS, id)) }
-      our_hooks = hooks.select { |id| !present.include?(File.join(HOOKS, id)) || installed["hooks"].include?(id) }
+      our_hooks = hooks.select { |id| !present.include?(File.join(HOOKS, id)) || hooks_of_ours.include?(id) }
+      our_skills = skills.select { |id| new_skills.include?(id) || skill_of_ours?(id) }
+
       (skills - new_skills).each { |id| FileUtils.rm_rf(File.join(@target, SKILLS, id)) }
       (hooks - our_hooks).each { |id| FileUtils.rm_rf(File.join(@target, HOOKS, id)) }
 
       merge_settings!(our_hooks)
       remove_from_clone!((installed["skills"] - skills).map { |id| File.join(SKILLS, id) } +
-                         (installed["hooks"] - hooks).map { |id| File.join(HOOKS, id) })
+                         (hooks_of_ours - hooks).map { |id| File.join(HOOKS, id) })
       copy_into_clone!
-      record_installed!(skills: new_skills | (skills & installed["skills"]), hooks: our_hooks)
+      record_installed!(skills: our_skills, hooks: our_hooks)
     end
 
     private
@@ -140,7 +144,7 @@ module SessionUid
 
     # Like AIR, a file that does not parse counts as an empty one.
     def parse_json(raw)
-      parsed = JSON.parse(raw)
+      parsed = JSON.parse(raw.dup.force_encoding(Encoding::UTF_8).scrub)
       parsed.is_a?(Hash) ? parsed : {}
     rescue JSON::ParserError, EncodingError
       {}
@@ -155,11 +159,12 @@ module SessionUid
     def merge_settings!(our_hooks)
       generated = read_staged_json(SETTINGS)["hooks"] || {}
       generated_ids = generated.values.flatten.flat_map { |group| group["hooks"].map { |hook| hook["_airHookId"] } }
-      settings = read_session_json(SETTINGS)
-      before = settings.deep_dup
+      settings = session_settings.deep_dup
+      before = session_settings
 
+      # A hook the repository owns was never Zimmer's to register, so neither list names it.
       registered = settings["hooks"].is_a?(Hash) ? settings["hooks"] : {}
-      registered = registered.transform_values { |groups| without_hooks(groups, generated_ids | installed["hooks"]) }
+      registered = registered.transform_values { |groups| without_hooks(groups, our_hooks | hooks_of_ours) }
       generated.each do |event, groups|
         registered[event] = Array(registered[event]) + without_hooks(groups, generated_ids - our_hooks)
       end
@@ -171,6 +176,30 @@ module SessionUid
 
       FileUtils.mkdir_p(File.dirname(path))
       File.write(path, "#{JSON.pretty_generate(settings)}\n")
+    end
+
+    def session_settings = @session_settings ||= read_session_json(SETTINGS)
+
+    # The hooks an earlier prepare installed: the record's, and the ones the session's
+    # settings still register with AIR's mark.
+    def hooks_of_ours
+      @hooks_of_ours ||= begin
+        groups = session_settings["hooks"].is_a?(Hash) ? session_settings["hooks"].values.flatten : []
+        entries = groups.flat_map { |group| group.is_a?(Hash) ? Array(group["hooks"]) : [] }
+        marked = entries.filter_map { |hook| hook["_airHookId"] if hook.is_a?(Hash) }
+        installed["hooks"] | marked.select { |id| safe_id?(id) }
+      end
+    end
+
+    # Whether an existing skill directory is one an earlier prepare installed: the record's,
+    # or the catalog's own text.
+    def skill_of_ours?(id)
+      return true if installed["skills"].include?(id)
+
+      staged, existing = [ @target, @working_directory ].map { |dir| File.join(dir, SKILLS, id, "SKILL.md") }
+      File.exist?(staged) && @file_system.exists?(existing) && @file_system.binread(existing) == File.binread(staged)
+    rescue SystemCallError
+      false
     end
 
     # `groups` without the entries registered for `ids`, and without a group that leaves
@@ -222,13 +251,15 @@ module SessionUid
         "install the generated config", stdin: archive)
     end
 
-    def as_session(command, purpose, stdin: "")
+    def as_session(command, purpose, stdin: nil)
       raise Error, "#{@working_directory} no longer belongs to a session" unless self.class.needed?(@working_directory)
 
       out, err, status = SessionUid.run_as_owner(@working_directory, command, stdin: stdin)
       raise Error, "could not #{purpose} in #{@working_directory}: #{err.strip}" unless SubprocessStatus.success?(status)
 
       out
+    rescue BoundedSubprocess::TimeoutError
+      raise Error, "could not #{purpose} in #{@working_directory}: it did not finish in time"
     end
 
     # --- The record of what was installed -------------------------------------------------
@@ -237,10 +268,12 @@ module SessionUid
       @installed ||= begin
         manifest = File.exist?(manifest_path) ? parse_json(File.read(manifest_path)) : {}
         %w[skills hooks mcpServers].index_with do |kind|
-          Array(manifest[kind]).select { |id| id.is_a?(String) && id.match?(SAFE_ID) }
+          Array(manifest[kind]).select { |id| safe_id?(id) }
         end
       end
     end
+
+    def safe_id?(id) = id.is_a?(String) && id.match?(SAFE_ID)
 
     def record_installed!(skills:, hooks:)
       manifest = { "version" => MANIFEST_VERSION, "target" => @working_directory, "adapter" => AIR_ADAPTER,
