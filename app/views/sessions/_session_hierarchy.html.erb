@@ -11,7 +11,8 @@
   each summary line answers the headline (how many sessions, how many messages)
   without a click, and the frame this arrives in is fetched in the background
   right after the page paints — opening either is instant. A reader's open
-  disclosure survives a re-broadcast of this partial (disclosure-memory).
+  disclosure survives a refresh of this partial (provenance-refresh, and
+  disclosure-memory for a detached uncle edge).
 
   Rendered with <details> rather than a Stimulus controller: no JS to load, and
   nothing for the transcript's infinite-scroll/auto-scroll controllers to fight
@@ -28,7 +29,10 @@
 
 <%# Nested divide-y: the panel group divides its four sections, this divides the
     two provenance sections from each other. %>
-<div class="divide-y divide-gray-200" id="session_<%= agent_session.id %>_provenance" data-live-region="replace">
+<%# data-provenance-session-ids is how an open page tells whether an announced change
+    concerns this panel: see provenance_refresh_controller. %>
+<div class="divide-y divide-gray-200" id="session_<%= agent_session.id %>_provenance" data-live-region="replace"
+     data-provenance-session-ids="<%= hierarchy.dependency_ids.join(" ") %>">
 
   <%# ---- Spawn hierarchy ---- %>
   <details data-disclosure="hierarchy">

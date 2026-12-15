@@ -13,14 +13,17 @@
 # acyclicity invariant — live in Sessions::RecordUncleEdge. Nothing else should
 # create these rows.
 class SessionUncleLink < ApplicationRecord
+  include BroadcastsThroughService
+
   belongs_to :session
   belongs_to :uncle_session, class_name: "Session"
 
   validates :session_id, uniqueness: { scope: :uncle_session_id }
   validate :must_not_be_self_edge
 
-  after_create_commit -> { session.enqueue_provenance_broadcast }
-  after_destroy_commit :broadcast_provenance_change_after_destroy
+  # Both ends, both ways: adding the edge joins two graphs and removing it can split
+  # one, so pages that list only one of the two sessions are affected either way.
+  after_commit -> { broadcaster.provenance_changed([ session_id, uncle_session_id ]) }, on: %i[create destroy]
 
   scope :for_session, ->(session_id) { where(session_id: session_id) }
   scope :from_uncle, ->(uncle_id) { where(uncle_session_id: uncle_id) }
@@ -34,11 +37,5 @@ class SessionUncleLink < ApplicationRecord
     return if session_id != uncle_session_id
 
     errors.add(:uncle_session_id, "cannot be the session itself")
-  end
-
-  def broadcast_provenance_change_after_destroy
-    [ session_id, uncle_session_id ].uniq.each do |changed_session_id|
-      Session.find_by(id: changed_session_id)&.enqueue_provenance_broadcast
-    end
   end
 end

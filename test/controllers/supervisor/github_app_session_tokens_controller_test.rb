@@ -12,6 +12,8 @@ module Supervisor
     test "index and show render the token's record" do
       get supervisor_github_app_session_tokens_url
       assert_response :success
+      assert_match "Repository Scope", response.body, "each token's scope is in the list"
+      assert_select "tbody td", text: "repository"
 
       get supervisor_github_app_session_token_url(@row)
       assert_response :success

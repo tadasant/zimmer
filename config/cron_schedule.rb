@@ -633,6 +633,12 @@ module CronSchedule
       description: "Probe the primary DNS resolver's public egress; drive the network-degraded banner",
       environments: %i[production staging]
     },
+    redis_password_enforcement: {
+      cron: "* * * * *", # Every minute
+      class: "RedisPasswordEnforcementJob",
+      description: "Make the app's Redis require REDIS_PASSWORD, when the deployment sets one",
+      environments: %i[production staging]
+    },
     live_clone_integrity: {
       cron: "40 * * * *", # Every hour at minute 40 (offset from the clone sweeps at :00)
       class: "LiveCloneIntegrityJob",

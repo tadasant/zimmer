@@ -93,6 +93,16 @@ class ForkSessionServiceTest < ActiveSupport::TestCase
       "broadcast_message_count must equal truncated transcript length to prevent message replay"
   end
 
+  test "a fork of a session on an installation-scope root gets repository scope" do
+    roots = { "ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS" => "gate" }
+    scope = ->(session) { GithubAppSessionTokens.own_scope(session: session, repository: "test/repo", env: roots) }
+    @source_session.merge_metadata!("agent_root_key" => "gate")
+    assert_equal "installation", scope.call(@source_session.reload)
+
+    fork = ForkSessionService.call(source_session: @source_session, message_index: 1, file_system: @mock_fs).forked_session
+    assert_equal "repository", scope.call(fork)
+  end
+
   # A clone directory is "<repo>-<branch>-<timestamp>-<random>" and <repo> can
   # itself contain dashes, so a fork name derived from the source directory's
   # first dash segment turned tadasant-internal-main-… into tadasant-main-…: a

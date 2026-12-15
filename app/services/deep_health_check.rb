@@ -140,7 +140,7 @@ class DeepHealthCheck
     # above, where an unreachable Redis is an error.
     return skipped("no Redis is configured (Rails.cache is #{Rails.cache.class.name} and REDIS_URL is unset)") if url.nil?
 
-    reply = Redis.new(url: url, timeout: REDIS_TIMEOUT, connect_timeout: REDIS_TIMEOUT).ping
+    reply = Redis.new(url: url, timeout: REDIS_TIMEOUT, connect_timeout: REDIS_TIMEOUT, **AppRedis.credentials).ping
     return error("Redis answered PING with #{reply.inspect}") unless pong?(reply)
 
     ok(via: "REDIS_URL")

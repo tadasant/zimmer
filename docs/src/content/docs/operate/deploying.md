@@ -557,6 +557,57 @@ The modes the worker tightened (and web, the first time it runs git in an isolat
 as when it prepares an unarchive) — `/home/rails` at 0711, the app's files at 0700 or 0600 — all still
 let uid 1000 in, so nothing else needs undoing.
 
+## Closing the app's Redis to sessions
+
+Agent sessions share a container network with the Redis that backs `Rails.cache`. Two things keep
+them from using it against the app.
+
+**A cache read trusts nothing it did not sign.** `SignedCacheCoder` (`lib/signed_cache_coder.rb`)
+puts an HMAC on every entry, made with a key derived from `SECRET_KEY_BASE`, and checks it before
+parsing anything. What it parses is MessagePack restricted to plain types, never Marshal, so a read
+can't instantiate an arbitrary object. Anything unsigned is a cache miss. This is always on and needs
+no setting. The first deploy that carries it starts with a cold cache: the old entries read as misses
+and are rewritten. So does a `SECRET_KEY_BASE` rotation. While old and new containers overlap, each
+reads the other's entries as misses. One kind of entry can't be rewritten straight away: a lock
+written only if absent, such as a GitHub rate-limit hold. An old one stays unreadable until it
+expires, within the hour.
+
+**A password keeps isolated sessions out.** Both halves assume sessions run under
+[their own uid](#running-agent-sessions-as-their-own-uid). A session that runs as the app's user can
+read the app's environment, which holds the password and the key entries are signed with. The
+password is off until the deploy environment sets one:
+
+| Destination | Set in the deploy environment | Value |
+| --- | --- | --- |
+| production | `PROD_REDIS_PASSWORD` (a secret in the companion repo, passed to `kamal deploy`) | `openssl rand -hex 32` |
+| staging | `STAGING_REDIS_PASSWORD` (a GitHub Actions secret on this repo) | `openssl rand -hex 32` |
+
+Deploy once with it set. Both roles get `REDIS_PASSWORD` and log in with it, and
+`RedisPasswordEnforcementJob` makes the running Redis require it within a minute of the worker
+booting, and drops the connections opened before that. To see that it worked, read
+`redis_password_health` in `GET /api/v1/health`. No accessory has to be recreated and no cache is
+lost: Redis accepts the app's login both before and after. A Redis container created later starts
+with the password already required.
+
+Sessions never get `REDIS_URL` or `REDIS_PASSWORD`, whether or not a password is set. Nothing a
+session does uses this Redis:
+
+| What uses Redis | Needs a session's access? | What a session loses |
+| --- | --- | --- |
+| `Rails.cache`: page and API caches, health streaks, GitHub rate-limit holds | No | Nothing |
+| Rate limiters (quick router, browser sessions, MCP events webhook, MCP Apps) | No, they count through `Rails.cache` | Nothing |
+| `/up/deep` and `/health` | No, the app makes the connection | Nothing |
+| Action Cable | Not on Redis: `solid_cable`, in Postgres | Nothing |
+| GoodJob | Not on Redis: Postgres | Nothing |
+| `bin/agent-dev` in a Zimmer clone | No | The dev app runs without a cache, so features that count or remember through it do not work. Export your own `REDIS_URL` to get one. |
+
+**Changing or removing the password** takes `kamal accessory reboot redis -d <destination>`, because
+the running server keeps the one it has. No shipped workflow runs that: add the step to the one
+deploy that changes the value. Until then the app logs
+`Redis refuses REDIS_PASSWORD` and every cache read misses; pages still render, and `/up/deep` fails.
+Rolling back to a release from before this setting does the same, since that release sends no
+password.
+
 ## Secrets outside the clone
 
 `ZIMMER_SECRETS_OUTSIDE_CLONE=1` stops a prepare writing resolved secret values into a session's
@@ -578,7 +629,8 @@ on the session's next prepare.
 ## Session GitHub App tokens
 
 `ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
-`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`, and every
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`,
+`ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`, and every
 per-owner App's `ZIMMER_GITHUB_APP_ID__<OWNER>` and `ZIMMER_GITHUB_APP_SLUG__<OWNER>` are read
 the same way: `config/deploy.production.yml` and `config/deploy.staging.yml` render each one into
 both roles only when the deploy environment sets it, so a deployment that sets none of them is off
@@ -586,7 +638,7 @@ and renders exactly what it did before. The App's private key is never among the
 the Parameter Store. Production's values are set in the private companion repo. Staging takes the
 mode as the `github_app_session_tokens` input of `deploy-staging.yml` (off, on_with_fallback, on) and
 the rest from the `STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`,
-`STAGING_GITHUB_APP_REPOSITORY_SCOPE` and `STAGING_GITHUB_APP_EXTRA_OWNERS` repository variables.
+`STAGING_GITHUB_APP_REPOSITORY_SCOPE`, `STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS` and `STAGING_GITHUB_APP_EXTRA_OWNERS` repository variables.
 Staging's workflow carries the default App only; a per-owner App reaches staging only when the
 deploy environment itself sets its variables.
 What to set, in what order, and what breaks at each stage:

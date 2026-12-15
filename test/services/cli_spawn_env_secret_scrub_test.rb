@@ -24,7 +24,7 @@ class CliSpawnEnvSecretScrubTest < ActiveSupport::TestCase
   PREFIXED = CliSpawnEnv::SCRUBBED_SECRET_ENV_PREFIXES.keys.map { |prefix| "#{prefix}SECOND_ORG" }.freeze
   REQUIRED_SCRUBS = %w[
     RAILS_MASTER_KEY SECRET_KEY_BASE API_KEYS OTEL_LOGS_EXPORTER_BEARER_TOKEN
-    DATABASE_PASSWORD ZIMMER_OPERATOR_SSH_KEY ZIMMER_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON
+    DATABASE_PASSWORD REDIS_PASSWORD REDIS_URL ZIMMER_OPERATOR_SSH_KEY ZIMMER_PARAMS_RESOLVER_SERVICE_ACCOUNT_KEY_JSON
     MERGE_ATTESTATION_SIGNING_KEY SENTRY_DSN_BACKEND
   ].freeze
 
@@ -195,9 +195,17 @@ class CliSpawnEnvSecretScrubTest < ActiveSupport::TestCase
     end
   end
 
+  # Secrets a deploy config renders only when the deployment opts in. Rendered here with
+  # the opt-in on, so an optional secret is decided like any other.
+  OPT_IN_DEPLOY_ENV = { "PROD_REDIS_PASSWORD" => "x", "STAGING_REDIS_PASSWORD" => "x" }.freeze
+
   def deploy_configs
-    @deploy_configs ||= DEPLOY_CONFIGS.map do |path|
-      YAML.safe_load(ERB.new(File.read(path)).result, aliases: true) || {}
+    @deploy_configs ||= begin
+      previous = ENV.to_h.slice(*OPT_IN_DEPLOY_ENV.keys)
+      ENV.update(OPT_IN_DEPLOY_ENV)
+      DEPLOY_CONFIGS.map { |path| YAML.safe_load(ERB.new(File.read(path)).result, aliases: true) || {} }
+    ensure
+      OPT_IN_DEPLOY_ENV.each_key { |name| ENV[name] = previous[name] }
     end
   end
 

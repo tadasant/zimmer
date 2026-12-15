@@ -20,6 +20,8 @@
 # value of the thing is that it cannot be edited after the fact to say a human
 # asked for something.
 class HumanMessage < ApplicationRecord
+  include BroadcastsThroughService
+
   # How the human's words reached Zimmer. This is the provenance a reader needs
   # in order to weigh a record — `web_ui` is Tadas typing into the browser;
   # `slack` is a message resolved to a human through the Slack user ID map;
@@ -74,7 +76,7 @@ class HumanMessage < ApplicationRecord
   before_destroy do
     raise ActiveRecord::ReadOnlyRecord, "HumanMessage is read-only once recorded" unless destroyed_by_association
   end
-  after_create_commit -> { session.enqueue_provenance_broadcast }
+  after_create_commit -> { broadcaster.provenance_changed([ session_id ]) }
   # A human speaking to a spot session moves it to the head of the spot queue.
   # THIS is the trigger for that, and it is the only honest one there is: the
   # record exists exactly when the authenticated actor at an input boundary was

@@ -373,6 +373,11 @@
       "class": "EgressHealthCheckJob",
       "description": "Probe the primary DNS resolver's public egress; drive the network-degraded banner"
     },
+    "redis_password_enforcement": {
+      "cron": "* * * * *",
+      "class": "RedisPasswordEnforcementJob",
+      "description": "Make the app's Redis require REDIS_PASSWORD, when the deployment sets one"
+    },
     "live_clone_integrity": {
       "cron": "40 * * * *",
       "class": "LiveCloneIntegrityJob",
@@ -758,6 +763,11 @@
       "class": "EgressHealthCheckJob",
       "description": "Probe the primary DNS resolver's public egress; drive the network-degraded banner"
     },
+    "redis_password_enforcement": {
+      "cron": "* * * * *",
+      "class": "RedisPasswordEnforcementJob",
+      "description": "Make the app's Redis require REDIS_PASSWORD, when the deployment sets one"
+    },
     "live_clone_integrity": {
       "cron": "40 * * * *",
       "class": "LiveCloneIntegrityJob",
@@ -809,6 +819,11 @@
       "cron": "*/15 * * * *",
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
+    },
+    "github_app_session_token_refresh": {
+      "cron": "*/10 * * * *",
+      "class": "GithubAppSessionTokenRefreshJob",
+      "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     },
     "post_deploy_tasks": {
       "cron": "*/2 * * * *",
@@ -972,11 +987,6 @@
       "cron": "*/2 * * * *",
       "class": "SystemHealthMonitorJob",
       "description": "Alert when the GoodJob queue backlog is critical, or a cron key has stopped producing jobs (sustained across checks)"
-    },
-    "github_app_session_token_refresh": {
-      "cron": "*/10 * * * *",
-      "class": "GithubAppSessionTokenRefreshJob",
-      "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     }
   }
 }

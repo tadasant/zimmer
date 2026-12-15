@@ -170,4 +170,54 @@ class GithubAppCredentialScriptsTest < ActiveSupport::TestCase
     assert_equal "GH_TOKEN=ghs_upstream", shim_with_stderr(env, "pr", "list", "-Rupstream-org/repo").first
     assert_equal "GH_TOKEN=ghs_upstream", shim_with_stderr(env, "repo", "clone", "upstream-org/repo").first
   end
+
+  # --- a token for one repository ----------------------------------------------------
+
+  def narrow_env = APP.merge("ZIMMER_GITHUB_APP_CREDENTIAL_FILE" => @file,
+                             "ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY" => "tadasant/zimmer")
+
+  test "git: a sibling repository the token does not cover is named on stderr" do
+    [ "TadasAnt/sibling.git", "tadasant/sibling", "tadasant/sibling.git/info/lfs" ].each do |path|
+      token, stderr = helper_with_stderr(narrow_env, path: path)
+
+      assert_equal "ghs_fromfile", token, path
+      assert_match(/covers only tadasant\/zimmer, so it cannot push to tadasant\/sibling or/i, stderr)
+      assert_match "ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS", stderr
+    end
+  end
+
+  test "git: the session's own repository, and any repository under a wide token, say nothing" do
+    wide = narrow_env.except("ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY")
+
+    [ "tadasant/zimmer.git", "TadasAnt/Zimmer", "tadasant/zimmer.git/info/lfs" ].each do |path|
+      assert_empty helper_with_stderr(narrow_env, path: path).last, path
+    end
+    assert_empty helper_with_stderr(wide, path: "tadasant/sibling.git").last
+  end
+
+  test "gh: a sibling repository the token does not cover is named on stderr, from every place a call names it" do
+    [
+      [ "pr", "merge", "1", "-R", "tadasant/sibling" ],
+      [ "pr", "create", "--repo=TadasAnt/sibling" ],
+      [ "pr", "merge", "https://github.com/tadasant/sibling/pull/3" ],
+      [ "repo", "clone", "https://github.com/tadasant/sibling.git" ],
+      [ "api", "repos/tadasant/sibling?x=1" ],
+      [ "api", "-X", "POST", "repos/tadasant/sibling/issues/3/labels" ]
+    ].each do |args|
+      token, stderr = shim_with_stderr(narrow_env, *args)
+
+      assert_equal "GH_TOKEN=ghs_fromfile", token
+      assert_match(/covers only tadasant\/zimmer, so it cannot write to tadasant\/sibling or/i, stderr, args.join(" "))
+    end
+  end
+
+  test "gh: the session's own repository, no named repository, and a wide token say nothing" do
+    [ [ "pr", "list" ], [ "pr", "view", "-R", "TadasAnt/Zimmer" ], [ "api", "repos/tadasant/zimmer/pulls" ],
+      [ "api", "repos/tadasant/{repo}/pulls" ], [ "api", "repos/{owner}/{repo}/pulls" ],
+      [ "pr", "view", "https://github.com/tadasant/zimmer/pull/3" ] ].each do |args|
+      assert_empty shim_with_stderr(narrow_env, *args).last, args.join(" ")
+    end
+    wide = narrow_env.except("ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY")
+    assert_empty shim_with_stderr(wide, "pr", "list", "-R", "tadasant/sibling").last
+  end
 end

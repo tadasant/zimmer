@@ -19,6 +19,28 @@ class Api::V1::SessionsControllerTest < ActionDispatch::IntegrationTest
     cleanup_stored_attachments!
   end
 
+  # A session's recorded agent root and repository decide how far its GitHub App token
+  # reaches (GithubAppSessionTokens.own_scope), so no API write may set either later.
+  test "neither create nor update writes the recorded agent root, and update never moves the repository" do
+    post api_v1_sessions_path, headers: @headers, as: :json, params: {
+      git_root: "https://github.com/test/repo.git", clone_only: true, metadata: { agent_root_key: "gate" },
+      custom_metadata: { agent_root_key: "gate" }, agent_root_key: "gate"
+    }
+    assert_response :created
+    session = Session.find(JSON.parse(response.body).dig("session", "id"))
+    assert_nil session.metadata["agent_root_key"], "a rootless spawn records no root"
+
+    patch api_v1_session_path(session), headers: @headers, as: :json, params: {
+      title: "renamed", agent_root: "zimmer", metadata: { agent_root_key: "gate" }, custom_metadata: { agent_root_key: "gate" },
+      git_root: "https://github.com/other-org/private.git"
+    }
+    assert_response :success
+    session.reload
+    assert_equal "renamed", session.title
+    assert_nil session.metadata["agent_root_key"]
+    assert_equal "https://github.com/test/repo.git", session.git_root
+  end
+
   # Authentication tests
   test "should return 401 without API key" do
     get api_v1_sessions_path

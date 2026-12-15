@@ -6,10 +6,11 @@ import { Controller } from "@hotwired/stimulus"
 // inside this element when a Turbo Stream replaces the markup they sit in.
 //
 // The Session hierarchy and Human messages disclosures are server-rendered
-// closed, and the partial that holds them is re-broadcast whenever anything in
-// the family changes (Session#broadcast_provenance_change_to_hierarchy) — which,
-// in a family that is busy spawning, is often. Without this, every such
-// broadcast would snap shut a disclosure the reader had just opened.
+// closed, and detaching an uncle edge answers with a stream that replaces the
+// partial holding them (UncleLinksController). Without this, that answer would
+// snap shut the disclosure the reader had just clicked in. The panel's own
+// refreshes do not arrive as streams; provenance_refresh_controller keeps the
+// disclosures open through those.
 export default class extends Controller {
   connect() {
     this.boundBeforeStreamRender = this.beforeStreamRender.bind(this)

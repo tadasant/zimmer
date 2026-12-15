@@ -41,6 +41,21 @@ require "fileutils"
 # (GithubAppCredentialFile): SessionUid::Sandbox hands the session's credential
 # directory over at spawn, and every rewrite keeps that owner. No other uid can read it.
 #
+# == Scope
+#
+# The session's own token reaches its own repository only, unless the deployment sets
+# REPOSITORY_SCOPE_VARIABLE to `installation` (every session) or names the session's
+# agent root in INSTALLATION_SCOPE_ROOTS_VARIABLE (#own_scope). Both, and the
+# repository itself, come from things a session cannot write: operator configuration,
+# and the `agent_root_key` and `git_root` recorded on its row when it was created.
+# Never the clone's `origin`, which `git remote set-url` changes: a session that
+# repointed it would otherwise choose its next turn's repository, or its owner.
+#
+# A row whose own token is wider than the configuration allows is
+# re-minted narrow, and that wide token revoked, on the refresh job's next tick
+# (#wider_than_configured?). A wide token an earlier refresh already replaced cannot be
+# revoked, since only its fingerprint is kept; it expires within REFRESH_BEFORE.
+#
 # == Other owners
 #
 # A token is minted for ONE owner's installation, so a session cloned from owner A
@@ -98,15 +113,27 @@ require "fileutils"
 # A mint that fails while on:
 #   `on`                → the spawn fails, naming why. The long-lived token is never
 #                         used.
-#   `on_with_fallback`  → the spawn gets the long-lived token, and the fallback is
-#                         reported (an error report, a warning on the timeline) every
-#                         time.
+#   `on_with_fallback`  → the spawn gets the long-lived token of the session's recorded
+#                         owner, and the fallback is reported (an error report, a
+#                         warning on the timeline) every time. The exception is a token
+#                         GitHub minted that could not be stored (RecordError): that
+#                         fails the spawn in either mode.
 module GithubAppSessionTokens
   MODE_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_TOKENS"
   APP_ID_VARIABLE = "ZIMMER_GITHUB_APP_ID"
   PRIVATE_KEY_VARIABLE = "ZIMMER_GITHUB_APP_PRIVATE_KEY"
   REPOSITORY_SCOPE_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE"
+  # Agent roots whose sessions get `installation` scope for their own owner's token
+  # while REPOSITORY_SCOPE_VARIABLE stays `repository`. Comma-separated entries, each
+  # `agent_root` or `agent_root:owner` (only when the session's repository is that
+  # owner's).
+  INSTALLATION_SCOPE_ROOTS_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS"
   CREDENTIAL_FILE_VARIABLE = "ZIMMER_GITHUB_APP_CREDENTIAL_FILE"
+  # "owner/repo" when the session's own token covers that repository only, unset when
+  # it covers the installation. Read by bin/zimmer-git-credential and bin/zimmer-gh,
+  # for a message that names the repository a call cannot write to. Not a control, and
+  # fixed at spawn, so it lags a scope change that reaches a running session by refresh.
+  CREDENTIAL_REPOSITORY_VARIABLE = "ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY"
   # Further owners every session (or one agent root's sessions) also gets a token for.
   # Comma-separated entries, each `owner` (every root) or `agent_root:owner`.
   EXTRA_OWNERS_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS"
@@ -170,6 +197,11 @@ module GithubAppSessionTokens
 
   class MintError < StandardError; end
 
+  # GitHub minted the token, but its row or its credential file could not be written.
+  # Never a reason to fall back to the long-lived token: the credential directory can
+  # belong to the session, which could otherwise break the write to get that token.
+  class RecordError < MintError; end
+
   module_function
 
   # @return [String] one of MODES. An unrecognised value is "off", logged.
@@ -190,6 +222,31 @@ module GithubAppSessionTokens
   def repository_scope(env: ENV)
     raw = env[REPOSITORY_SCOPE_VARIABLE].to_s.strip.downcase
     REPOSITORY_SCOPES.include?(raw) ? raw : "repository"
+  end
+
+  # The scope of `session`'s own token for `repository`: the deployment's, or
+  # `installation` when the operator named the session's agent root.
+  #
+  # The root is the `agent_root_key` recorded at creation and nothing else.
+  # Session#agent_root_key would fall back to matching the repository URL, which gives
+  # a rootless or forked session the root of any catalog entry sharing its repository.
+  # `repository` must be the one recorded on the session, so no other path to a
+  # repository name carries the wide scope with it.
+  #
+  # @param session [Session, nil]
+  # @return [String] one of REPOSITORY_SCOPES
+  def own_scope(session:, repository:, env: ENV)
+    return "installation" if repository_scope(env: env) == "installation"
+
+    root = session&.metadata&.dig("agent_root_key").to_s
+    return "repository" if root.empty? || !repository_for_session(session)&.casecmp?(repository.to_s)
+
+    owner = GithubTokens.owner_from_slug(repository).to_s
+    listed = env[INSTALLATION_SCOPE_ROOTS_VARIABLE].to_s.split(",").any? do |entry|
+      entry_root, entry_owner = entry.split(":", 2).map(&:strip)
+      entry_root == root && (entry_owner.nil? || entry_owner.casecmp?(owner))
+    end
+    listed ? "installation" : "repository"
   end
 
   def app_id(env: ENV) = env[APP_ID_VARIABLE].to_s.strip.presence
@@ -366,6 +423,12 @@ module GithubAppSessionTokens
     "#{owner}/#{repo}"
   end
 
+  # @return [String, nil] "owner/repo" the session was created against, from its row;
+  #   nil when that is not a github.com repository
+  def repository_for_session(session) = repository_from_url(session&.git_root)
+
+  # For a spawn with no session row only: a session can rewrite its own `origin`.
+  #
   # @return [String, nil] "owner/repo" of the clone's `origin` remote
   def repository_for_working_directory(working_dir)
     return nil if working_dir.blank? || !File.directory?(working_dir.to_s)
@@ -410,6 +473,14 @@ module GithubAppSessionTokens
     !extra_owners(agent_root: session&.metadata&.dig("agent_root_key"), env: env).include?(owner)
   end
 
+  # Whether a row is a session's own token with more reach than the configuration gives
+  # it: the operator took its root out of INSTALLATION_SCOPE_ROOTS_VARIABLE, or set the
+  # deployment's scope back to `repository`.
+  def wider_than_configured?(record, session, env: ENV)
+    !owner_wide?(record.repository) && record.repository_scope == "installation" &&
+      own_scope(session: session, repository: record.repository, env: env) == "repository"
+  end
+
   # The file a row's token is in.
   def credential_path(record)
     if owner_wide?(record.repository)
@@ -424,14 +495,16 @@ module GithubAppSessionTokens
   # The GitHub environment for a session holding `token` for `repository` — the
   # same keys GithubTokens.session_env sets, plus the credential file.
   #
+  # @param scope [String] the token's repository scope, one of REPOSITORY_SCOPES
   # @return [Hash{String => String, nil}] nil values unset the variable in the child
-  def session_env(token:, repository:, session_id:, env: ENV, gh_config_dir: GithubTokens.empty_gh_config_dir)
+  def session_env(token:, repository:, session_id:, scope: "repository", env: ENV, gh_config_dir: GithubTokens.empty_gh_config_dir)
     result = env.keys.select { |key| GithubTokens.owner_variable?(key) }.index_with(nil)
     result[GithubTokens::DEFAULT_VARIABLE] = token
     result[GithubTokens::DEFAULT_OWNER_VARIABLE] = GithubTokens.owner_from_slug(repository)
     result[GithubTokens::ROUTING_VARIABLE] = "1"
     result["GH_CONFIG_DIR"] = gh_config_dir
     result[CREDENTIAL_FILE_VARIABLE] = token ? credential_file(session_id) : nil
+    result[CREDENTIAL_REPOSITORY_VARIABLE] = token && scope == "repository" ? repository : nil
     result
   end
 
@@ -442,14 +515,15 @@ module GithubAppSessionTokens
   # Only the session's own token can fail the call. A further owner the App is not
   # installed on (or whose mint fails) is skipped, logged and put on the timeline.
   #
+  # @param scope [String] the own token's scope, from #own_scope
   # @param extra_owners [Array<String>] further owners, from #extra_owners
   # @return [String] the plaintext token for `repository`, for the spawn environment only
   # @raise [MintError]
-  def mint_for_spawn!(session_id:, repository:, client:, extra_owners: [], now: Time.current)
+  def mint_for_spawn!(session_id:, repository:, client:, scope: repository_scope, extra_owners: [], now: Time.current)
     raise MintError, "no Zimmer session id to key the token on" unless session_id.to_s.match?(/\A\d+\z/)
 
     session_id = Integer(session_id)
-    own = mint_token(repository, client)
+    own = mint_token(repository, client, scope: scope)
     own_owner = GithubTokens.owner_from_slug(repository).to_s.downcase
     extras = (extra_owners.map(&:downcase).uniq - [ own_owner ]).filter_map do |owner|
       [ "#{owner}/#{OWNER_WIDE}", mint_token("#{owner}/#{OWNER_WIDE}", client) ]
@@ -464,14 +538,18 @@ module GithubAppSessionTokens
   end
 
   # Replace a live session's token before it expires. False when the mint failed, or
-  # when a spawn superseded the row while this was minting (the new token is revoked). The old token is not revoked:
-  # a process that read it at spawn may still be using it, and it expires on its own
-  # within REFRESH_BEFORE.
+  # when a spawn superseded the row while this was minting (the new token is revoked).
+  #
+  # The scope is worked out again from the configuration, so a change to it reaches a
+  # running session here. The old token is not revoked, since a process that read it at
+  # spawn may still be using it and it expires on its own within REFRESH_BEFORE, unless
+  # it is wider than the session may hold (#wider_than_configured?).
   # @return [Boolean] true when a new token was written
   def refresh!(record, client:, now: Time.current)
-    minted = mint_token(record.repository, client)
+    session = Session.find_by(id: record.session_id)
+    minted = mint_token(record.repository, client, scope: own_scope(session: session, repository: record.repository))
     record!(session_id: record.session_id, minted: [ [ record.repository, minted ] ], client: client,
-            ending: "refreshed", now: now, replacing: record)
+            ending: wider_than_configured?(record, session) ? "superseded" : "refreshed", now: now, replacing: record)
   rescue MintError => e
     record.update_columns(last_error: e.message.truncate(500), updated_at: now)
     message = "Could not refresh the GitHub App token for session #{record.session_id}: #{e.message}"
@@ -559,11 +637,10 @@ module GithubAppSessionTokens
     end
   end
 
-  # Revoke the tokens the files hold for the session's active rows before a new spawn
-  # replaces them, and delete those files: the process that held them has exited.
-  # Best effort; they expire anyway.
-  def revoke_superseded(session_id, client)
-    GithubAppSessionToken.active.where(session_id: session_id).find_each do |current|
+  # Revoke the tokens the files hold for `rows` before newer ones replace them, and
+  # delete those files: the process that held them has exited. Best effort; they expire anyway.
+  def revoke_superseded(session_id, rows, client)
+    rows.find_each do |current|
       path = credential_path(current)
       token = read_credential(path)
       next unless token && fingerprint(token) == current.token_fingerprint
@@ -577,6 +654,16 @@ module GithubAppSessionTokens
     end
   end
 
+  # Revoke `token`, read from a live session's file before that file was rewritten, if it
+  # is the one `record` is about. Best effort, like #revoke_superseded.
+  def revoke_replaced(record, token, client)
+    return unless fingerprint(token) == record.token_fingerprint
+
+    revoking_client(client, GithubTokens.owner_from_slug(record.repository))&.revoke_installation_token(token)
+  rescue GithubAppClient::Error => e
+    Rails.logger.warn("[GithubAppSessionTokens] could not revoke a replaced token for session #{record.session_id}: #{e.message}")
+  end
+
   def report_skipped_owner(session_id, owner, error)
     message = "Session #{session_id} has no GitHub App token for #{owner} (#{EXTRA_OWNERS_VARIABLE}): #{error.message}"
     Rails.logger.warn("[GithubAppSessionTokens] #{message}")
@@ -588,18 +675,18 @@ module GithubAppSessionTokens
   end
 
   # Mint one installation token. `repository` is "owner/name", or "owner/*" for every
-  # repository the owner's installation covers.
+  # repository the owner's installation covers, which is `installation` scope whatever `scope` says.
   #
   # @return [Array(GithubAppClient::Minted, String)] the token and its repository scope
   # @raise [MintError]
-  def mint_token(repository, client)
+  def mint_token(repository, client, scope: "repository")
     owner, name = repository.to_s.split("/", 2)
     raise MintError, "not a GitHub repository" if owner.blank? || name.blank?
 
     client = client_for(client, owner)
     raise MintError, "no GitHub App is configured for #{owner}" if client.nil?
 
-    scope = name == OWNER_WIDE ? "installation" : repository_scope
+    scope = "installation" if name == OWNER_WIDE
     installation_id = name == OWNER_WIDE ? client.installation_id_for_owner(owner) : client.installation_id_for(repository)
     minted = client.create_installation_token(
       installation_id: installation_id,
@@ -616,8 +703,10 @@ module GithubAppSessionTokens
 
   # Record minted tokens and write their files, under the session's lock.
   #
-  # `superseded` ends (and revokes) every active row of the session; `refreshed` ends
-  # only `replacing`, whose token a running process may still hold.
+  # `superseded` ends and revokes, `refreshed` ends without revoking, since a running
+  # process may still hold that token. Either applies to `replacing` when given, and to
+  # every active row of the session when not. With `replacing`, the session has a live
+  # process, so the new file is in place before the old token is revoked.
   #
   # @param minted [Array<Array(String, Array(GithubAppClient::Minted, String))>]
   #   [repository, [minted, scope]] pairs
@@ -631,11 +720,9 @@ module GithubAppSessionTokens
       end
 
       ended = GithubAppSessionToken.active.where(session_id: session_id)
-      if ending == "superseded"
-        revoke_superseded(session_id, client)
-      else
-        ended = ended.where(id: replacing.id)
-      end
+      ended = ended.where(id: replacing.id) if replacing
+      outgoing = replacing && ending == "superseded" ? read_credential(credential_path(replacing)) : nil
+      revoke_superseded(session_id, ended, client) if ending == "superseded" && replacing.nil?
       ended.update_all(ended_at: now, end_reason: ending, updated_at: now)
 
       rows = minted.map do |repository, (token, scope)|
@@ -647,12 +734,17 @@ module GithubAppSessionTokens
       end
       # Last, so a failed row write leaves the files as they were.
       rows.zip(minted) { |row, (_repository, (token, _scope))| GithubAppCredentialFile.write(credential_path(row), token.token) }
+      revoke_replaced(replacing, outgoing, client) if outgoing
+      rows.each do |row|
+        Rails.logger.info("[GithubAppSessionTokens] session #{session_id}: token for #{row.repository}, " \
+                          "scope #{row.repository_scope}#{' (refresh)' if replacing}")
+      end
       true
     end
   rescue StandardError => e
     # A token nothing records would live out its hour unrevoked. Revoke them now.
     revoke_minted(minted, client)
-    raise MintError, "could not record the minted token: #{e.class}"
+    raise RecordError, "could not record the minted token: #{e.class}"
   end
 
   def revoke_minted(minted, client)

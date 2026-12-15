@@ -18,6 +18,7 @@ class GithubAppSettingsDeliveryTest < ActiveSupport::TestCase
     GithubAppSessionTokens::APP_ID_VARIABLE => "123456",
     GithubAppSessionTokens::APP_SLUG_VARIABLE => "example-agent",
     GithubAppSessionTokens::REPOSITORY_SCOPE_VARIABLE => "installation",
+    GithubAppSessionTokens::INSTALLATION_SCOPE_ROOTS_VARIABLE => "gate-root, release-root:upstream-org",
     GithubAppSessionTokens::EXTRA_OWNERS_VARIABLE => "upstream-org, gate-root:other-org"
   }.freeze
 

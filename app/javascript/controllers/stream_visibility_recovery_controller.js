@@ -274,7 +274,8 @@ export default class extends Controller {
   // Only frames that have loaded are fetched — an unloaded frame has nothing on
   // screen to bring up to date. A panel that will not come back is
   // skipped rather than escalated to a full reload: by this point the socket is
-  // open again, so the next broadcast reaches it anyway.
+  // open again, so the next broadcast reaches it anyway. (The provenance panel is sent
+  // announcements rather than markup, and refetches itself on `recovered`.)
   async backfillDeferredPanels() {
     const loaded = Array.from(document.querySelectorAll("turbo-frame[data-deferred-panel][src]")).filter(
       (frame) => frame.complete

@@ -168,18 +168,16 @@ class BroadcastDelegationTest < ActiveSupport::TestCase
                  captured.map { |b| [ b.action, b.stream, b.target ] }
   end
 
-  test "broadcast_provenance_change_to_hierarchy replaces the panel for every session in the lineage" do
-    parent = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Parent", status: :running)
-    child = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Child",
-                            parent_session_id: parent.id, status: :running)
+  test "provenance_changed announces the sessions on the shared stream, with no markup" do
+    captured = capture_turbo_broadcasts { BroadcastService.new.provenance_changed([ 12, 9 ]) }
 
-    captured = capture_turbo_broadcasts { child.broadcast_provenance_change_to_hierarchy }
-
-    expected = SessionHierarchy.new(child).session_ids.map do |viewer_id|
-      [ :replace, "session_#{viewer_id}_status", "session_#{viewer_id}_provenance" ]
-    end
-    assert_equal expected.sort, captured.map { |b| [ b.action, b.stream, b.target ] }.sort
-    assert captured.all? { |b| b.html.present? }, "provenance panels are broadcast as pre-rendered HTML"
+    assert_equal 1, captured.length
+    broadcast = captured.first
+    assert_equal :provenance_changed, broadcast.action
+    assert_equal "session_provenance", broadcast.stream
+    assert_equal({ "session-ids": "12 9" }, broadcast.attributes)
+    assert_nil broadcast.html
+    assert_nil broadcast.partial
   end
 
   test "Log#broadcast_append_to_timeline appends the item partial to the session timeline" do
@@ -331,33 +329,6 @@ class BroadcastDelegationTest < ActiveSupport::TestCase
 
     assert_nil @session.reload.last_broadcast_to_index_at,
                "stamping the throttle for a broadcast that never landed would suppress the next 30s of card updates"
-  end
-
-  test "the provenance fan-out skips a viewer that disappeared, without failing the rest" do
-    parent = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Parent", status: :running)
-    child = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Child",
-                            parent_session_id: parent.id, status: :running)
-    assert_includes SessionHierarchy.new(child).session_ids, parent.id
-
-    # The lookup happens inside the guard, so a session that vanished between the
-    # hierarchy read and the render sends nothing rather than raising.
-    #
-    # Stubbed on the relation `SessionHierarchy.graph_scope` returns, because that
-    # is the seam the fan-out loads each viewer through — it reads the ten columns
-    # the panel needs rather than a whole row with its `transcript` in it. Only
-    # `find_by` is stubbed, so the `where` the upward walk uses still resolves
-    # `parent` into the hierarchy: the case under test is a viewer that vanishes
-    # AFTER the graph was read, which is the only way the guard is reachable.
-    scope = SessionHierarchy.graph_scope
-    scope.stubs(:find_by).with(id: parent.id).returns(nil)
-    scope.stubs(:find_by).with(id: child.id).returns(child)
-    SessionHierarchy.stubs(:graph_scope).returns(scope)
-
-    captured = capture_turbo_broadcasts { child.broadcast_provenance_change_to_hierarchy }
-
-    assert_not_includes captured.map(&:stream), "session_#{parent.id}_status"
-    assert_includes captured.map(&:stream), "session_#{child.id}_status"
-    assert_equal 0, BroadcastService.circuit_breaker_failures, "a missing viewer is not a broadcast failure"
   end
 
   private

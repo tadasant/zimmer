@@ -2226,6 +2226,22 @@ a new runner, new images, credential brokering, cloud provisioning — and it is
 is ever built, the seam it grows from is `RuntimeRegistry` and `ProcessLifecycleManager`, which is
 where sessions actually start, rather than an abstraction kept warm beside them.
 
+### The app's Redis has no password until a deployment sets one
+
+Sessions share a network with the Redis behind `Rails.cache`. Until a deployment sets
+`PROD_REDIS_PASSWORD` or `STAGING_REDIS_PASSWORD`
+([Deploying](/operate/deploying/#closing-the-apps-redis-to-sessions)), it answers anything on that
+network. Cache entries are signed, so what the app reads back is something it wrote. Without the
+password, nothing guarantees that an entry is still there, that it sits under the key it was written
+to, or that a counter kept by `increment` (which rate limiters use) is right.
+
+Both protections depend on sessions having [their own uid](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+A session running as the app's user can read the password and the signing key from the app's
+environment.
+
+If Redis restarts from a container created before the password was set, it is open again until
+`RedisPasswordEnforcementJob` next runs, within a minute.
+
 ### Per-session uids are opt-in, Claude Code only, and unproven in production
 
 `ZIMMER_SESSION_UID=1` ([Spawning](/sessions/spawning/#a-session-can-run-as-its-own-uid),
@@ -7935,8 +7951,15 @@ in the store reads as configured there, and a session that selects it fails with
   own token while the credential file exists.
 - **Other repositories.** With the default `repository` scope, a session's token reaches its own
   repository only: `gh` against a sibling repository fails, and the `public-github-write-guard` hook
-  cannot read another repository's visibility. Set
-  `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to widen it to the installation.
+  cannot read another repository's visibility. Name the agent root in
+  `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS` to give its sessions every repository the owner's
+  installation covers, or set `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to give it to
+  every session. There is nothing in between: a token cannot be limited to a chosen few repositories.
+- **The repository a session was created against.** A token is minted for the repository recorded on the
+  session, not for wherever `origin` points. A session that repoints `origin` to its own fork mid-way
+  keeps a token for the original repository.
+- **Forks of a session on a listed root.** A forked session records no agent root, so it gets neither the
+  root's `installation` scope nor its further owners.
 - **Other owners.** A session reaches another owner's repositories only when the operator lists that
   owner in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` and the App is installed there. Such a token covers
   the App's whole installation on that owner, whatever the repository scope. An owner without an
@@ -7952,7 +7975,7 @@ in the store reads as configured there, and a session that selects it fails with
   which a session running as the same user can still read from disk.
 - **Sessions share a uid without `ZIMMER_SESSION_UID`.** Every session then runs as the same user,
   so a session that goes looking can read another session's credential file under
-  `~/.zimmer/github-app-credentials/`. Each token is scoped and short-lived, but the files are not
+  `~/.zimmer/github-app-credentials/`, including one with `installation` scope. Each token is scoped and short-lived, but the files are not
   isolated from one another. With per-session uids each session's directory is its own uid's.
 - **Isolated sessions do not get the stored login.** With `ZIMMER_SESSION_UID`, a session whose mint
   failed (`on_with_fallback`) or that has no App token falls back only to a seeded `GH_TOKEN` for

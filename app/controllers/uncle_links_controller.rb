@@ -23,9 +23,9 @@ class UncleLinksController < ApplicationController
   # so the junior is the row's session and not necessarily the page's.
   #
   # `viewer_id` is presentation only: which session's panel to repaint. The
-  # model's `after_destroy_commit` already broadcasts to every session in the
-  # graph, but that is a job, and a click owes its clicker a response that has
-  # already happened rather than one that is coming.
+  # model already announces the change to every open page, but those refetch in
+  # their own time, and a click owes its clicker a response that has already
+  # happened rather than one that is coming.
   def destroy
     @session = Session.locate!(params[:session_id])
 
