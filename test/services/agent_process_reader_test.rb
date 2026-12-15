@@ -74,13 +74,30 @@ class AgentProcessReaderTest < ActiveSupport::TestCase
     @session.update!(status: :failed)
 
     row = read(at: 30).sole
-    assert_equal [ @session.id, "blocked", true ], row.values_at("session_id", "state", "turn_over")
+    assert_equal [ @session.id, "blocked", true ], row.values_at("session_id", "state", "left_behind")
     assert_equal 60, read(at: 60).sole["blocked_seconds"], "still followed on the reading after"
 
     AgentProcessLiveness.stubs(:classify).returns(:recycled)
     assert_empty read(at: 90)
     AgentProcessLiveness.stubs(:classify).returns(:alive)
     assert_empty read(at: 120), "once gone it is not looked for again"
+  end
+
+  test "a session waiting on an approval is still in its turn" do
+    thread(PID, state: "S", wchan: "ep_poll", switches: [ 1, 0 ])
+    @session.block_on_elicitation!
+    assert_equal "needs_input", @session.reload.status
+
+    assert_equal [ [ "alive", nil ] ], read.map { |row| row.values_at("state", "left_behind") }
+    assert_equal [ [ "alive", nil ] ], read.map { |row| row.values_at("state", "left_behind") }, "nor on the next reading"
+  end
+
+  test "a process that exits while being read is gone, not hidden" do
+    AgentProcessLiveness.stubs(:classify).returns(:alive, :dead)
+    AgentProcessLiveness.stubs(:process_snapshot).returns(nil)
+    Process.stubs(:kill).with(0, PID).raises(Errno::ESRCH)
+
+    assert_equal "gone", read.sole["state"]
   end
 
   test "a session's new process and the stuck one before it are both listed" do
@@ -90,7 +107,7 @@ class AgentProcessReaderTest < ActiveSupport::TestCase
     @session.update!(metadata: { "process_pid" => PID + 1, AgentProcessLiveness::IDENTITY_KEY => identity(PID + 1) })
 
     assert_equal [ [ PID + 1, "alive", nil ], [ PID, "blocked", true ] ],
-                 read(at: 30).map { |row| row.values_at("pid", "state", "turn_over") }
+                 read(at: 30).map { |row| row.values_at("pid", "state", "left_behind") }
   end
 
   test "a zombie with a thread still stuck is blocked, not gone" do

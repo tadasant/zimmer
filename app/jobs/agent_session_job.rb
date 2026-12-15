@@ -2838,11 +2838,11 @@ class AgentSessionJob < ApplicationJob
       end
       raise e
     ensure
+      first_output&.release
+
       # A warm process claimed for this turn and never handed its prompt — an
       # early return, a raise — is stopped rather than left idle in the clone.
       WarmProcessPool.finish!(@warm_process, session: session) if @warm_process
-
-      first_output&.release
 
       # Flush any remaining logs first
       flush_without_masking(session, log_buffer)

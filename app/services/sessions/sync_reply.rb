@@ -324,7 +324,7 @@ module Sessions
 
       normalizer = TranscriptRuntime.normalizer_for(@session)
       source = TranscriptRuntime.source_for(@session)
-      catch(:turn_over) do
+      catch(:left_behind) do
         @session.each_transcript_line(@transcript_index, lines) do |index, line|
           source.parse_events(line).each do |raw|
             normalizer.normalize(raw, session: @session, transcript_index: index).each do |event|
@@ -337,7 +337,7 @@ module Sessions
                   window.started = true if !@match_prompt || own_prompt?(text)
                 elsif !own_prompt?(text) && !continuation?(text)
                   window.over = true
-                  throw :turn_over
+                  throw :left_behind
                 end
               when OpenTranscript::Types::ASSISTANT_MESSAGE
                 window.texts << TranscriptTextRenderer.content_text(event[:content]).strip if window.started

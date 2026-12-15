@@ -70,6 +70,23 @@ class AgentProcessPublisherTest < ActiveSupport::TestCase
     assert AgentProcessReport.current.usable?
   end
 
+  test "a reading that returns after hours is as old as its start, not new" do
+    publisher = AgentProcessPublisher.new(reader: StuckReader.new(@release), deadline: 0.05)
+    publisher.publish
+
+    travel 4.hours do
+      @release.set
+      publisher.instance_variable_set(:@deadline, 5)
+      # As when the stuck read returns while the publisher is waiting for it.
+      publisher.instance_variable_get(:@reading).stubs(:alive?).returns(true)
+      publisher.publish
+
+      report = AgentProcessReport.current
+      assert_equal :stale, report.condition
+      assert_includes report.message, "4h 0m ago"
+    end
+  end
+
   test "a reading that raises is published as failed, naming only the class" do
     reader = Object.new
     reader.define_singleton_method(:read) { raise ActiveRecord::ConnectionNotEstablished, "host=secret" }

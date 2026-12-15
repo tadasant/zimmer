@@ -21,11 +21,11 @@
 # user (SessionUid) the D state is still readable and the FUSE wait is not, and the process
 # says so in `waits_readable` rather than passing for checked.
 #
-# A TURN THAT IS OVER
-# -------------------
-# A process blocked this way ignores SIGKILL, so it outlives the turn it belonged to, and its
-# session no longer says it is running anything. Every process seen once is therefore followed
-# until it has really gone, with `turn_over` set once its session has moved on.
+# LEFT BEHIND
+# -----------
+# A process blocked this way ignores SIGKILL, so it can outlive the turn it belonged to or the
+# process that replaced it, and then no session names it. Every process seen once is therefore
+# followed until it has really gone, with `left_behind` set once its session has moved on.
 #
 # Keep one instance between readings: it remembers those processes, and the waits it saw.
 class AgentProcessReader
@@ -55,18 +55,18 @@ class AgentProcessReader
   #   unknown    recorded in another container or without an identity, or present but not
   #              readable from here (`detail` says which)
   #
-  # @return [Array<Hash>] one per running session with a recorded agent process, then one per
-  #   process that has outlived its turn
+  # @return [Array<Hash>] one per session whose turn has a recorded agent process, then one per
+  #   process left behind
   def read
     @seen = {}
     recorded = recorded_processes
     rows = recorded.map { |session_id, identity| describe(session_id, identity) }
-    left_over = @followed.except(*recorded.map(&:last)).filter_map do |identity, session_id|
+    left_behind = @followed.except(*recorded.map(&:last)).filter_map do |identity, session_id|
       row = describe(session_id, identity)
-      [ session_id, identity, row.merge("turn_over" => true) ] unless row["state"] == "gone"
+      [ session_id, identity, row.merge("left_behind" => true) ] unless row["state"] == "gone"
     end
 
-    current = recorded.zip(rows).map { |(session_id, identity), row| [ session_id, identity, row ] } + left_over
+    current = recorded.zip(rows).map { |(session_id, identity), row| [ session_id, identity, row ] } + left_behind
     @followed = current.filter_map { |session_id, identity, row| [ identity, session_id ] if followable?(row) }.to_h
     @waits = @seen
     current.map(&:last)
@@ -74,10 +74,12 @@ class AgentProcessReader
 
   private
 
-  # The connection goes back before anything that could block is read.
+  # A session waiting on an approval is `needs_input` in the middle of its turn, with its agent
+  # still alive. The connection goes back before anything that could block is read.
   def recorded_processes
     metadata = ActiveRecord::Base.connection_pool.with_connection do
-      Session.where(status: :running).where("metadata->>'process_pid' IS NOT NULL").order(:id).pluck(:id, :metadata)
+      Session.where(status: :running).or(Session.where(status: :needs_input).blocked_on_elicitation)
+             .where("metadata->>'process_pid' IS NOT NULL").order(:id).pluck(:id, :metadata)
     end
     metadata.map { |id, data| [ id, data[AgentProcessLiveness::IDENTITY_KEY] || { "pid" => data["process_pid"].to_i } ] }
   end
@@ -103,7 +105,11 @@ class AgentProcessReader
     end
 
     threads = threads_of(pid)
-    return row.merge(unknown("hidden")) if threads.empty?
+    if threads.empty?
+      # It may have exited since it was classified.
+      exited = %i[dead recycled].include?(AgentProcessLiveness.classify(identity)) && !hidden?(pid)
+      return row.merge(exited ? { "state" => "gone" } : unknown("hidden"))
+    end
 
     blocked = longest_block(identity, threads)
     output = output_of(session_id, pid)

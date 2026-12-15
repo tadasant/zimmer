@@ -117,12 +117,12 @@ class AgentProcessReport
     parts << "#{counts["unknown"]} not readable from the worker" if counts["unknown"].positive?
     sentence = "The worker's agent processes: #{parts.join(", ")} (read #{ago(read_at)})."
 
-    [ sentence, left_over_sentence, unchecked_sentence ].compact.join(" ")
+    [ sentence, left_behind_sentence, unchecked_sentence ].compact.join(" ")
   end
 
-  def left_over_sentence
-    count = processes.count { |process| process["turn_over"] }
-    "#{count} of them outlived the turn that started #{count == 1 ? "it" : "them"}." if count.positive?
+  def left_behind_sentence
+    count = processes.count { |process| process["left_behind"] }
+    "#{count} of them #{count == 1 ? "was" : "were"} left behind by a turn that ended or moved on." if count.positive?
   end
 
   def blocked_part
@@ -139,7 +139,7 @@ class AgentProcessReport
   def unchecked_sentence
     live = processes.select { |process| %w[alive no_output].include?(process["state"]) }
     waits = live.count { |process| !process["waits_readable"] }
-    output = live.count { |process| process["output"] == "unknown" && !process["turn_over"] }
+    output = live.count { |process| process["output"] == "unknown" && !process["left_behind"] }
     parts = []
     parts << "#{waits} could not be fully checked for a kernel wait" if waits.positive?
     parts << "#{output} could not be checked for first output" if output.positive?

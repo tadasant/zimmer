@@ -2887,8 +2887,9 @@ process and writes the result to `Rails.cache`:
 | `gone` | The recorded process has exited |
 | `unknown` | Recorded in another container or without an identity, or present but not readable from the worker |
 
-A blocked process ignores SIGKILL, so it can outlive its turn. The worker follows every process it has
-seen until it has really exited, and lists one whose turn is over with `turn_over: true`.
+A blocked process ignores SIGKILL, so it can outlive its turn, or the process that replaced it. The worker
+follows every process it has seen until it has really exited, and lists one its session has moved on from
+with `left_behind: true`. A session waiting on an approval is still in its turn, and is listed as usual.
 
 Any `blocked` process makes the section a `warning` (`agent_processes_blocked`). So does one still silent
 a minute past the limit its turn should have ended it at (`agent_processes_silent`). A young silent

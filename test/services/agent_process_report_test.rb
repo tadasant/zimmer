@@ -49,9 +49,9 @@ class AgentProcessReportTest < ActiveSupport::TestCase
   end
 
   test "a process that outlived its turn says so" do
-    message = report_of(row("blocked", "blocked_seconds" => 60, "turn_over" => true)).message
+    message = report_of(row("blocked", "blocked_seconds" => 60, "left_behind" => true)).message
 
-    assert_includes message, "1 of them outlived the turn that started it."
+    assert_includes message, "1 of them was left behind by a turn that ended or moved on."
   end
 
   {

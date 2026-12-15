@@ -82,11 +82,14 @@ class AgentProcessPublisher
 
   private
 
+  # `read_at` is when the reading began. One that was stuck for hours and then returns holds
+  # what it saw before it stuck, and must not pass for new.
   def start_reading
+    read_at = @reading_started_at.iso8601
     Thread.new do
       Thread.current.name = "agent-process-reader"
       processes = Rails.application.executor.wrap { @reader.read }
-      envelope("read_at" => Time.current.iso8601, "processes" => processes)
+      envelope("read_at" => read_at, "processes" => processes)
     rescue Exception => e # rubocop:disable Lint/RescueException
       # Not only StandardError: what a thread dies of is raised again in whoever joins it, and
       # that is the thread that has to keep publishing.

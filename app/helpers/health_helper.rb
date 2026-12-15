@@ -106,7 +106,7 @@ module HealthHelper
 
   # One agent process as the worker last saw it: a row of AgentProcessReader.
   def agent_process_state(process)
-    "#{agent_process_activity(process)}#{", after its turn ended" if process["turn_over"]}"
+    "#{agent_process_activity(process)}#{", left behind by its turn" if process["left_behind"]}"
   end
 
   def agent_process_activity(process)
