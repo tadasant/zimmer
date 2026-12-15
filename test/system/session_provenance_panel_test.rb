@@ -131,7 +131,63 @@ class SessionProvenancePanelTest < ApplicationSystemTestCase
     assert_equal router.id, worker.reload.parent_session_id
   end
 
+  # #329. The server used to render every panel in the lineage for every change; now it
+  # announces the change and an open page refetches its own panel. So this drives the
+  # announcement through a real socket and reads what the reader ends up seeing.
+  test "an open panel follows a burst in its lineage in a few refetches, ending on the last change" do
+    root = spawn_session(title: "Route the work")
+    worker = spawn_session(parent: root, title: "Do the work")
+    sibling = spawn_session(parent: root, title: "Sibling worker")
+    stranger = spawn_session(title: "Another family")
+
+    visit session_path(worker)
+    open_provenance_panels
+    assert_text "3 sessions, origin ##{root.id}"
+    loads = provenance_panel_loads
+
+    # Clicked for real once, so the focus sits inside the panel as it does for a reader.
+    summary = find("details[data-disclosure='human-messages'] > summary")
+    page.execute_script("arguments[0].focus()", summary.native)
+
+    last = nil
+    30.times do |i|
+      last = spawn_session(parent: sibling, title: "Helper #{i}")
+      add_message(sibling, content: "Instruction number #{i}", at: Time.utc(2026, 8, 2, 4, 0, i))
+    end
+    # A child of a session the page has never heard of: the parent arrived in this burst.
+    grandchild = spawn_session(parent: last, title: "Last of the burst")
+
+    assert_text "Last of the burst", wait: 20
+    assert_text "Instruction number 29"
+    assert_text "34 sessions, origin ##{root.id}"
+    assert_selector "#session_#{worker.id}_hierarchy li a", text: grandchild.title
+    assert_selector "details[data-disclosure='hierarchy'][open]"
+    assert_selector "details[data-disclosure='human-messages'][open]"
+    # Long enough for the refetch owed to changes that landed during the last one.
+    sleep 7
+    # 61 changes. A burst this long can outlast a refetch or two.
+    assert_includes 1..4, provenance_panel_loads - loads
+
+    # Another family's change reaches this page's socket and costs it nothing. The change
+    # to this family after it is the proof the socket was still listening.
+    settled = provenance_panel_loads
+    spawn_session(parent: stranger, title: "Not ours")
+    sleep 7
+    assert_equal settled, provenance_panel_loads
+    add_message(root, content: "One more thing", at: Time.utc(2026, 8, 2, 5, 0, 0))
+    assert_text "One more thing", wait: 20
+
+    capture("provenance-live-refresh", find("#session_#{worker.id}_provenance"))
+  end
+
   private
+
+  # Requests this page has made for the panel, its first load included.
+  def provenance_panel_loads
+    page.evaluate_script(
+      "performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/provenance_panel')).length"
+    )
+  end
 
   def capture(name, element, focus: nil)
     FileUtils.mkdir_p(SCREENSHOT_DIR)

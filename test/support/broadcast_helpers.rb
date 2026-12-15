@@ -77,7 +77,7 @@ module BroadcastHelpers
   # as one broadcast, and the only symptom is a card in the live UI that quietly
   # stops updating. Tests that pin a call site's stream/target/partial want this.
   #
-  # It swaps the four Turbo::StreamsChannel class methods for recorders, so it
+  # It swaps the five Turbo::StreamsChannel class methods for recorders, so it
   # sees every broadcast in the process — including the ones BroadcastService
   # makes on a model's behalf — and nothing reaches ActionCable.
   #
@@ -91,9 +91,9 @@ module BroadcastHelpers
   # @param raises [Exception, nil] when given, every captured broadcast raises it
   #   afterwards, which is how the failure-isolation tests simulate a dead cable.
   # @yield [Array<CapturedBroadcast>] the (growing) list, also returned
-  CapturedBroadcast = Struct.new(:action, :stream, :target, :partial, :locals, :html)
+  CapturedBroadcast = Struct.new(:action, :stream, :target, :partial, :locals, :html, :attributes)
 
-  TURBO_BROADCAST_ACTIONS = %i[replace append prepend remove].freeze
+  TURBO_BROADCAST_ACTIONS = %i[replace append prepend remove action].freeze
 
   def capture_turbo_broadcasts(raises: nil)
     raise "capture_turbo_broadcasts does not nest" if @capturing_turbo_broadcasts
@@ -118,12 +118,13 @@ module BroadcastHelpers
         name = :"broadcast_#{action}_to"
         Turbo::StreamsChannel.define_singleton_method(name) do |*streamables, **options|
           captured << CapturedBroadcast.new(
-            action,
+            options.fetch(:action, action),
             streamables.first,
             options[:target],
             options[:partial],
             options[:locals],
-            options[:html]
+            options[:html],
+            options[:attributes]
           )
           raise raises if raises
 

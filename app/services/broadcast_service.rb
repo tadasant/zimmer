@@ -28,6 +28,10 @@ class BroadcastService
   # open, deleted on reset, and read by `.paused_until` for the UI.
   CIRCUIT_BREAKER_CACHE_KEY = "broadcast_service:circuit_open_until"
 
+  # The one stream every session page listens on for lineage and human-message
+  # changes. See #provenance_changed.
+  PROVENANCE_STREAM = "session_provenance"
+
   # Retry settings
   MAX_RETRIES = 3
   RETRY_BASE_DELAY = 0.1 # seconds
@@ -403,6 +407,28 @@ class BroadcastService
     )
   end
 
+  # Tell every open session page that these sessions' lineage edges or human
+  # messages changed. Each page refetches its own panel if it is about any of them
+  # (provenance_refresh_controller.js), so nothing is rendered here.
+  #
+  # ONE message of a few bytes, whatever the size of the lineage, and that is the
+  # point. Rendering each session's panel here instead is quadratic in the lineage
+  # (every panel walks the whole graph), whether or not anybody has the page open.
+  # At 150 sessions that held every `default` thread for 19 minutes
+  # (https://github.com/tadasant/zimmer/issues/329). Do not walk the lineage here to
+  # narrow the audience either: the page already knows what its panel depends on.
+  #
+  # @param session_ids [Array<Integer>] sessions already in the graph: the parent of
+  #   a new child rather than the child, since no open panel lists the child yet
+  def provenance_changed(session_ids)
+    broadcast_with_retry(
+      method: :broadcast_action_to,
+      stream: PROVENANCE_STREAM,
+      target: nil,
+      signal: { action: :provenance_changed, attributes: { "session-ids": session_ids.join(" ") } }
+    )
+  end
+
   # === Generic entry points ===
   #
   # The methods above name a specific piece of UI. These three name none: they
@@ -514,7 +540,9 @@ class BroadcastService
   # @param locals [Hash] Local variables for the partial
   # @param html [String, nil] Pre-rendered HTML content (alternative to partial)
   # @param html_renderer [Proc, nil] Lazily produces the HTML, inside the guard
-  def broadcast_with_retry(method:, stream:, target:, partial: nil, locals: {}, html: nil, html_renderer: nil)
+  # @param signal [Hash, nil] action: and attributes: of a stream element with no
+  #   content, for a custom Turbo action the page handles itself
+  def broadcast_with_retry(method:, stream:, target:, partial: nil, locals: {}, html: nil, html_renderer: nil, signal: nil)
     # Check circuit breaker first
     if circuit_open?
       @logger.warn("Circuit breaker open, skipping broadcast", stream: stream, target: target)
@@ -537,7 +565,7 @@ class BroadcastService
       else
         rendered = html
       end
-      perform_broadcast(method: method, stream: stream, target: target, partial: partial, locals: locals, html: rendered)
+      perform_broadcast(method: method, stream: stream, target: target, partial: partial, locals: locals, html: rendered, signal: signal)
       record_success
       true
     rescue => e
@@ -555,9 +583,11 @@ class BroadcastService
   end
 
   # Perform the actual broadcast
-  def perform_broadcast(method:, stream:, target:, partial: nil, locals: {}, html: nil)
+  def perform_broadcast(method:, stream:, target:, partial: nil, locals: {}, html: nil, signal: nil)
     args = { target: target }
-    if html
+    if signal
+      args.merge!(signal, render: false)
+    elsif html
       # Use pre-rendered HTML content directly
       args[:html] = html
     elsif partial

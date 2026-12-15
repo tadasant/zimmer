@@ -263,19 +263,16 @@ through `SessionHierarchy.graph_scope`, which is that projection and is read-onl
 What is deliberately not in it is `transcript`, a `json` column holding a whole agent transcript and
 running to megabytes on a session that ran for hours, with `prompt` beside it. A bare
 `Session.where(…)` selects both and TOAST-detoasts both, per row, to read a title and two integers —
-and because the fan-out below runs the whole walk once per viewer, that cost is squared. Measured on
-a 47-session lineage, the fan-out loaded 2,452 whole rows and pulled 2.5 GB of transcript nobody
-read; through the projection it loads none. In production that saturated the `sessions` table badly
-enough to hold both `default` GoodJob threads for 17 minutes and starve every other lane behind it
-([#1063](https://github.com/tadasant/zimmer/issues/1063)).
+for every session in the tree. Repeated across the panels of a 47-session lineage, that once loaded
+2,452 whole rows and 2.5 GB of transcript nobody read, and starved every queue lane behind a saturated
+database ([#1063](https://github.com/tadasant/zimmer/issues/1063)). Through the projection it loads
+none.
 
 Adding a field to `Node` therefore means adding its column to `COLUMNS` — and the guard for that is
 in CI, because at runtime there is none. A missing column raises
-`ActiveModel::MissingAttributeError`, a `StandardError`, from a render that happens inside the block
-`BroadcastService` runs under a bare `rescue`; the panel would not blow up, it would silently stop
-repainting, and five swallowed failures would open that service's circuit breaker and pause live
-updates for everyone. So the test suite renders the real partial from a projected record, and that
-is what fails the build.
+`ActiveModel::MissingAttributeError` from the panel's render, and the panel is a deferred frame: the
+page around it loads and the panel alone never arrives. So the test suite renders the real partial
+from a projected record, and that is what fails the build.
 
 ## Human messages
 
@@ -866,15 +863,42 @@ either, the recovery fetches the panel's own URL — see
 An open detail screen refreshes this panel when the hierarchy changes or when a human message is
 recorded anywhere in that hierarchy, so it does not stay pinned to the tree it rendered on first load.
 
-That refresh is a **background job**, `SessionProvenanceBroadcastJob`, not a callback in the request
-that changed the graph. The fan-out is quadratic in the size of the lineage — the panel is re-rendered
-once for every session in the tree (up to `MAX_NODES`, 150), and each of those renders builds that
-viewer's own hierarchy and human-message record. Run inline, all of it
-sat inside the HTTP request that spawned the session, which is how spawning a session under a
-long-lived router could outrun the reverse proxy's timeout and hand the caller a 504 for a session
-that had already been created (see [Creating a
-session](/extend/rest-api/#idempotency_key--making-the-create-safe-to-retry)). Every consumer is a
-Turbo Stream repainting an already-open tab, so a repaint a moment later costs nothing.
+The server does not render anything for that refresh. It **announces** the change and each open page
+decides for itself:
+
+```mermaid
+sequenceDiagram
+  participant W as Whatever changed the graph
+  participant S as session_provenance stream
+  participant P as Each open session page
+  W->>S: provenance_changed, session-ids="12 9"
+  S->>P: one small message, no markup
+  P->>P: does my panel depend on 12 or 9?
+  P->>P: wait, so a burst becomes one refetch
+  P->>W: GET /sessions/:id/provenance_panel
+```
+
+- **What is announced.** `BroadcastService#provenance_changed` names sessions that were already in the
+  graph: the parent when a session is spawned, the session a human spoke to, both ends of an uncle edge
+  that was written or removed. It is one cable write whatever the size of the lineage, and it walks
+  nothing.
+- **Who refetches.** The panel carries `data-provenance-session-ids`, every session its contents depend
+  on (`SessionHierarchy#dependency_ids`: the rendered tree, plus any ancestor the node ceiling cut out
+  of it). A page whose panel lists none of the announced ids ignores the message. The page fetches its
+  own panel, so each reader gets the tree as truncated from *their* session.
+- **How often.** `provenance_refresh_controller` runs one refetch at a time, half a second after a
+  change and at least five seconds after the last refetch. A change that lands while a refetch is
+  running is owed another one, so a burst is skipped through but never ends on a stale panel. A hidden
+  tab waits until it is looked at. A refetch that fails is tried three times.
+
+It works this way because rendering on the server is quadratic: a panel for every session in the tree
+(up to `MAX_NODES`, 150), each one walking the whole tree, whether or not anybody has those pages open.
+Run inside the request that spawned the session, that could outrun the reverse proxy's timeout and hand
+the caller a 504 for a session that had already been created (see [Creating a
+session](/extend/rest-api/#idempotency_key--making-the-create-safe-to-retry)). Moved to a background
+job, one job per change, it held all four `default` threads for 19 minutes when a 150-session lineage
+got busy ([#329](https://github.com/tadasant/zimmer/issues/329)). `test/models/provenance_change_test.rb`
+holds the cost of a change, and `test/javascript/coalesced_refresh_test.rb` holds the coalescing.
 
 The panel header states **both** counts, always — `3 messages in this session · 0 elsewhere in the hierarchy`.
 A header that named only the first would describe a narrower search than the one that ran, and a
