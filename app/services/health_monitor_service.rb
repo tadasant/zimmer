@@ -446,8 +446,13 @@ class HealthMonitorService
   # carrying an agent process in their metadata, written by whoever spawned it —
   # and it is what tells the two zeros apart.
   #
+  # `worker` is what the worker last published about its own agent processes: which are
+  # alive, blocked in the kernel, or still silent. AgentProcessReport decides whether that
+  # reading is recent and complete enough to count. It does not count orphans.
+  #
   # @return [Hash] Process health data
   def process_health
+    worker = AgentProcessReport.current
     active_processes = find_active_claude_processes
     orphaned_processes = find_orphaned_processes(active_processes)
     tracked_processes = @process_manager.tracked_processes
@@ -466,10 +471,12 @@ class HealthMonitorService
       recorded_processes: recorded_processes,
       # Whether the three counts above are evidence about anything.
       observable: observable,
+      worker: worker.to_h,
       status: process_health_status(
         orphaned_processes.size,
         observable: observable,
-        recorded_count: recorded_processes.size
+        recorded_count: recorded_processes.size,
+        worker: worker
       )
     }
   end
@@ -2334,30 +2341,50 @@ class HealthMonitorService
     reason
   end
 
-  # Determine process health status based on orphaned count
+  # Determine process health status from the orphan count and the worker's own reading
   #
   # "No orphaned processes" is a positive claim, and it is only true when something
   # was actually looked at. When nothing here can see the agent processes the
-  # database says exist, the answer is `:unknown` — a status that is neither
-  # healthy nor a page, because "I cannot tell" is not evidence of a fault and must
-  # not be reported as the absence of one either.
-  def process_health_status(orphaned_count, observable:, recorded_count:)
+  # database says exist, and the worker has published no reading that can be trusted,
+  # the answer is `:unknown` — a status that is neither healthy nor a page, because
+  # "I cannot tell" is not evidence of a fault and must not be reported as the absence
+  # of one either.
+  #
+  # Where the worker should be publishing, no usable reading is `:unknown` even with no
+  # process recorded: why the worker has gone quiet is itself not known.
+  def process_health_status(orphaned_count, observable:, recorded_count:, worker:)
+    orphans = "#{orphaned_count} orphaned processes detected" if orphaned_count >= ORPHANED_PROCESS_WARNING_THRESHOLD
+
     if orphaned_count >= ORPHANED_PROCESS_CRITICAL_THRESHOLD
-      HealthStatus.new(status: :critical, message: "#{orphaned_count} orphaned processes detected")
-    elsif orphaned_count >= ORPHANED_PROCESS_WARNING_THRESHOLD
-      HealthStatus.new(status: :warning, message: "#{orphaned_count} orphaned processes detected")
-    elsif !observable
+      HealthStatus.new(status: :critical, message: orphans)
+    elsif worker.fault_code
+      HealthStatus.new(status: :warning, code: worker.fault_code, message: [ worker.message, orphans ].compact.join(" "))
+    elsif orphans
+      HealthStatus.new(status: :warning, message: orphans)
+    elsif worker.usable?
+      HealthStatus.new(
+        status: worker.all_found? ? :healthy : :unknown,
+        message: [ worker.message, ("Orphaned processes cannot be counted from here." unless observable) ].compact.join(" ")
+      )
+    elsif worker.expected? || !observable
       HealthStatus.new(
         status: :unknown,
         code: "process_tracking_unobservable",
-        message: "Orphan detection unavailable: #{recorded_count} session(s) have a recorded agent " \
-                 "process and none of them is visible from this process. Agent processes belong to " \
-                 "the container that spawned them, so a report served from another one counts zero " \
-                 "of them — that is not the same as there being none."
+        message: [
+          (worker.message if worker.expected?),
+          (unobservable_message(recorded_count) unless observable)
+        ].compact.join(" ")
       )
     else
       HealthStatus.new(status: :healthy, message: "No orphaned processes")
     end
+  end
+
+  def unobservable_message(recorded_count)
+    "Orphan detection unavailable: #{recorded_count} session(s) have a recorded agent " \
+      "process and none of them is visible from this process. Agent processes belong to " \
+      "the container that spawned them, so a report served from another one counts zero " \
+      "of them — that is not the same as there being none."
   end
 
   # Determine session health status based on failure rate

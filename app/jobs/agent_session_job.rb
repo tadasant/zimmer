@@ -1988,7 +1988,7 @@ class AgentSessionJob < ApplicationJob
 
         process_pid = spawn_result.pid
         stderr_log_path = spawn_result.stderr_log_path
-        first_output.start!
+        first_output.start!(process_pid)
         @startup_stages.mark(:spawn)
         @startup_stages.report(log_buffer, warm_process: session.metadata&.dig("warm_process"),
                                            warm_clone: session.metadata&.dig("warm_clone"))
@@ -2386,7 +2386,7 @@ class AgentSessionJob < ApplicationJob
               with_db_retry { session.reload }
               process_pid = session.metadata&.dig("process_pid")
               stderr_log_path = session.stderr_log_path
-              first_output = next_first_output.start!
+              first_output = next_first_output.start!(process_pid)
               # Restart every budget's stability clock: the process the reset logic
               # measures is this new one, whichever budget paid for it.
               last_retry_attempt_at = RetryBudget.all.index_with { Time.current }
@@ -2506,7 +2506,7 @@ class AgentSessionJob < ApplicationJob
             with_db_retry { session.reload }
             process_pid = session.metadata&.dig("process_pid")
             stderr_log_path = session.stderr_log_path
-            first_output = next_first_output.start!
+            first_output = next_first_output.start!(process_pid)
             last_sigterm_retry_at = Time.current
             last_api_error_retry_at = Time.current
             last_signal_death_at = Time.current
@@ -2841,6 +2841,8 @@ class AgentSessionJob < ApplicationJob
       # A warm process claimed for this turn and never handed its prompt — an
       # early return, a raise — is stopped rather than left idle in the clone.
       WarmProcessPool.finish!(@warm_process, session: session) if @warm_process
+
+      first_output&.release
 
       # Flush any remaining logs first
       flush_without_masking(session, log_buffer)

@@ -408,6 +408,25 @@ class HealthControllerTest < ActionDispatch::IntegrationTest
     assert_match /Process Health/, response.body
   end
 
+  test "the page lists the worker's agent processes, and shows no count when it has none to trust" do
+    AgentProcessReport.stubs(:expected?).returns(true)
+    at = 12.seconds.ago.iso8601
+    AgentProcessReport.stubs(:current).returns(AgentProcessReport.new(
+      { "published_at" => at, "read_at" => at,
+        "processes" => [ { "session_id" => 7, "pid" => 42, "state" => "blocked", "blocked_seconds" => 60, "waiting_in" => "request_wait_answer" } ] }
+    ))
+    get health_dashboard_url
+    assert_select "[data-worker-agent-processes=current]", text: /blocked in the kernel for 1m \(request_wait_answer\)/ do
+      assert_select "a[href='/sessions/7']"
+    end
+
+    AgentProcessReport.stubs(:current).returns(AgentProcessReport.new(nil))
+    get health_dashboard_url
+    assert_select "[data-worker-agent-processes=missing]", text: /Not known/ do
+      assert_select "dd", count: 0
+    end
+  end
+
   test "refresh returns json" do
     get refresh_health_url, headers: { "Accept" => "application/json" }
     assert_response :success

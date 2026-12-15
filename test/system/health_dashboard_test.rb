@@ -256,4 +256,35 @@ class HealthDashboardTest < ApplicationSystemTestCase
       page.driver.browser.manage.window.resize_to(1400, 900)
     end
   end
+
+  # Each row sets a session link and pid against a kernel function name, which is one long
+  # unbreakable word.
+  test "the worker's agent processes fit a 375px viewport" do
+    at = Time.current.iso8601
+    AgentProcessReport.stubs(:expected?).returns(true)
+    AgentProcessReport.stubs(:current).returns(AgentProcessReport.new(
+      { "published_at" => at, "read_at" => at,
+        "processes" => [ { "session_id" => 1_234_567, "pid" => 4_194_303, "state" => "blocked", "blocked_seconds" => 14_460,
+                           "waiting_in" => "folio_wait_bit_common_and_a_longer_name", "waits_readable" => true, "output" => "none" } ] }
+    ))
+    page.driver.browser.manage.window.resize_to(375, 812)
+
+    begin
+      visit health_dashboard_path
+      assert_text "Agent processes in the worker"
+
+      outside = page.evaluate_script(<<~JS)
+        (function () {
+          const limit = document.documentElement.clientWidth;
+          const panel = document.querySelector("[data-worker-agent-processes]");
+          return [ document.documentElement, ...panel.querySelectorAll("*") ]
+            .filter((el) => el.getBoundingClientRect().right > limit + 1 || el.scrollWidth > limit + 1)
+            .map((el) => el.tagName.toLowerCase() + "." + el.classList.value);
+        })()
+      JS
+      assert_empty outside
+    ensure
+      page.driver.browser.manage.window.resize_to(1400, 900)
+    end
+  end
 end

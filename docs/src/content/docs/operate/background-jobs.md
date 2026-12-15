@@ -2868,6 +2868,49 @@ because the reader most likely to be reading it cannot open that dashboard: an a
 has no shell on the production host. The same split is on the `get_system_health` MCP tool for the
 same reason.
 
+### What the worker's agent processes are doing
+
+The web container serves `/health` and cannot see the worker's processes. So the worker publishes what
+it sees of its own, and the report shows that reading with its age. It is
+`process_health.worker` in `GET /api/v1/health`, in `get_system_health`, and in the **Process Health**
+panel.
+
+`AgentProcessPublisher` runs on a thread in the worker, not as a job, because the failure it has to show
+is the one where every job thread is held. Every 30 seconds it reads each running session's recorded
+process and writes the result to `Rails.cache`:
+
+| State | Meaning |
+| --- | --- |
+| `alive` | Running, and not one of the two below |
+| `blocked` | A thread is in an uninterruptible wait, or waiting on a FUSE filesystem, and has not run at all since the previous reading. `blocked_seconds` counts from the reading that first saw the wait |
+| `no_output` | Running, and has written nothing since it was spawned, by the same measure that [ends a silent turn](/sessions/spawning/#a-process-that-never-speaks-is-ended) |
+| `gone` | The recorded process has exited |
+| `unknown` | Recorded in another container, or present but not readable from the worker |
+
+Any `blocked` process makes the section a `warning` (`agent_processes_blocked`). So does one still silent
+a minute past the limit its turn should have ended it at (`agent_processes_silent`). A young silent
+process is an ordinary start. An `unknown` one makes the section `unknown`. None of these page.
+
+**A reading that cannot be trusted has no counts.** `counts` and `processes` are null, the status is
+`unknown` with the code `process_tracking_unobservable`, and `condition` says why:
+
+| `condition` | What happened |
+| --- | --- |
+| `missing` | The worker has published nothing |
+| `stale` | The last reading is more than two minutes old, so the worker or its publisher has stopped |
+| `blocked` | A reading started and has not returned |
+| `failed` | A reading raised an error |
+
+"No agent processes" is a different answer from all four. It comes only from a current reading.
+
+**Reading `/proc` can hang too.** Under sysbox, parts of `/proc` are served by the daemon whose hang this
+exists to show, and a read blocked on it cannot be timed out or killed. The publisher therefore never
+reads a process itself. It gives each reading to a second thread and waits ten seconds. If the reading is
+not back, it publishes `blocked` and starts no other until that one returns, so there is never more than
+one stuck thread.
+
+A log line at worker startup, "Publishing agent process state every 30s", says the publisher is running.
+
 ### "N active / M registered" workers
 
 The worker line in the queue-backlog alert (and on `/health`) comes from

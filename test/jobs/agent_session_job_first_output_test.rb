@@ -124,6 +124,19 @@ class AgentSessionJobFirstOutputTest < ActiveJob::TestCase
     assert_equal "newer-job", @session.running_job_id
   end
 
+  test "the turn's watch can be found by its process while it runs, and not after" do
+    watch = nil
+    @processes.wait_hook = lambda do |pid, _flags|
+      watch ||= AgentFirstOutput.watching(@session.id, pid)
+      [ pid, MockProcessManager::MockStatus.new(0) ] unless @alive
+    end
+    @processes.kill_hook = ->(_signal, _pid) { @alive = false }
+    run_turn
+
+    assert_equal PID, watch&.pid
+    assert_nil AgentFirstOutput.watching(@session.id, PID)
+  end
+
   test "a process that has written is left alone" do
     polls = 0
     dir = TranscriptRuntime.source_for(@session, file_system: @fs).transcript_directory(working_directory: CLONE_PATH)

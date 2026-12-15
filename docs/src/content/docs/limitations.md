@@ -9150,9 +9150,10 @@ gaps remain.
   spawned does not watch it either, because it cannot tell when that process started.
 - **Pi sessions are not watched.** Pi's stdout is discarded and when its session file is first written
   has not been measured, so silence from it is not yet evidence.
-- **Health cannot show the worker's processes.** `/health` is served by the web container, so it reports
-  that the `agents` lane is not starting work, not which processes are blocked
-  ([#1796](https://github.com/tadasant/zimmer/issues/1796)).
+- **Health shows a blocked process, but does not act on it.** The worker publishes
+  [what its agent processes are doing](/operate/background-jobs/#what-the-workers-agent-processes-are-doing),
+  and a blocked one turns the report to `warning`. It does not page, and it has
+  [gaps of its own](#the-workers-reading-of-its-agent-processes-has-gaps).
 
 ---
 
@@ -9634,6 +9635,25 @@ or reaps orphaned agent processes from the web container, and the "Clean Up Orph
 button there acts on a set that is always empty. `AgentProcessLiveness.ensure_no_live_process!` is
 what actually keeps a stale agent process from surviving into the next turn, and it runs on the
 spawn path in the worker, where the pid means something.
+
+The worker does publish
+[what its agent processes are doing](/operate/background-jobs/#what-the-workers-agent-processes-are-doing),
+and the panel shows it beside these counts. That reading starts from the sessions that recorded a
+process, so it cannot find an orphan either.
+
+## The worker's reading of its agent processes has gaps
+
+- **A FUSE wait is hidden for a session that runs as its own user.** The kernel names the function a
+  thread sleeps in only to a process of the same user, or one with `CAP_SYS_PTRACE`, which the worker
+  does not have. Under `ZIMMER_SESSION_UID=1` an isolated session that is stuck in state `D`, or that
+  has written nothing, is still reported. One waiting on a FUSE filesystem in an ordinary sleep is not,
+  so the report says that process "could not be fully checked for a kernel wait".
+- **Only the recorded process is read, not its children.** An MCP server or a shell command that is
+  blocked shows up only through its effect on the agent.
+- **Silence is known only for a turn this worker spawned.** A turn that re-attached to a running process,
+  and every Pi session, reads `output: unknown`.
+- **During a deploy two workers overwrite each other's reading.** Each sees the other's processes as
+  started in another container, and the section reads `unknown` until the old worker exits.
 
 ## A transient boot failure that exhausts its retries still fails invisibly
 

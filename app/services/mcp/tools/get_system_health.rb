@@ -18,6 +18,8 @@ module Mcp
         **Use cases:**
         - Monitor system health and performance
         - Check for stuck sessions or failed jobs
+        - See which of the worker's agent processes are alive, blocked in the kernel, or have written
+          nothing yet, and how old that reading is
         - Verify CLI tools are properly installed
         - Check whether the Parameter Store namespace migration has finished before dropping the
           pre-rename read path. The "Secret Store" section names the canonical namespace, any
@@ -48,6 +50,7 @@ module Mcp
           *queue_recovery_mode_lines,
           *ready_backlog_lines(report),
           *in_flight_lines(report),
+          *agent_process_lines(report),
           *trigger_poller_lines(report),
           *cron_freshness_lines(report),
           *inbound_event_lines(report),
@@ -339,6 +342,16 @@ module Mcp
             "  - `#{entry[:id]}` (pid #{entry[:pid]}): #{entry[:state]}, #{entry[:age_seconds].to_i / 60} min old, #{entry[:model]}"
           end
         ]
+      end
+
+      # The worker's own reading of its agent processes, in the words the /health panel uses,
+      # including when there is no reading to trust. Silent only where no separate worker
+      # publishes one.
+      def agent_process_lines(report)
+        worker = report.dig(:process_health, :worker)
+        return [] unless worker && (worker[:expected] || worker[:usable])
+
+        [ "- **Agent processes:** #{worker[:message]}" ]
       end
 
       # The Slack fast route: which switch is on, and the week's outcomes and verdicts, the numbers

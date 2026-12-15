@@ -51,6 +51,20 @@ class AgentFirstOutput
   # prompt was delivered and work may have been done, so running it again could repeat it.
   REPLACEMENT_FAILURE_REASON = "replacement_no_output"
 
+  # The watches of the turns running in this process, by session id, so that
+  # AgentProcessReader can say which agents have written nothing yet.
+  WATCHES = Concurrent::Map.new
+
+  # The watch on this very process. The pid is compared because a replacement is recorded on
+  # the session shortly before its own watch starts.
+  # @return [AgentFirstOutput, nil]
+  def self.watching(session_id, pid)
+    watch = WATCHES[session_id]
+    watch if watch&.pid == pid
+  end
+
+  attr_reader :pid
+
   # Build one BEFORE the spawn it watches, so nothing the process writes can be mistaken
   # for what was already there.
   #
@@ -62,16 +76,36 @@ class AgentFirstOutput
     @file_system = file_system || RealFileSystemAdapter.new
     @source = TranscriptRuntime.source_for(session, file_system: @file_system)
     @watched = UNWATCHED_RUNTIMES.exclude?(session.agent_runtime.to_s)
+    @unreadable = !@watched
     @baseline = transcript_fingerprint if @watched
   rescue StandardError => e
     stand_down(e)
   end
 
   # The process has been spawned; the limit runs from here.
+  # @param pid [Integer, nil] the process watched, which makes it findable by .watching
   # @return [self]
-  def start!
+  def start!(pid = nil)
+    @pid = pid
     @started_at = self.class.now
+    WATCHES[@session.id] = self
     self
+  end
+
+  # The turn is over. Drops this watch only, never one a newer turn has started.
+  def release
+    WATCHES.delete_pair(@session.id, self)
+  end
+
+  # What the watched process has written, for a reader that must not guess. #overdue? takes
+  # "cannot tell" for output, because it decides whether to end a turn. This says so.
+  # @return [Symbol] :written, :none or :unknown
+  def output_state
+    return :unknown if @unreadable || @started_at.nil?
+
+    !@watched || output? ? :written : :none
+  rescue StandardError
+    :unknown
   end
 
   # @return [Boolean] true when the process has had its whole limit and written nothing
@@ -120,6 +154,7 @@ class AgentFirstOutput
   end
 
   def stand_down(error)
+    @unreadable = true
     @watched = false
     Rails.logger.warn(
       "[AgentFirstOutput] Not watching session #{@session&.id} for first output: #{error.class}: #{error.message}"

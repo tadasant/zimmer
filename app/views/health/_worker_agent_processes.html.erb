@@ -1,0 +1,47 @@
+<%# locals: (worker:) -%>
+<%# What the worker last published about its own agent processes (AgentProcessReport). The
+    counts in the panel above are taken in the container serving this page and cannot see them.
+    A reading too old or incomplete to trust shows no counts at all: a zero would read as "none". %>
+<% if worker[:expected] || worker[:usable] %>
+  <div class="mb-4" data-worker-agent-processes="<%= worker[:condition] %>">
+    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-3">
+      <h4 class="text-sm font-medium text-gray-700">Agent processes in the worker</h4>
+      <% if worker[:usable] %>
+        <span class="text-xs text-gray-500">read <%= HealthMonitorService.format_wait(worker[:age_seconds]) %> ago</span>
+      <% end %>
+    </div>
+
+    <% if worker[:usable] %>
+      <dl class="mb-3 grid grid-cols-3 gap-4">
+        <% [ [ "Alive", "alive", nil ], [ "Blocked in the kernel", "blocked", "text-red-600" ],
+             [ "No output yet", "no_output", nil ] ].each do |label, state, tone| %>
+          <% count = worker[:counts][state] %>
+          <div class="text-center">
+            <dt class="text-sm font-medium text-gray-500"><%= label %></dt>
+            <dd class="mt-1 text-2xl font-semibold <%= count.positive? && tone ? tone : "text-gray-900" %>"><%= count %></dd>
+          </div>
+        <% end %>
+      </dl>
+      <p class="text-sm text-gray-600"><%= worker[:message] %></p>
+
+      <% if worker[:processes].any? %>
+        <ul class="mt-3 space-y-1 text-sm">
+          <% worker[:processes].each do |process| %>
+            <li class="flex flex-wrap justify-between gap-x-3">
+              <span>
+                <%= link_to "Session ##{process["session_id"]}", session_path(process["session_id"]), class: "text-indigo-600 hover:text-indigo-900" %>
+                <span class="font-mono text-gray-500">PID <%= process["pid"] %></span>
+              </span>
+              <span class="<%= process["state"] == "blocked" || process["silence_overdue"] ? "text-red-600" : "text-gray-700" %>"><%= agent_process_state(process) %></span>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+    <% else %>
+      <div class="rounded-md bg-gray-50 p-3 text-sm text-gray-700">
+        <p class="font-medium text-gray-900">Not known</p>
+        <p class="mt-1"><%= worker[:message] %></p>
+      </div>
+    <% end %>
+  </div>
+<% end %>
