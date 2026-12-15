@@ -8610,6 +8610,9 @@ can still stop everything. One
 upstream fix ([sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144)) is not in a release. See
 [A container start can hang sysbox-fs](/operate/nested-docker/#a-container-start-can-hang-sysbox-fs).
 
+Tests that start containers [skip inside a sysbox container](/operate/testing/#tests-that-skip-themselves),
+so the suite adds no load of its own.
+
 ## Declining needrestart's sysbox restart leaves the daemons on old libraries
 
 `/etc/needrestart/conf.d/99-sysbox.conf` stops `needrestart` restarting `sysbox-mgr` and

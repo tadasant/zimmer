@@ -652,8 +652,8 @@ enough.
 
 ### Recovering a hung sysbox-fs
 
-This needs root on the host. `docker exec` into the worker hangs, and the host's kernel log has
-`blocked for more than 122 seconds` for `sysbox-fs` and `runc` in `fuse_flush`. A connection whose
+This needs root on the host. The host's kernel log has `blocked for more than 122 seconds` for
+`sysbox-fs` and `runc` in `fuse_flush`; `docker exec` into the worker may still work. A connection whose
 `waiting` count stays above zero is a stuck one:
 
 ```bash
@@ -663,7 +663,7 @@ echo 1 > /sys/fs/fuse/connections/<id>/abort   # fails the stuck requests; the p
 
 Aborting the connection also ends the worker's emulated `/proc` files, so recreate the worker
 container afterwards. Abort first: restarting `sysbox-fs` while processes are still blocked in it
-leaves them blocked for good.
+leaves them blocked. If aborting does not release them, reboot the host.
 
 ## When the worker wedges
 
@@ -832,10 +832,10 @@ sysbox-fs is the host daemon that serves `/proc/sys`, `/proc/uptime`, `/proc/swa
 files blocks until it does. An agent CLI reads some of them while starting, so every new agent
 process hangs with no output. Nothing about the container looks wrong: it is running, `docker exec`
 works, jobs that do not read those files keep finishing, and the worker's heartbeat is fresh. On
-2026-12-15 that lasted five hours. The closest upstream match is
-[nestybox/sysbox#1018](https://github.com/nestybox/sysbox/issues/1018), a sysbox-fs deadlock in
-`fuse_flush` that no sysbox release fixes, so detecting it matters whatever version is pinned
-([#1792](https://github.com/tadasant/zimmer/issues/1792)).
+2026-12-15 that lasted five hours.
+[A container start can hang sysbox-fs](#a-container-start-can-hang-sysbox-fs) has the cause and what
+prevents it. One upstream report of it has no released fix, so detecting it matters whatever version is
+pinned.
 
 After its `docker exec` check passes, `zimmer-worker-watchdog` asks this second question, from the
 host and without reading a sysbox-fs file itself:
@@ -861,8 +861,8 @@ container's processes cannot be listed, the check is skipped and the journal say
 The watchdog does not restart anything here, whatever `ZIMMER_WATCHDOG_RECOVER` says, and the ladder
 above does not apply. The container is not wedged, and ending a session does not release its blocked
 processes. Do not restart `sysbox-fs` on its own either: as above, that orphans whatever is blocked in
-it until the host reboots. A host reboot is what is known to clear it. That ends every live session, so
-it is a person's call.
+it until the host reboots. [Recovering a hung sysbox-fs](#recovering-a-hung-sysbox-fs) is what clears
+it. That recreates the worker and ends every live session, so it is a person's call.
 
 `scripts/worker-watchdog-fuse_test.py` checks the kernel side of this against a real FUSE mount that
 stops answering. It needs root on a throwaway machine, so the `watchdog-fuse-hang` CI job runs it.
