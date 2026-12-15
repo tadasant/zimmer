@@ -7,7 +7,7 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
 
   # Stands in for a server: what it requires, and what CONFIG SET was asked of it.
   class FakeRedis
-    Server = Struct.new(:required, :down)
+    Server = Struct.new(:required, :down, :killed)
 
     def initialize(server, options)
       @server = server
@@ -15,7 +15,7 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
     end
 
     def ping
-      raise Redis::CannotConnectError, "connection refused" if @server.down
+      raise @server.down if @server.down
       raise Redis::CannotConnectError, "WRONGPASS invalid username-password pair" if @server.required && @password && @password != @server.required
       raise Redis::CommandError, "NOAUTH Authentication required." if @server.required && @password.nil?
 
@@ -23,6 +23,7 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
     end
 
     def config(_set, _name, value) = @server.required = value
+    def call(*command) = (@server.killed = command if command.first(2) == %w[CLIENT KILL])
     def close = nil
   end
 
@@ -36,6 +37,7 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
     server = FakeRedis::Server.new
     assert_equal :enforced, perform(server)
     assert_equal "pw", server.required
+    assert_equal %w[CLIENT KILL TYPE normal SKIPME yes], server.killed, "clients that connected before the password keep access"
     assert_equal :already_enforced, perform(server)
   end
 
@@ -51,8 +53,28 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
     assert_equal :unconfigured, RedisPasswordEnforcementJob.perform_now(url: nil, password: "pw")
   end
 
-  test "an unreachable server is not a failed job" do
-    assert_equal :unreachable, perform(FakeRedis::Server.new(nil, true))
+  test "a server that cannot answer is not reported as wanting another password" do
+    Rails.logger.expects(:error).never
+    [ Redis::CannotConnectError.new("connection refused"),
+      Redis::CommandError.new("LOADING Redis is loading the dataset in memory"),
+      Redis::CommandError.new("MISCONF Redis is configured to save RDB snapshots") ].each do |error|
+      assert_equal :unreachable, perform(FakeRedis::Server.new(nil, error)), error.message
+    end
+  end
+
+  test "records what it found for the health report" do
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    AppRedis.stubs(:password).returns("pw")
+    health = HealthMonitorService.new
+
+    assert health.redis_password_health[:status].unknown?
+    perform(FakeRedis::Server.new)
+    assert health.redis_password_health[:status].healthy?
+    perform(FakeRedis::Server.new("other"))
+    assert_match(/mismatch/, health.redis_password_health[:status].message)
+  ensure
+    Rails.cache = original
   end
 
   # The behaviour the rollout rests on belongs to Redis, so it is checked against one. CI
@@ -64,13 +86,16 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
     password = SecureRandom.hex(16)
     credentials = AppRedis.credentials("REDIS_PASSWORD" => password)
     before = Redis.new(url: url, **credentials)
+    anonymous = Redis.new(url: url, reconnect_attempts: 0)
+    anonymous.ping
     assert_equal "PONG", before.ping, "an open server must accept the app's login, or setting the secret breaks the cache"
 
     begin
       assert_equal :enforced, RedisPasswordEnforcementJob.perform_now(url: url, password: password)
 
-      assert_equal "PONG", before.ping
+      assert_equal "PONG", before.ping, "the app's connection was dropped, and must log back in"
       assert_equal "PONG", Redis.new(url: url, **credentials).ping
+      2.times { assert_raises(Redis::BaseError, "a connection opened before the password kept access") { anonymous.ping } }
       assert_raises(Redis::BaseError) { Redis.new(url: url, reconnect_attempts: 0).ping }
       assert_equal :already_enforced, RedisPasswordEnforcementJob.perform_now(url: url, password: password)
       assert_equal :mismatch, RedisPasswordEnforcementJob.perform_now(url: url, password: "wrong")

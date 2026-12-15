@@ -22,11 +22,30 @@ class RedisPasswordEnforcementJob < ApplicationJob
 
   TIMEOUT = 2
 
+  # How Redis says "log in" and "wrong password". Anything else it answers with (LOADING
+  # after a restart, MISCONF when it cannot save) says nothing about passwords.
+  REFUSED = /\A(?:NOAUTH|WRONGPASS)\b/
+
+  # What the last run found, for /health: { "outcome", "checked_at" }. In Rails.cache, so
+  # it expires with the job that writes it and reads as nothing when the cache is down.
+  OUTCOME_KEY = "redis_password_enforcement/outcome"
+  OUTCOME_TTL = 10.minutes
+
+  def self.last_outcome = Rails.cache.read(OUTCOME_KEY)
+
   # @return [Symbol] :unconfigured, :enforced (this run set it), :already_enforced,
   #   :mismatch (the server wants a different password) or :unreachable
   def perform(url: ENV["REDIS_URL"], password: AppRedis.password)
     return :unconfigured if url.blank? || password.blank?
 
+    outcome = converge(url, password)
+    Rails.cache.write(OUTCOME_KEY, { "outcome" => outcome.to_s, "checked_at" => Time.current.iso8601 }, expires_in: OUTCOME_TTL)
+    outcome
+  end
+
+  private
+
+  def converge(url, password)
     outcome = accepts?(url) ? enforce(url, password) : :already_enforced
     return outcome if accepts?(url, username: AppRedis::USER, password: password)
 
@@ -35,14 +54,17 @@ class RedisPasswordEnforcementJob < ApplicationJob
     :mismatch
   rescue Redis::BaseError => e
     # The class only: a connection error's message can carry a URL.
-    Rails.logger.warn("[RedisPasswordEnforcementJob] could not reach Redis: #{e.class}")
+    Rails.logger.warn("[RedisPasswordEnforcementJob] could not ask Redis whether it needs a password: #{e.class}")
     :unreachable
   end
 
-  private
-
+  # `requirepass` applies to new connections, so the ones opened before it are dropped too.
+  # The app's reconnect with the password.
   def enforce(url, password)
-    with_redis(url) { |redis| redis.config(:set, "requirepass", password) }
+    with_redis(url) do |redis|
+      redis.config(:set, "requirepass", password)
+      redis.call("CLIENT", "KILL", "TYPE", "normal", "SKIPME", "yes")
+    end
     Rails.logger.info("[RedisPasswordEnforcementJob] Redis now requires a password")
     :enforced
   end
@@ -51,12 +73,10 @@ class RedisPasswordEnforcementJob < ApplicationJob
   def accepts?(url, **credentials)
     with_redis(url, **credentials) { |redis| redis.ping }
     true
-  rescue Redis::CannotConnectError => e
-    # redis-client refuses a bad login while connecting, so it arrives as this class.
-    raise unless e.message.match?(/NOAUTH|WRONGPASS|AUTH/)
+  rescue Redis::BaseError => e
+    # A refused login surfaces as a connection error, a missing one as a command error.
+    raise unless e.message.match?(REFUSED)
 
-    false
-  rescue Redis::CommandError
     false
   end
 

@@ -175,6 +175,14 @@ class DeepHealthCheckTest < ActiveSupport::TestCase
     assert_equal "REDIS_URL", report[:checks][:redis][:via]
   end
 
+  test "the fallback connection logs in with REDIS_PASSWORD" do
+    ENV["REDIS_URL"] = "redis://localhost:6379"
+    AppRedis.stubs(:credentials).returns({ username: "default", password: "pw" })
+    Redis.expects(:new).with(has_entries(username: "default", password: "pw")).returns(FakeRedis.new)
+
+    assert_equal "ok", DeepHealthCheck.new.call[:checks][:redis][:status]
+  end
+
   # The connection the app actually holds, not a fresh one built from an env var
   # that may point somewhere else.
   test "Redis is pinged through the cache store when the cache store is Redis" do

@@ -2228,18 +2228,19 @@ where sessions actually start, rather than an abstraction kept warm beside them.
 
 ### The app's Redis has no password until a deployment sets one
 
-Sessions share a network with the Redis behind `Rails.cache`. Without `PROD_REDIS_PASSWORD` or
-`STAGING_REDIS_PASSWORD` ([Deploying](/operate/deploying/#closing-the-apps-redis-to-sessions)) it
-answers anything on that network. Sessions aren't told its address, but the address is in this
-repository.
+Sessions share a network with the Redis behind `Rails.cache`. Until a deployment sets
+`PROD_REDIS_PASSWORD` or `STAGING_REDIS_PASSWORD`
+([Deploying](/operate/deploying/#closing-the-apps-redis-to-sessions)), it answers anything on that
+network. Cache entries are signed, so what the app reads back is something it wrote. Without the
+password, nothing guarantees that an entry is still there, that it sits under the key it was written
+to, or that a counter kept by `increment` (which rate limiters use) is right.
 
-Cache entries are signed, so a session that does reach it can't make the app run or believe content
-the app did not write. Three things are still open to it. It can delete entries. It can change the
-counters that `increment` keeps, which Redis stores as bare integers, so the rate limiters built on
-them can be reset. And it can copy one valid entry over another, because an entry isn't bound to its
-key. The password closes all three, as long as Redis requires it. If Redis restarts from a container
-created before the password was set, it is open again for up to a minute, until
-`RedisPasswordEnforcementJob` next runs.
+Both protections depend on sessions having [their own uid](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+A session running as the app's user can read the password and the signing key from the app's
+environment.
+
+If Redis restarts from a container created before the password was set, it is open again until
+`RedisPasswordEnforcementJob` next runs, within a minute.
 
 ### Per-session uids are opt-in, Claude Code only, and unproven in production
 

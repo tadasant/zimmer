@@ -533,9 +533,14 @@ parsing anything. What it parses is MessagePack restricted to plain types, never
 can't instantiate an arbitrary object. Anything unsigned is a cache miss. This is always on and needs
 no setting. The first deploy that carries it starts with a cold cache: the old entries read as misses
 and are rewritten. So does a `SECRET_KEY_BASE` rotation. While old and new containers overlap, each
-reads the other's entries as misses.
+reads the other's entries as misses. One kind of entry can't be rewritten straight away: a lock
+written only if absent, such as a GitHub rate-limit hold. An old one stays unreadable until it
+expires, within the hour.
 
-**A password keeps sessions out.** It is off until the deploy environment sets one:
+**A password keeps isolated sessions out.** Both halves assume sessions run under
+[their own uid](#running-agent-sessions-as-their-own-uid). A session that runs as the app's user can
+read the app's environment, which holds the password and the key entries are signed with. The
+password is off until the deploy environment sets one:
 
 | Destination | Set in the deploy environment | Value |
 | --- | --- | --- |
@@ -544,9 +549,10 @@ reads the other's entries as misses.
 
 Deploy once with it set. Both roles get `REDIS_PASSWORD` and log in with it, and
 `RedisPasswordEnforcementJob` makes the running Redis require it within a minute of the worker
-booting. Its log line is `Redis now requires a password`. No accessory has to be recreated and no
-cache is lost: Redis accepts the app's login both before and after. A Redis container created later
-starts with the password already required.
+booting, and drops the connections opened before that. To see that it worked, read
+`redis_password_health` in `GET /api/v1/health`. No accessory has to be recreated and no cache is
+lost: Redis accepts the app's login both before and after. A Redis container created later starts
+with the password already required.
 
 Sessions never get `REDIS_URL` or `REDIS_PASSWORD`, whether or not a password is set. Nothing a
 session does uses this Redis:
@@ -560,8 +566,9 @@ session does uses this Redis:
 | GoodJob | Not on Redis: Postgres | Nothing |
 | `bin/agent-dev` in a Zimmer clone | No | The dev app runs without a cache, so features that count or remember through it do not work. Export your own `REDIS_URL` to get one. |
 
-**Changing or removing the password** takes `kamal accessory reboot redis -d <destination>` in the
-deploy, because the running server keeps the one it has. Until then the app logs
+**Changing or removing the password** takes `kamal accessory reboot redis -d <destination>`, because
+the running server keeps the one it has. No shipped workflow runs that: add the step to the one
+deploy that changes the value. Until then the app logs
 `Redis refuses REDIS_PASSWORD` and every cache read misses; pages still render, and `/up/deep` fails.
 Rolling back to a release from before this setting does the same, since that release sends no
 password.

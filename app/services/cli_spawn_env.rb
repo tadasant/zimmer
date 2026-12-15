@@ -45,7 +45,7 @@ module CliSpawnEnv
       "Staging's database password, mapped for its db accessory. Never needed by a session.",
     "REDIS_PASSWORD" =>
       "The app's Redis, which holds Rails.cache (AppRedis). Sessions share its network, so " \
-      "this password is what keeps them out of it.",
+      "this password is what keeps an isolated one (SessionUid) out of it.",
     "REDIS_URL" =>
       "Where that Redis is. Nothing a session runs needs it: bin/agent-dev boots without a " \
       "cache, and a project that wants its own Redis names one in its .env.",
