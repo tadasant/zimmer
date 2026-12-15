@@ -396,7 +396,7 @@ module SessionUid
     env_vars["SSH_PRIVATE_KEY_PATH"] = nil
     # The login-free gh directory GithubTokens hands every routed session is shared and
     # owned by the app; each isolated session gets one of its own in its HOME.
-    env_vars["GH_CONFIG_DIR"] = File.join(context.home, ".config", "gh")
+    env_vars["GH_CONFIG_DIR"] = File.join(context.home, ".config/gh")
     %w[XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME].each { |key| env_vars[key] = nil }
     env_vars
   end

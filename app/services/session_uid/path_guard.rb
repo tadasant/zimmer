@@ -155,8 +155,12 @@ module SessionUid
     end
 
     # @return [Integer] bytes written
-    def write(path, content, perm: 0o666)
-      return File.write(path, content, perm: perm) if unguarded?(path)
+    def write(path, content, **options)
+      return File.write(path, content, **options) if unguarded?(path)
+
+      perm = options.delete(:perm) || 0o666
+      # Said rather than ignored: a dropped `mode: "a"` would empty the file.
+      raise ArgumentError, "unsupported in a session's directory: #{options.keys.join(', ')}" if options.any?
 
       open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, perm) { |file| file.write(content) }
     end
