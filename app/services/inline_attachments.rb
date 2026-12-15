@@ -104,7 +104,7 @@ class InlineAttachments
 
       (Array(staged[:images]) + Array(staged[:files])).each do |descriptor|
         path = descriptor[:path]
-        File.delete(path) if path && File.exist?(path)
+        SessionUid::PathGuard.delete(path) if path && File.exist?(path)
       end
     rescue SystemCallError => e
       Rails.logger.warn("[InlineAttachments] Could not remove a refused message's attachment: #{e.message}")

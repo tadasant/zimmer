@@ -542,7 +542,7 @@ class StaleCloneCleanupJob < ApplicationJob
 
         Rails.logger.info "[StaleCloneCleanupJob] Sweeping orphaned #{label} dir for deleted session #{entry}: " \
           "#{path} (mtime: #{mtime.iso8601})"
-        FileUtils.rm_rf(path)
+        SessionUid::PathGuard.rm_rf(path)
         cleaned += 1
       rescue => e
         errors += 1

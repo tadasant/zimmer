@@ -241,8 +241,8 @@ module CloneDiskGuard
     stdout, _stderr, status = BoundedSubprocess.run(
       [ "du", "-sk", "--", path.to_s ],
       timeout: SIZING_TIMEOUT_SECONDS,
-      # The clone it measures may belong to a session's own uid (SessionUid).
-      keep_capabilities: true
+      # As the session, when the clone it measures is an isolated session's (SessionUid).
+      as_owner_of: path.to_s
     )
     return nil unless SubprocessStatus.success?(status)
 

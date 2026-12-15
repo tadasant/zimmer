@@ -37,7 +37,7 @@ module SessionHomeDirectory
     return if session_id.blank?
 
     path = path_for(session_id)
-    FileUtils.rm_rf(path) if Dir.exist?(path)
+    SessionUid::PathGuard.rm_rf(path) if Dir.exist?(path)
   rescue => e
     Rails.logger.warn("[SessionHomeDirectory] Failed to clean up home for session #{session_id}: #{e.message}")
   end

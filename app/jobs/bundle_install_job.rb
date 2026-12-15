@@ -330,7 +330,7 @@ class BundleInstallJob < ApplicationJob
   def files_identical?(one, other)
     return false unless File.file?(one) && File.file?(other)
 
-    File.binread(one) == File.binread(other)
+    SessionUid::PathGuard.binread(one) == SessionUid::PathGuard.binread(other)
   rescue SystemCallError
     false
   end
@@ -427,28 +427,17 @@ class BundleInstallJob < ApplicationJob
   # succeeding at something else — which is how a config comes to name a bundle that does
   # not exist.
   def write_bundle_config(bundle_path)
-    FileUtils.mkdir_p(File.dirname(bundle_config_path))
+    SessionUid::PathGuard.mkdir_p(File.dirname(bundle_config_path))
     # A repository can track `.bundle/config` as a symlink, and `File.write` follows one, so
     # a clone could otherwise aim this write at any file the session can reach.
-    File.unlink(bundle_config_path) if File.symlink?(bundle_config_path)
+    SessionUid::PathGuard.delete(bundle_config_path) if File.symlink?(bundle_config_path)
     # Serialized rather than interpolated: a clone path containing a quote or a backslash
     # would produce YAML bundler reads as something else entirely.
     # Through the guard: in a clone an isolated session owns, `.bundle` itself may be a
-    # symlink the session planted, and mkdir_p/File.write would follow it.
+    # symlink the session planted, and File.write would follow it.
     SessionUid::PathGuard.open_for_write(bundle_config_path, File::WRONLY | File::CREAT | File::TRUNC, 0o666) do |file|
       file.write({ "BUNDLE_PATH" => bundle_path.to_s, "BUNDLE_DEPLOYMENT" => "false" }.to_yaml)
     end
-    hand_to_session(bundle_config_path)
-  end
-
-  # This job can finish while the session is mid-turn. In a clone an isolated session
-  # owns, the config it just wrote is the app's (umask 077) until the next spawn hands
-  # it over, and the session's `bundle exec` would fail on it until then.
-  def hand_to_session(path)
-    uid = SessionUid.owner_uid_for(working_directory)
-    return if uid.nil?
-
-    [ File.dirname(path), path ].each { |entry| File.lchown(uid, uid, entry) if File.lstat(entry).uid == SessionUid::APP_UID }
   end
 
   # Delete a `.bundle/config` that names a bundle the clone cannot actually use.
@@ -471,7 +460,7 @@ class BundleInstallJob < ApplicationJob
     # the state an agent's own `bin/rails` would hit.
     return if bundle_satisfied?(bundler_env(nil))
 
-    File.delete(bundle_config_path)
+    SessionUid::PathGuard.delete(bundle_config_path)
     Rails.logger.info(
       "[BundleInstallJob] removed #{bundle_config_path}: it pinned the clone to a bundle " \
       "that does not satisfy its Gemfile"

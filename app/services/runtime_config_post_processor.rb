@@ -61,6 +61,20 @@ class RuntimeConfigPostProcessor
   # starting) or only leaves brokered entries out. See AirPrepareService.
   attr_accessor :mint_brokered_tokens
 
+  # Names of entries the session wrote, when the config was generated apart from its files
+  # (SessionUid::PrepareStage). Their `${VAR}` references are left for the runtime to
+  # expand from the session's own environment.
+  attr_writer :session_authored_servers
+
+  def session_authored_servers = @session_authored_servers || []
+
+  # Every entry name that is Zimmer's to write for this session, whatever wrote the one on
+  # the clone: what the session selected, and what Zimmer injects.
+  def zimmer_server_names
+    selected_config_keys | zimmer_injected_keys | brokered_entries_on_record |
+      [ SelfSessionInjector::SELF_SESSION_SERVER_NAME, SelfSessionInjector::SUBAGENT_SERVER_NAME ]
+  end
+
   # Session metadata naming the config entries the broker wrote or removed. It is
   # what lets a later prepare know that a file already on the clone is not what
   # AIR (or the seeding a runtime does in its place) would have written, including
@@ -295,6 +309,14 @@ class RuntimeConfigPostProcessor
   # switch on, placeholders whose values go to the process environment.
   def secrets_resolver
     secrets_outside_clone? ? secret_placeholders : secrets_interpolator
+  end
+
+  # Resolve one entry's `${VAR}`s, unless the session wrote it. Then all that is kept up
+  # are Zimmer's own placeholders for literals this session's entry held before.
+  def resolve_entry_secrets!(name, entry)
+    return secrets_resolver.resolve_entry!(entry) unless session_authored_servers.include?(name)
+
+    secret_placeholders.keep_placeholders!(entry) if secrets_outside_clone?
   end
 
   def secret_placeholders

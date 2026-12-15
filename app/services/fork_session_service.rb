@@ -518,7 +518,7 @@ class ForkSessionService
       @logger.info("Copying clone directory", **log_context)
 
       # Use file_system.cp_r for deep copy (allows mocking in tests)
-      file_system.cp_r(source_clone_path, new_clone_path, exclude: exclusions)
+      copy_tree(source_clone_path, new_clone_path, exclusions)
     rescue Errno::ENOENT => e
       delay = COPY_RETRY_DELAYS[attempt - 1]
       raise if delay.nil? || !retryable_copy_target?(source_clone_path, new_clone_path)
@@ -544,6 +544,16 @@ class ForkSessionService
       sleep(delay)
       retry
     end
+  end
+
+  # Under per-session uids a live source decides what the copy reads, so it is read as the
+  # source session (SessionUid::CloneCopy), after the files the app wrote there since the
+  # last handover have become that session's.
+  def copy_tree(source_clone_path, new_clone_path, exclusions)
+    return file_system.cp_r(source_clone_path, new_clone_path, exclude: exclusions) unless SessionUid.enabled?
+
+    SessionUid.hand_over_clone!(source_session, source_clone_path, again: true)
+    SessionUid::CloneCopy.call(source_clone_path, new_clone_path, exclude: exclusions)
   end
 
   # An ENOENT is only worth another attempt while both ends of the copy are

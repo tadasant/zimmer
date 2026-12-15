@@ -84,7 +84,17 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
     end
   end
 
-  test "a child keeps them only when its caller says so" do
-    assert_equal %w[du -sk /x], argv_under_session_uids(%w[du -sk /x], keep_capabilities: true)
+  test "a command that works in an isolated session's directory runs as that session" do
+    Dir.mktmpdir do |dir|
+      SessionUid.stub(:owner_uid_for, ->(path) { path == dir ? 20_001 : nil }) do
+        SessionUid::Lockdown.stub(:ensure_applied!, nil) do
+          argv = argv_under_session_uids([ "du", "-sk", dir ], as_owner_of: dir)
+          assert_includes argv, "--reuid=20001"
+          assert_equal [ "du", "-sk", dir ], argv.last(3)
+
+          refute_includes argv_under_session_uids(%w[du -sk /x], as_owner_of: "/x"), "--reuid=20001"
+        end
+      end
+    end
   end
 end

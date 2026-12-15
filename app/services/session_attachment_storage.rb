@@ -149,7 +149,7 @@ class SessionAttachmentStorage
     dir = session_dir
     return unless File.directory?(dir)
 
-    FileUtils.rm_rf(dir)
+    SessionUid::PathGuard.rm_rf(dir)
   rescue => e
     Rails.logger.warn("Failed to cleanup #{self.class.attachment_noun}s for session #{session_id}: #{e.message}")
   end
@@ -183,7 +183,7 @@ class SessionAttachmentStorage
 
     temp_service.list.each do |old_path|
       begin
-        content = File.binread(old_path)
+        content = SessionUid::PathGuard.binread(old_path)
         result = temp_service.copy_entry(content: content, old_path: old_path, destination: new_service)
         copied << result if result
       rescue => e

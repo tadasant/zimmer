@@ -52,9 +52,7 @@ module McpJsonConfigFormat
   # every `${VAR}` is resolved in place on the entry itself: to its value, or with
   # SecretsOutsideClone on, to a `${ZIMMER_MCP_*}` placeholder.
   def resolve_secrets!(servers)
-    servers.each_value do |entry|
-      secrets_resolver.resolve_entry!(entry)
-    end
+    servers.each { |name, entry| resolve_entry_secrets!(name, entry) }
   end
 
   # Claude Code and Pi both expand `${VAR}` in `headers`, `env`, `args` and `url`

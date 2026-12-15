@@ -545,19 +545,25 @@ class AirPrepareService
   # Prepare a session: run AIR CLI then hand off to the runtime's config
   # post-processor. After completion, #injected_mcp_servers contains names of
   # servers that were auto-injected (e.g. zimmer for subagent roots).
+  #
+  # In a clone an isolated session owns, the generating happens in a directory of the
+  # app's and the result is installed as the session (SessionUid::PrepareStage).
   def prepare!
     guard_injected_files!
     write_env_file!
-    run_air_prepare!
-    begin
-      post_processor.post_process!
-    rescue SecretsInterpolator::MissingVariableError => e
-      # A ${VAR} Zimmer resolves after AIR is the same configuration problem as
-      # one AIR could not resolve, so it fails the session the same graceful way
-      # instead of escaping as a job crash that pages.
-      raise SecretResolutionError.new(e.message, variable_names: [ e.variable_name ].compact)
+    in_stage do
+      run_air_prepare!
+      adopt_session_servers!
+      begin
+        post_processor.post_process!
+      rescue SecretsInterpolator::MissingVariableError => e
+        # A ${VAR} Zimmer resolves after AIR is the same configuration problem as
+        # one AIR could not resolve, so it fails the session the same graceful way
+        # instead of escaping as a job crash that pages.
+        raise SecretResolutionError.new(e.message, variable_names: [ e.variable_name ].compact)
+      end
+      artifact_bridge.write!
     end
-    artifact_bridge.write!
     write_system_prompt_file!
   end
 
@@ -571,9 +577,12 @@ class AirPrepareService
   def ensure_baseline_mcp_config!
     guard_injected_files!
     write_env_file!
-    post_processor.ensure_baseline!
-    post_processor.settle_secret_placement!
-    artifact_bridge.write!
+    in_stage do
+      adopt_session_servers!
+      post_processor.ensure_baseline!
+      post_processor.settle_secret_placement!
+      artifact_bridge.write!
+    end
     write_system_prompt_file!
   end
 
@@ -591,6 +600,37 @@ class AirPrepareService
   end
 
   private
+
+  # Run the generating steps against a stage and install the result, when the clone
+  # belongs to an isolated session. Anywhere else, just run them: the clone is the target.
+  def in_stage
+    return yield unless SessionUid::PrepareStage.needed?(working_directory)
+
+    SessionUid::PrepareStage.open(working_directory: working_directory, file_system: file_system) do |stage|
+      @stage = stage
+      # Both are bound to the stage's file system.
+      @post_processor = @artifact_bridge = nil
+      yield
+      stage.install!
+    end
+  rescue SessionUid::PrepareStage::Error => e
+    raise AirPrepareError, e.message
+  ensure
+    @stage = nil
+  end
+
+  # The session's own MCP servers join the generated config only after AIR has run, and
+  # their `${VAR}` references stay references: the app's values are not the session's to
+  # name. Outside a stage, AIR has merged the file in place.
+  def adopt_session_servers!
+    return if @stage.nil?
+
+    post_processor.session_authored_servers = @stage.adopt_session_servers!(post_processor.zimmer_server_names)
+  end
+
+  def config_file_system
+    @stage ? @stage.config_file_system : file_system
+  end
 
   # Keep every file this prepare is about to write out of the clone's commits,
   # whatever the cloned repository's `.gitignore` says (InjectedFilesGitGuard).
@@ -662,7 +702,7 @@ class AirPrepareService
     @post_processor ||= session.runtime.config_post_processor_class.new(
       session: session,
       working_directory: working_directory,
-      file_system: file_system
+      file_system: config_file_system
     ).tap { |processor| processor.mint_brokered_tokens = @mint_brokered_tokens }
   end
 
@@ -677,7 +717,7 @@ class AirPrepareService
     @artifact_bridge ||= session.runtime.artifact_bridge_class.new(
       session: session,
       working_directory: working_directory,
-      file_system: file_system
+      file_system: config_file_system
     )
   end
 
@@ -693,7 +733,7 @@ class AirPrepareService
       # The AIR adapter id for this session's runtime (claude → "claude",
       # codex → "codex"), declared by the runtime's RuntimeRegistry bundle.
       session.runtime.air_adapter_name,
-      "--target", working_directory,
+      "--target", @stage ? @stage.target : working_directory,
       "--no-subagent-merge",
       # AIR v0.0.30 flipped skill/mcp/hook/plugin flag semantics from "replace root
       # defaults" to "add to root defaults". Zimmer already stores the final resolved
@@ -757,12 +797,21 @@ class AirPrepareService
     # Never the secrets store: what AIR resolves lands in the runtime's MCP
     # config, which the agent can read, and agents never get the store's
     # secrets. See SecretProviders.agent_surface_chain.
-    env = air_prepare_env
+    env = without_app_secrets(air_prepare_env)
+    env = env.merge(@stage.air_env) if @stage
 
     catch_up_catalog_cache!(env)
     run_air_prepare_command!(cmd, env)
 
     Rails.logger.info "[AirPrepareService] AIR prepare completed successfully"
+  end
+
+  # AIR's secrets transform resolves from its whole environment, what it inherits
+  # included. The names no session may hold are taken out of that, unless the deployment
+  # put one in `mcp_secrets` itself.
+  def without_app_secrets(env)
+    inherited = ENV.keys.select { |name| SecretProviders::AgentEnv.withheld?(name) }
+    inherited.index_with { nil }.merge(env)
   end
 
   # The environment `air prepare` runs in.
@@ -960,8 +1009,7 @@ class AirPrepareService
 
       begin
         stdout, stderr, status =
-          # It writes into the clone, which may belong to the session's own uid (SessionUid).
-          BoundedSubprocess.run(cmd, env: env, timeout: AIR_PREPARE_TIMEOUT_SECONDS, keep_capabilities: true)
+          BoundedSubprocess.run(cmd, env: env, timeout: AIR_PREPARE_TIMEOUT_SECONDS)
 
         return if SubprocessStatus.success?(status)
 
@@ -1076,9 +1124,9 @@ class AirPrepareService
   def describe_target_config_files
     summary = AIR_TARGET_CONFIG_FILES.map do |relative_path|
       path = File.join(working_directory, relative_path)
-      next "#{relative_path}: absent" unless file_system.exists?(path)
+      next "#{relative_path}: absent" unless config_file_system.exists?(path)
 
-      contents = file_system.read(path)
+      contents = config_file_system.read(path)
       state = parseable_json?(contents) ? "parses" : "UNPARSEABLE"
       "#{relative_path}: #{contents.bytesize}b, #{state}"
     rescue StandardError => e

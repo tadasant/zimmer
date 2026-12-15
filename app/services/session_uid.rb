@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "open3"
 require "set"
 
 # SessionUid — run an agent session's processes as a unix uid of its own.
@@ -454,6 +455,18 @@ module SessionUid
     child_env = base.merge("HOME" => home, "USER" => "zimmer-s#{uid}", "LOGNAME" => "zimmer-s#{uid}")
                     .merge(env.to_h.compact)
     [ wrap(command, uid: uid, env: {}), child_env, { unsetenv_others: true } ]
+  end
+
+  # Run a command as the session that owns `dir`, for a step that acts on paths the
+  # session controls: whatever they lead to, the command reaches no more than the session.
+  # As the app, without its capabilities, when no session uid owns `dir`.
+  #
+  # @param stdin [String] binary
+  # @return [Array(String, String, Process::Status)]
+  def run_as_owner(dir, command, stdin: "")
+    argv, env, extra = as_owner_of(dir, command)
+    argv = strip_capabilities(argv) if extra.empty?
+    Open3.capture3(env, *argv, stdin_data: stdin, binmode: true, chdir: "/", **extra)
   end
 
   # The directory a git argv acts on: the value after `-C`, else `cwd`.

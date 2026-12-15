@@ -10,15 +10,15 @@ require "fileutils"
 #   adapter.write("/tmp/test.txt", "Hello World")
 #   content = adapter.read("/tmp/test.txt") # => "Hello World"
 class RealFileSystemAdapter < FileSystemAdapter
-  # Reads go through SessionUid::PathGuard: under ZIMMER_SESSION_UID=1 a session must not
-  # be able to point one of its files at something only the app may read. With the flag
-  # unset the guard is File.read / File.binread / File.foreach, unchanged.
+  # Reads and writes go through SessionUid::PathGuard: under ZIMMER_SESSION_UID=1 a session
+  # must not be able to point one of its files at something only the app may read or write.
+  # With the flag unset the guard is the File or FileUtils call of the same name, unchanged.
   def read(path)
     SessionUid::PathGuard.read(path)
   end
 
   def write(path, content, **options)
-    File.write(path, content, **options)
+    SessionUid::PathGuard.write(path, content, **options)
   end
 
   def exists?(path)
@@ -46,19 +46,19 @@ class RealFileSystemAdapter < FileSystemAdapter
   end
 
   def mkdir_p(path)
-    FileUtils.mkdir_p(path)
+    SessionUid::PathGuard.mkdir_p(path)
   end
 
   def rm_rf(path)
-    FileUtils.rm_rf(path)
+    SessionUid::PathGuard.rm_rf(path)
   end
 
   def rename(src, dest)
-    File.rename(src, dest)
+    SessionUid::PathGuard.rename(src, dest)
   end
 
   def chmod(mode, path)
-    File.chmod(mode, path)
+    SessionUid::PathGuard.chmod(mode, path)
   end
 
   def readable?(path)
@@ -72,7 +72,7 @@ class RealFileSystemAdapter < FileSystemAdapter
   end
 
   def binwrite(path, content)
-    File.binwrite(path, content)
+    SessionUid::PathGuard.binwrite(path, content)
   end
 
   def binread(path)

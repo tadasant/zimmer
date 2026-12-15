@@ -439,7 +439,7 @@ class CodexRuntimeAdapter
   # real process writes to /dev/null instead, so the tests that fake the
   # process-manager seam never touch disk.
   def open_spawn_log(path)
-    return File.open(path, "w") if @file_system.is_a?(RealFileSystemAdapter)
+    return SessionUid::PathGuard.open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, 0o666) if @file_system.is_a?(RealFileSystemAdapter)
 
     @file_system.write(path, "")
     File.open(File::NULL, "w")

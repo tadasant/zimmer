@@ -140,7 +140,7 @@ class CacheClearService
       errors = []
 
       cache_dirs.each do |dir|
-        FileUtils.rm_rf(dir)
+        SessionUid::PathGuard.rm_rf(dir)
         cleared_paths << dir
       rescue StandardError => e
         errors << "#{dir}: #{e.message}"
