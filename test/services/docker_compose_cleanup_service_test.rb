@@ -134,10 +134,7 @@ class DockerComposeCleanupServiceTest < ActiveSupport::TestCase
   # Against a real daemon: the stack goes, volumes and network included, and the file the
   # session left in the clone is not what decides what happens.
   test "removes a real stack without loading the clone's compose file" do
-    unless system("docker", "compose", "version", out: File::NULL, err: File::NULL) && system("docker", "info", out: File::NULL, err: File::NULL)
-      flunk "Docker Compose is required for this test under CI" if ENV["CI"].present?
-      skip "Docker Compose is not available; this test runs under CI"
-    end
+    require_container_runtime!(compose: true)
 
     project = "zimmer-cleanup-test-#{SecureRandom.hex(4)}"
     File.write(@compose_file, <<~YAML)

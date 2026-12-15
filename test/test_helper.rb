@@ -362,6 +362,7 @@ module ActiveSupport
     include OauthClientIdentityHelpers
     include McpAvailabilityHelpers
     include SessionMemoryCgroupHelpers
+    include ContainerTestHelpers
     include CodexRolloutFixtures
     include PiSessionFixtures
 

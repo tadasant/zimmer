@@ -244,6 +244,14 @@ Several tests `skip` when a credential or file is absent — which in CI means t
 | `secrets_loader_test.rb:158` | "Credentials key not available (CI environment)" |
 | `sessions_test.rb` "changing agent root updates MCP server selection…" | Needs **two** agent roots with `default_mcp_servers`. Only `playwright-custom` declares `default_in_roots` (→ `zimmer`), so exactly one root qualifies and the test always skips — the root→MCP-defaults switch has no system coverage. |
 
+Tests that start a **real container** go through `require_container_runtime!`
+(`test/support/container_test_helpers.rb`). CI always runs them, and a missing Docker fails them there.
+On a machine without Docker they skip. They also skip inside a sysbox container, which is where an
+agent session on a nested-Docker worker runs: the suite is parallel, and several nested containers
+starting at once can stall the Docker daemon that every session there shares. Rely on CI for those
+tests, and don't set `CI` yourself there, since it turns the skip off. `test/contracts/container_tests_gate_contract_test.rb` fails a test file that starts a container
+the usual way, `"docker", "run"`, and never calls it.
+
 The catalog-pinning tests used to be the worst case on this list — eight tests across four files,
 which left the whole feature with zero CI coverage — plus
 `references_config_test.rb`'s file-existence test, which skipped on a path bug rather than a missing

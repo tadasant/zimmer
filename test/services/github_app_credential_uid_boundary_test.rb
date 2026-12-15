@@ -18,19 +18,14 @@ require "shellwords"
 # credential writer (app/services/github_app_credential_file.rb, loaded as is) and the
 # two scripts sessions run (bin/zimmer-git-credential, bin/zimmer-gh).
 #
-# Needs Docker: skipped without it on a developer machine, a failure under CI.
+# Needs Docker, and a missing one fails under CI (ContainerTestHelpers).
 class GithubAppCredentialUidBoundaryTest < ActiveSupport::TestCase
   IMAGE = "ruby:3.4-slim"
   AGENT_UID = 20_001
   OTHER_UID = 20_002
   BASE = "/home/rails/.zimmer/github-app-credentials"
 
-  setup do
-    unless docker_available?
-      flunk "Docker is required for the credential uid boundary test under CI" if ENV["CI"].present?
-      skip "Docker is not available; the credential uid boundary test runs under CI"
-    end
-  end
+  setup { require_container_runtime! }
 
   test "an isolated session reads its refreshed tokens; another session's uid cannot" do
     output = run_scenario
@@ -62,13 +57,6 @@ class GithubAppCredentialUidBoundaryTest < ActiveSupport::TestCase
   end
 
   private
-
-  def docker_available?
-    _out, _err, status = Open3.capture3("docker", "info")
-    status.success?
-  rescue SystemCallError
-    false
-  end
 
   def app_capabilities
     Rails.root.join("bin/docker-entrypoint").read[/zimmer_caps="([^"]+)"/, 1] ||

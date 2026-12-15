@@ -15,9 +15,8 @@ require "shellwords"
 #   * the handover argv SessionUid::Sandbox runs (Sandbox.chown_command),
 #   * the spawn argv SessionUid.wrap builds, and the out-of-scope one strip_capabilities builds.
 #
-# It needs Docker. On a developer machine without it the test skips; under CI (the
-# GitHub-hosted runner has Docker) a missing daemon FAILS, so the boundary is never
-# silently untested where it matters.
+# It needs Docker. Under CI a missing daemon FAILS, so the boundary is never silently
+# untested where it matters; elsewhere ContainerTestHelpers decides whether it runs.
 class SessionUidBoundaryTest < ActiveSupport::TestCase
   IMAGE = "debian:bookworm-slim"
   # What the worker runs on, so `mount` is the version that will do the remounting.
@@ -29,12 +28,7 @@ class SessionUidBoundaryTest < ActiveSupport::TestCase
   AGENT_UID = 20_001
   OTHER_UID = 20_002
 
-  setup do
-    unless docker_available?
-      flunk "Docker is required for the uid boundary test under CI" if ENV["CI"].present?
-      skip "Docker is not available; the uid boundary test runs under CI"
-    end
-  end
+  setup { require_container_runtime! }
 
   test "an isolated session cannot read the worker's environment, the app's credentials or another session" do
     output = run_scenario
@@ -109,13 +103,6 @@ class SessionUidBoundaryTest < ActiveSupport::TestCase
   end
 
   private
-
-  def docker_available?
-    _out, _err, status = Open3.capture3("docker", "info")
-    status.success?
-  rescue SystemCallError
-    false
-  end
 
   def app_capabilities
     Rails.root.join("bin/docker-entrypoint").read[/zimmer_caps="([^"]+)"/, 1] ||

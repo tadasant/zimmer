@@ -8597,6 +8597,14 @@ The risk is a future Docker release changing or dropping the flag, which would p
 upstream lands in [#421](https://github.com/tadasant/zimmer/issues/421) — see
 [Nested Docker for agent sessions](/operate/nested-docker/).
 
+## Several nested containers starting at once can stall nested Docker
+
+Every session on a nested-Docker worker shares one Docker daemon under sysbox. On Ubuntu 24.04's 6.8
+kernel with sysbox 0.7.0, containers started at the same moment can hang while starting, and new
+containers then hang too. Containers started one at a time did not in the same tests. Nothing in Zimmer
+serializes container starts, so two sessions can still overlap. The test suite keeps out of it: tests
+that start containers [skip inside a sysbox container](/operate/testing/#tests-that-skip-themselves).
+
 ## Declining needrestart's sysbox restart leaves the daemons on old libraries
 
 `/etc/needrestart/conf.d/99-sysbox.conf` stops `needrestart` restarting `sysbox-mgr` and

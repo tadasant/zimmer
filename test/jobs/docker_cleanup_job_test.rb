@@ -6,10 +6,20 @@ require "minitest/mock"
 require "mocha/minitest"
 
 class DockerCleanupJobTest < ActiveJob::TestCase
-  test "performs without raising" do
-    assert_nothing_raised do
-      DockerCleanupJob.perform_now
+  # Every command is stubbed: run for real, this prunes whatever daemon the machine has.
+  test "a run with nothing stale prunes containers, images and volumes, and removes no stack" do
+    commands = []
+    answer = lambda do |*command|
+      commands << command.join(" ")
+      [ "", "", OpenStruct.new(success?: true) ]
     end
+
+    Open3.stub(:capture3, answer) { DockerCleanupJob.perform_now }
+
+    %w[container image volume].each do |kind|
+      assert commands.any? { |command| command.include?("docker #{kind} prune") }, "no #{kind} prune in #{commands}"
+    end
+    assert commands.none? { |command| command.include?("docker compose") }
   end
 
   test "extracts reclaimed space from docker output" do
