@@ -865,6 +865,11 @@ class Session < ApplicationRecord
   # lets a caller spawn a session under a non-default runtime once a second
   # runtime is registered, without revisiting this validation.
   validates :agent_runtime, inclusion: { in: ->(_) { RuntimeRegistry.registered_runtimes }, message: "%{value} is not a valid agent runtime" }
+  # Every surface that picks a runtime (REST, MCP, the web forms, triggers, forks, the
+  # supervisor) writes this column through the model, so this is where a runtime that would
+  # run outside the per-session uid boundary is refused. Only when it is being chosen: a
+  # row that already has one must stay saveable, and SessionUid.context_for stops it spawning.
+  validate :agent_runtime_allowed_here, if: -> { new_record? || will_save_change_to_agent_runtime? }
   validates :git_root, presence: true
   validates :branch, presence: true
   validates :slug, uniqueness: true, format: { with: /\A[a-z0-9-]+\z/, message: "only allows lowercase letters, numbers, and hyphens" }, allow_nil: true
@@ -918,6 +923,8 @@ class Session < ApplicationRecord
   catalog_reference :catalog_hooks,   config: HooksConfig,   noun: "hook",   alert_noun: "catalog hook"
   catalog_reference :catalog_plugins, config: PluginsConfig, noun: "plugin", alert_noun: "catalog plugin"
   validate :git_root_format, if: :git_root?
+  validate :git_root_safe_to_clone, if: -> { git_root? && (new_record? || will_save_change_to_git_root?) }
+  validate :subdirectory_inside_clone, if: -> { subdirectory? && (new_record? || will_save_change_to_subdirectory?) }
   # `config["effort"]` must be a level the session's model takes (ModelCatalog).
   # Re-checked when the runtime changes too, and when the model does — which is
   # how change_model refuses a model that cannot keep the session's effort.
@@ -3420,6 +3427,25 @@ class Session < ApplicationRecord
     return if Session.exists?(id: parent_session_id)
 
     errors.add(:parent_session_id, "must reference an existing session")
+  end
+
+  def agent_runtime_allowed_here
+    return unless SessionUid.runtime_refused?(agent_runtime)
+
+    errors.add(:base, SessionUid.refusal_message(agent_runtime))
+  end
+
+  # The app clones this as its own user, so it must name a repository and nothing else.
+  def git_root_safe_to_clone
+    reason = GitCloneSource.refusal(git_root)
+    errors.add(:git_root, reason) if reason
+  end
+
+  # The app prepares and writes config in this directory, so it must be one of the clone's.
+  def subdirectory_inside_clone
+    return unless subdirectory.start_with?("/") || subdirectory.split("/").include?("..")
+
+    errors.add(:subdirectory, "must be a path inside the repository")
   end
 
   def git_root_format

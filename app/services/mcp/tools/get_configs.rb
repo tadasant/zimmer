@@ -247,7 +247,7 @@ module Mcp
 
       def model_section_lines
         lines = [ "## Runtime Models", "" ]
-        ModelCatalog.runtimes.each do |runtime|
+        (ModelCatalog.runtimes & AgentRootsConfig.available_runtimes).each do |runtime|
           if @filter.compact?
             lines << "- `#{runtime}` (#{RuntimeRegistry.label_for(runtime)}): default " \
                      "`#{ModelCatalog.default_for(runtime)}`; models #{format_models(runtime)}"

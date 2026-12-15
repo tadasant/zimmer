@@ -254,6 +254,16 @@ class GitCloneService
 
     private
 
+    # Whether `subdirectory` is a directory of this clone, following symlinks: the app
+    # writes config into it, and a repository can commit a symlink to anywhere.
+    def directory_in_clone?(clone_path, subdirectory)
+      path = File.join(clone_path, subdirectory)
+      return false unless file_system.directory?(path)
+      return !subdirectory.split("/").include?("..") unless File.exist?(path) # a mock file system
+
+      File.realpath(path).start_with?("#{File.realpath(clone_path)}/") || File.realpath(path) == File.realpath(clone_path)
+    end
+
     # The subdirectory a clone should actually use, or a raise if it has none of
     # the candidates.
     #
@@ -273,10 +283,10 @@ class GitCloneService
     # must not acquire one from a root that has since grown a subdirectory.
     def resolve_subdirectory!(clone_path, subdirectory, fallback_subdirectory)
       return subdirectory if subdirectory.blank?
-      return subdirectory if file_system.directory?(File.join(clone_path, subdirectory))
+      return subdirectory if directory_in_clone?(clone_path, subdirectory)
 
       if fallback_subdirectory.present? && fallback_subdirectory.to_s != subdirectory.to_s &&
-         file_system.directory?(File.join(clone_path, fallback_subdirectory))
+         directory_in_clone?(clone_path, fallback_subdirectory)
         logger.info(
           "Requested subdirectory is absent from the clone; using the agent root's current path",
           requested_subdirectory: subdirectory,
@@ -346,6 +356,9 @@ class GitCloneService
     # Run `git clone` with bounded retries for transient failures.
     # Non-transient failures (auth, missing branch, missing repo) raise immediately.
     def run_git_clone_with_retry(repo_url, branch, clone_path)
+      refusal = GitCloneSource.refusal(repo_url)
+      raise GitError, "Refusing to clone: the repository address #{refusal}" if refusal
+
       attempt = 0
       max_attempts = CLONE_RETRY_DELAYS_SECONDS.length + 1
 
@@ -353,7 +366,7 @@ class GitCloneService
         attempt += 1
         begin
           return run_git_command(
-            [ "clone", "--branch", branch, "--single-branch", repo_url, clone_path ]
+            [ "clone", "--branch", branch, "--single-branch", "--", repo_url, clone_path ], env: GitCloneSource.env
           )
         rescue GitError => e
           # A timed-out clone is always worth retrying — the stall may be a
@@ -425,7 +438,7 @@ class GitCloneService
     # subprocess's entire process group if it exceeds GIT_CLONE_TIMEOUT_SECONDS.
     # This is what prevents a stalled clone from hanging the calling thread (and
     # the AgentSessionJob it runs in) forever.
-    def run_git_command(command, cwd: nil, timeout: GIT_CLONE_TIMEOUT_SECONDS)
+    def run_git_command(command, cwd: nil, timeout: GIT_CLONE_TIMEOUT_SECONDS, env: {})
       # Split command into array to prevent shell injection
       command_array = if command.is_a?(Array)
         [ "git" ] + command
@@ -436,7 +449,7 @@ class GitCloneService
 
       logger.debug("Running git command", command: command_array.join(" "), cwd: cwd || "current", timeout: timeout)
 
-      stdout, stderr, status = run_subprocess(command_array, cwd: cwd, timeout: timeout)
+      stdout, stderr, status = run_subprocess(command_array, cwd: cwd, timeout: timeout, env: env)
 
       unless SubprocessStatus.success?(status)
         raise GitError, "Git command failed (#{SubprocessStatus.describe_failure(status)}): " \
@@ -460,8 +473,8 @@ class GitCloneService
     # was reaped elsewhere before its waiter ran, so read it through
     # SubprocessStatus. Raises GitTimeoutError (a GitError subclass, classified
     # transient) if the deadline is exceeded.
-    def run_subprocess(command_array, cwd:, timeout:)
-      BoundedSubprocess.run(command_array, env: GIT_STALL_ENV, cwd: cwd, timeout: timeout)
+    def run_subprocess(command_array, cwd:, timeout:, env: {})
+      BoundedSubprocess.run(command_array, env: GIT_STALL_ENV.merge(env), cwd: cwd, timeout: timeout)
     rescue BoundedSubprocess::TimeoutError => e
       raise GitTimeoutError, e.message.sub(/\Acommand /, "git command ")
     end

@@ -2243,8 +2243,9 @@ It is off by default. Here is what it does not do.
   throwaway root (`ZIMMER_SESSION_UID_ROOTS`) is still the first end-to-end run.
 - **Only Claude Code.** Codex keeps one `CODEX_HOME` for every session: `auth.json`, which the account
   pool and the CLI both rotate, and every rollout. Pi keeps one `PI_CODING_AGENT_DIR`. Splitting those
-  per session is its own change. Until then Codex and Pi sessions run as uid 1000 even with the flag
-  on, minus the app's capabilities.
+  per session is its own change. Until then a deployment that isolates every root refuses both, and
+  one that isolates only the roots in `ZIMMER_SESSION_UID_ROOTS` runs them as uid 1000, minus the
+  app's capabilities.
 - **The boundary holds only if every session on the worker is in scope.** A session still running as
   uid 1000 (Codex, Pi, or a root outside `ZIMMER_SESSION_UID_ROOTS`) reads every file uid 1000 owns:
   the stored `gh` login, the runtime auth files, the operator SSH key, other uid-1000 sessions'
@@ -2254,6 +2255,12 @@ It is off by default. Here is what it does not do.
   it lacks) or an isolated session's 0700 directories. Whether every other uid-1000 process of the
   app is as closed was not established. A canary protects the canary from nothing on the same worker
   that has Docker. It proves the mechanism works.
+- **Process listings depend on the container.** Where `/proc` can't be remounted with `hidepid`
+  (anywhere but sysbox), a session can list other sessions' processes and command lines. Those carry
+  no prompt, but they do show flags, paths and session ids.
+- **A trigger that names a refused runtime fails on every fire.** Nothing disables it. GitHub label and
+  MCP event triggers retry on each poll, so the failure is reported repeatedly until the trigger is
+  changed.
 - **Nested Docker voids it.** The inner daemon bind-mounts any path in the container into a container
   of the caller's choosing. So isolated sessions get no Docker socket unless
   `ZIMMER_SESSION_UID_DOCKER=1`, and with it they can reach everything again. Real isolation with

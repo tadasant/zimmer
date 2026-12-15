@@ -316,6 +316,32 @@ class GitCloneServiceTest < ActiveSupport::TestCase
   # zimmer#921: renaming an agent root's directory in the catalog moves the tree
   # while every session row created before the rename still names the old path.
   # The catalog knows the new one, so a clone that can land on it must.
+  # The app writes config into the subdirectory, and a repository can commit a symlink.
+  test "refuses a subdirectory that is a symlink out of the clone" do
+    outside = Dir.mktmpdir
+    repo = create_test_git_repository_with_subdirectory
+    File.symlink(outside, File.join(repo, "elsewhere"))
+    File.symlink("subdir", File.join(repo, "inside"))
+    system("git", "-C", repo, "add", "-A", exception: true)
+    system("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "links", exception: true)
+
+    assert_raises(GitCloneService::SubdirectoryNotFoundError) do
+      GitCloneService.create_clone(repo, branch: "main", subdirectory: "elsewhere")
+    end
+    assert GitCloneService.create_clone(repo, branch: "main", subdirectory: "inside")[:working_directory].end_with?("/inside")
+  ensure
+    FileUtils.rm_rf(outside) if outside
+  end
+
+  # Session refuses these when they are set; a row from before that rule is stopped here.
+  test "refuses an address that is not a repository without running git" do
+    GitCloneService.expects(:run_git_command).never
+    error = assert_raises(GitCloneService::GitError) do
+      GitCloneService.create_clone("--option", branch: "main")
+    end
+    assert_match(/Refusing to clone/, error.message)
+  end
+
   test "falls back to the catalog's current subdirectory when the requested one is gone" do
     repo_with_subdir = create_test_git_repository_with_subdirectory
 

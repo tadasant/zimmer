@@ -86,7 +86,7 @@ class NativeClaudePrintRunnerTest < ActiveSupport::TestCase
 
     assert_equal "a title\n", result.text
     assert_nil result.usage
-    assert_equal [ "/fake/claude", *ClaudePrintRunner::TEXT_ONLY_ARGS, "--model", "haiku", "-p", "name this" ],
+    assert_equal [ "/fake/claude", *ClaudePrintRunner::TEXT_ONLY_ARGS, "--model", "haiku", "-p" ],
       @pm.spawned_processes.first[:command]
     assert_empty @pm.killed_processes, "a child that completes on time is never signalled"
   end
@@ -122,7 +122,7 @@ class NativeClaudePrintRunnerTest < ActiveSupport::TestCase
   # spawn that dropped it would turn `--tools` into something else.
   test "a real child receives the empty arguments intact" do
     binary = File.join(@config_base, "print-argv")
-    File.write(binary, "#!/bin/sh\nfor arg in \"$@\"; do printf '[%s]\\n' \"$arg\"; done\n")
+    File.write(binary, "#!/bin/sh\nfor arg in \"$@\"; do printf '[%s]\\n' \"$arg\"; done\necho \"stdin=$(cat)\"\n")
     File.chmod(0o755, binary)
     runner = NativeClaudePrintRunner.new(claude_binary: binary, model: "haiku", logger: @logger)
 
@@ -130,7 +130,7 @@ class NativeClaudePrintRunnerTest < ActiveSupport::TestCase
 
     assert_equal(
       [ "[--tools]", "[]", "[--strict-mcp-config]", "[--setting-sources]", "[]", "[--disable-slash-commands]",
-        "[--model]", "[haiku]", "[-p]", "[name this]" ],
+        "[--model]", "[haiku]", "[-p]", "stdin=name this" ],
       result.text.lines.map(&:chomp)
     )
   end

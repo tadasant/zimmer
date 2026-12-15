@@ -193,6 +193,9 @@ env:
     ZIMMER_SESSION_UID: "<%= session_uid %>"
     ZIMMER_SESSION_UID_ROOTS: <%= ENV.fetch("ZIMMER_SESSION_UID_ROOTS", "").to_json %>
     ZIMMER_SESSION_UID_DOCKER: "<%= ENV.fetch("ZIMMER_SESSION_UID_DOCKER", "0") %>"
+    # UNISOLATED_RUNTIMES permits runtimes that cannot be isolated (codex, pi) when every
+    # root is. They run as the app's user, so each one gives up the boundary.
+    ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES: <%= ENV.fetch("ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES", "").to_json %>
 <% end %>
 <% secrets_outside_clone = ENV.fetch("ZIMMER_SECRETS_OUTSIDE_CLONE", "").strip %>
 <% unless secrets_outside_clone.empty? %>

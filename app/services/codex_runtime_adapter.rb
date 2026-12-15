@@ -10,7 +10,7 @@
 # == Codex CLI surface (see https://developers.openai.com/codex/cli) ==
 #
 #   codex exec --json --dangerously-bypass-approvals-and-sandbox --cd <dir> \
-#     -m <model> --output-last-message <path> "<prompt>"
+#     -m <model> --output-last-message <path> -   (prompt on stdin)
 #
 # - `exec` is Codex's non-interactive ("print") mode.
 # - `--json` streams JSONL events to stdout (thread/turn/tool-call/message/usage),
@@ -77,6 +77,10 @@ class CodexRuntimeAdapter
   # the RuntimeCliAdapter contract — callers that rebuild a stderr path
   # (Session#stderr_log_path, CodexMcpStatusDetector) read it from here.
   STDERR_LOG_FILENAME = "codex_stderr.log"
+
+  # Codex's own spelling for "read the prompt from stdin". An argv is readable by every
+  # process in the container (PromptStdin).
+  PROMPT_FROM_STDIN = "-"
 
   # The `--json` event stream Codex prints to stdout, captured inside the
   # working directory alongside the stderr log. Read back by CodexEventStream;
@@ -179,7 +183,7 @@ class CodexRuntimeAdapter
       images: images,
       model: model
     )
-    spawn_process(command, working_dir: working_dir)
+    spawn_process(command, working_dir: working_dir, prompt: prompt.to_s)
   end
 
   # Resume an existing Codex CLI session with an optional follow-up prompt.
@@ -210,7 +214,7 @@ class CodexRuntimeAdapter
       images: images,
       model: model
     )
-    spawn_process(command, working_dir: working_dir)
+    spawn_process(command, working_dir: working_dir, prompt: prompt.presence)
   end
 
   # The CLI binary this adapter spawns. Part of the RuntimeCliAdapter contract.
@@ -264,7 +268,7 @@ class CodexRuntimeAdapter
     cmd << "-m" << model if model.present?
     cmd << "--output-last-message" << last_message_path(working_dir)
     append_images(cmd, images)
-    cmd << prompt
+    cmd << PROMPT_FROM_STDIN
     cmd
   end
 
@@ -281,7 +285,7 @@ class CodexRuntimeAdapter
     cmd << "-m" << model if model.present?
     cmd << "--output-last-message" << last_message_path(working_dir)
     append_images(cmd, images)
-    cmd << prompt if prompt.present?
+    cmd << PROMPT_FROM_STDIN if prompt.present?
     cmd
   end
 
@@ -372,7 +376,7 @@ class CodexRuntimeAdapter
   # redirects open with "w", so each spawn starts a log describing only its own
   # run — a resume or a fresh-started turn never reads the previous run's
   # thread id back.
-  def spawn_process(command, working_dir:)
+  def spawn_process(command, working_dir:, prompt: nil)
     self.class.validate_working_dir!(working_dir)
 
     @logger.info "Spawning Codex CLI: #{command.join(' ')}"
@@ -404,18 +408,21 @@ class CodexRuntimeAdapter
     # sessions previously sent no session id at all, so every elicitation they
     # raised was dropped by the API as unattributable.
     env_vars = apply_elicitation_env(env_vars)
-    # Last, so the clone's env file cannot override it. A no-op until SessionUid covers Codex.
+    # Last, so the clone's env file cannot override it. SessionUid does not
+    # cover Codex: this refuses the spawn where it isolates every session, and is a no-op elsewhere.
     env_vars = apply_session_uid_env(env_vars, working_dir)
 
-    pid = @process_manager.spawn(
-      env_vars,
-      *confine_session_command(command, working_dir),
-      chdir: working_dir,
-      pgroup: true,
-      in: File::NULL,
-      out: event_log_file,
-      err: stderr_file
-    )
+    pid = PromptStdin.feed(prompt) do |stdin|
+      @process_manager.spawn(
+        env_vars,
+        *confine_session_command(command, working_dir),
+        chdir: working_dir,
+        pgroup: true,
+        in: stdin,
+        out: event_log_file,
+        err: stderr_file
+      )
+    end
 
     stderr_file.close
     event_log_file.close

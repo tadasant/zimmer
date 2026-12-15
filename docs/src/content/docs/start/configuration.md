@@ -174,4 +174,3 @@ server](/extend/mcp-server/).
 | Elicitation expiry ceiling (`ELICITATION_EXPIRATION_MINUTES`) | 7 days |
 | `needs_input` push debounce | 60 seconds |
 | Trash retention (dirty clones) | 4 days |
-| Large-prompt stream-json threshold | 100 KB |

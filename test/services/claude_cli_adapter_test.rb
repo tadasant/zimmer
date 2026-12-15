@@ -46,6 +46,17 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     end
   end
 
+  def assert_prompt_on_stdin(prompt, spawned)
+    message = JSON.parse(spawned[:stdin].read)
+    assert_equal prompt, message.dig("message", "content").last["text"]
+    assert_not_includes spawned[:command].join(" "), prompt
+  end
+
+  def assert_system_prompt_in_file(prompt, command)
+    path = command[command.index("--append-system-prompt-file") + 1]
+    assert_equal prompt, File.read(path)
+  end
+
   # ===== WARM PROCESS =====
 
   test "spawn_warm starts a stream-json process with no prompt and no system prompt, and hands back its stdin" do
@@ -62,7 +73,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal "stream-json", argv[argv.index("--input-format") + 1]
     assert_equal "warm-uuid", argv[argv.index("--session-id") + 1]
     assert_equal "opus", argv[argv.index("--model") + 1]
-    assert_not_includes argv, "--append-system-prompt"
+    assert_not_includes argv, "--append-system-prompt-file"
     assert_not_includes argv, "--"
     assert_equal env_file, env["CLAUDE_ENV_FILE"]
     assert_kind_of IO, result[:stdin]
@@ -75,28 +86,25 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
   # ===== COMMAND BUILDING TESTS =====
 
-  test "build_command creates basic claude CLI command" do
-    command = @adapter.send(:build_command,
-      prompt: "test prompt",
+  test "build_stream_json_command creates basic claude CLI command" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "test-session-123",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
       debug: false)
 
-    # "--" signals end of options so prompts starting with dashes work correctly
     expected = [
-      "claude",
+      "claude", "-p",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
-      "--session-id", "test-session-123",
-      "--", "test prompt"
+      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+      "--session-id", "test-session-123"
     ]
     assert_equal expected, command
   end
 
-  test "build_command includes dangerously-skip-permissions flag when enabled" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command includes dangerously-skip-permissions flag when enabled" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -106,9 +114,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes command, "--dangerously-skip-permissions"
   end
 
-  test "build_command excludes dangerously-skip-permissions flag when disabled" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command excludes dangerously-skip-permissions flag when disabled" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -118,9 +125,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_not_includes command, "--dangerously-skip-permissions"
   end
 
-  test "build_command includes debug flag when enabled" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command includes debug flag when enabled" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -130,9 +136,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes command, "--debug"
   end
 
-  test "build_command excludes debug flag when disabled" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command excludes debug flag when disabled" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -142,9 +147,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_not_includes command, "--debug"
   end
 
-  test "build_command includes mcp-config flag when path provided" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command includes mcp-config flag when path provided" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: "/path/to/mcp.json",
       append_system_prompt: nil,
@@ -155,9 +159,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes command, "/path/to/mcp.json"
   end
 
-  test "build_command excludes mcp-config flag when path is nil" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command excludes mcp-config flag when path is nil" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -167,45 +170,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_not_includes command, "--mcp-config"
   end
 
-  test "build_command places prompt after -- to protect against prompts starting with dashes" do
-    # Regression test for bug where prompts starting with dashes (e.g., "---- forked")
-    # would be interpreted as unknown CLI options
-    command = @adapter.send(:build_command,
-      prompt: "How many linear issues do I have?",
-      session_id: "session-1",
-      mcp_config_path: "/path/to/mcp.json",
-      append_system_prompt: nil,
-      dangerously_skip_permissions: true,
-      debug: true)
-
-    # Verify the prompt comes after "--" (end of options marker)
-    double_dash_index = command.index("--")
-    prompt_index = command.index("How many linear issues do I have?")
-
-    assert_not_nil double_dash_index, "-- should be in command"
-    assert_not_nil prompt_index, "Prompt should be in command"
-    assert double_dash_index < prompt_index, "Prompt must come after -- to protect against prompts starting with dashes"
-
-    # Verify the full expected command order
-    expected = [
-      "claude",
-      "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
-      "--debug",
-      "--mcp-config",
-      "/path/to/mcp.json",
-      "--session-id",
-      "session-1",
-      "--",
-      "How many linear issues do I have?"
-    ]
-
-    assert_equal expected, command
-  end
-
-  test "build_command includes session-id flag" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command includes session-id flag" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "unique-session-456",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -216,105 +182,66 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes command, "unique-session-456"
   end
 
-  test "build_command places prompt after -- separator" do
-    command = @adapter.send(:build_command,
-      prompt: "create a new feature",
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    # Prompt should come after "--" (end of options marker)
-    prompt_index = command.index("create a new feature")
-    double_dash_index = command.index("--")
-
-    assert double_dash_index < prompt_index, "Prompt should come after -- separator"
-  end
-
-  test "build_command constructs full command with all flags" do
-    command = @adapter.send(:build_command,
-      prompt: "full test",
+  test "build_stream_json_command constructs full command with all flags" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-abc",
       mcp_config_path: "/mcp/config.json",
       append_system_prompt: nil,
       dangerously_skip_permissions: true,
       debug: true)
 
-    # "--" signals end of options so prompts starting with dashes work correctly
     expected = [
-      "claude",
+      "claude", "-p",
       "--dangerously-skip-permissions",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
       "--debug",
-      "--mcp-config",
-      "/mcp/config.json",
+      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--session-id",
       "session-abc",
-      "--",
-      "full test"
+      "--mcp-config",
+      "/mcp/config.json"
     ]
 
     assert_equal expected, command
   end
 
-  test "build_command includes append-system-prompt when provided" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command includes append-system-prompt when provided" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: "You are in Zimmer.",
       dangerously_skip_permissions: false,
       debug: false)
 
-    assert_includes command, "--append-system-prompt"
-    assert_includes command, "You are in Zimmer."
+    assert_system_prompt_in_file "You are in Zimmer.", command
   end
 
-  test "build_command excludes append-system-prompt when nil" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command excludes append-system-prompt when nil" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
       debug: false)
 
-    refute_includes command, "--append-system-prompt"
+    refute_includes command, "--append-system-prompt-file"
   end
 
-  test "build_command excludes append-system-prompt when blank" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command excludes append-system-prompt when blank" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: "   ",
       dangerously_skip_permissions: false,
       debug: false)
 
-    refute_includes command, "--append-system-prompt"
-  end
-
-  test "build_command places append-system-prompt before prompt" do
-    command = @adapter.send(:build_command,
-      prompt: "test prompt",
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: "custom context",
-      dangerously_skip_permissions: true,
-      debug: true)
-
-    system_prompt_index = command.index("--append-system-prompt")
-    prompt_index = command.index("test prompt")
-
-    assert system_prompt_index < prompt_index, "--append-system-prompt should come before prompt"
+    refute_includes command, "--append-system-prompt-file"
   end
 
   # ===== MODEL SELECTION TESTS =====
 
-  test "build_command includes --model flag when model is provided" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command includes --model flag when model is provided" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -327,9 +254,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal "sonnet", command[model_index + 1]
   end
 
-  test "build_command excludes --model flag when model is nil" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command excludes --model flag when model is nil" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -343,7 +269,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command includes --model flag when model is provided" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "continue",
       mcp_config_path: nil,
       append_system_prompt: nil,
       model: "opus",
@@ -358,7 +283,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command excludes --model flag when model is nil" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "continue",
       mcp_config_path: nil,
       append_system_prompt: nil,
       model: nil,
@@ -431,7 +355,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   end
 
   test "the stream-json paths pass --effort too" do
-    large = "x" * (ClaudeCliAdapter::LARGE_PROMPT_THRESHOLD + 1)
+    large = "x" * (100.kilobytes + 1)
 
     @adapter.execute(prompt: large, session_id: "session-1", working_dir: @test_dir, model: "opus", effort: "max")
     assert_effort_flag spawned_command, "max"
@@ -449,7 +373,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     @adapter.resume(session_id: "session-1", prompt: "continue", working_dir: @test_dir, model: "fable", effort: nil)
     refute_includes spawned_command, "--effort"
 
-    @adapter.execute(prompt: "x" * (ClaudeCliAdapter::LARGE_PROMPT_THRESHOLD + 1), session_id: "session-1",
+    @adapter.execute(prompt: "x" * (100.kilobytes + 1), session_id: "session-1",
                      working_dir: @test_dir, model: "fable", effort: "")
     refute_includes spawned_command, "--effort"
   end
@@ -459,18 +383,15 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command creates basic resume command" do
     command = @adapter.send(:build_resume_command,
       session_id: "resume-session-123",
-      prompt: "continue working",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
       debug: false)
 
-    # "--" signals end of options so prompts starting with dashes work correctly
     expected = [
       "claude",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
-      "--resume", "resume-session-123",
-      "--", "continue working"
+      "--resume", "resume-session-123"
     ]
     assert_equal expected, command
   end
@@ -478,7 +399,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command includes dangerously-skip-permissions flag when enabled" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "test",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: true,
@@ -490,7 +410,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command includes debug flag when enabled" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "test",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
@@ -502,7 +421,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command uses --resume instead of --session-id" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-xyz",
-      prompt: "test",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
@@ -516,31 +434,26 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command constructs full command with all flags" do
     command = @adapter.send(:build_resume_command,
       session_id: "resume-abc",
-      prompt: "full resume test",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: true,
       debug: true)
 
-    # "--" signals end of options so prompts starting with dashes work correctly
     expected = [
       "claude",
       "--dangerously-skip-permissions",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--resume",
-      "resume-abc",
-      "--",
-      "full resume test"
+      "resume-abc"
     ]
 
     assert_equal expected, command
   end
 
-  test "build_resume_command excludes prompt when nil (retry scenario)" do
+  test "build_resume_command has no nil argument (retry scenario)" do
     command = @adapter.send(:build_resume_command,
       session_id: "retry-session-123",
-      prompt: nil,
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: true,
@@ -559,75 +472,31 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_not_includes command, nil
   end
 
-  test "build_resume_command excludes prompt when empty string (retry scenario)" do
-    command = @adapter.send(:build_resume_command,
-      session_id: "retry-session-456",
-      prompt: "",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: true,
-      debug: false)
-
-    expected = [
-      "claude",
-      "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
-      "--resume",
-      "retry-session-456"
-    ]
-
-    assert_equal expected, command
-    assert_not_includes command, ""
-  end
-
-  test "build_resume_command excludes prompt when whitespace only (retry scenario)" do
-    command = @adapter.send(:build_resume_command,
-      session_id: "retry-session-789",
-      prompt: "   ",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    expected = [
-      "claude",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
-      "--resume",
-      "retry-session-789"
-    ]
-
-    assert_equal expected, command
-  end
-
   test "build_resume_command includes append-system-prompt when provided" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "continue",
       mcp_config_path: nil,
       append_system_prompt: "Zimmer context",
       dangerously_skip_permissions: false,
       debug: false)
 
-    assert_includes command, "--append-system-prompt"
-    assert_includes command, "Zimmer context"
+    assert_system_prompt_in_file "Zimmer context", command
   end
 
   test "build_resume_command excludes append-system-prompt when nil" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "continue",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
       debug: false)
 
-    refute_includes command, "--append-system-prompt"
+    refute_includes command, "--append-system-prompt-file"
   end
 
   test "build_resume_command includes --mcp-config when provided" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "continue",
       mcp_config_path: "/path/to/mcp.json",
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
@@ -641,7 +510,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   test "build_resume_command excludes --mcp-config when nil" do
     command = @adapter.send(:build_resume_command,
       session_id: "session-1",
-      prompt: "continue",
       mcp_config_path: nil,
       append_system_prompt: nil,
       dangerously_skip_permissions: false,
@@ -677,54 +545,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes ClaudeCliAdapter::DISALLOWED_TOOLS, "AskUserQuestion"
   end
 
-  test "build_command always includes --disallowedTools even when dangerously_skip_permissions is false" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_disallowed_tools_flag(command)
-  end
-
-  test "build_command includes --disallowedTools when dangerously_skip_permissions is true" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: true,
-      debug: false)
-
-    assert_disallowed_tools_flag(command)
-  end
-
-  test "build_resume_command always includes --disallowedTools even when dangerously_skip_permissions is false" do
-    command = @adapter.send(:build_resume_command,
-      session_id: "session-1",
-      prompt: "continue",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_disallowed_tools_flag(command)
-  end
-
-  test "build_resume_command includes --disallowedTools when dangerously_skip_permissions is true" do
-    command = @adapter.send(:build_resume_command,
-      session_id: "session-1",
-      prompt: "continue",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: true,
-      debug: false)
-
-    assert_disallowed_tools_flag(command)
-  end
-
   test "build_stream_json_command always includes --disallowedTools even when dangerously_skip_permissions is false" do
     command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
@@ -738,6 +558,28 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
   test "build_stream_json_command includes --disallowedTools when dangerously_skip_permissions is true" do
     command = @adapter.send(:build_stream_json_command,
+      session_id: "session-1",
+      mcp_config_path: nil,
+      append_system_prompt: nil,
+      dangerously_skip_permissions: true,
+      debug: false)
+
+    assert_disallowed_tools_flag(command)
+  end
+
+  test "build_resume_command always includes --disallowedTools even when dangerously_skip_permissions is false" do
+    command = @adapter.send(:build_resume_command,
+      session_id: "session-1",
+      mcp_config_path: nil,
+      append_system_prompt: nil,
+      dangerously_skip_permissions: false,
+      debug: false)
+
+    assert_disallowed_tools_flag(command)
+  end
+
+  test "build_resume_command includes --disallowedTools when dangerously_skip_permissions is true" do
+    command = @adapter.send(:build_resume_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -778,11 +620,11 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     # between them.
 
     max_flags = [
-      @adapter.send(:build_command,
-        prompt: "test", session_id: "s1", mcp_config_path: "/m.json",
+      @adapter.send(:build_stream_json_command,
+        session_id: "s1", mcp_config_path: "/m.json",
         append_system_prompt: "sp", model: "claude-opus", dangerously_skip_permissions: true, debug: true),
       @adapter.send(:build_resume_command,
-        session_id: "s1", prompt: "test", mcp_config_path: "/m.json",
+        session_id: "s1", mcp_config_path: "/m.json",
         append_system_prompt: "sp", model: "claude-opus", dangerously_skip_permissions: true, debug: true),
       @adapter.send(:build_stream_json_command,
         session_id: "s1", mcp_config_path: "/m.json",
@@ -793,11 +635,11 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     ]
 
     min_flags = [
-      @adapter.send(:build_command,
-        prompt: "test", session_id: "s1", mcp_config_path: nil,
+      @adapter.send(:build_stream_json_command,
+        session_id: "s1", mcp_config_path: nil,
         append_system_prompt: nil, dangerously_skip_permissions: false, debug: false),
       @adapter.send(:build_resume_command,
-        session_id: "s1", prompt: "test", mcp_config_path: nil,
+        session_id: "s1", mcp_config_path: nil,
         append_system_prompt: nil, dangerously_skip_permissions: false, debug: false),
       @adapter.send(:build_stream_json_command,
         session_id: "s1", mcp_config_path: nil,
@@ -818,9 +660,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
   # ===== SECURITY TESTS (SHELL INJECTION PREVENTION) =====
 
-  test "build_command uses array syntax for safe command execution" do
-    command = @adapter.send(:build_command,
-      prompt: "test",
+  test "build_stream_json_command uses array syntax for safe command execution" do
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -830,81 +671,9 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_kind_of Array, command, "Command must use array syntax to prevent shell injection"
   end
 
-  test "build_command safely handles prompt with shell metacharacters" do
-    dangerous_prompt = "test && rm -rf /"
-    command = @adapter.send(:build_command,
-      prompt: dangerous_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_kind_of Array, command
-    assert_includes command, dangerous_prompt
-    # Array syntax prevents shell interpretation
-  end
-
-  test "build_command safely handles prompt with semicolons" do
-    dangerous_prompt = "test; cat /etc/passwd"
-    command = @adapter.send(:build_command,
-      prompt: dangerous_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_kind_of Array, command
-    assert_includes command, dangerous_prompt
-  end
-
-  test "build_command safely handles prompt with pipes" do
-    dangerous_prompt = "test | curl evil.com"
-    command = @adapter.send(:build_command,
-      prompt: dangerous_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_kind_of Array, command
-    assert_includes command, dangerous_prompt
-  end
-
-  test "build_command safely handles prompt with command substitution" do
-    dangerous_prompt = "test $(whoami)"
-    command = @adapter.send(:build_command,
-      prompt: dangerous_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_kind_of Array, command
-    assert_includes command, dangerous_prompt
-  end
-
-  test "build_command safely handles prompt with backticks" do
-    dangerous_prompt = "test `whoami`"
-    command = @adapter.send(:build_command,
-      prompt: dangerous_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_kind_of Array, command
-    assert_includes command, dangerous_prompt
-  end
-
-  test "build_command safely handles session_id with special characters" do
+  test "build_stream_json_command safely handles session_id with special characters" do
     dangerous_session_id = "session-1; echo pwned"
-    command = @adapter.send(:build_command,
-      prompt: "test",
+    command = @adapter.send(:build_stream_json_command,
       session_id: dangerous_session_id,
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -916,10 +685,9 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal dangerous_session_id, command[session_id_index + 1]
   end
 
-  test "build_command safely handles mcp_config_path with special characters" do
+  test "build_stream_json_command safely handles mcp_config_path with special characters" do
     dangerous_path = "/path/to/config.json; rm -rf /"
-    command = @adapter.send(:build_command,
-      prompt: "test",
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: dangerous_path,
       append_system_prompt: nil,
@@ -1000,18 +768,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
         "the real argv has to survive the wrapper intact"
       assert File.exist?(File.join(parent, "shared", "session-4242", "memory.max")),
         "the bound has to be written before anything can enter the cgroup"
-    end
-  end
-
-  test "spawn_process_with_stdin runs the runtime inside the session's memory cgroup" do
-    with_delegated_cgroup_parent do |parent|
-      @adapter.zimmer_session_id = 4243
-      @adapter.send(:spawn_process_with_stdin, [ "claude", "test" ], working_dir: @test_dir, stdin_content: "{}")
-
-      spawned = @mock_process_manager.spawned_processes.first
-
-      assert_equal "/bin/sh", spawned[:command].first
-      assert_includes spawned[:command], File.join(parent, "shared", "session-4243", "cgroup.procs")
     end
   end
 
@@ -1128,17 +884,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_match(/nil argument/, error.message)
   end
 
-  test "spawn_process_with_stdin raises an actionable ClaudeCliError when working_dir is nil" do
-    command = [ "claude", "-p" ]
-
-    error = assert_raises(ClaudeCliAdapter::ClaudeCliError) do
-      @adapter.send(:spawn_process_with_stdin, command, working_dir: nil, stdin_content: "{}")
-    end
-
-    refute_match(/no implicit conversion of nil into String/, error.message)
-    assert_match(/working directory is missing/, error.message)
-  end
-
   test "spawn_process closes stderr file even on failure" do
     command = [ "claude", "test" ]
     mock_file = Object.new
@@ -1187,7 +932,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes spawned_command, "--dangerously-skip-permissions"
     assert_includes spawned_command, "--session-id"
     assert_includes spawned_command, "exec-session-1"
-    assert_includes spawned_command, "test task"
+    assert_prompt_on_stdin "test task", spawned
     assert_equal @test_dir, spawned_options[:chdir]
   end
 
@@ -1243,7 +988,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_includes spawned_command, "--dangerously-skip-permissions"
     assert_includes spawned_command, "--resume"
     assert_includes spawned_command, "resume-session-1"
-    assert_includes spawned_command, "continue task"
+    assert_prompt_on_stdin "continue task", spawned
     assert_equal @test_dir, spawned_options[:chdir]
   end
 
@@ -1264,49 +1009,9 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
   # ===== EDGE CASES AND ERROR HANDLING =====
 
-  test "build_command handles empty prompt" do
-    command = @adapter.send(:build_command,
-      prompt: "",
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_includes command, ""
-    assert_kind_of Array, command
-  end
-
-  test "build_command handles prompt with newlines" do
-    multiline_prompt = "line 1\nline 2\nline 3"
-    command = @adapter.send(:build_command,
-      prompt: multiline_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_includes command, multiline_prompt
-  end
-
-  test "build_command handles prompt with quotes" do
-    quoted_prompt = 'test "quoted" and \'single\' quotes'
-    command = @adapter.send(:build_command,
-      prompt: quoted_prompt,
-      session_id: "session-1",
-      mcp_config_path: nil,
-      append_system_prompt: nil,
-      dangerously_skip_permissions: false,
-      debug: false)
-
-    assert_includes command, quoted_prompt
-  end
-
-  test "build_command handles session_id with special characters" do
+  test "build_stream_json_command handles session_id with special characters" do
     session_id = "session-123_ABC.xyz"
-    command = @adapter.send(:build_command,
-      prompt: "test",
+    command = @adapter.send(:build_stream_json_command,
       session_id: session_id,
       mcp_config_path: nil,
       append_system_prompt: nil,
@@ -1317,10 +1022,9 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal session_id, command[session_id_index + 1]
   end
 
-  test "build_command handles mcp_config_path with spaces" do
+  test "build_stream_json_command handles mcp_config_path with spaces" do
     path_with_spaces = "/path/with spaces/mcp config.json"
-    command = @adapter.send(:build_command,
-      prompt: "test",
+    command = @adapter.send(:build_stream_json_command,
       session_id: "session-1",
       mcp_config_path: path_with_spaces,
       append_system_prompt: nil,
@@ -1365,21 +1069,20 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     spawned = @mock_process_manager.spawned_processes.first
     spawned_command = spawned[:command]
 
-    # "--" signals end of options so prompts starting with dashes work correctly
     expected = [
-      "claude",
+      "claude", "-p",
       "--dangerously-skip-permissions",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
       "--debug",
-      "--mcp-config",
-      "/etc/claude/mcp.json",
+      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--session-id",
       "session-xyz-123",
-      "--",
-      "complex task with 'quotes' and special chars $@"
+      "--mcp-config",
+      "/etc/claude/mcp.json"
     ]
 
     assert_equal expected, spawned_command
+    assert_prompt_on_stdin "complex task with 'quotes' and special chars $@", spawned
   end
 
   test "resume with all options creates correct command" do
@@ -1394,19 +1097,18 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     spawned = @mock_process_manager.spawned_processes.first
     spawned_command = spawned[:command]
 
-    # "--" signals end of options so prompts starting with dashes work correctly
     expected = [
-      "claude",
+      "claude", "-p",
       "--dangerously-skip-permissions",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
       "--debug",
+      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--resume",
-      "resume-xyz-456",
-      "--",
-      "resume with 'quotes' and special chars $@"
+      "resume-xyz-456"
     ]
 
     assert_equal expected, spawned_command
+    assert_prompt_on_stdin "resume with 'quotes' and special chars $@", spawned
   end
 
   test "resume without prompt creates command for retry scenario" do
@@ -2138,28 +1840,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     refute env_vars.key?("MCP_TIMEOUT")
   end
 
-  test "spawn_process_with_stdin sets MCP_TIMEOUT when has_mcp is true" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content, has_mcp: true)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    assert_equal "180000", env_vars["MCP_TIMEOUT"]
-  end
-
-  test "spawn_process_with_stdin does not set MCP_TIMEOUT when has_mcp is false" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content, has_mcp: false)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    refute env_vars.key?("MCP_TIMEOUT")
-  end
-
   test "resume passes --mcp-config flag in command when mcp_config_path is provided" do
     @adapter.resume(
       session_id: "session-1",
@@ -2271,36 +1951,16 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     refute env_vars.key?("NPM_CONFIG_CACHE"), "NPM_CONFIG_CACHE should not be set by default"
   end
 
-  test "spawn_process_with_stdin creates the npm cache directory when has_mcp is true" do
+  test "spawn_process sets NPM_CONFIG_CACHE when has_mcp is true" do
     command = [ "claude", "-p", "--input-format", "stream-json" ]
     stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content, has_mcp: true)
-
-    npm_cache_dir = File.join(@test_dir, ".npm-cache")
-    assert Dir.exist?(npm_cache_dir), "npm cache directory should be created"
-  end
-
-  test "spawn_process_with_stdin sets NPM_CONFIG_CACHE when has_mcp is true" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content, has_mcp: true)
+    @adapter.send(:spawn_process, command, working_dir: @test_dir, stdin_content: stdin_content, has_mcp: true)
 
     spawned = @mock_process_manager.spawned_processes.first
     env_vars = spawned[:env]
 
     expected_cache_dir = File.join(@test_dir, ".npm-cache")
     assert_equal expected_cache_dir, env_vars["NPM_CONFIG_CACHE"]
-  end
-
-  test "spawn_process_with_stdin does not set NPM_CONFIG_CACHE when has_mcp is false" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content, has_mcp: false)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    refute env_vars.key?("NPM_CONFIG_CACHE"), "NPM_CONFIG_CACHE should not be set when has_mcp is false"
   end
 
   test "execute sets NPM_CONFIG_CACHE when mcp_config_path is provided" do
@@ -2499,41 +2159,12 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal "true", env_vars["ENABLE_TOOL_SEARCH"]
   end
 
-  test "spawn_process_with_stdin sets ENABLE_TOOL_SEARCH to true by default" do
-    AppSetting.delete_all
-
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    assert_equal "true", env_vars["ENABLE_TOOL_SEARCH"]
-  end
-
   test "spawn_process sets ENABLE_TOOL_SEARCH to false when the setting is turned off" do
     AppSetting.delete_all
     AppSetting.create!(mcp_tool_search_enabled: false)
 
     command = [ "claude", "test" ]
     @adapter.send(:spawn_process, command, working_dir: @test_dir)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    assert_equal "false", env_vars["ENABLE_TOOL_SEARCH"]
-  ensure
-    AppSetting.delete_all
-  end
-
-  test "spawn_process_with_stdin sets ENABLE_TOOL_SEARCH to false when the setting is turned off" do
-    AppSetting.delete_all
-    AppSetting.create!(mcp_tool_search_enabled: false)
-
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
 
     spawned = @mock_process_manager.spawned_processes.first
     env_vars = spawned[:env]
@@ -2578,34 +2209,12 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal "1", env_vars["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
   end
 
-  test "spawn_process_with_stdin sets CLAUDE_CODE_DISABLE_AUTO_MEMORY to 1" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    assert_equal "1", env_vars["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]
-  end
-
   # ===== CLAUDE_CODE_AUTO_COMPACT_WINDOW TESTS =====
   # Set auto-compact window to reduce context-length errors
 
   test "spawn_process sets CLAUDE_CODE_AUTO_COMPACT_WINDOW to 1000000" do
     command = [ "claude", "test" ]
     @adapter.send(:spawn_process, command, working_dir: @test_dir)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    assert_equal "1000000", env_vars["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
-  end
-
-  test "spawn_process_with_stdin sets CLAUDE_CODE_AUTO_COMPACT_WINDOW to 1000000" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
 
     spawned = @mock_process_manager.spawned_processes.first
     env_vars = spawned[:env]
@@ -2623,24 +2232,13 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal "50000", env_vars["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
   end
 
-  test "spawn_process_with_stdin honors auto_compact_window override" do
-    command = [ "claude", "-p", "--input-format", "stream-json" ]
-    stdin_content = '{"type":"user","message":{}}'
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content, auto_compact_window: 75_000)
-
-    spawned = @mock_process_manager.spawned_processes.first
-    env_vars = spawned[:env]
-
-    assert_equal "75000", env_vars["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
-  end
-
   # ===== STDIN PIPE DELIVERY TESTS =====
   # Claude CLI's --input-format stream-json reader only consumes stdin when it is
   # a pipe (non-seekable). A regular file is silently ignored (reads nothing,
   # exits 0), which dropped image/large-prompt follow-ups. These tests guard the
   # pipe-based delivery so that regression cannot return.
 
-  test "spawn_process_with_stdin delivers stdin through a pipe, not a regular file" do
+  test "spawn_process delivers stdin through a pipe, not a regular file" do
     command = [ "claude", "-p", "--input-format", "stream-json" ]
     stdin_content = '{"type":"user","message":{}}'
 
@@ -2650,7 +2248,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       captured_stat = options[:in].stat
     end
 
-    @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
+    @adapter.send(:spawn_process, command, working_dir: @test_dir, stdin_content: stdin_content)
 
     spawned = @mock_process_manager.spawned_processes.first
     assert_instance_of IO, spawned[:options][:in],
@@ -2661,7 +2259,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "the fd handed to the child as stdin must be a pipe"
   end
 
-  test "spawn_process_with_stdin offloads the write to a thread so the caller never blocks on a full pipe" do
+  test "spawn_process offloads the write to a thread so the caller never blocks on a full pipe" do
     command = [ "claude", "-p", "--input-format", "stream-json" ]
     # Exceed the OS pipe buffer (~64KB) so that an INLINE write would block the
     # caller until something drains the pipe — which is exactly what would
@@ -2681,7 +2279,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     # write is ever moved back inline, this blocks past the timeout and fails
     # loudly instead of hanging the suite.
     Timeout.timeout(5) do
-      @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
+      @adapter.send(:spawn_process, command, working_dir: @test_dir, stdin_content: stdin_content)
     end
 
     # Now drain and confirm the entire payload still made it through the pipe.
@@ -2693,7 +2291,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "the entire stdin payload must reach the child through the pipe"
   end
 
-  test "spawn_process_with_stdin delivers the full payload to a REAL spawned process via the pipe" do
+  test "spawn_process delivers the full payload to a REAL spawned process via the pipe" do
     # End-to-end proof against a real OS process (real SystemProcessManager, real
     # Process.spawn, real pipe) — the layer the mock cannot exercise. This is the
     # exact regression: with the old file-based stdin the child read nothing; the
@@ -2709,7 +2307,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     big_payload = "y" * 150_000  # > ~64KB pipe buffer
     stdin_content = %({"type":"user","message":{"role":"user","content":[{"type":"text","text":"#{big_payload}"}]}})
 
-    result = adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
+    result = adapter.send(:spawn_process, command, working_dir: @test_dir, stdin_content: stdin_content)
     Process.wait(result[:pid])  # wait for the real child to finish draining stdin
 
     captured_path = File.join(@test_dir, "captured_stdin.json")
@@ -2718,7 +2316,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "the real spawned process must receive the entire stdin payload through the pipe"
   end
 
-  test "spawn_process_with_stdin closes the pipe read end when spawn fails" do
+  test "spawn_process closes the pipe read end when spawn fails" do
     command = [ "claude", "-p", "--input-format", "stream-json" ]
     stdin_content = '{"type":"user","message":{}}'
 
@@ -2729,7 +2327,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     end
 
     assert_raises(ClaudeCliAdapter::ClaudeCliError) do
-      @adapter.send(:spawn_process_with_stdin, command, working_dir: @test_dir, stdin_content: stdin_content)
+      @adapter.send(:spawn_process, command, working_dir: @test_dir, stdin_content: stdin_content)
     end
 
     refute_nil captured_reader, "spawn_hook should have captured the read end"
@@ -2755,41 +2353,40 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal "321", env_vars["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
   end
 
-  # ===== LARGE PROMPT HANDLING TESTS =====
-  # When prompts exceed LARGE_PROMPT_THRESHOLD, use stdin-based delivery
-  # to avoid OS ARG_MAX limits (typically ~2MB on Linux)
+  # ===== PROMPTS STAY OUT OF ARGV =====
 
-  test "LARGE_PROMPT_THRESHOLD constant is set to 100KB" do
-    assert_equal 100.kilobytes, ClaudeCliAdapter::LARGE_PROMPT_THRESHOLD
+  # Any process in the container can read an argv with `ps`, whatever uid it runs as.
+  test "no argv carries the prompt or the system prompt, however the turn starts" do
+    turn = { session_id: "s", working_dir: @test_dir, append_system_prompt: "SYSTEM-TEXT" }
+    @adapter.execute(prompt: "PROMPT-TEXT", **turn)
+    @adapter.resume(prompt: "PROMPT-TEXT", **turn)
+    @adapter.resume(**turn)
+
+    spawned = @mock_process_manager.spawned_processes
+    assert_equal 3, spawned.size
+    spawned.each do |process|
+      assert_no_match(/PROMPT-TEXT|SYSTEM-TEXT/, process[:command].join(" "))
+      assert_system_prompt_in_file "SYSTEM-TEXT", process[:command]
+    end
+    spawned.first(2).each { |process| assert_prompt_on_stdin "PROMPT-TEXT", process }
+    assert_equal File::NULL, spawned.last[:options][:in]
   end
 
-  test "large_prompt? returns false for nil" do
-    result = @adapter.send(:large_prompt?, nil)
-    assert_equal false, result
+  test "the system prompt file is the session's alone, and rewritten each spawn" do
+    path = File.join(ClaudeSessionConfigDirectory.path_for(886), ClaudeCliAdapter::SYSTEM_PROMPT_FILENAME)
+    turn = { prompt: "p", session_id: "s", working_dir: @test_dir }
+    @adapter.execute(**turn, append_system_prompt: "a longer first prompt")
+    @adapter.resume(**turn, append_system_prompt: "second")
+
+    assert_equal "second", File.read(path)
+    assert_equal 0o600, File.stat(path).mode & 0o777
   end
 
-  test "large_prompt? returns false for empty string" do
-    result = @adapter.send(:large_prompt?, "")
-    assert_equal false, result
-  end
-
-  test "large_prompt? returns false for small prompt" do
-    small_prompt = "a" * 1000  # 1KB
-    result = @adapter.send(:large_prompt?, small_prompt)
-    assert_equal false, result
-  end
-
-  test "large_prompt? returns false for prompt at threshold" do
-    # At exactly 100KB, should NOT trigger stdin mode (need to exceed)
-    threshold_prompt = "a" * 100.kilobytes
-    result = @adapter.send(:large_prompt?, threshold_prompt)
-    assert_equal false, result
-  end
-
-  test "large_prompt? returns true for prompt exceeding threshold" do
-    large_prompt = "a" * (100.kilobytes + 1)
-    result = @adapter.send(:large_prompt?, large_prompt)
-    assert_equal true, result
+  test "execute refuses a nil prompt rather than starting an empty turn" do
+    assert_raises(ClaudeCliAdapter::ClaudeCliError) do
+      @adapter.execute(prompt: nil, session_id: "s", working_dir: @test_dir)
+    end
+    assert_empty @mock_process_manager.spawned_processes
   end
 
   test "execute uses stdin for large prompts" do
@@ -2815,26 +2412,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     refute_includes command, large_prompt
   end
 
-  test "execute uses CLI argument for small prompts" do
-    small_prompt = "small prompt under threshold"
-
-    @adapter.execute(
-      prompt: small_prompt,
-      session_id: "small-prompt-session",
-      working_dir: @test_dir
-    )
-
-    spawned = @mock_process_manager.spawned_processes.first
-    command = spawned[:command]
-
-    # Should use direct CLI argument (no stream-json)
-    refute_includes command, "-p"
-    refute_includes command, "--input-format"
-    assert_includes command, small_prompt
-    assert_includes command, "--session-id"
-    assert_includes command, "small-prompt-session"
-  end
-
   test "resume uses stdin for large prompts" do
     large_prompt = "a" * (100.kilobytes + 1)
 
@@ -2856,26 +2433,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     # Prompt should NOT be in command (it's in stdin)
     refute_includes command, large_prompt
-  end
-
-  test "resume uses CLI argument for small prompts" do
-    small_prompt = "small resume prompt"
-
-    @adapter.resume(
-      session_id: "small-resume-session",
-      prompt: small_prompt,
-      working_dir: @test_dir
-    )
-
-    spawned = @mock_process_manager.spawned_processes.first
-    command = spawned[:command]
-
-    # Should use direct CLI argument (no stream-json)
-    refute_includes command, "-p"
-    refute_includes command, "--input-format"
-    assert_includes command, small_prompt
-    assert_includes command, "--resume"
-    assert_includes command, "small-resume-session"
   end
 
   test "build_message_json creates text-only message when no images" do
@@ -2958,8 +2515,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     assert_includes command, "--dangerously-skip-permissions"
     assert_includes command, "--debug"
-    assert_includes command, "--append-system-prompt"
-    assert_includes command, "custom context"
+    assert_system_prompt_in_file "custom context", command
     assert_includes command, "--mcp-config"
     assert_includes command, "/path/to/mcp.json"
     assert_equal "180000", env_vars["MCP_TIMEOUT"]
@@ -2984,20 +2540,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     assert_includes command, "--dangerously-skip-permissions"
     assert_includes command, "--debug"
-    assert_includes command, "--append-system-prompt"
-    assert_includes command, "resume context"
+    assert_system_prompt_in_file "resume context", command
     assert_equal "180000", env_vars["MCP_TIMEOUT"]
-  end
-
-  test "large_prompt? uses bytesize not character count" do
-    # Each Japanese Hiragana character (あ) is 3 bytes in UTF-8
-    # 100KB = 102,400 bytes, so we need 34134 characters to exceed (34134 * 3 = 102,402)
-    multibyte_prompt = "\u3042" * 34134
-    assert @adapter.send(:large_prompt?, multibyte_prompt)
-
-    # 34133 characters × 3 bytes = 102,399 bytes < 100KB threshold (102,400)
-    smaller_multibyte = "\u3042" * 34133
-    refute @adapter.send(:large_prompt?, smaller_multibyte)
   end
 
   # ===== SESSION CREDENTIALS + INJECT_API_KEY_FOR_CUSTOM_BASE_URL TESTS =====
@@ -3016,8 +2560,8 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "the child must never hold the refresh token"
   end
 
-  test "spawn_process_with_stdin hands the child the same credentials" do
-    @adapter.send(:spawn_process_with_stdin, [ "claude", "test" ], working_dir: @test_dir, stdin_content: "{}")
+  test "spawn_process hands the child the same credentials" do
+    @adapter.send(:spawn_process, [ "claude", "test" ], working_dir: @test_dir, stdin_content: "{}")
 
     env_vars = @mock_process_manager.spawned_processes.first[:env]
     assert_equal File.join(@config_base, "886"), env_vars["CLAUDE_CONFIG_DIR"]

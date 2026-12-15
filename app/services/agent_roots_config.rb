@@ -231,9 +231,10 @@ class AgentRootsConfig
     # default_runtime: a root's runtime is per-session state (an override on
     # sessions.agent_runtime), so any root can be launched under any registered
     # runtime. The selectable runtimes are therefore the full registry, not the
-    # subset some root happens to default to.
+    # subset some root happens to default to, minus any this deployment refuses to run
+    # (SessionUid.runtime_refused?).
     def available_runtimes
-      RuntimeRegistry.registered_runtimes
+      RuntimeRegistry.registered_runtimes.reject { |runtime| SessionUid.runtime_refused?(runtime) }
     end
 
     def exists?(name)

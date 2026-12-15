@@ -64,6 +64,39 @@ class SessionUidBoundaryTest < ActiveSupport::TestCase
     assert_match(/^STRIPPED CapAmb:\s+0+$/, output)
   end
 
+  # The script bin/docker-entrypoint runs, in a container allowed to remount its own /proc,
+  # as a sysbox worker is. Docker's default AppArmor profile denies any mount, so it is off here.
+  test "hidden processes: a session sees only its own, and the app sees every one" do
+    look = 'if grep -qa MARKER "/proc/$1/cmdline" 2>/dev/null; then echo "$2=sees"; else echo "$2=blind"; fi'
+    script = <<~SH
+      set -e
+      bash -c 'sleep 60; : MARKER' & victim=$!
+      as_session() { setpriv --reuid=#{AGENT_UID} --regid=#{AGENT_UID} --clear-groups -- "$@"; }
+      as_app() { setpriv --reuid=1000 --regid=1000 --clear-groups -- "$@"; }
+      as_session bash -c #{Shellwords.escape(look)} _ $victim BEFORE
+      /hide #{AGENT_UID}
+      as_session bash -c #{Shellwords.escape(look)} _ $victim SESSION
+      as_session bash -c 'test -r /proc/$$/cmdline && echo OWN=sees'
+      as_app bash -c #{Shellwords.escape(look)} _ $victim APP
+      kill $victim
+    SH
+
+    out, err, status = Open3.capture3(
+      "docker", "run", "--rm", "-i", "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined",
+      "-v", "#{Rails.root.join("bin/hide-processes-from-sessions")}:/hide:ro", IMAGE, "/bin/bash", "-s", stdin_data: script
+    )
+    assert status.success?, "the scenario container failed:\n#{out}\n#{err}"
+    assert_equal %w[BEFORE=sees SESSION=blind OWN=sees APP=sees], out.split
+  end
+
+  test "hiding processes reports failure where /proc cannot be remounted" do
+    _out, _err, status = Open3.capture3(
+      "docker", "run", "--rm", "-v", "#{Rails.root.join("bin/hide-processes-from-sessions")}:/hide:ro",
+      IMAGE, "/hide", AGENT_UID.to_s
+    )
+    assert_equal 1, status.exitstatus
+  end
+
   private
 
   def docker_available?

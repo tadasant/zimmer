@@ -1,0 +1,32 @@
+#!/bin/bash
+# Hide other users' processes from agent sessions that run as a uid of their own.
+#
+# Usage: hide-processes-from-sessions <a session uid>
+#
+# A process can read any other's command line in /proc, whatever uid it runs as, so one
+# session could watch another's. `hidepid=2` leaves each uid only its own entries, and
+# `gid=1000` exempts the app, which supervises every session's processes and whose group
+# no isolated session is in (SessionUid.wrap clears them).
+#
+# bin/docker-entrypoint runs this as container-root when ZIMMER_SESSION_UID=1. Remounting
+# /proc needs CAP_SYS_ADMIN over the container's own mounts. A sysbox worker has that and a
+# plain runc one does not, so this can fail. It exits non-zero when it did not take effect,
+# and puts /proc back when the app could no longer see a session's processes.
+set -u
+
+session_uid="${1:?usage: hide-processes-from-sessions <a session uid>}"
+app_uid=1000
+
+mount -o "remount,hidepid=2,gid=$app_uid" /proc 2>/dev/null || exit 1
+
+# This shell's own entry: root's, so neither the app's nor the session's.
+probe="/proc/$$/stat"
+if setpriv --reuid="$session_uid" --regid="$session_uid" --clear-groups \
+     --inh-caps=-all --ambient-caps=-all -- test -e "$probe"; then
+  exit 1
+fi
+if ! setpriv --reuid="$app_uid" --regid="$app_uid" --clear-groups \
+     --inh-caps=-all --ambient-caps=-all -- test -r "$probe"; then
+  mount -o remount,hidepid=0 /proc 2>/dev/null
+  exit 1
+fi
