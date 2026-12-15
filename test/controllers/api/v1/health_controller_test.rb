@@ -39,6 +39,23 @@ class Api::V1::HealthControllerTest < ActionDispatch::IntegrationTest
     assert json.key?("ruby_version")
   end
 
+  test "the health report carries what the worker published about its agent processes" do
+    AgentProcessReport.stubs(:expected?).returns(true)
+    rows = [ { "session_id" => 7, "pid" => 42, "state" => "blocked", "blocked_seconds" => 60 } ]
+    AgentProcessPublisher.new(reader: stub(read: rows)).publish
+    get api_v1_health_path, headers: @headers
+
+    section = JSON.parse(response.body).dig("health_report", "process_health")
+    assert_equal "warning", section.dig("status", "status")
+    assert_equal [ true, "current", rows ], section["worker"].values_at("usable", "condition", "processes")
+
+    Rails.cache.clear
+    get api_v1_health_path, headers: @headers
+    section = JSON.parse(response.body).dig("health_report", "process_health")
+    assert_equal "unknown", section.dig("status", "status")
+    assert_equal [ false, "missing", nil, nil ], section["worker"].values_at("usable", "condition", "counts", "processes")
+  end
+
   test "the health report carries trigger polling and a spent GitHub budget, read from the cache alone" do
     extend GithubRateLimitStateHelpers
     use_test_gh_token

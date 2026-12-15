@@ -45,9 +45,14 @@
             recorded an agent process, and none is visible from the process serving this page.
             Agent processes are spawned by the worker container, so Active, Tracked and Orphaned
             all read zero — that is <em>not knowable from here</em>, not <em>none exist</em>.
+            <% if health_report[:process_health][:worker][:expected] %>
+              What the worker itself sees is below.
+            <% end %>
           </p>
         </div>
       <% end %>
+
+      <%= render "health/worker_agent_processes", worker: health_report[:process_health][:worker] %>
 
       <% if health_report[:process_health][:orphaned_processes].any? %>
         <div class="mb-4">

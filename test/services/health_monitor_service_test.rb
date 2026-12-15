@@ -687,6 +687,91 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_includes report[:overall_status].message, "1 could not be evaluated"
   end
 
+  # === What the worker publishes about its own agent processes ===
+
+  test "process_health shows the worker's reading, with its age, in place of 'cannot tell'" do
+    session_with_agent_process(pid: 4242)
+    health = health_with_worker_reading([ worker_process("alive"), worker_process("no_output", "silent_seconds" => 9) ], age: 20.seconds)
+
+    assert health[:status].healthy?, health[:status].message
+    assert_includes health[:status].message, "1 alive, 0 blocked in the kernel, 1 with no output yet (longest 9s) (read 20s ago)"
+    assert_includes health[:status].message, "Orphaned processes cannot be counted from here"
+    assert_equal 20, health[:worker][:age_seconds]
+    assert_equal 1, health[:worker][:counts]["no_output"]
+  end
+
+  test "process_health warns when the worker has a process blocked in the kernel" do
+    health = health_with_worker_reading([ worker_process("blocked", "blocked_seconds" => 14_400) ])
+
+    assert health[:status].warning?
+    assert_equal AgentProcessReport::BLOCKED_CODE, health[:status].code
+    assert_includes health[:status].message, "1 blocked in the kernel (longest 4h 0m)"
+  end
+
+  test "a worker that cannot find or fully check one of its processes leaves the section unknown" do
+    health = health_with_worker_reading([ worker_process("alive"), worker_process("unknown") ])
+    assert health[:status].unknown?
+    assert_includes health[:status].message, "1 not readable from the worker"
+
+    health = health_with_worker_reading([ worker_process("alive", "waits_readable" => false) ])
+    assert health[:status].unknown?
+    assert_includes health[:status].message, "1 could not be fully checked for a kernel wait"
+  end
+
+  test "orphans at the critical threshold do not hide a blocked process" do
+    orphans = (1..5).map { |pid| { pid: pid, command: "claude", running: true } }
+    @service.stub(:find_active_claude_processes, orphans) do
+      health = health_with_worker_reading([ worker_process("blocked", "blocked_seconds" => 60) ], local: false)
+
+      assert health[:status].critical?
+      assert_includes health[:status].message, "1 blocked in the kernel"
+    end
+  end
+
+  test "a stale or missing reading is unknown, whether or not a process is recorded" do
+    [ 3.minutes, nil ].each do |age|
+      health = health_with_worker_reading([ worker_process("alive") ], age: age)
+
+      assert health[:status].unknown?, "age #{age.inspect}: #{health[:status].message}"
+      assert_equal "process_tracking_unobservable", health[:status].code
+      assert_nil health[:worker][:counts]
+    end
+
+    session_with_agent_process(pid: 4242)
+    health = health_with_worker_reading([], age: 3.minutes)
+    assert health[:status].unknown?
+    assert_includes health[:status].message, "3m ago, which is too old"
+    assert_includes health[:status].message, "1 session(s) have a recorded agent process"
+  end
+
+  test "orphans and a blocked process are both reported" do
+    @service.stub(:find_active_claude_processes, [ { pid: 999, command: "claude", running: true } ]) do
+      health = health_with_worker_reading([ worker_process("blocked", "blocked_seconds" => 60) ], local: false)
+
+      assert health[:status].warning?
+      assert_includes health[:status].message, "1 blocked in the kernel"
+      assert_includes health[:status].message, "1 orphaned processes detected"
+    end
+  end
+
+  # As a deployment whose worker is a separate process, which the test environment is not.
+  # `age: nil` is a worker that has published nothing.
+  def health_with_worker_reading(processes, age: 5.seconds, local: true)
+    freeze_time do
+      at = age&.ago&.iso8601
+      published = { "worker" => "worker-1", "published_at" => at, "read_at" => at, "processes" => processes } if age
+      AgentProcessReport.stub(:expected?, true) do
+        AgentProcessReport.stub(:current, AgentProcessReport.new(published)) do
+          local ? with_no_local_claude_processes { @service.process_health } : @service.process_health
+        end
+      end
+    end
+  end
+
+  def worker_process(state, extra = {})
+    { "session_id" => 1, "pid" => 4242, "state" => state, "waits_readable" => true, "output" => "written" }.merge(extra)
+  end
+
   # Finding a live `claude` process IS evidence that this process can see agent
   # processes, which flips `observable` true and hides the production shape. The
   # test environment's discovery already sees nothing; pinning the scan to empty

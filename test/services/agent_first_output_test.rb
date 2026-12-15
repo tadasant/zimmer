@@ -80,6 +80,36 @@ class AgentFirstOutputTest < ActiveSupport::TestCase
     at(300) { assert_not watch.overdue? }
   end
 
+  test "a reader is told what is known: nothing yet, written, or cannot tell" do
+    assert_equal :unknown, AgentFirstOutput.new(session: @session, working_directory: CLONE, file_system: @fs).output_state
+
+    watch = started
+    assert_equal :none, watch.output_state
+    write_transcript(Time.current)
+    assert_equal :written, watch.output_state
+
+    @fs.define_singleton_method(:directory?) { |_| raise Errno::EIO }
+    assert_equal :unknown, watch.output_state
+    at(300) { watch.overdue? }
+    assert_equal :unknown, watch.output_state, "standing down is not output"
+
+    @session.update!(agent_runtime: "pi")
+    assert_equal :unknown, started.output_state
+  end
+
+  test "a watch is found by session and pid until its turn releases it" do
+    first = started.start!(10)
+    assert_same first, AgentFirstOutput.watching(@session.id, 10)
+    assert_nil AgentFirstOutput.watching(@session.id, 11)
+
+    second = started.start!(11)
+    first.release
+    assert_same second, AgentFirstOutput.watching(@session.id, 11), "an older turn must not drop a newer one's watch"
+
+    second.release
+    assert_nil AgentFirstOutput.watching(@session.id, 11)
+  end
+
   private
 
   def started

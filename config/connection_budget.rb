@@ -333,6 +333,8 @@ module ConnectionBudget
   # runs no cron manager, so that slot is exactly the one the watchdog thread takes.
   # HealthDiagnostics' section thread takes no slot of its own: there is one per process,
   # and the request waiting on it gives its connection back first.
+  # Nor does the worker's AgentProcessPublisher: it runs a few short queries every thirty
+  # seconds, and returns the connection of the first before it reads /proc.
   PROCESS_OVERHEAD = 2
 
   # Tests need more slack: Rails' system-test Puma runs its own thread pool inside the

@@ -104,6 +104,28 @@ module HealthHelper
     end
   end
 
+  # One agent process as the worker last saw it: a row of AgentProcessReader.
+  def agent_process_state(process)
+    "#{agent_process_activity(process)}#{", left behind by its turn" if process["left_behind"]}"
+  end
+
+  def agent_process_activity(process)
+    wait = ->(key) { HealthMonitorService.format_wait(process[key]) }
+    case process["state"]
+    when "blocked"
+      "blocked in the kernel for #{wait.("blocked_seconds")}#{" (#{process["waiting_in"]})" if process["waiting_in"]}"
+    when "no_output" then "no output yet, #{wait.("silent_seconds")} after it started"
+    when "gone" then "exited"
+    when "unknown"
+      case process["detail"]
+      when "elsewhere" then "not known: started in another container"
+      when "unidentified" then "not known: its identity was not recorded"
+      else "not known: the worker cannot read it"
+      end
+    else process["waits_readable"] == false ? "running, kernel waits not readable" : "alive"
+    end
+  end
+
   # The pill on each Cron Freshness row. `stale` is what pages; `overdue` is behind
   # but left to the queue gates, so it is a warning colour rather than an alarm.
   def cron_freshness_state_class(state)

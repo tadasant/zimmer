@@ -94,6 +94,21 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
     assert_includes result, "  - `app@main`: 0/1 ready, 30 starts in 7d — denied"
   end
 
+  test "says what the worker's agent processes are doing, and says so when it is not known" do
+    HealthMonitorService.any_instance.unstub(:full_health_report)
+    AgentProcessReport.stubs(:expected?).returns(true)
+    at = Time.current.iso8601
+    AgentProcessReport.stubs(:current).returns(AgentProcessReport.new(
+      { "published_at" => at, "read_at" => at,
+        "processes" => [ { "session_id" => 7, "pid" => 42, "state" => "blocked", "blocked_seconds" => 60 } ] }
+    ))
+    assert_match(/- \*\*Agent processes:\*\* The worker's agent processes: 0 alive, 1 blocked in the kernel/, @tool.call({}))
+
+    # And when there is no reading at all.
+    AgentProcessReport.stubs(:current).returns(AgentProcessReport.new(nil))
+    assert_match(/- \*\*Agent processes:\*\* What the worker's agent processes are doing is not known/, @tool.call({}))
+  end
+
   test "reports the warm router process and how router starts fared" do
     HealthMonitorService.any_instance.stubs(:full_health_report).returns(
       { overall_status: "healthy",
