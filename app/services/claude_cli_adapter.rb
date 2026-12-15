@@ -1,10 +1,13 @@
 # Service for executing Claude CLI commands
 # Encapsulates all interactions with the claude CLI binary
 #
-# The prompt, with any images, is delivered on stdin as a stream-json message, and the
-# system prompt as a file. Neither goes in argv, which every process in the container can
-# read with `ps` (PromptStdin), and which the OS caps in size:
+# The prompt is delivered on stdin and the system prompt as a file. Neither goes in argv,
+# which every process in the container can read with `ps` (PromptStdin), and which the OS
+# caps in size. A prompt with images has to be a stream-json message:
+#   echo "<prompt>" | claude -p ...
 #   echo '{"type":"user","message":{...}}' | claude -p --input-format stream-json ...
+# Text prompts stay off stream-json because its output format moves what the CLI reports,
+# and ClaudeRetryStrategy reads a failed resume from the text mode's stderr.
 #
 # MCP Server Timeout:
 #   When MCP servers are configured, the adapter sets MCP_TIMEOUT environment variable
@@ -65,7 +68,7 @@ class ClaudeCliAdapter
   # makes that enforceable instead of advisory.
   #
   # Note: ScheduleWakeup is also env-disabled via CLAUDE_CODE_DISABLE_CRON
-  # (set in spawn_process/spawn_process_with_stdin). Listing it here too is
+  # (set in the spawn env). Listing it here too is
   # belt-and-suspenders — if the env var is ever dropped, the CLI flag still
   # blocks the tool.
   DISALLOWED_TOOLS = [ "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion" ].freeze
@@ -108,16 +111,10 @@ class ClaudeCliAdapter
               auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
     raise ClaudeCliError, "Cannot spawn Claude CLI: the prompt is nil" if prompt.nil? && images.blank?
 
-    command = build_stream_json_command(
-      session_id: session_id,
-      mcp_config_path: mcp_config_path,
-      append_system_prompt: append_system_prompt,
-      model: model,
-      effort: effort,
-      dangerously_skip_permissions: dangerously_skip_permissions,
-      debug: debug
-    )
-    spawn_process(command, working_dir: working_dir, stdin_content: build_message_json(prompt: prompt, images: images),
+    flags = { session_id: session_id, mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt,
+              model: model, effort: effort, dangerously_skip_permissions: dangerously_skip_permissions, debug: debug }
+    command = images.present? ? build_stream_json_command(**flags) : print_mode(build_command(**flags))
+    spawn_process(command, working_dir: working_dir, stdin_content: stdin_for(prompt, images),
                   has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
   end
 
@@ -141,11 +138,12 @@ class ClaudeCliAdapter
              auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
     flags = { session_id: session_id, mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt,
               model: model, effort: effort, dangerously_skip_permissions: dangerously_skip_permissions, debug: debug }
-    # With nothing to say, the CLI just continues the conversation.
-    has_message = prompt.present? || images.present?
-    command = has_message ? build_stream_json_resume_command(**flags) : build_resume_command(**flags)
-    spawn_process(command, working_dir: working_dir,
-                  stdin_content: (build_message_json(prompt: prompt, images: images) if has_message),
+    # With no prompt, the CLI just continues the conversation.
+    command = if images.present? then build_stream_json_resume_command(**flags)
+    elsif prompt.present? then print_mode(build_resume_command(**flags))
+    else build_resume_command(**flags)
+    end
+    spawn_process(command, working_dir: working_dir, stdin_content: stdin_for(prompt.presence, images),
                   has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
   end
 
@@ -255,6 +253,11 @@ class ClaudeCliAdapter
   end
 
   private
+
+  # What the CLI reads on stdin, in the format the command asks it to expect.
+  def stdin_for(prompt, images)
+    images.present? ? build_message_json(prompt: prompt, images: images) : prompt
+  end
 
   # Build command for stream-json mode (new session)
   def build_stream_json_command(session_id:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
@@ -377,8 +380,20 @@ class ClaudeCliAdapter
     end
   end
 
-  # A resume with no message.
+  # Answer what is on stdin, then exit.
+  def print_mode(command) = command.insert(1, "-p")
+
+  def build_command(session_id:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
+    text_command(mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt, model: model, effort: effort,
+                 dangerously_skip_permissions: dangerously_skip_permissions, debug: debug) << "--session-id" << session_id
+  end
+
   def build_resume_command(session_id:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
+    text_command(mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt, model: model, effort: effort,
+                 dangerously_skip_permissions: dangerously_skip_permissions, debug: debug) << "--resume" << session_id
+  end
+
+  def text_command(mcp_config_path:, append_system_prompt:, model:, effort:, dangerously_skip_permissions:, debug:)
     cmd = [ "claude" ]
     cmd << "--dangerously-skip-permissions" if dangerously_skip_permissions
     append_disallowed_tools(cmd)
@@ -387,7 +402,6 @@ class ClaudeCliAdapter
     cmd << "--effort" << effort if effort.present?
     append_system_prompt_file(cmd, append_system_prompt)
     cmd << "--mcp-config" << mcp_config_path if mcp_config_path
-    cmd << "--resume" << session_id
     cmd
   end
 
@@ -417,7 +431,7 @@ class ClaudeCliAdapter
     cmd.concat(DISALLOWED_TOOLS)
   end
 
-  # @param stdin_content [String, nil] the stream-json message, or nil for none
+  # @param stdin_content [String, nil] what the CLI reads, or nil for an empty stdin
   def spawn_process(command, working_dir:, stdin_content: nil, has_mcp: false, auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
     validate_spawn_args!(command, working_dir)
     @logger.info "Spawning Claude CLI: #{command.join(' ')}"

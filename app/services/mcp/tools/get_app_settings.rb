@@ -76,7 +76,7 @@ module Mcp
           "- **Model:** `#{model}` — " \
           "#{setting.default_model.present? ? "operator override" : "that runtime's own default, no override set"}",
           "- **Valid choices:**",
-          *RuntimeRegistry.registered_runtimes.map do |id|
+          *AgentRootsConfig.available_runtimes.map do |id|
             models = ModelCatalog.model_ids_for(id).map { |m| "`#{m}`" }.join(", ")
             "  - `#{id}` (#{RuntimeRegistry.label_for(id)}): #{models} — default `#{ModelCatalog.default_for(id)}`"
           end

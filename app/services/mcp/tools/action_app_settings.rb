@@ -181,8 +181,8 @@ module Mcp
       # runtime it asked for can actually run.
       def valid_models_hint(runtime)
         runtime = runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME
-        unless RuntimeRegistry.registered_runtimes.include?(runtime)
-          return "Valid runtimes: #{RuntimeRegistry.registered_runtimes.join(', ')}."
+        unless AgentRootsConfig.available_runtimes.include?(runtime)
+          return "Valid runtimes: #{AgentRootsConfig.available_runtimes.join(', ')}."
         end
 
         "Valid models for `#{runtime}`: #{ModelCatalog.model_ids_for(runtime).join(', ')}."

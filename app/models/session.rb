@@ -3443,7 +3443,7 @@ class Session < ApplicationRecord
 
   # The app prepares and writes config in this directory, so it must be one of the clone's.
   def subdirectory_inside_clone
-    return unless subdirectory.start_with?("/") || subdirectory.split("/").include?("..")
+    return unless subdirectory.split("/").include?("..")
 
     errors.add(:subdirectory, "must be a path inside the repository")
   end

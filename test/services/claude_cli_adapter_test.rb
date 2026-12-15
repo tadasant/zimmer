@@ -47,8 +47,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   end
 
   def assert_prompt_on_stdin(prompt, spawned)
-    message = JSON.parse(spawned[:stdin].read)
-    assert_equal prompt, message.dig("message", "content").last["text"]
+    assert_equal prompt, spawned[:stdin].read
     assert_not_includes spawned[:command].join(" "), prompt
   end
 
@@ -355,13 +354,14 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   end
 
   test "the stream-json paths pass --effort too" do
-    large = "x" * (100.kilobytes + 1)
+    @adapter.stubs(:load_image_as_base64).returns("aW1n")
+    images = [ { path: "/x.png", media_type: "image/png" } ]
 
-    @adapter.execute(prompt: large, session_id: "session-1", working_dir: @test_dir, model: "opus", effort: "max")
+    @adapter.execute(prompt: "look", images: images, session_id: "session-1", working_dir: @test_dir, model: "opus", effort: "max")
     assert_effort_flag spawned_command, "max"
     assert_includes spawned_command, "--input-format"
 
-    @adapter.resume(session_id: "session-1", prompt: large, working_dir: @test_dir, model: "opus", effort: "low")
+    @adapter.resume(session_id: "session-1", prompt: "look", images: images, working_dir: @test_dir, model: "opus", effort: "low")
     assert_effort_flag spawned_command, "low"
     assert_includes spawned_command, "--resume"
   end
@@ -1074,11 +1074,10 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "--dangerously-skip-permissions",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
       "--debug",
-      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-      "--session-id",
-      "session-xyz-123",
       "--mcp-config",
-      "/etc/claude/mcp.json"
+      "/etc/claude/mcp.json",
+      "--session-id",
+      "session-xyz-123"
     ]
 
     assert_equal expected, spawned_command
@@ -1102,7 +1101,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "--dangerously-skip-permissions",
       "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
       "--debug",
-      "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--resume",
       "resume-xyz-456"
     ]
@@ -2372,6 +2370,26 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal File::NULL, spawned.last[:options][:in]
   end
 
+  # ClaudeRetryStrategy recognises a failed resume by what text mode prints on stderr.
+  test "only a message with images uses stream-json" do
+    @adapter.stubs(:load_image_as_base64).returns("aW1n")
+    turn = { prompt: "look", session_id: "s", working_dir: @test_dir }
+    @adapter.execute(**turn)
+    @adapter.resume(**turn)
+    @adapter.execute(**turn, images: [ { path: "/x.png", media_type: "image/png" } ])
+    @adapter.resume(**turn, images: [ { path: "/x.png", media_type: "image/png" } ])
+
+    text, images = @mock_process_manager.spawned_processes.each_slice(2).to_a
+    text.each do |process|
+      assert_includes process[:command], "-p"
+      assert_not_includes process[:command], "stream-json"
+    end
+    images.each do |process|
+      assert_includes process[:command], "stream-json"
+      assert_equal "look", JSON.parse(process[:stdin].read).dig("message", "content").last["text"]
+    end
+  end
+
   test "the system prompt file is the session's alone, and rewritten each spawn" do
     path = File.join(ClaudeSessionConfigDirectory.path_for(886), ClaudeCliAdapter::SYSTEM_PROMPT_FILENAME)
     turn = { prompt: "p", session_id: "s", working_dir: @test_dir }
@@ -2401,15 +2419,11 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     spawned = @mock_process_manager.spawned_processes.first
     command = spawned[:command]
 
-    # Should use stream-json mode (via stdin) for large prompts
     assert_includes command, "-p"
-    assert_includes command, "--input-format"
-    assert_includes command, "stream-json"
     assert_includes command, "--session-id"
     assert_includes command, "large-prompt-session"
 
-    # Prompt should NOT be in command (it's in stdin)
-    refute_includes command, large_prompt
+    assert_prompt_on_stdin large_prompt, spawned
   end
 
   test "resume uses stdin for large prompts" do
@@ -2424,15 +2438,11 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     spawned = @mock_process_manager.spawned_processes.first
     command = spawned[:command]
 
-    # Should use stream-json mode (via stdin) for large prompts
     assert_includes command, "-p"
-    assert_includes command, "--input-format"
-    assert_includes command, "stream-json"
     assert_includes command, "--resume"
     assert_includes command, "large-resume-session"
 
-    # Prompt should NOT be in command (it's in stdin)
-    refute_includes command, large_prompt
+    assert_prompt_on_stdin large_prompt, spawned
   end
 
   test "build_message_json creates text-only message when no images" do
@@ -2633,29 +2643,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal claude_accounts(:primary).claude_access_token, env_vars["ANTHROPIC_API_KEY"]
     assert_equal env_vars["CLAUDE_CODE_OAUTH_TOKEN"], env_vars["ANTHROPIC_API_KEY"],
       "the mock must see the same identity the pool selected"
-  end
-
-  test "execute with both large prompt and images uses stdin" do
-    large_prompt = "a" * (100.kilobytes + 1)
-
-    # Note: We can't fully test image loading here without setting up
-    # mock file system, but we can verify the code path is taken
-    # by checking the command format (stream-json mode)
-    @adapter.execute(
-      prompt: large_prompt,
-      session_id: "combined-session",
-      working_dir: @test_dir,
-      # Images would trigger stdin mode too, but large prompt already does
-      images: nil
-    )
-
-    spawned = @mock_process_manager.spawned_processes.first
-    command = spawned[:command]
-
-    # Verify stdin/stream-json mode is used
-    assert_includes command, "-p"
-    assert_includes command, "--input-format"
-    assert_includes command, "stream-json"
   end
 
   private

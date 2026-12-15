@@ -150,7 +150,9 @@ if [ "$(id -u)" = "0" ]; then
     # Sessions run in the worker only. A failure warns and carries on: the uid boundary
     # holds without it, and what is left visible is other sessions' command lines, which
     # carry no prompt (PromptStdin). Before dockerd, so nothing has /proc open yet.
-    if [ "$zimmer_role" = worker ]; then
+    if [ "$zimmer_role" = worker ] && [ "${ZIMMER_SESSION_UID_DOCKER:-0}" = "1" ]; then
+      echo "Sessions can list each other's processes: ZIMMER_SESSION_UID_DOCKER=1 puts them in the app's group." >&2
+    elif [ "$zimmer_role" = worker ]; then
       if /rails/bin/hide-processes-from-sessions "$zimmer_session_uid_min"; then
         echo "Each session sees only its own processes (/proc mounted hidepid=2)." >&2
       else

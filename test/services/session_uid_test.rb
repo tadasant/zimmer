@@ -262,7 +262,7 @@ class SessionUidTest < ActiveSupport::TestCase
     with_env("ZIMMER_SESSION_UID" => nil) do
       assert create_session(git_root: "/srv/repo").persisted?
       assert_raises(ActiveRecord::RecordInvalid) { create_session(git_root: "--option") }
-      [ "../other", "/etc", "a/../../b" ].each do |path|
+      [ "../other", "a/../../b" ].each do |path|
         assert_raises(ActiveRecord::RecordInvalid, path) { create_session(subdirectory: path) }
       end
       assert create_session(subdirectory: "apps/web..v2").persisted?

@@ -27,7 +27,7 @@ module GitCloneSource
     return "must not name a git remote helper" if address.match?(/\A[A-Za-z0-9+.-]+::/)
     return nil if remote?(address) || local_allowed?
 
-    "must be an https or ssh repository URL: this deployment isolates sessions, so it does not clone local paths"
+    "must be an https or ssh URL, or user@host:path: this deployment isolates sessions, so it clones only remote repositories"
   end
 
   def remote?(address)

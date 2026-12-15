@@ -300,11 +300,12 @@ and spawns a new session instead.
 claude -p --dangerously-skip-permissions \
   --disallowedTools Monitor ScheduleWakeup "Bash(sleep *)" "Skill(schedule)" AskUserQuestion \
   [--model MODEL] [--effort LEVEL] [--append-system-prompt-file <config dir>/zimmer-system-prompt.md] \
-  --input-format stream-json --output-format stream-json --verbose \
-  (--session-id UUID | --resume UUID) [--mcp-config PATH]   # prompt on stdin
+  [--mcp-config PATH] (--session-id UUID | --resume UUID)   # prompt on stdin
 ```
 
-A resume with nothing to say drops `-p` and the stream-json flags and gets an empty stdin.
+With images attached it also passes
+`--input-format stream-json --output-format stream-json --verbose`, and stdin carries one JSON
+message. A resume with nothing to say gets an empty stdin.
 
 `--effort` is the session's reasoning-effort level, `config["effort"]` — one of `low`, `medium`,
 `high`, `xhigh`, `max`. It is passed on every spawn of the session, fresh or resumed, including the
@@ -469,9 +470,10 @@ task-less spawn instead of launching an agent on a bare goal string.
 
 ### The prompt goes through a pipe
 
-Claude Code takes the prompt and any images as one stream-json message. `PromptStdin` feeds it
-through an `IO.pipe` written on a background thread, as it does Codex's and Pi's plain-text prompts.
-A regular file doesn't work for stream-json: the CLI reads nothing from it.
+`PromptStdin` feeds each runtime its prompt through an `IO.pipe` written on a background thread. For
+Claude Code that is the plain text, or one stream-json message when images are attached. A regular
+file doesn't work for stream-json: the CLI reads nothing from it. Text prompts stay on text mode
+because `ClaudeRetryStrategy` recognises a failed resume from what that mode prints on stderr.
 
 ## Brokered MCP entries get a per-turn token
 
@@ -1151,7 +1153,8 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   helper, and a subdirectory must resolve to a directory inside the clone.
 - **Other sessions' processes are hidden** where the container allows it. The entrypoint remounts
   `/proc` with `hidepid=2,gid=1000` (`bin/hide-processes-from-sessions`), so a session sees only its
-  own processes and the app still sees all of them.
+  own processes and the app still sees all of them. It is skipped when `ZIMMER_SESSION_UID_DOCKER=1`,
+  which puts sessions in the group the app is exempted by.
 - **The uid.** Allocated on the first isolated spawn and kept in `sessions.agent_uid`, which has a
   unique index, so two sessions can never share one. The search starts at `id mod range-size`, so a
   freed uid is not handed straight back out. `EmptyTrashJob` frees it once the session's files are
@@ -1188,7 +1191,7 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   not a regular file is refused too, so it can't hang the reader. Anything else is `EACCES`.
 - **Writing into what a session owns.** The writes the app makes there whose content the session
   controls, or that could truncate an app file, go through `PathGuard.open_for_write`. That covers
-  the runtime's stderr log, the credential store and its lock, `.bundle/config` and the HOME's
+  the runtime's stderr log, Claude Code's system prompt file, the credential store and its lock, `.bundle/config` and the HOME's
   `.gitconfig`. It opens every component below the session's root with `O_NOFOLLOW`, each relative to
   the last through `/proc/self/fd`, so there is nothing to swap. Directories inside a tree the
   session already owns are made by `mkdir -p` running as the session.

@@ -153,7 +153,7 @@ class Api::V1::AppSettingsController < Api::BaseController
         model_overridden: setting.default_model.present?,
         built_in: { runtime: RuntimeRegistry::DEFAULT_RUNTIME, model: ModelCatalog.default_for(RuntimeRegistry::DEFAULT_RUNTIME) }
       },
-      runtimes: RuntimeRegistry.registered_runtimes.map do |id|
+      runtimes: AgentRootsConfig.available_runtimes.map do |id|
         { id: id, label: RuntimeRegistry.label_for(id), default_model: ModelCatalog.default_for(id), models: ModelCatalog.model_ids_for(id) }
       end,
       # Read off the row in hand, not re-read per entry: the answer to a PATCH is

@@ -2279,7 +2279,7 @@ It is off by default. Here is what it does not do.
   that.
 - **Not every write the app makes into a session's directories is guarded.** The app holds
   `CAP_DAC_OVERRIDE`. The writes whose content a session controls, or which could truncate an app
-  file, go through `SessionUid::PathGuard.open_for_write`: the runtime's stderr log, the credential
+  file, go through `SessionUid::PathGuard.open_for_write`: the runtime's stderr log, Claude Code's system prompt file, the credential
   store and its lock, `.bundle/config`, and the HOME's `.gitconfig`. It opens every component with
   `O_NOFOLLOW`. Directories inside a session's tree are made as the session's uid. The rest of the
   app's writes into a clone are not guarded: AIR prepare's output, `.mcp.json` and the clone's env
