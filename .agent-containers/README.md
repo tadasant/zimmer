@@ -85,12 +85,12 @@ docker compose -f .agent-containers/docker-compose.dev.yml down -v
 You do not have to remember teardown for agent sessions — Zimmer reaps stacks two
 ways, and both rely on every stack's project name starting with `zimmer-dev-`:
 
-- **Path-based, on clone cleanup** — `DockerComposeCleanupService`
-  (`app/services/docker_compose_cleanup_service.rb`) runs
-  `docker compose -f <clone>/.agent-containers/docker-compose.dev.yml down -v`
-  when a Zimmer-managed clone is cleaned up. With no `-p`, it targets the compose
-  file's own `name:` (`zimmer-dev-local`) — i.e. a stack you started the manual
-  way inside that clone. (An `ac.sh` stack lives in its own separate clone under
+- **Label-based, on clone cleanup** — `DockerComposeCleanupService`
+  (`app/services/docker_compose_cleanup_service.rb`) asks the daemon which Compose
+  projects were started from `<clone>/.agent-containers/` when a Zimmer-managed
+  clone is cleaned up, and runs `docker compose -p <name> down -v` on each. It never
+  reads the compose file. In practice that is a stack you started the manual way
+  inside that clone. (An `ac.sh` stack lives in its own separate clone under
   `~/.zimmer-dev-sessions/`, which Zimmer never cleans up, so this path never
   needs to reach it — `ac.sh destroy` and the age-based reaper do.)
 - **Age-based, every 6 h** — `DockerCleanupJob`

@@ -62,21 +62,33 @@ class DockerComposeCleanupService
 
     private
 
-    # @return [Array<String>] names of the Compose projects with a container, running or
-    #   not, whose project was started from `directory`
+    # @return [Array<String>] names of the Compose projects whose containers, running or
+    #   not, were all started from `directory`
+    #
+    # All of them, because two clones can use one project name (the dev stack's compose file
+    # hardcodes one), and taking a project down takes all of it. A shared one is left for
+    # the other clone's cleanup, or for DockerCleanupJob once it is stale.
     def projects_started_from(directory, deadline)
+      projects = container_labels(WORKING_DIR_LABEL, directory, PROJECT_LABEL, deadline).grep(PROJECT_NAME)
+      projects.select do |project|
+        others = container_labels(PROJECT_LABEL, project, WORKING_DIR_LABEL, deadline) - [ directory ]
+        next true if others.empty?
+
+        Rails.logger.info "[DockerComposeCleanupService] Leaving #{project}: it also has containers from #{others.join(', ')}"
+        false
+      end
+    end
+
+    # The distinct values of `wanted` on every container whose `label` is `value`.
+    def container_labels(label, value, wanted, deadline)
       stdout, stderr, status = run_docker(
-        [ "docker", "ps", "--all",
-          "--filter", "label=#{WORKING_DIR_LABEL}=#{directory}",
-          "--format", %({{.Label "#{PROJECT_LABEL}"}}) ],
+        [ "docker", "ps", "--all", "--filter", "label=#{label}=#{value}", "--format", %({{.Label "#{wanted}"}}) ],
         deadline
       )
-      unless SubprocessStatus.success?(status)
-        log_failure("Listing the projects started from #{directory}", stdout, stderr, status)
-        return []
-      end
+      return stdout.lines.map(&:strip).uniq if SubprocessStatus.success?(status)
 
-      stdout.lines.map(&:strip).uniq.grep(PROJECT_NAME)
+      log_failure("Listing the containers with #{label}=#{value}", stdout, stderr, status)
+      raise Errno::EIO, "docker could not list containers"
     end
 
     def run_compose_down(project, deadline)

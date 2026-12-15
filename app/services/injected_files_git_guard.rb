@@ -154,7 +154,7 @@ class InjectedFilesGitGuard
   def append_excludes!(exclude_path, prefix)
     wanted = self.class.injected_paths(@session.agent_runtime).map { |path| "/#{escape(prefix)}#{path}".b }
 
-    ensure_exclude_is_the_clones!(exclude_path)
+    exclude_path = within_own_clone!(exclude_path)
     make_exclude_directory!(File.dirname(exclude_path))
     # Binary: the file is the user's too, and a line in another encoding must
     # not make the comparison raise.
@@ -179,11 +179,15 @@ class InjectedFilesGitGuard
 
   # git names the exclude file, and in a clone an isolated session owns git answers from
   # what the session wrote. The app writes there only if it is inside that same clone.
-  def ensure_exclude_is_the_clones!(exclude_path)
-    return if SessionUid.owner_uid_for(@working_directory).nil?
+  #
+  # git may spell the path through the real location of the clones directory, so either
+  # spelling of the clone's root will do. What comes back uses the one PathGuard knows.
+  def within_own_clone!(exclude_path)
+    return exclude_path if SessionUid.owner_uid_for(@working_directory).nil?
 
     root = SessionUid::PathGuard.session_root_for(@working_directory)
-    return if root && SessionUid::PathGuard.session_root_for(exclude_path) == root
+    prefix = [ root, root && File.realpath(root) ].compact.find { |dir| exclude_path.start_with?("#{dir}/") }
+    return File.join(root, exclude_path.delete_prefix("#{prefix}/")) if prefix
 
     raise Error, "the exclude file git reports for #{@working_directory} is outside its clone: #{exclude_path}"
   end

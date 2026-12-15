@@ -1179,8 +1179,11 @@ class AgentSessionJob < ApplicationJob
           # poller had not caught up before the clone was reaped, that means
           # resuming a conversation shorter than the one on disk.
           log_buffer.add("Clone recreated at #{clone_path}", level: "info")
-          SessionUid.hand_over_clone!(session, clone_path)
         end
+
+        # Recreated or not: a clone from before the session came into scope is still the
+        # app's, and the prepare below runs git in it (SessionUid).
+        SessionUid.hand_over_clone!(session, clone_path)
 
         # Self-heal a regressed on-disk transcript before resuming. `--resume` reads
         # the clone's local <session_id>.jsonl, NOT session.transcript. If a prior
@@ -1293,6 +1296,7 @@ class AgentSessionJob < ApplicationJob
           clone_path = existing_clone
           working_directory = session.working_directory
           reusing_existing_clone = true
+          SessionUid.hand_over_clone!(session, clone_path)
 
           log_buffer.add(
             "Resuming with existing clone from previous attempt: #{clone_path}",
@@ -1461,7 +1465,13 @@ class AgentSessionJob < ApplicationJob
           # Before bundler or git runs in it: both execute what the branch says, so the
           # clone belongs to the session's own uid from here on (SessionUid). The
           # BundleInstallJob enqueued below may start before the agent does.
-          SessionUid.hand_over_clone!(session, clone_path)
+          begin
+            SessionUid.hand_over_clone!(session, clone_path)
+          rescue StandardError
+            # Nothing names this clone yet, so the retry could not find it to delete.
+            AtomicCloneRemoval.remove(clone_path, file_system: @file_system)
+            raise
+          end
 
           # Inject the secrets this session's artifacts ask for into its .env file
           inject_secrets_to_env_file(session, working_directory, log_buffer)

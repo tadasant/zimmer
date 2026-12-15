@@ -180,7 +180,7 @@ class ForkSessionService
     # archive of a fork that never ran) runs git in it.
     begin
       SessionUid.hand_over_clone!(forked_session, new_clone_path)
-    rescue SessionUid::Unavailable, SystemCallError => e
+    rescue StandardError => e
       @logger.error("Could not hand the fork's clone to its session", error: e.message)
       cleanup_on_failure(forked_session, new_clone_path)
       return failure("Could not hand the fork's clone to its session: #{e.message}")
@@ -714,7 +714,7 @@ class ForkSessionService
           "runtime_started" => resumable_transcript?(truncated_transcript) # --resume mode on first follow-up
         }.merge(extra_metadata)
 
-        scope_root = SessionUid.scope_root(source_session) if SessionUid.enabled?
+        scope_root = SessionUid.scope_root(source_session)
         new_metadata[SessionUid::SCOPE_ROOT_KEY] = scope_root if scope_root.present?
 
         new_metadata[McpEvents::HumanCapture::METADATA_KEY] = McpEvents::HumanCapture::INCOMPLETE if McpEvents::HumanCapture.reached?(source_session)

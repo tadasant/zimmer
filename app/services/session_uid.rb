@@ -263,20 +263,30 @@ module SessionUid
   #
   # @param session [Session]
   # @param clone_path [String] the root of the clone, not a subdirectory of it
+  # @param again [Boolean] also take the files the app has written since an earlier
+  #   handover, for a caller whose git has to read all of them
   # @return [Integer, nil] the uid the clone belongs to, nil when the session is out of scope
   # @raise [Unavailable] when the session is in scope and its clone could not be handed
   #   over; the caller must not go on to run the clone's code as the app
-  def hand_over_clone!(session, clone_path)
+  def hand_over_clone!(session, clone_path, again: false)
     return nil unless enabled? && applies_to?(session)
     return nil if clone_path.blank? || !File.directory?(clone_path)
 
     require_capabilities!(session)
     apply_lockdown!
     uid = allocate!(session)
-    return uid if PathGuard.owner(clone_path) == uid
+    return uid if !again && PathGuard.owner(clone_path) == uid
 
     Sandbox.new(session: session, uid: uid, working_dir: clone_path).hand_over_clone!(clone_path)
     uid
+  end
+
+  # Whether `session` should own its clone and does not yet: a clone from before the flag,
+  # or before its root came into scope. For a reader with no business changing that.
+  def clone_awaiting_handover?(session, clone_path)
+    enabled? && applies_to?(session) && !agent_uid?(PathGuard.owner(clone_path))
+  rescue SystemCallError
+    false
   end
 
   def require_capabilities!(session)

@@ -25,7 +25,8 @@ class AssertPathClosedTest < ActiveSupport::TestCase
 
   test "passes when only root and the app can write" do
     assert_closed @bin
-    assert_closed "#{@bin}:/usr/bin:#{@bin}"
+    # Two entries, one twice. Not /usr/bin: a CI runner's is not held to this rule.
+    assert_closed "#{@bin}:#{@bin}/missing:#{@bin}"
   end
 
   test "fails for a directory anyone can write to, sticky or not" do
@@ -60,6 +61,38 @@ class AssertPathClosedTest < ActiveSupport::TestCase
     File.chmod(0o666, target)
     File.symlink(target, File.join(@bin, "linked"))
     assert_open @bin, %r{bin/linked}
+  end
+
+  test "fails when any directory a symlink passes through is open" do
+    open_dir = File.join(@dir, "open")
+    Dir.mkdir(open_dir)
+    File.chmod(0o777, open_dir)
+    safe = File.join(@dir, "safe")
+    Dir.mkdir(safe, 0o755)
+    open = /#{Regexp.escape(open_dir)} is writable by every uid/
+
+    # A command whose target is closed, in a directory that is not.
+    File.write(File.join(open_dir, "target"), "")
+    File.chmod(0o755, File.join(open_dir, "target"))
+    linked = File.join(@bin, "linked")
+    File.symlink(File.join(open_dir, "target"), linked)
+    assert_open @bin, open
+
+    # A command whose target does not exist yet.
+    File.unlink(linked)
+    File.symlink(File.join(open_dir, "missing"), linked)
+    assert_open @bin, open
+    File.unlink(linked)
+
+    # An entry that gets where it is going through a link somebody could replace.
+    File.symlink(safe, File.join(open_dir, "hop"))
+    File.symlink(File.join(open_dir, "hop"), File.join(@dir, "entry"))
+    assert_open File.join(@dir, "entry"), open
+
+    # The same shapes with nothing open.
+    File.chmod(0o755, open_dir)
+    File.symlink("../open/target", linked)
+    assert_closed "#{@bin}:#{@dir}/entry"
   end
 
   test "fails for a directory that belongs to another uid" do

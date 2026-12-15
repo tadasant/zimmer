@@ -93,6 +93,69 @@ class SessionUidCloneHandoverTest < ActiveSupport::TestCase
     end
   end
 
+  test "archiving a clone the app still owns hands it over before git runs in it" do
+    isolated do
+      session = archived_session(hostile_clone)
+
+      DeferredCloneCleanupJob.perform_now(session.id, session.archived_at.iso8601)
+
+      assert_not_empty executions
+      assert_empty executions.reject { |_setting, uid| uid == session.reload.agent_uid.to_s }
+      refute File.exist?(hostile_clone)
+    end
+  end
+
+  test "archiving takes what the app wrote since the last handover" do
+    isolated do
+      session = archived_session(plain_clone)
+      SessionUid.hand_over_clone!(session, session.clone_root)
+
+      DeferredCloneCleanupJob.perform_now(session.id, session.archived_at.iso8601)
+
+      assert_equal 2, handed_over.count(session.metadata["clone_path"])
+    end
+  end
+
+  test "a clone that cannot be handed over at archive is kept, and git never runs in it" do
+    isolated(capable: false) do
+      session = archived_session(hostile_clone)
+
+      DeferredCloneCleanupJob.perform_now(session.id, session.archived_at.iso8601)
+
+      assert_empty executions
+      assert File.directory?(hostile_clone)
+      assert session.reload.trash_after.future?
+      assert_match(/kept on disk/, session.logs.last.content)
+    end
+  end
+
+  test "an unarchive whose clone cannot be handed over fails and leaves the session in the trash" do
+    isolated(capable: false) do
+      session = archived_session(hostile_clone, session_id: SecureRandom.uuid, transcript: transcript)
+
+      result = UnarchiveSessionService.call(session: session)
+
+      refute result.success?
+      assert_match(/Could not hand the clone/, result.error)
+      assert session.reload.archived?
+      assert_empty executions
+    end
+  end
+
+  test "the branch lookup waits for the handover rather than running git as the app" do
+    isolated do
+      clone = hostile_clone
+      session = create_session(branch: "base", metadata: { "clone_path" => clone, "working_directory" => clone })
+
+      assert_nil Github::SessionCloneBranch.new(session).call
+      assert_empty executions
+      assert SessionUid.clone_awaiting_handover?(session, clone)
+
+      SessionUid.hand_over_clone!(session, clone)
+      refute SessionUid.clone_awaiting_handover?(session, clone)
+    end
+  end
+
   test "a fork whose clone cannot be handed over fails and leaves nothing behind" do
     isolated(capable: false) do
       source = create_session(
@@ -315,6 +378,11 @@ class SessionUidCloneHandoverTest < ActiveSupport::TestCase
     path = plain_clone("gems")
     File.write(File.join(path, "Gemfile"), %(system("#{@recorder} gemfile")\nsource "https://rubygems.org"\n))
     path
+  end
+
+  def archived_session(clone, **attributes)
+    create_session(status: :archived, archived_at: Time.current, trash_after: 4.days.from_now,
+      metadata: { "clone_path" => clone, "working_directory" => clone }, **attributes)
   end
 
   def transcript

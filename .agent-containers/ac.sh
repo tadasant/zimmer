@@ -9,9 +9,8 @@
 # (or human) sessions run at once without colliding on ports, databases, or code.
 #
 # The `zimmer-dev-` project prefix is not cosmetic: DockerCleanupJob
-# (app/jobs/docker_cleanup_job.rb) reaps stale stacks by exactly this prefix, and
-# DockerComposeCleanupService tears them down by their Compose labels on clone
-# cleanup. Keep them in lockstep — see .agent-containers/README.md.
+# (app/jobs/docker_cleanup_job.rb) reaps stale stacks by exactly this prefix. Keep
+# them in lockstep — see .agent-containers/README.md.
 #
 # Commands:
 #   clone <name> [branch]   Create + boot a new isolated session

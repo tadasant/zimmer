@@ -19,14 +19,16 @@ class DockerComposeCleanupServiceTest < ActiveSupport::TestCase
     FileUtils.rm_rf(@clone_path) if @clone_path && File.directory?(@clone_path)
   end
 
-  # Records every docker command and answers `docker ps` with `projects`.
-  def with_docker(projects: "", ps_status: true, down_status: true)
+  # Records every docker command. Answers `docker ps` with `projects` when asked what was
+  # started from the clone, and with `directories` when asked where a project came from.
+  def with_docker(projects: "", directories: "#{@compose_dir}\n", ps_status: true, down_status: true)
     @commands = []
     run = lambda do |command, **options|
       @commands << [ command, options ]
       listing = command[1] == "ps"
       ok = listing ? ps_status : down_status
-      [ listing ? projects : "", "", stub(success?: ok, exitstatus: ok ? 0 : 1) ]
+      answer = command.join(" ").include?("--filter label=com.docker.compose.project=") ? directories : projects
+      [ listing ? answer : "", "", stub(success?: ok, exitstatus: ok ? 0 : 1) ]
     end
     BoundedSubprocess.stub(:run, run) { yield }
   end
@@ -63,6 +65,14 @@ class DockerComposeCleanupServiceTest < ActiveSupport::TestCase
     assert_equal [ "ok-1" ], downs.map { |command| command[3] }
   end
 
+  test "leaves a project that another clone also has containers in" do
+    with_docker(projects: "zimmer-dev-local\n", directories: "#{@compose_dir}\n/elsewhere/.agent-containers\n") do
+      assert DockerComposeCleanupService.cleanup(@clone_path)
+    end
+
+    assert_empty downs
+  end
+
   test "one clone's teardown shares one deadline" do
     with_docker(projects: "a\nb\n") { DockerComposeCleanupService.cleanup(@clone_path) }
 
@@ -88,9 +98,12 @@ class DockerComposeCleanupServiceTest < ActiveSupport::TestCase
     assert_not DockerComposeCleanupService.cleanup(@clone_path)
   end
 
-  test "returns true even when docker exits non-zero" do
+  test "returns true even when docker compose down exits non-zero" do
     with_docker(projects: "a\n", down_status: false) { assert DockerComposeCleanupService.cleanup(@clone_path) }
-    with_docker(projects: "a\n", ps_status: false) { assert DockerComposeCleanupService.cleanup(@clone_path) }
+  end
+
+  test "returns false, and removes nothing, when docker cannot list containers" do
+    with_docker(projects: "a\n", ps_status: false) { assert_not DockerComposeCleanupService.cleanup(@clone_path) }
 
     assert_empty downs, "a listing that failed is not a list"
   end

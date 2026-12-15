@@ -614,6 +614,22 @@ class CloneArtifactServiceTest < ActiveSupport::TestCase
     assert_equal({ deleted: 0, changed: 0 }, @service.working_tree_change_counts(@repo_path))
   end
 
+  # One unreadable file makes `git add` stage nothing, and the diff after it is empty.
+  # Reading that as "nothing to preserve" would let the caller delete the work.
+  test "create_artifacts fails when git cannot read everything it is asked to preserve" do
+    skip "root can read anything" if Process.uid.zero?
+    create_test_repo
+    File.write(File.join(@repo_path, "work.rb"), "unpushed\n")
+    File.write(File.join(@repo_path, "unreadable"), "x")
+    File.chmod(0o000, File.join(@repo_path, "unreadable"))
+
+    result = @service.create_artifacts(session_id: 123, clone_path: @repo_path)
+
+    assert_not result.success?
+    assert_not result.clone_missing?
+    assert_match(/git add failed/, result.error)
+  end
+
   # The ref matters: a restore can move HEAD (an applied bundle fast-forwards
   # it), so reverting to "HEAD" would keep whatever damage those commits did.
   # Reverting to the commit the clone was checked out at before the restore

@@ -15,7 +15,8 @@
 #   * the directory, and every ancestor of it, belongs to root or the app and is writable
 #     by nobody else. A sticky ancestor (/tmp) passes, because its existing children
 #     cannot be replaced; a sticky directory that is itself the entry does not;
-#   * the files in it belong to root or the app and are writable by nobody else;
+#   * the files in it belong to root or the app and are writable by nobody else, and so
+#     does every directory a symlink among them passes through;
 #   * for an entry that does not exist, the nearest ancestor that does is held to the same
 #     rule as an entry, because that is where it would be created.
 # `--tree DIR` holds everything below DIR to the rule as well.
@@ -82,12 +83,62 @@ closed() {
   esac
 }
 
-ancestors_closed() {
-  dir=$(dirname "$1")
+# parent_of PATH -- dirname without starting a process, into $parent. This runs for every
+# symlink in every directory on PATH.
+parent_of() {
+  parent="${1%/*}"
+  [ -n "$parent" ] || parent=/
+}
+
+# above PATH -- hold every directory above PATH to the rule, both as PATH is written and
+# where that really is. A directory seen before has had everything above it checked too.
+seen="|"
+above() {
+  parent_of "$1"
+  climb "$parent"
+}
+# climb DIR -- DIR and everything above it, following a directory that is a symlink to
+# what is above its target as well.
+climb() {
   while :; do
-    closed "$dir" ancestor
-    [ "$dir" != / ] || break
-    dir=$(dirname "$dir")
+    case "$seen" in *"|$1|"*) return 0 ;; esac
+    seen="$seen$1|"
+    closed "$1" ancestor
+    if [ -L "$1" ]; then climb "$(readlink -f "$1")"; fi
+    [ "$1" != / ] || return 0
+    parent_of "$1"
+    set -- "$parent"
+  done
+}
+
+# route_closed PATH -- walk PATH to what it finally names, one symlink at a time, holding
+# the directories above each step to the rule: a link can be replaced at any of them. If
+# it names nothing, the nearest directory that exists is where that would be created.
+route_closed() {
+  step="$1"
+  hops=0
+  while :; do
+    if [ -L "$step" ]; then
+      above "$step"
+      hops=$((hops + 1))
+      [ "$hops" -le 40 ] || { fail "$1 is a loop of symlinks"; return 0; }
+      target=$(readlink "$step")
+      case "$target" in
+        /*) step="$target" ;;
+        *) parent_of "$step"; step="$parent/$target" ;;
+      esac
+    elif [ -e "$step" ]; then
+      above "$step"
+      return 0
+    else
+      parent_of "$step"
+      step="$parent"
+      # A link that leads nowhere is followed by the next turn of the loop.
+      [ -d "$step" ] || continue
+      closed "$step" entry
+      above "$step/."
+      return 0
+    fi
   done
 }
 
@@ -102,6 +153,7 @@ open_files() {
   [ -z "$open" ] || fail "under $where, owned by or writable by another uid:${newline}${open}"
 }
 
+scanned="|"
 check_entry() {
   entry="$1"
   case "$entry" in
@@ -109,27 +161,28 @@ check_entry() {
     *) fail "'$entry' is not an absolute path"; return 0 ;;
   esac
 
-  if [ -d "$entry" ]; then
-    # Both the path as written and where it leads: a symlink can be replaced at one end
-    # and its target at the other.
-    real=$(readlink -f "$entry")
-    closed "$real" entry
-    ancestors_closed "$real"
-    ancestors_closed "$entry"
-    # -xtype looks through a symlink, so a command that is one is judged by its target.
-    open_files "$real" -maxdepth 1 -xtype f
-    return 0
-  fi
-
-  if [ -e "$entry" ] || [ -L "$entry" ]; then
+  if { [ -e "$entry" ] || [ -L "$entry" ]; } && [ ! -d "$entry" ]; then
     fail "$entry is on PATH and is not a directory"
     return 0
   fi
 
-  existing=$(dirname "$entry")
-  while [ ! -e "$existing" ]; do existing=$(dirname "$existing"); done
-  closed "$existing" entry
-  ancestors_closed "$existing"
+  route_closed "$entry"
+  [ -d "$entry" ] || return 0
+
+  real=$(readlink -f "$entry")
+  # /bin and /usr/bin are often one directory.
+  case "$scanned" in *"|$real|"*) return 0 ;; esac
+  scanned="$scanned$real|"
+  closed "$real" entry
+  # -xtype looks through a symlink, so a command that is one is judged by its target, and
+  # by the way there.
+  open_files "$real" -maxdepth 1 -xtype f
+  links=$(find "$real" -maxdepth 1 -type l -print)
+  while IFS= read -r link; do
+    [ -z "$link" ] || route_closed "$link"
+  done <<LINKS
+$links
+LINKS
 }
 
 rest="$check_path:"

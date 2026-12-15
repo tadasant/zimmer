@@ -7554,8 +7554,8 @@ byte-stable across versions, so the check would go red on an unrelated dependenc
 hardcodes `name: zimmer-dev-local`, so running it directly (`docker compose -f
 .agent-containers/docker-compose.dev.yml up`) always uses the **same** Compose project regardless of
 which clone you run it from. Two clones started that way collide — they share containers, the
-`postgres_data` volume, and the port. The project belongs to whichever clone started it last, which is
-the one whose cleanup tears it down.
+`postgres_data` volume, and the port. `DockerComposeCleanupService` leaves such a shared project alone
+while any of its containers came from another clone; `DockerCleanupJob` removes it once it is stale.
 
 Per-session isolation comes only from `.agent-containers/ac.sh`, which passes `-p zimmer-dev-<name>`
 to give each session its own project, clone, and dynamic port. That's the path agents and anyone

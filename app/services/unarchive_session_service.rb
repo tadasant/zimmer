@@ -284,6 +284,9 @@ class UnarchiveSessionService
 
     # Regenerate MCP config (includes auto-injected self-session server, plus the
     # subagent-spawning zimmer server for roots with default_subagent_roots)
+    handover_error = hand_over_clone(session.clone_root)
+    return Result.new(success?: false, error: handover_error) if handover_error
+
     regenerate_mcp_config(working_directory)
 
     Result.new(success?: true)
@@ -334,6 +337,9 @@ class UnarchiveSessionService
 
     # Regenerate MCP config (includes auto-injected self-session server, plus the
     # subagent-spawning zimmer server for roots with default_subagent_roots)
+    handover_error = hand_over_clone(new_clone_path)
+    return Result.new(success?: false, error: handover_error) if handover_error
+
     regenerate_mcp_config(new_working_directory)
 
     Result.new(success?: true)
@@ -659,13 +665,21 @@ class UnarchiveSessionService
     )
   end
 
+  # Regenerating the config runs git in the clone, so from here it belongs to the
+  # session's own uid (SessionUid). After the preserved artifacts went in: applying them
+  # reads files only the app can open.
+  #
+  # @return [String, nil] why it could not be handed over; the unarchive fails on that
+  def hand_over_clone(clone_path)
+    SessionUid.hand_over_clone!(session, clone_path)
+    nil
+  rescue SessionUid::Unavailable, SystemCallError => e
+    @logger.error("Could not hand the clone to its session", error: e.message)
+    "Could not hand the clone to its session: #{e.message}"
+  end
+
   def regenerate_mcp_config(working_directory)
     return unless working_directory.present? && file_system.directory?(working_directory)
-
-    # The prepare below runs git in the clone, so from here it belongs to the session's
-    # own uid (SessionUid). After the preserved artifacts went in: applying them reads
-    # files only the app can open.
-    SessionUid.hand_over_clone!(session, session.clone_root)
 
     # Heal sessions whose mcp_servers column landed empty at creation time before
     # re-running AIR, so `air prepare --without-defaults` regenerates .mcp.json

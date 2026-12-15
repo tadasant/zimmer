@@ -183,9 +183,16 @@ class DeferredCloneCleanupJob < ApplicationJob
       return
     end
 
-    # Everything below runs git in a tree a session wrote. One that never ran under its
-    # own uid (it predates the flag) is handed over first, so git runs as that session.
-    SessionUid.hand_over_clone!(session, clone_path)
+    # Everything below runs git in a tree a session wrote, so it runs as that session
+    # (SessionUid). `again`: the app may have written into the clone since the last
+    # handover, and git has to be able to read every file it is asked to preserve.
+    begin
+      SessionUid.hand_over_clone!(session, clone_path, again: true)
+    rescue SessionUid::Unavailable, SystemCallError => e
+      Rails.logger.error "[DeferredCloneCleanupJob] Could not hand the clone to session #{session_id}: #{e.message}"
+      keep_clone_for_full_retention(session, e.message)
+      return
+    end
 
     # Check for unpushed artifacts and preserve them before deleting clone
     dirty_result = artifact_service.check_dirty_state(clone_path)

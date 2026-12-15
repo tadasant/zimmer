@@ -1150,9 +1150,10 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
 - **The clone, earlier.** A clone decides what git and bundler execute, so the app hands it (and the
   session's HOME) over as soon as it exists rather than at the first spawn:
   `SessionUid.hand_over_clone!`, called after a fresh clone, a re-clone, a fork's copy and an
-  unarchive, and again by `BundleInstallJob` and the archive cleanup before they touch one. If the
-  handover fails, the caller stops: the fork fails, the install gives up, the spawn fails. A fork is
-  in scope when its source's agent root is.
+  unarchive, at the start of every turn, and again by `BundleInstallJob` and the archive cleanup
+  before they touch one. If the handover fails, the caller stops: the fork, the unarchive or the spawn
+  fails, the install gives up, and the archive cleanup keeps the clone for the retention window. A
+  fork is in scope when its source's agent root is.
 - **HOME.** Each isolated session gets `~/.zimmer/session-homes/<id>`, with a copy of the app's git
   identity and helper config and an empty `gh` directory. `GH_CONFIG_DIR` points there.
   `SSH_PRIVATE_KEY_PATH` is unset, because the operator key is a file only uid 1000 can read.
