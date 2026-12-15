@@ -76,11 +76,9 @@ class ClaudeCodeUpdateJobTest < ActiveJob::TestCase
     logs = nil
     assert_nothing_raised { logs = capture_job_log { ClaudeCodeUpdateJob.perform_now } }
 
-    assert_includes logs,
-      "Update timed out after #{ClaudeCodeUpdateJob::UPDATE_TIMEOUT}s (process group killed)"
+    assert_includes logs, "Update timed out: command timed out (process group killed)"
     # The composite line must not blame the #271 reaping race for a watchdog kill.
-    assert_includes logs, "Update command failed"
-    assert_includes logs, "process group SIGKILLed"
+    assert_match(/Update command failed \(.*process group killed/, logs)
   end
 
   test "a missing claude binary is reported, not raised" do

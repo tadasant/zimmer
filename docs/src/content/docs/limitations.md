@@ -6946,6 +6946,13 @@ spend more of the quota that caused it. So does a **hang**: a `gh` call killed a
 failure least likely to clear. A GitHub incident that stalls connections rather than refusing them
 therefore still pages per tick, exactly as before.
 
+### `BoundedSubprocess` does not bound starting the child
+
+The deadline in `BoundedSubprocess.run` starts once the child is running its command. Before that, Ruby
+waits for the new process to change directory and `exec`, with no limit. If the working directory or
+the binary is on a filesystem that has stopped answering, the run waits until it answers. That wait can
+freeze every thread in the process, not only the caller.
+
 ### `BoundedSubprocess` can still return a nil `Process::Status`, and every caller has to remember
 
 `BoundedSubprocess.run` returns Open3's `wait_thr.value`, which is a `Process.detach` thread whose
