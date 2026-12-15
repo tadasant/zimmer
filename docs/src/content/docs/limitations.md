@@ -1240,9 +1240,9 @@ connection lost inside an open transaction, which no amount of waiting brings ba
 
 What that leaves:
 
-- **An outage longer than 90 seconds still ends turns.** The job fails and is reported. The agent is
-  left running, because its session cannot be read, and the orphan sweep re-attaches to it once the
-  database is back.
+- **An outage longer than 90 seconds still ends the job.** It fails and is reported. Its agent is left
+  running and a new job re-attaches to it once the database is back. If the outage began between
+  starting a process and recording its pid, that process is ended instead, since nothing could find it.
 - **A connection lost while an exit is being answered ends the turn.** A recovery may already have
   started a replacement process by then, so the step is not repeated.
 - **Resuming takes up to five minutes and is bounded.** `CleanupOrphanedSessionsJob` resumes a session

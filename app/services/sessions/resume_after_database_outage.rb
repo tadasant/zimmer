@@ -48,9 +48,19 @@ module Sessions
 
       # Spend one attempt and mark the session for SessionContinuation.
       #
+      # Decided again under the row's lock, because the sweep read it earlier: somebody may
+      # have sent it a message since, and this must not put a dead turn's prompt in front of
+      # theirs.
+      #
       # @param session [Session] one of `candidates`
       # @return [Boolean] true when the caller should now continue the session
       def claim!(session)
+        session.with_lock { owed?(session) && mark_for_recovery!(session) }
+      end
+
+      private
+
+      def mark_for_recovery!(session)
         attempt = next_attempt(session)
         return abandon!(session) if attempt > BUDGET.max
 
@@ -73,8 +83,6 @@ module Sessions
         session.update_columns(running_job_id: nil)
         true
       end
-
-      private
 
       # Attempts further apart than the budget's window belong to separate outages. The
       # monitoring loop hands the budget back too, but only to a process that outlives the

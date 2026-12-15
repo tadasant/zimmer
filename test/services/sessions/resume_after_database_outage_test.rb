@@ -87,6 +87,27 @@ class Sessions::ResumeAfterDatabaseOutageTest < ActiveJob::TestCase
     assert_equal "First", @session.reload.undelivered_prompt
   end
 
+  test "a message that arrives between the sweep's read and its claim wins" do
+    @session.update!(status: :needs_input, metadata: failure.merge(
+      "failure_reason" => "undelivered_turn", "undelivered_prompt" => "The dead turn's prompt"
+    ))
+    stale = Session.find(@session.id)
+    @session.deliver_follow_up!("The human's message")
+
+    assert_not Sessions::ResumeAfterDatabaseOutage.claim!(stale)
+    assert_not_equal "The dead turn's prompt", @session.reload.metadata["pending_follow_up_prompt"]
+    assert_nil @session.metadata["paused_by"]
+  end
+
+  test "a session that cannot be continued keeps its diagnosis and its budget" do
+    FileUtils.rm_rf(@clone)
+
+    assert_no_enqueued_jobs(only: AgentSessionJob) { CleanupOrphanedSessionsJob.perform_now }
+
+    assert_equal "ActiveRecord::ConnectionNotEstablished", @session.reload.metadata["exception_class"]
+    assert_equal 0, BUDGET.count_for(@session)
+  end
+
   test "other failures are not resumed" do
     {
       "pool exhaustion" => { "exception_class" => "ActiveRecord::ConnectionTimeoutError" },

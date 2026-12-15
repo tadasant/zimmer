@@ -2115,10 +2115,12 @@ class AgentSessionJob < ApplicationJob
       lost_passes = 0
       last_lost_pass_at = nil
       answering_exit = false
+      pass_began_at = nil
 
       loop do
         loop_iteration += 1
         answering_exit = false
+        pass_began_at = DatabaseRetry.monotonic_now
         # 1. Check if session was archived or paused externally
         with_db_retry { session.reload }
         if session.archived?
@@ -2664,7 +2666,9 @@ class AgentSessionJob < ApplicationJob
         # the clone. That turn ends in the rescue below and the orphan sweep resumes it.
         raise if answering_exit || !DatabaseRetry.lost_connection?(e)
 
-        lost_passes = 0 if last_lost_pass_at && DatabaseRetry.monotonic_now - last_lost_pass_at > LOST_PASS_WINDOW
+        # Measured to the start of this pass: the pass itself may have spent the whole
+        # outage budget before it got here.
+        lost_passes = 0 if last_lost_pass_at && pass_began_at - last_lost_pass_at > LOST_PASS_WINDOW
         lost_passes += 1
         raise if lost_passes > MAX_LOST_PASSES
 
@@ -2786,6 +2790,7 @@ class AgentSessionJob < ApplicationJob
         )
 
         if parked
+          note_database_outage_resume(session, e, attachments: images.present? || files.present?, log_buffer: log_buffer)
           # Broadcast status immediately for snappy UI updates, as the other park
           # paths do, rather than waiting for the transition's commit callback.
           @broadcast_service.session_status(session)
@@ -2913,6 +2918,21 @@ class AgentSessionJob < ApplicationJob
 
   private
 
+  # A parked turn says nothing will be retried. For one the database ended that is only true
+  # when it carried attachments, which the park does not keep: re-sending the prompt without
+  # them would be a different request, so that one is left for a person.
+  def note_database_outage_resume(session, error, attachments:, log_buffer:)
+    return unless DatabaseRetry.lost_connection?(error)
+    return session.merge_metadata!(Sessions::ResumeAfterDatabaseOutage::ABANDONED_KEY => Time.current.iso8601) if attachments
+
+    log_buffer.add(
+      "The database was unreachable, so this one is retried: Zimmer delivers the prompt itself within a few " \
+      "minutes. There is no need to send it again.",
+      level: "info"
+    )
+    log_buffer.flush
+  end
+
   # The last flush of a turn, from its `ensure` block. Lost log lines must not replace the
   # exception that is ending the turn, or skip the cleanup after it.
   def flush_without_masking(session, log_buffer)
@@ -2925,19 +2945,25 @@ class AgentSessionJob < ApplicationJob
 
   # Re-read the row the `ensure` block decides from.
   #
-  # With no database there is no telling whether this session is over, so nothing is
-  # terminated. A process still running is left for the orphan sweep, which re-attaches to
-  # it once the database is back.
+  # With no database there is no telling whether this session is over, so a process the row
+  # names is left running: recovery re-attaches to it once the database is back. One the row
+  # does not name is ended, because nothing could find it and the next turn would start a
+  # second agent beside it.
   #
   # @return [Boolean] false when the row could not be read and cleanup must be skipped
   def reread_for_cleanup(session, process_pid)
     with_db_retry { session.reload }
     true
   rescue *DatabaseRetry::RETRYABLE_EXCEPTIONS => e
+    # The last metadata read or written successfully. A write that failed is not in it.
+    unrecorded = process_pid && session.metadata&.dig("process_pid").to_i != process_pid.to_i
     Rails.logger.error(
       "[AgentSessionJob] Session #{session.id}: could not re-read the session to clean up after its turn " \
-      "(#{e.class}: #{e.message}); leaving PID #{process_pid.inspect} alone"
+      "(#{e.class}: #{e.message}); #{unrecorded ? "ending unrecorded" : "leaving"} PID #{process_pid.inspect}"
     )
+    if unrecorded
+      ProcessTerminationService.new(process_pid: process_pid, process_manager: @process_manager).terminate
+    end
     false
   end
 
@@ -3488,6 +3514,16 @@ class AgentSessionJob < ApplicationJob
       content: "Job interrupted before it finished (worker shutdown, or its row was re-picked): #{error.message}",
       level: "warning"
     )
+
+    # The job died but its agent did not. A database outage longer than the turn waits for
+    # does this: the worker is still up, and only the job lost its connection. Re-attach
+    # rather than pause, because resuming would end a healthy agent mid-turn. `:alive` is
+    # proof that this is the process the row names, on this machine; after a deploy it is
+    # gone and this does not fire.
+    if session.running? && AgentProcessLiveness.status(session) == :alive
+      SessionRecoveryService.new(session, process_manager: @process_manager).recover
+      return
+    end
 
     # `waiting` is reached three different ways, and the branch here used to force
     # all of them through waiting → running → needs_input.

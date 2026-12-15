@@ -115,6 +115,9 @@ class CleanupOrphanedSessionsJob < ApplicationJob
 
     # And sessions whose turn ended because the database went away.
     Sessions::ResumeAfterDatabaseOutage.candidates.find_each do |session|
+      # Asked first, because claiming clears the failure from the session. One that cannot be
+      # continued keeps saying why it stopped.
+      next if validate_session_for_continue(session).any?
       next unless Sessions::ResumeAfterDatabaseOutage.claim!(session)
 
       continued_count += 1 if continue_recovered_session(session)

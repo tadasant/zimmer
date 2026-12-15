@@ -106,9 +106,7 @@ module RespawnScaffold
       level: "info"
     )
 
-    with_db_retry do
-      session.record_agent_process!(new_pid)
-    end
+    record_respawned_process!(new_pid)
 
     if verify_process_running(new_pid, retry_attempt)
       log_respawn_verified(new_pid, retry_attempt)
@@ -118,6 +116,10 @@ module RespawnScaffold
     # The re-spawn died during verification — this attempt is spent, try the next.
     next_recovery_attempt(working_directory)
   rescue => e
+    # With the database gone another attempt cannot be judged or recorded. The job's own
+    # rescue records the loss, which is what gets the session resumed.
+    raise if DatabaseRetry.lost_connection?(e)
+
     # WHY THE LEVEL DIFFERS between the final attempt and the ones before it. An
     # intermediate failure is expected and self-resolving: another attempt follows
     # immediately, so it logs at .info and raises no alert. The final one is a
@@ -137,6 +139,15 @@ module RespawnScaffold
     log_buffer.flush
     @logger.info("Error during #{recovery_label}", retry_attempt: retry_attempt, error: e.message)
     next_recovery_attempt(working_directory)
+  end
+
+  # A process whose pid never reached the row is one no later recovery can find, and the
+  # next turn would start a second agent beside it. So it does not outlive a failed write.
+  def record_respawned_process!(pid)
+    with_db_retry { session.record_agent_process!(pid) }
+  rescue StandardError
+    ProcessTerminationService.new(process_pid: pid, process_manager: process_manager).terminate
+    raise
   end
 
   # Resume the session's runtime with a recovery prompt.

@@ -1122,6 +1122,8 @@ class ProcessLifecycleManager
     )
 
     new_pid = spawn_result[:pid]
+    # Known from here on, so a failure below still leaves the job a process to clean up.
+    @mutex.synchronize { @current_pid = new_pid }
 
     add_log(
       "Spawned continuation process with PID #{new_pid}",
@@ -1144,6 +1146,10 @@ class ProcessLifecycleManager
 
     ExitDecision.new(action: :continue)
   rescue => e
+    # Not a failed continuation: the job's own rescue records it as a lost database, which
+    # is what gets the session resumed.
+    raise if DatabaseRetry.lost_connection?(e)
+
     add_log("Failed to continue after #{reason}: #{e.message}", level: "error")
     @logger.error("#{reason.capitalize} continuation failed", error: e.message)
     @mutex.synchronize { @state = :idle }
@@ -1442,6 +1448,8 @@ class ProcessLifecycleManager
     )
 
     new_pid = spawn_result[:pid]
+    # Known from here on, so a failure below still leaves the job a process to clean up.
+    @mutex.synchronize { @current_pid = new_pid }
 
     add_log("Fresh start recovery successful, spawned PID #{new_pid}", level: "info")
 
@@ -1463,6 +1471,8 @@ class ProcessLifecycleManager
 
     ExitDecision.new(action: :continue)
   rescue => e
+    raise if DatabaseRetry.lost_connection?(e) # as in #spawn_continuation
+
     error_msg = "Fresh start recovery after #{reason} failed: #{e.message}"
     add_log(error_msg, level: "error")
     @logger.error("Fresh start recovery failed", reason: reason, error: e.message)

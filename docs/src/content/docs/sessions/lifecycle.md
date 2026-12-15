@@ -1957,7 +1957,9 @@ sessions from both places the catch-all leaves them, if they came to rest in the
   (`DatabaseRetry::LOST_CONNECTION_CLASS_NAMES`). Pool exhaustion is not one of these.
 - Parked in `needs_input` with an undelivered prompt and the same `exception_class`. That prompt is
   moved to `pending_follow_up_prompt`, so the resumed turn carries it rather than a nudge. If the
-  session already holds a different prompt there, it stays parked.
+  session already holds a different prompt there, or the turn carried attachments, it stays parked.
+
+A session with no runtime session id, or whose working directory is gone, is left as it is.
 
 `RetryBudget::DATABASE_OUTAGE` allows three attempts with under 30 minutes between them. Then the
 session is marked `database_outage_recovery_abandoned`, logs an error, and stays put until somebody
