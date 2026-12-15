@@ -8603,11 +8603,11 @@ On a nested-Docker worker, agent processes and the containers they start depend 
 `sysbox-fs` process on the host. If it deadlocks, every agent turn and every `docker` command on the
 worker hangs until somebody with root on the host aborts the connection.
 
-`bin/nested-docker/runc` removes the one known trigger an ordinary container start had, and the
-sysbox pin carries upstream's fixes for two others. Sharing itself is unchanged: a sysctl outside
+`bin/nested-docker/runc` removes the step in an ordinary container start that led to it, and the
+sysbox pin carries upstream's fixes for the deadlocks it has fixed. Sharing itself is unchanged: a sysctl outside
 `net.*`, a container runtime running inside a nested container, or a `sysbox-fs` bug nobody has met yet
-can still stop everything. The upstream fix
-([sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144)) is not in a release. See
+can still stop everything. One
+upstream fix ([sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144)) is not in a release. See
 [A container start can hang sysbox-fs](/operate/nested-docker/#a-container-start-can-hang-sysbox-fs).
 
 ## Declining needrestart's sysbox restart leaves the daemons on old libraries

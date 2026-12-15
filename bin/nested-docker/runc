@@ -5,7 +5,7 @@
 # WHY IT EXISTS. Docker sets `net.ipv4.ip_unprivileged_port_start=0` on every container that
 # gets its own network namespace, and runc writes it with openat2(2). sysbox traps that call:
 # sysbox-fs opens the file itself, and for a moment holds a descriptor into the filesystem it
-# is serving. If it forks a helper in that moment it can deadlock (nestybox/sysbox#1018), and
+# is serving. If it forks a helper in that moment it can deadlock (nestybox/sysbox#998, #1018), and
 # one sysbox-fs serves every sysbox container on the host, so agent turns hang along with
 # Docker. Nothing inside the worker can clear that.
 #

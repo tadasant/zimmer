@@ -584,14 +584,27 @@ deadlocks, all of them wait in the kernel, unkillable. New `docker` commands han
 every new agent turn, because an agent process reads those files as it starts. Nothing fails, so
 nothing retries.
 
-The deadlock is upstream's ([nestybox/sysbox#1018](https://github.com/nestybox/sysbox/issues/1018)).
 Docker sets `net.ipv4.ip_unprivileged_port_start=0` on each container that gets its own network
 namespace, and current `runc` writes it with `openat2(2)`. sysbox intercepts that call: `sysbox-fs`
 has a helper open the file, receives the descriptor, and passes it on. For that moment it holds an
 open file on the filesystem it is itself serving. If it starts another helper in the same moment, the
-new process can end up closing that file, which waits for an answer from `sysbox-fs`, which is waiting
-for the new process. More containers starting at once makes the overlap more likely, but one start can
-overlap with anything else `sysbox-fs` is doing.
+new process inherits that file, and closing it waits for an answer from `sysbox-fs`, which can be
+waiting for the new process. Containers starting at the same time make the overlap likely.
+
+Upstream has two reports of it. [#998](https://github.com/nestybox/sysbox/issues/998) is the closer
+match for the hang the soak below reproduced, and is fixed in 0.7.1.
+[#1018](https://github.com/nestybox/sysbox/issues/1018) has been reported on 0.7.1 too, and its fix, [sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144), is not
+merged.
+
+A soak on disposable runners (kernel 6.8, 40 minutes each, three runners per row) showed what each half
+of the fix does:
+
+| sysbox | nested `runc` | Result |
+| --- | --- | --- |
+| 0.7.0 | stock | hung on all three, within 60 starts |
+| 0.7.0 | wrapper | no hang in about 44,000 starts |
+| 0.7.2 | stock | no hang in about 37,000 starts |
+| 0.7.2 | wrapper | no hang in about 30,000 starts |
 
 ### What Zimmer does about it
 
@@ -602,18 +615,16 @@ and `sysbox-fs` never holds the descriptor. If the config cannot be rewritten, t
 appends the reason to `/run/zimmer-nested-runc.log` in the worker and runs `runc` unchanged. A hook that
 fails to write a value fails that container's start, as `runc` would.
 
-**The sysbox pin is 0.7.2, and both halves matter.** 0.7.1 fixed two other deadlocks with the same
-symptom ([#998](https://github.com/nestybox/sysbox/issues/998),
-[#1002](https://github.com/nestybox/sysbox/issues/1002)). 0.7.2 stops one stuck mount from stalling
-every other container, carries security fixes, and fixes
+This ships in the image, so it protects a host whose sysbox has not been upgraded yet. On an upgraded
+host it is there for #1018, which starts from the same step. Once a release has that fix, the wrapper
+can go.
+
+**The sysbox pin is 0.7.2.** That brings the fixes for #998 and
+[#1002](https://github.com/nestybox/sysbox/issues/1002), another deadlock the wrapper does not address;
+stops one stuck mount from stalling every other container; and carries security fixes. It also fixes
 [#1046](https://github.com/nestybox/sysbox/issues/1046): on 0.7.0, busy container starts can make
 `sysbox-fs` drop its listener, after which `mount` and `chown` fail with `function not implemented`
-across the worker until it is recreated. The wrapper does not prevent that one; a burst through it on
-0.7.0 hit it, and the same burst on 0.7.2 did not.
-
-Neither release fixes the deadlock above. The upstream fix,
-[sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144), is not merged. Once a release has it,
-the wrapper can go.
+across the worker until it is recreated. The wrapper does not prevent that one.
 
 The pin reaches a droplet when it is built. `scripts/converge-sysbox.sh` warns when an existing host
 runs a different version and does not upgrade it; see
@@ -891,8 +902,8 @@ the whole container and does not let the container unmount them, and the agent C
 on their own.
 
 **Only serializing container starts.** A single start can still overlap with other `sysbox-fs` work,
-so a lock narrows the window without closing it. It also makes every session queue behind the slowest
-start.
+so a lock narrows the window without closing it, though starts made one at a time have not hung in
+testing. It also makes every session queue behind the slowest start.
 
 **Rootless DinD as a sidecar.** Measured on this host and it does not run:
 
