@@ -7,6 +7,8 @@ require "ostruct"
 class SlackServiceTest < ActiveSupport::TestCase
   setup do
     SlackService.reset!
+    # Built here because building it reads ENV, which these tests stub one name of.
+    SecretProviders.chain
   end
 
   teardown do
