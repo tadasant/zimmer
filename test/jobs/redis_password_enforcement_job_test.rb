@@ -81,9 +81,10 @@ class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
   # The behaviour the rollout rests on belongs to Redis, so it is checked against one. CI
   # runs a redis:7 service; locally REDIS_URL could be anyone's, so this does not touch it.
   test "against a real Redis: the app connects before and after, a client without the password does not" do
-    skip "needs CI's disposable Redis" unless ENV["CI"] && ENV["REDIS_URL"]
+    skip "needs CI's disposable Redis" unless ENV["CI"].present?
 
-    url = ENV["REDIS_URL"]
+    # Not skippable where it counts: without the service this raises.
+    url = ENV.fetch("REDIS_URL")
     password = SecureRandom.hex(16)
     credentials = AppRedis.credentials("REDIS_PASSWORD" => password)
     before = Redis.new(url: url, **credentials)
