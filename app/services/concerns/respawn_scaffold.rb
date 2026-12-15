@@ -275,7 +275,7 @@ module RespawnScaffold
   #   means the caller has none to offer, which is not the summary request.
   # @return [Symbol, nil] :aborted if the session may not be resumed, nil if still running
   def check_session_status(resume_prompt: nil)
-    session.reload
+    with_db_retry { session.reload }
     unless session.running?
       add_log(
         "Session state changed to #{session.status} during #{recovery_label}, aborting",

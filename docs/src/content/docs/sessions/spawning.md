@@ -1998,7 +1998,7 @@ landed, and fails loud rather than resuming into a conversation it could not rep
 
 ## Retry budgets
 
-Nine recovery branches are bounded, and every one of them is bounded the same
+Ten recovery branches are bounded, and every one of them is bounded the same
 way: a counter in `session.metadata`, a maximum, a timestamp of the last attempt, and a
 set of keys a reset clears. `RetryBudget` (`app/services/retry_budget.rb`) is where each
 of those is declared, once:
@@ -2014,6 +2014,7 @@ of those is declared, once:
 | `RetryBudget::EMPTY_TURN` | `empty_turn_recovery_count` | 2 | `last_empty_turn_recovery_at` | `ProcessLifecycleManager#handle_empty_turn`, `Sessions::RestartUnstartedTurn` |
 | `RetryBudget::SILENT_RECOVERY` | `silent_recovery_count` | 3 | `last_silent_recovery_at` | `Sessions::SilentRecoveryGuard`, from `SessionRecoveryService` and `SessionContinuation` |
 | `RetryBudget::LOST_CLONE` | `lost_clone_recovery_count` | 2 | `last_lost_clone_recovery_at` | `Sessions::RecoverLostClone` |
+| `RetryBudget::DATABASE_OUTAGE` | `database_outage_recovery_count` | 3 | `last_database_outage_recovery_at` | `Sessions::ResumeAfterDatabaseOutage`, from `CleanupOrphanedSessionsJob` |
 
 None of this retrying is visible in Slack by itself. A session a Slack trigger spawned that has
 hit API errors and not reached the model gets :hourglass_flowing_sand: on its source message after

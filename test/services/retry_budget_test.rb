@@ -53,6 +53,10 @@ class RetryBudgetTest < ActiveSupport::TestCase
     lost_clone: {
       key: "lost_clone_recovery_count", max: 2, stamp: "last_lost_clone_recovery_at",
       clears: %w[lost_clone_recovery_count last_lost_clone_recovery_at]
+    },
+    database_outage: {
+      key: "database_outage_recovery_count", max: 3, stamp: "last_database_outage_recovery_at",
+      clears: %w[database_outage_recovery_count last_database_outage_recovery_at]
     }
   }.freeze
 
@@ -67,7 +71,7 @@ class RetryBudgetTest < ActiveSupport::TestCase
     end
   end
 
-  test "all declares exactly the nine auto-recovery budgets" do
+  test "all declares exactly the ten auto-recovery budgets" do
     assert_equal DECLARED.keys, RetryBudget.all.map(&:name)
   end
 
@@ -89,10 +93,13 @@ class RetryBudgetTest < ActiveSupport::TestCase
   # sharpened: it fires only while the session produces nothing, and in the failure it
   # bounds there is no process at all, so an in-process stability window would be
   # decided by whichever unrelated turn happened to run next.
-  test "only the two no-output budgets depart from the shared 60-second window" do
+  #
+  # The database-outage budget is spent by a five-minute sweep, so a 60-second window would
+  # hand it back between any two attempts.
+  test "only the no-output and database-outage budgets depart from the shared 60-second window" do
     off_default = RetryBudget.all.reject { |budget| budget.reset_after == RetryBudget::DEFAULT_RESET_AFTER }
 
-    assert_equal [ :empty_turn, :silent_recovery ], off_default.map(&:name)
+    assert_equal [ :empty_turn, :silent_recovery, :database_outage ], off_default.map(&:name)
     assert_equal RetryBudget::EMPTY_TURN_RESET_AFTER, RetryBudget::SILENT_RECOVERY.reset_after
     assert_equal 30.minutes.to_i, RetryBudget::EMPTY_TURN.reset_after
     assert RetryBudget::EMPTY_TURN.reset_after > McpStartupTimeout::SECONDS,

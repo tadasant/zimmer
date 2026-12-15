@@ -1229,6 +1229,30 @@ run: a caller can hold its Puma or GoodJob thread for roughly 16s (jobs, backoff
 loop early. That is a thread held longer precisely when threads are scarce — accepted deliberately,
 because the alternative was permanently removing a connection from the pool.
 
+### A turn waits 90 seconds for a lost database, and no longer
+
+Supervising an agent turn gets a longer budget than anything else. `AgentSessionJob` runs inside
+`DatabaseRetry.outlast_outages`, where a lost connection is retried for up to 90 seconds instead of
+three attempts. The agent process does not use that connection, so it keeps working through a managed
+Postgres restart ([#1801](https://github.com/tadasant/zimmer/issues/1801)). Web requests and every
+other job keep the short budget. So does pool exhaustion, which says the database is up, and so does a
+connection lost inside an open transaction, which no amount of waiting brings back.
+
+What that leaves:
+
+- **An outage longer than 90 seconds still ends turns.** The job fails and is reported. The agent is
+  left running, because its session cannot be read, and the orphan sweep re-attaches to it once the
+  database is back.
+- **A connection lost while an exit is being answered ends the turn.** A recovery may already have
+  started a replacement process by then, so the step is not repeated.
+- **Resuming takes up to five minutes and is bounded.** `CleanupOrphanedSessionsJob` resumes a session
+  that failed on a lost connection, three times at most with under 30 minutes between attempts. After
+  that it stays `failed`, or parked with its prompt, and says so on its timeline. See
+  [Lifecycle](/sessions/lifecycle/#a-turn-the-database-ended-is-resumed).
+- **During an outage nobody watches the agent.** Its transcript and an exit are picked up afterwards.
+- **A short outage is quieter in the logs.** A turn that waits one out logs warnings, where it used to
+  log an error after 1.5 seconds. Web requests and other jobs still log errors throughout.
+
 ### Staging cannot exercise the managed-database path
 
 Staging runs a `postgres:16` Kamal accessory on the droplet; only production has a managed cluster. So

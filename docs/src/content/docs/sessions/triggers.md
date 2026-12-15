@@ -632,7 +632,7 @@ and each one links the session.
 
 | Class | When | Reply, roughly |
 | --- | --- | --- |
-| `failed` | the session is `failed`, except by a failure Zimmer resumes on its own: a deploy interruption (`GoodJob::InterruptError`, resumed by `DeploymentRecoveryJob`) or an MCP server waiting on OAuth | Zimmer couldn't work on this, its session failed before the agent could reply |
+| `failed` | the session is `failed`, except by a failure Zimmer resumes on its own: a deploy interruption (`GoodJob::InterruptError`, resumed by `DeploymentRecoveryJob`), a lost database (resumed by `CleanupOrphanedSessionsJob`), or an MCP server waiting on OAuth | Zimmer couldn't work on this, its session failed before the agent could reply |
 | `quota` | the session is parked on a `quota_exhausted` auth outage, or held or paused by the spot gate for utilization. Five minutes after the message (`QUOTA_THRESHOLD`) | Zimmer has run out of inference quota for now, the request is queued, and the agent will reply once quota frees up |
 | `outage` | the session is parked `auth_unrecoverable`, or its transcript carries outage-class API errors since its latest prompt while a turn is underway. Fifteen minutes after the message (`OUTAGE_THRESHOLD`), so the hourglass covers the short ones | Zimmer can't reach its AI provider, it keeps retrying, and the agent will reply once it gets through |
 

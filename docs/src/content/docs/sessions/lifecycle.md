@@ -1906,7 +1906,8 @@ about what happens to the trigger's work when a session dies for any reason at a
 the agent was working*. It is the wrong home for one that broke before the agent existed, because
 `failed` is not in the `needs_input` action queue the homepage presents as the user's to-do list,
 and nothing sweeps it — `CleanupOrphanedSessionsJob` and `DeploymentRecoveryJob` restart a failed
-session only when it died on `GoodJob::InterruptError`. A follow-up carrying a live user request
+session only when it died on `GoodJob::InterruptError` or on
+[a lost database](#a-turn-the-database-ended-is-resumed). A follow-up carrying a live user request
 that dies in setup is therefore dropped in silence: production session 3949 lost one for two days
 ([#439](https://github.com/tadasant/zimmer/issues/439)).
 
@@ -1934,7 +1935,8 @@ rest in `needs_input` instead, on five conditions:
 
 The park writes `failure_reason: "undelivered_turn"`, the exception class and message, and the
 prompt — under `undelivered_prompt`, plus a copy on the session's own timeline, which is what a
-human actually reads. Nothing re-delivers that prompt automatically, and the UI copy says so.
+human actually reads. Nothing re-delivers that prompt automatically, and the UI copy says so. The
+exception is a turn [the database ended](#a-turn-the-database-ended-is-resumed).
 
 **It is deliberately not put back in `pending_follow_up_prompt`**, which is the obvious-looking place
 and is a trap: `#perform`'s follow-up arm reads `pending_follow_up_prompt || follow_up_prompt`, so a
@@ -1943,6 +1945,23 @@ without stamping the marker — the REST `follow_up` endpoint, MCP `action_sessi
 and `EnqueuedMessageProcessorService` — so all three would send the dead turn's prompt in place of
 the one a human just wrote. The third is reachable from this park's own `pause!`, which drains the
 queued-message backlog.
+
+#### A turn the database ended is resumed
+
+A supervised turn [waits out a database outage](/limitations/#a-turn-waits-90-seconds-for-a-lost-database-and-no-longer)
+of up to 90 seconds. When one still ends on a lost connection, nothing was wrong with the session, so
+`CleanupOrphanedSessionsJob` resumes it through `Sessions::ResumeAfterDatabaseOutage`. It takes
+sessions from both places the catch-all leaves them, if they came to rest in the last day:
+
+- `failed` with `failure_reason: "exception"` and a lost-connection `exception_class`
+  (`DatabaseRetry::LOST_CONNECTION_CLASS_NAMES`). Pool exhaustion is not one of these.
+- Parked in `needs_input` with an undelivered prompt and the same `exception_class`. That prompt is
+  moved to `pending_follow_up_prompt`, so the resumed turn carries it rather than a nudge. If the
+  session already holds a different prompt there, it stays parked.
+
+`RetryBudget::DATABASE_OUTAGE` allows three attempts with under 30 minutes between them. Then the
+session is marked `database_outage_recovery_abandoned`, logs an error, and stays put until somebody
+restarts it or sends it a message.
 
 #### A failure before the first agent turn is retried, not failed
 
