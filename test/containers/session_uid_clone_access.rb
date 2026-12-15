@@ -379,6 +379,25 @@ check("a prepare that finds no record of the earlier one keeps its hooks and ski
   facts.values.all? || facts
 end
 
+check("a hook the repository ships stays, marked like AIR's or not, selected or not") do
+  work = clone("own-hook", FIRST)
+  settings = { "hooks" => { "PreToolUse" => %w[lint gate].map { |id| { "matcher" => "", "hooks" => [ { "type" => "command", "command" => "own-#{id}", "_airHookId" => id } ] } } } }
+  File.write("/tmp/settings.json", JSON.generate(settings))
+  File.chmod(0o644, "/tmp/settings.json")
+  as_session(FIRST, "cd #{work} && mkdir -p .claude/hooks/lint .claude/hooks/gate && echo own > .claude/hooks/lint/HOOK.json && echo own > .claude/hooks/gate/HOOK.json && cp /tmp/settings.json .claude/")
+  commands = -> { json(work, ".claude/settings.json")["hooks"]["PreToolUse"].flat_map { |group| group["hooks"].map { |hook| hook["command"] } } }
+  [ [ "gate" ], [] ].all? do |selected|
+    generate(work, hooks: selected)
+    commands.call == %w[own-lint own-gate] && %w[lint gate].all? { |id| File.read(File.join(work, ".claude/hooks", id, "HOOK.json")) == "own\n" }
+  end
+end
+
+check("a config with a number JSON cannot write back does not stop the prepare") do
+  work = clone("numbers", FIRST)
+  as_session(FIRST, %q(cd %s && mkdir .claude && printf '{"n":1e999}' > .claude/settings.json && printf '{"mcpServers":{"own":{"t":1e999}}}' > .mcp.json) % work)
+  generate(work) == [ "own" ] && json(work, ".claude/settings.json").key?("n")
+end
+
 check("a config that is not valid UTF-8 does not stop the prepare") do
   work = clone("bytes", FIRST)
   as_session(FIRST, %q(cd %s && printf '{"mcpServers":{"own":{"command":"a\\377b"}}}' > .mcp.json) % work)

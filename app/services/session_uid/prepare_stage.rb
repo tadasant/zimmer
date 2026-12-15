@@ -30,8 +30,8 @@ module SessionUid
   # else in the session's files stays. The record of what was installed is AIR's own
   # manifest for the working directory, in AIR's format, so a deployment that turns the
   # flag off hands AIR a true one. A new container, the other role and a fork start
-  # without that record, so the clone is asked too (#hooks_of_ours, #skill_of_ours?). What
-  # the session can say there decides only what is replaced in its own clone.
+  # without that record, so a directory holding the catalog's own text counts as installed
+  # too (#installed_before?).
   #
   # Claude Code only, like isolation itself (SessionUid::ISOLATED_RUNTIMES).
   class PrepareStage
@@ -111,15 +111,15 @@ module SessionUid
       # Like AIR: an existing skill directory is left as it is, and so is a hook directory
       # Zimmer did not install.
       new_skills = skills.reject { |id| present.include?(File.join(SKILLS, id)) }
-      our_hooks = hooks.select { |id| !present.include?(File.join(HOOKS, id)) || hooks_of_ours.include?(id) }
-      our_skills = skills.select { |id| new_skills.include?(id) || skill_of_ours?(id) }
+      our_hooks = hooks.select { |id| !present.include?(File.join(HOOKS, id)) || installed_before?("hooks", File.join(HOOKS, id), "HOOK.json") }
+      our_skills = skills.select { |id| new_skills.include?(id) || installed_before?("skills", File.join(SKILLS, id), "SKILL.md") }
 
       (skills - new_skills).each { |id| FileUtils.rm_rf(File.join(@target, SKILLS, id)) }
       (hooks - our_hooks).each { |id| FileUtils.rm_rf(File.join(@target, HOOKS, id)) }
 
       merge_settings!(our_hooks)
       remove_from_clone!((installed["skills"] - skills).map { |id| File.join(SKILLS, id) } +
-                         (hooks_of_ours - hooks).map { |id| File.join(HOOKS, id) })
+                         (installed["hooks"] - hooks).map { |id| File.join(HOOKS, id) })
       copy_into_clone!
       record_installed!(skills: our_skills, hooks: our_hooks)
     end
@@ -145,9 +145,19 @@ module SessionUid
     # Like AIR, a file that does not parse counts as an empty one.
     def parse_json(raw)
       parsed = JSON.parse(raw.dup.force_encoding(Encoding::UTF_8).scrub)
-      parsed.is_a?(Hash) ? parsed : {}
+      parsed.is_a?(Hash) ? without_infinities(parsed) : {}
     rescue JSON::ParserError, EncodingError
       {}
+    end
+
+    # `1e999` parses to a number JSON cannot write back. As in Node, it becomes null.
+    def without_infinities(node)
+      case node
+      when Hash then node.transform_values { |value| without_infinities(value) }
+      when Array then node.map { |value| without_infinities(value) }
+      when Float then node.finite? ? node : nil
+      else node
+      end
     end
 
     def servers_in(config)
@@ -164,7 +174,7 @@ module SessionUid
 
       # A hook the repository owns was never Zimmer's to register, so neither list names it.
       registered = settings["hooks"].is_a?(Hash) ? settings["hooks"] : {}
-      registered = registered.transform_values { |groups| without_hooks(groups, our_hooks | hooks_of_ours) }
+      registered = registered.transform_values { |groups| without_hooks(groups, our_hooks | installed["hooks"]) }
       generated.each do |event, groups|
         registered[event] = Array(registered[event]) + without_hooks(groups, generated_ids - our_hooks)
       end
@@ -180,23 +190,14 @@ module SessionUid
 
     def session_settings = @session_settings ||= read_session_json(SETTINGS)
 
-    # The hooks an earlier prepare installed: the record's, and the ones the session's
-    # settings still register with AIR's mark.
-    def hooks_of_ours
-      @hooks_of_ours ||= begin
-        groups = session_settings["hooks"].is_a?(Hash) ? session_settings["hooks"].values.flatten : []
-        entries = groups.flat_map { |group| group.is_a?(Hash) ? Array(group["hooks"]) : [] }
-        marked = entries.filter_map { |hook| hook["_airHookId"] if hook.is_a?(Hash) }
-        installed["hooks"] | marked.select { |id| safe_id?(id) }
-      end
-    end
+    # Whether an artifact directory already in the clone is one an earlier prepare put
+    # there: the record names it, or its main file is the catalog's own text. Anything else
+    # is the repository's, whatever it says about itself.
+    def installed_before?(kind, relative, main_file)
+      id = File.basename(relative)
+      return true if installed[kind].include?(id)
 
-    # Whether an existing skill directory is one an earlier prepare installed: the record's,
-    # or the catalog's own text.
-    def skill_of_ours?(id)
-      return true if installed["skills"].include?(id)
-
-      staged, existing = [ @target, @working_directory ].map { |dir| File.join(dir, SKILLS, id, "SKILL.md") }
+      staged, existing = [ @target, @working_directory ].map { |dir| File.join(dir, relative, main_file) }
       File.exist?(staged) && @file_system.exists?(existing) && @file_system.binread(existing) == File.binread(staged)
     rescue SystemCallError
       false

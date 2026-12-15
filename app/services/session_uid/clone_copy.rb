@@ -24,7 +24,7 @@ module SessionUid
     CHANGED_WHILE_READING = 1
 
     # Both ends, because the session can stop the one that runs as its uid.
-    TIMEOUT_SECONDS = 1_800
+    TIMEOUT_SECONDS = 600
 
     module_function
 
