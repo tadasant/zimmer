@@ -535,8 +535,10 @@ Not covered yet:
 - **Codex and Pi.** They are refused rather than isolated. Permitting one brings the gap back.
 - **Every session holds a Zimmer API key** with that key's whole REST and MCP surface. The boundary
   stops it getting the app's user, not reading or messaging other sessions through the API.
-- **`/proc` on a container that can't remount it**, which is any worker not under sysbox. The worker's
-  boot log says which it got. Without it, sessions still see each other's process names, flags,
+- **`/proc` on a container that can't remount it**, which is any worker not under sysbox. The worker
+  checks by looking at `/proc` as a session would. It logs `[SessionProcessHiding] active` or
+  `NOT active` within a couple of minutes of booting, and `process_hiding_health` in
+  `GET /api/v1/health` carries the current answer. Without it, sessions still see each other's process names, flags,
   working directories in argv, and session ids.
 - **The network.** Sessions share the worker's network, so anything listening there without a
   password answers them.
