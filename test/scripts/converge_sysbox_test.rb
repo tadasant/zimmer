@@ -40,7 +40,10 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
 
   DPKG_QUERY_STUB = <<~'SH'
     [ -e "$FAKEROOT/state/pkg" ] || exit 1
-    printf 'install ok installed'
+    case "$*" in
+      *Version*) cat "$FAKEROOT/state/version" 2>/dev/null || printf "$PINNED.linux" ;;
+      *) printf 'install ok installed' ;;
+    esac
   SH
 
   CURL_STUB = <<~'SH'
@@ -147,7 +150,8 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
     def converge(fixture_sha: Digest::SHA256.hexdigest(FAKE_DEB))
       env = {
         "PATH" => [ bin, ENV["PATH"] ].join(File::PATH_SEPARATOR),
-        "FAKEROOT" => @root, "CALLS" => @calls, "FIXTURE_SHA" => fixture_sha
+        "FAKEROOT" => @root, "CALLS" => @calls, "FIXTURE_SHA" => fixture_sha,
+        "PINNED" => File.read(SCRIPT)[/^SYSBOX_VERSION=(\S+)$/, 1]
       }
       stdout, stderr, status = Open3.capture3(env, "bash", SCRIPT.to_s, "testhost")
       [ status.exitstatus, stdout + stderr ]
@@ -167,10 +171,25 @@ class ConvergeSysboxTest < ActiveSupport::TestCase
 
       assert_equal 0, code, out
       assert_match(/result: already converged/, out)
+      assert_no_match(/::warning::/, out)
       assert_no_match(/^curl /, host.log)
       assert_no_match(/^apt-get /, host.log)
       assert_no_match(/restart docker/, host.log)
       assert_equal JSON.parse(before), host.daemon_json
+    end
+  end
+
+  test "a host on another sysbox version is reported and not touched" do
+    with_host do |host|
+      host.healthy!
+      File.write(File.join(host.root, "state", "version"), "0.6.7.linux")
+
+      code, out = host.converge
+
+      assert_equal 0, code, out
+      assert_match(/::warning::This host runs sysbox 0\.6\.7\.linux; the pin is/, out)
+      assert_match(/result: already converged/, out)
+      assert_no_match(/^(curl|apt-get) /, host.log)
     end
   end
 

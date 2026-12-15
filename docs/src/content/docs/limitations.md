@@ -8621,13 +8621,21 @@ The risk is a future Docker release changing or dropping the flag, which would p
 upstream lands in [#421](https://github.com/tadasant/zimmer/issues/421) — see
 [Nested Docker for agent sessions](/operate/nested-docker/).
 
-## Several nested containers starting at once can stall nested Docker
+## Agents and nested containers share one sysbox-fs
 
-Every session on a nested-Docker worker shares one Docker daemon under sysbox. On Ubuntu 24.04's 6.8
-kernel with sysbox 0.7.0, containers started at the same moment can hang while starting, and new
-containers then hang too. Containers started one at a time did not in the same tests. Nothing in Zimmer
-serializes container starts, so two sessions can still overlap. The test suite keeps out of it: tests
-that start containers [skip inside a sysbox container](/operate/testing/#tests-that-skip-themselves).
+On a nested-Docker worker, agent processes and the containers they start depend on the same
+`sysbox-fs` process on the host. If it deadlocks, every agent turn and every `docker` command on the
+worker hangs until somebody with root on the host aborts the connection.
+
+`bin/nested-docker/runc` removes the step in an ordinary container start that led to it, and the
+sysbox pin carries upstream's fixes for the deadlocks it has fixed. Sharing itself is unchanged: a sysctl outside
+`net.*`, a container runtime running inside a nested container, or a `sysbox-fs` bug nobody has met yet
+can still stop everything. One
+upstream fix ([sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144)) is not in a release. See
+[A container start can hang sysbox-fs](/operate/nested-docker/#a-container-start-can-hang-sysbox-fs).
+
+Tests that start containers [skip inside a sysbox container](/operate/testing/#tests-that-skip-themselves),
+so the suite adds no load of its own.
 
 ## Declining needrestart's sysbox restart leaves the daemons on old libraries
 
@@ -8652,7 +8660,9 @@ between `terraform apply` and the step, on a box with no worker to orphan yet.
 
 ## CI cannot test the nested-Docker path, only the shape of it
 
-CI has no sysbox runtime and no user namespace, so nothing in the suite can start the
+One workflow, `nested-docker-sysbox.yml`, installs sysbox on a runner to check the nested `runc`
+wrapper. It does not start the worker image. The test suite has no sysbox runtime and no user
+namespace, so nothing in it can start the
 worker the way production starts it under `ZIMMER_NESTED_DOCKER=1`. What the suite covers
 is the config resolution (`test/config/nested_docker_switch_test.rb`) and the entrypoint's
 privilege drop, executed against stubbed `id`/`getent`/`setpriv`
@@ -8665,7 +8675,7 @@ container was *shaped* correctly (right runtime, right uid map, inner daemon ans
 none asserted it was *working*.
 
 The integrated coverage lives in the `Deploy staging` workflow rather than in CI, because
-running it needs a sysbox host and CI has none: it preflights the droplet by starting a real
+running it needs a whole deployed host: it preflights the droplet by starting a real
 sysbox container, and after the cutover asserts the worker is user-namespaced, has no host
 socket, answers `docker version` as uid 1000, and that its `HOME` is `/home/rails` and is
 traversable and writable at uid 1000.

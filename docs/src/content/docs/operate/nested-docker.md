@@ -489,7 +489,7 @@ sysbox itself. The by-hand route below is for any other host.
 For an **existing** droplet, cloud-init will not help: `main.tf` sets
 `ignore_changes = [user_data]`, so the template renders once at first boot and editing it
 never touches a running box. The install has to be applied out of band — and the package's
-own postinst refuses to run while any container exists, demanding
+installer refuses to run while any container exists and `daemon.json` lacks its network keys, demanding
 `docker rm $(docker ps -a -q) -f`, which on a live host means a full teardown.
 
 The by-hand route avoids that. It registers the runtime without the postinst's network
@@ -498,8 +498,8 @@ step, and needs only a daemon restart, which running containers survive:
 ```bash
 apt-get install -y jq fuse3 rsync                 # fuse3 is required and NOT pulled in
 curl -fsSL -o /tmp/sysbox.deb \
-  https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
-echo "eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9  /tmp/sysbox.deb" | sha256sum -c -
+  https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  /tmp/sysbox.deb" | sha256sum -c -
 dpkg --unpack /tmp/sysbox.deb                     # unpack only; skip the postinst
 useradd -s /bin/false sysbox 2>/dev/null || true
 jq --indent 4 '.runtimes |= (. // {}) + {"sysbox-runc":{"path":"/usr/bin/sysbox-runc"}}
@@ -529,6 +529,30 @@ docker run --rm --runtime=sysbox-runc alpine echo ok                # expect: ok
 someone started them by hand. If that last command fails with the `time` namespace error,
 the flag did not land.
 
+### Upgrading sysbox on a running host
+
+Installing a newer `.deb` over an older one restarts `sysbox-mgr` and `sysbox-fs`, and the installer
+does not stop you doing it under a running worker. The new daemons do not know the containers that were
+already running, so the worker is left up and broken. Stop the sysbox containers first; stopping the
+worker interrupts every agent turn on it.
+
+The installer also refuses to run while `docker ps -a` lists any container, stopped ones included,
+unless `daemon.json` already has `bip` and `default-address-pools`. A host set up by the by-hand route
+above does not have them. Check before stopping anything, and add them the way
+`scripts/converge-sysbox.sh` does, with `jq --indent 4`, if either is missing:
+
+```bash
+jq '.bip, ."default-address-pools"' /etc/docker/daemon.json   # neither may be null
+docker stop <worker>                              # and any other sysbox container
+apt-get install -y /tmp/sysbox.deb                # the pinned release, checksum verified as above
+systemctl is-active sysbox sysbox-mgr sysbox-fs   # expect: active, three times
+docker start <worker>
+```
+
+If `sysbox-fs` is not active, run `systemctl restart sysbox`: it can time out on its first start
+([nestybox/sysbox#1047](https://github.com/nestybox/sysbox/issues/1047)), and `apt-get` still reports
+success.
+
 ### Then check the worker *works*, not that it exists
 
 Those checks say the host can start a sysbox container. They say nothing about whether the
@@ -551,6 +575,95 @@ container cannot reach the database, so nothing it hosts can either.
 The same reading applies to an empty `good_job_processes` table. A worker that cannot reach
 the database cannot register itself, which is why "no tracked processes" and "everything
 looks healthy" showed up together for ten hours.
+
+## A container start can hang sysbox-fs
+
+One `sysbox-fs` process on the host serves the emulated parts of `/proc` and `/sys` to **every**
+sysbox container: the worker, its agent processes, and the nested containers they start. If it
+deadlocks, all of them wait in the kernel, unkillable. New `docker` commands hang, and so does
+every new agent turn, because an agent process reads those files as it starts. Nothing fails, so
+nothing retries.
+
+Docker sets `net.ipv4.ip_unprivileged_port_start=0` on each container that gets its own network
+namespace, and current `runc` writes it with `openat2(2)`. sysbox intercepts that call: `sysbox-fs`
+has a helper open the file, receives the descriptor, and passes it on. For that moment it holds an
+open file on the filesystem it is itself serving. If it starts another helper in the same moment, the
+new process inherits that file, and closing it waits for an answer from `sysbox-fs`, which can be
+waiting for the new process. Containers starting at the same time make the overlap likely.
+
+Upstream has two reports of it. [#998](https://github.com/nestybox/sysbox/issues/998) is the closer
+match for the hang the soak below reproduced, and is fixed in 0.7.1.
+[#1018](https://github.com/nestybox/sysbox/issues/1018) has been reported on 0.7.1 too, and its fix, [sysbox-fs#144](https://github.com/nestybox/sysbox-fs/pull/144), is not
+merged.
+
+A soak on disposable runners (kernel 6.8, 40 minutes each, three runners per row) showed what each half
+of the fix does:
+
+| sysbox | nested `runc` | Result |
+| --- | --- | --- |
+| 0.7.0 | stock | hung on all three, within 60 starts |
+| 0.7.0 | wrapper | no hang in about 44,000 starts |
+| 0.7.2 | stock | no hang in about 37,000 starts |
+| 0.7.2 | wrapper | no hang in about 30,000 starts |
+
+### What Zimmer does about it
+
+**The worker's nested `dockerd` runs `bin/nested-docker/runc` instead of `runc`.** The entrypoint puts
+that directory first on `dockerd`'s `PATH`, so everything `dockerd` starts goes through it. It moves a container's `net.*` sysctls out of the OCI config and into a `createRuntime` hook, which
+writes them with a plain `open(2)` that sysbox does not intercept. The container gets the same values,
+and `sysbox-fs` never holds the descriptor. If the config cannot be rewritten, the wrapper
+appends the reason to `/run/zimmer-nested-runc.log` in the worker and runs `runc` unchanged. A hook that
+fails to write a value fails that container's start, as `runc` would.
+
+This ships in the image, so it protects a host whose sysbox has not been upgraded yet. On an upgraded
+host it is there for #1018, which starts from the same step. Once a release has that fix, the wrapper
+can go.
+
+**The sysbox pin is 0.7.2.** That brings the fixes for #998 and
+[#1002](https://github.com/nestybox/sysbox/issues/1002), another deadlock the wrapper does not address;
+stops one stuck mount from stalling every other container; and carries security fixes. It also fixes
+[#1046](https://github.com/nestybox/sysbox/issues/1046): on 0.7.0, busy container starts can make
+`sysbox-fs` drop its listener, after which `mount` and `chown` fail with `function not implemented`
+across the worker until it is recreated. The wrapper does not prevent that one.
+
+The pin reaches a droplet when it is built. `scripts/converge-sysbox.sh` warns when an existing host
+runs a different version and does not upgrade it; see
+[Upgrading sysbox on a running host](#upgrading-sysbox-on-a-running-host).
+
+`.github/workflows/nested-docker-sysbox.yml` checks the wrapper under the pinned sysbox on a
+disposable runner. It counts the opens `sysbox-fs` intercepts: at least one for a container started
+with stock `runc`, none with the wrapper. It then starts 200 containers through the wrapper, eight at a
+time, and checks that they all finish and leave no request stuck in `sysbox-fs`. It runs when these files change, and weekly, because a Docker
+or runc release can change the behaviour too.
+
+### What it does not cover
+
+The worker and its nested containers still share one `sysbox-fs`, so any other fault in it still
+reaches both. These still go through the interception:
+
+- a sysctl outside `net.*`, or one spelled with slashes (`net/ipv4/…`);
+- a container runtime *inside* a nested container, such as kind or Docker-in-Docker, which runs its
+  own `runc`;
+- any other program that opens a file under `/proc/sys` with `openat2`.
+
+Taking the shared fault away altogether means nested Docker on a different kernel from the agents, a
+second VM for example. See [What was ruled out](#what-was-ruled-out) for why a second container is not
+enough.
+
+### Recovering a hung sysbox-fs
+
+This needs root on the host. The host's kernel log has `blocked for more than 122 seconds` for
+`sysbox-fs` and `runc` in `fuse_flush`; `docker exec` into the worker may still work. A connection whose
+`waiting` count stays above zero is a stuck one:
+
+```bash
+grep -H . /sys/fs/fuse/connections/*/waiting
+echo 1 > /sys/fs/fuse/connections/<id>/abort   # fails the stuck requests; the processes exit
+```
+
+Aborting the connection also ends the worker's emulated `/proc` files, so recreate the worker
+container afterwards. Abort first: restarting `sysbox-fs` while processes are still blocked in it
+leaves them blocked. If aborting does not release them, reboot the host.
 
 ## When the worker wedges
 
@@ -719,10 +832,10 @@ sysbox-fs is the host daemon that serves `/proc/sys`, `/proc/uptime`, `/proc/swa
 files blocks until it does. An agent CLI reads some of them while starting, so every new agent
 process hangs with no output. Nothing about the container looks wrong: it is running, `docker exec`
 works, jobs that do not read those files keep finishing, and the worker's heartbeat is fresh. On
-2026-12-15 that lasted five hours. The closest upstream match is
-[nestybox/sysbox#1018](https://github.com/nestybox/sysbox/issues/1018), a sysbox-fs deadlock in
-`fuse_flush` that no sysbox release fixes, so detecting it matters whatever version is pinned
-([#1792](https://github.com/tadasant/zimmer/issues/1792)).
+2026-12-15 that lasted five hours.
+[A container start can hang sysbox-fs](#a-container-start-can-hang-sysbox-fs) has the cause and what
+prevents it. One upstream report of it has no released fix, so detecting it matters whatever version is
+pinned.
 
 After its `docker exec` check passes, `zimmer-worker-watchdog` asks this second question, from the
 host and without reading a sysbox-fs file itself:
@@ -748,8 +861,8 @@ container's processes cannot be listed, the check is skipped and the journal say
 The watchdog does not restart anything here, whatever `ZIMMER_WATCHDOG_RECOVER` says, and the ladder
 above does not apply. The container is not wedged, and ending a session does not release its blocked
 processes. Do not restart `sysbox-fs` on its own either: as above, that orphans whatever is blocked in
-it until the host reboots. A host reboot is what is known to clear it. That ends every live session, so
-it is a person's call.
+it until the host reboots. [Recovering a hung sysbox-fs](#recovering-a-hung-sysbox-fs) is what clears
+it. That recreates the worker and ends every live session, so it is a person's call.
 
 `scripts/worker-watchdog-fuse_test.py` checks the kernel side of this against a real FUSE mount that
 stops answering. It needs root on a throwaway machine, so the `watchdog-fuse-hang` CI job runs it.
@@ -775,6 +888,22 @@ Both `yes` lines are required. Ubuntu 24.04 / kernel 6.8 satisfies them.
 `tecnativa/docker-socket-proxy` filters by URL path and method without inspecting request
 bodies — so it cannot separate a benign create from one with `Binds: ["/:/host"]` and
 `Privileged: true`. Useful for read-mostly access; useless as a fence for this.
+
+**A second sysbox container for the nested daemon.** It would keep a *Docker* failure away from the
+agents, and does nothing for a `sysbox-fs` one: that process is per host, so a hang in it stops every
+sysbox container, whichever one caused it.
+
+**Moving the agents to plain `runc` and only the daemon to sysbox.** This would take the agents off
+`sysbox-fs`. It also takes away the user namespace that makes the worker's root harmless, which
+per-session uids and the per-session memory bounds both depend on.
+
+**Starting agents without reading `sysbox-fs` files.** sysbox mounts them over `/proc` and `/sys` for
+the whole container and does not let the container unmount them, and the agent CLIs read `/proc`
+on their own.
+
+**Only serializing container starts.** A single start can still overlap with other `sysbox-fs` work,
+so a lock narrows the window without closing it, though starts made one at a time have not hung in
+testing. It also makes every session queue behind the slowest start.
 
 **Rootless DinD as a sidecar.** Measured on this host and it does not run:
 

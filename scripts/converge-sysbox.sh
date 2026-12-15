@@ -60,9 +60,9 @@ rc=0
 ssh "${SSH_OPTS[@]}" "root@${HOST}" 'sh -s' <<'REMOTE' || rc=$?
 set -eu
 
-SYSBOX_VERSION=0.7.0
-SYSBOX_URL=https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
-SYSBOX_SHA256=eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9
+SYSBOX_VERSION=0.7.2
+SYSBOX_URL=https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+SYSBOX_SHA256=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
 
 runc_bin=/usr/bin/sysbox-runc
 daemon_json=/etc/docker/daemon.json
@@ -96,6 +96,13 @@ esac
 
 if [ "$pkg_ok" = 1 ] && [ -x "$runc_bin" ]; then
   echo "sysbox-ce is installed (${pkg_status}) and ${runc_bin} exists"
+  # Reported, not changed: upgrading the package restarts the sysbox daemons, which cuts off
+  # every running sysbox container. A rebuilt droplet comes up on the pin.
+  installed=$(dpkg-query -W -f='${Version}' sysbox-ce 2>/dev/null || true)
+  case "$installed" in
+    "$SYSBOX_VERSION" | "$SYSBOX_VERSION"[.-]*) ;;
+    *) echo "::warning::This host runs sysbox ${installed:-unknown}; the pin is ${SYSBOX_VERSION}. To move it, rebuild the droplet or follow 'Upgrading sysbox on a running host' in docs/operate/nested-docker.md." ;;
+  esac
 else
   echo "sysbox is missing or broken: package status '${pkg_status:-not installed}', ${runc_bin} $( [ -e "$runc_bin" ] && echo present || echo absent )"
   echo "installing sysbox-ce ${SYSBOX_VERSION} from ${SYSBOX_URL}"

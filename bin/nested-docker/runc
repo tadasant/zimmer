@@ -1,0 +1,60 @@
+#!/bin/sh
+# The `runc` the worker's nested dockerd runs. bin/docker-entrypoint puts this directory
+# first on dockerd's PATH, so `docker run`, compose and `docker build` all come through here.
+#
+# WHY IT EXISTS. Docker sets `net.ipv4.ip_unprivileged_port_start=0` on every container that
+# gets its own network namespace, and runc writes it with openat2(2). sysbox traps that call:
+# sysbox-fs opens the file itself, and for a moment holds a descriptor into the filesystem it
+# is serving. If it forks a helper in that moment it can deadlock (nestybox/sysbox#998, #1018), and
+# one sysbox-fs serves every sysbox container on the host, so agent turns hang along with
+# Docker. Nothing inside the worker can clear that.
+#
+# WHAT IT DOES. For `create` and `run` it moves the container's network sysctls out of the
+# OCI config and into a hook that writes them with a plain open(2), which sysbox does not
+# trap. The container ends up with the same values. Everything else goes straight to runc.
+#
+# If the config cannot be rewritten, it logs that and runs runc on the original one, so the
+# rewrite cannot stop a container from starting. The log is a file because stderr here belongs
+# to the container being started. A hook that fails does fail the container, as runc's own
+# write would.
+#
+# See docs/operate/nested-docker.md, "A container start can hang sysbox-fs".
+real_runc="${ZIMMER_REAL_RUNC:-/usr/bin/runc}"
+# /run and not /tmp: this runs as the worker's root, and sessions can write to /tmp.
+log="${ZIMMER_NESTED_RUNC_LOG:-/run/zimmer-nested-runc.log}"
+here="$(dirname "$(readlink -f "$0")")"
+
+# The subcommand is found by name rather than by position, because global flags (`--root X`,
+# `--log Y`) come first and take values.
+subcommand=
+bundle=.
+want_bundle=
+for arg in "$@"; do
+  if [ -n "$want_bundle" ]; then
+    bundle="$arg"
+    want_bundle=
+  elif [ -z "$subcommand" ]; then
+    case "$arg" in
+      create | run) subcommand="$arg" ;;
+      # Any other subcommand: what follows is its own, and may contain the word `run`.
+      checkpoint | delete | events | exec | features | kill | list | pause | ps | restore | \
+        resume | spec | start | state | update) break ;;
+    esac
+  else
+    case "$arg" in
+      --bundle | -bundle | -b) want_bundle=1 ;;
+      --bundle=* | -bundle=* | -b=*) bundle="${arg#*=}" ;;
+    esac
+  fi
+done
+
+if [ -n "$subcommand" ] && [ -f "$bundle/config.json" ]; then
+  # The image's own Ruby, and nothing from the worker's environment that changes how it runs.
+  if ! error="$(env -u RUBYOPT -u RUBYLIB LC_ALL=C.UTF-8 PATH="/usr/local/bin:$PATH" \
+    "$here/defer-net-sysctls" "$bundle/config.json" 2>&1)"; then
+    printf '%s could not defer the network sysctls, so runc wrote them itself: %s\n' \
+      "$(date -u +%FT%TZ)" "$error" 2>/dev/null >>"$log" || true
+  fi
+fi
+
+exec "$real_runc" "$@"
