@@ -177,7 +177,8 @@ class SessionProvenancePanelTest < ApplicationSystemTestCase
     add_message(root, content: "One more thing", at: Time.utc(2026, 8, 2, 5, 0, 0))
     assert_text "One more thing", wait: 20
 
-    capture("provenance-live-refresh", find("#session_#{worker.id}_provenance"))
+    panel = find("#session_#{worker.id}_provenance")
+    capture("provenance-live-refresh", panel, focus: panel.find("p, div", text: /\AOne more thing\z/, match: :first))
   end
 
   private
