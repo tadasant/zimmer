@@ -48,7 +48,8 @@ jobs:
           eval "$(grep -E '^SYSBOX_(VERSION|URL|SHA256)=' scripts/converge-sysbox.sh)"
           curl -fsSL --retry 3 -o /tmp/sysbox.deb "$SYSBOX_URL"
           echo "$SYSBOX_SHA256  /tmp/sysbox.deb" | sha256sum -c -
-          # The package will not install while containers exist.
+          # The package refuses to install while containers exist, until daemon.json has the
+          # network keys it would add.
           docker ps -aq | xargs -r docker rm -f
           # One of the runner's third-party sources being down is not a reason to fail: the
           # packages below come from Ubuntu, and a missing one fails its own install.

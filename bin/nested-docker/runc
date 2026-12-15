@@ -13,11 +13,15 @@
 # OCI config and into a hook that writes them with a plain open(2), which sysbox does not
 # trap. The container ends up with the same values. Everything else goes straight to runc.
 #
-# It never stops a container from starting: if the config cannot be rewritten, it says so and
-# runs runc on the original one.
+# If the config cannot be rewritten, it logs that and runs runc on the original one, so the
+# rewrite cannot stop a container from starting. The log is a file because stderr here belongs
+# to the container being started. A hook that fails does fail the container, as runc's own
+# write would.
 #
 # See docs/operate/nested-docker.md, "A container start can hang sysbox-fs".
 real_runc="${ZIMMER_REAL_RUNC:-/usr/bin/runc}"
+# /run and not /tmp: this runs as the worker's root, and sessions can write to /tmp.
+log="${ZIMMER_NESTED_RUNC_LOG:-/run/zimmer-nested-runc.log}"
 here="$(dirname "$(readlink -f "$0")")"
 
 # The subcommand is found by name rather than by position, because global flags (`--root X`,
@@ -45,8 +49,12 @@ for arg in "$@"; do
 done
 
 if [ -n "$subcommand" ] && [ -f "$bundle/config.json" ]; then
-  "$here/defer-net-sysctls" "$bundle/config.json" ||
-    echo "nested-docker/runc: could not defer the network sysctls; starting the container with runc's own write" >&2
+  # The image's own Ruby, and nothing from the worker's environment that changes how it runs.
+  if ! error="$(env -u RUBYOPT -u RUBYLIB LC_ALL=C.UTF-8 PATH="/usr/local/bin:$PATH" \
+    "$here/defer-net-sysctls" "$bundle/config.json" 2>&1)"; then
+    printf '%s could not defer the network sysctls, so runc wrote them itself: %s\n' \
+      "$(date -u +%FT%TZ)" "$error" 2>/dev/null >>"$log" || true
+  fi
 fi
 
 exec "$real_runc" "$@"

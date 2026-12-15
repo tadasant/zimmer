@@ -16,7 +16,7 @@
 require "json"
 
 path = ARGV.fetch(0)
-config = JSON.parse(File.read(path))
+config = JSON.parse(File.read(path, encoding: "UTF-8"))
 linux = config["linux"] || {}
 
 namespace = (linux["namespaces"] || []).find { |entry| entry["type"] == "network" }

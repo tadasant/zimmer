@@ -19,6 +19,7 @@ class NestedDockerRuncTest < ActiveSupport::TestCase
     @bundle = File.join(@dir, "bundle")
     FileUtils.mkdir_p(@bundle)
     @calls = File.join(@dir, "calls")
+    @log = File.join(@dir, "log")
     @real = script("real-runc", %(printf '%s\\n' "$@" > "#{@calls}"; exit 7))
   end
 
@@ -39,7 +40,7 @@ class NestedDockerRuncTest < ActiveSupport::TestCase
   end
 
   def runc(*args, chdir: @dir, env: {})
-    out, status = Open3.capture2e({ "ZIMMER_REAL_RUNC" => @real }.merge(env), DIR.join("runc").to_s, *args, chdir: chdir)
+    out, status = Open3.capture2e({ "ZIMMER_REAL_RUNC" => @real, "ZIMMER_NESTED_RUNC_LOG" => @log }.merge(env), DIR.join("runc").to_s, *args, chdir: chdir)
     assert_equal 7, status.exitstatus, "the wrapper must exit with runc's own status: #{out}"
     assert_equal args, File.readlines(@calls, chomp: true), "runc must get its arguments unchanged"
     out
@@ -113,13 +114,30 @@ class NestedDockerRuncTest < ActiveSupport::TestCase
     assert_equal before, File.read(config_path)
   end
 
-  test "a config it cannot rewrite still reaches runc, untouched, with a warning" do
+  # stderr belongs to the container being started, so nothing may be printed there.
+  test "a config it cannot rewrite still reaches runc, untouched, and is logged" do
     File.write(config_path, "not json")
 
     out = create
 
-    assert_match(/could not defer the network sysctls/, out)
+    assert_empty out
+    assert_match(/could not defer the network sysctls.*JSON::ParserError/m, File.read(@log))
     assert_equal "not json", File.read(config_path)
+  end
+
+  test "an unwritable log does not stop the container" do
+    File.write(config_path, "not json")
+    assert_empty create(env: { "ZIMMER_NESTED_RUNC_LOG" => File.join(@dir, "missing", "log") })
+  end
+
+  test "the worker's locale and Ruby settings do not reach the rewrite" do
+    write_config(annotations: { "name" => "caf\u00e9" })
+
+    create(env: { "LANG" => "C", "LC_ALL" => "C", "RUBYOPT" => "-rno_such_library" })
+
+    assert_empty config.dig("linux", "sysctl")
+    assert_equal "caf\u00e9", config.dig("annotations", "name")
+    refute_path_exists @log
   end
 
   test "the hook writes each value through the container's network namespace" do

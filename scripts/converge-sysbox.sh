@@ -101,7 +101,7 @@ if [ "$pkg_ok" = 1 ] && [ -x "$runc_bin" ]; then
   installed=$(dpkg-query -W -f='${Version}' sysbox-ce 2>/dev/null || true)
   case "$installed" in
     "$SYSBOX_VERSION" | "$SYSBOX_VERSION"[.-]*) ;;
-    *) echo "::warning::This host runs sysbox ${installed:-unknown}; the pin is ${SYSBOX_VERSION}. Rebuild the droplet to pick it up." ;;
+    *) echo "::warning::This host runs sysbox ${installed:-unknown}; the pin is ${SYSBOX_VERSION}. To move it, rebuild the droplet or follow 'Upgrading sysbox on a running host' in docs/operate/nested-docker.md." ;;
   esac
 else
   echo "sysbox is missing or broken: package status '${pkg_status:-not installed}', ${runc_bin} $( [ -e "$runc_bin" ] && echo present || echo absent )"

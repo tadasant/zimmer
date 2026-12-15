@@ -489,7 +489,7 @@ sysbox itself. The by-hand route below is for any other host.
 For an **existing** droplet, cloud-init will not help: `main.tf` sets
 `ignore_changes = [user_data]`, so the template renders once at first boot and editing it
 never touches a running box. The install has to be applied out of band — and the package's
-own postinst refuses to run while any container exists, demanding
+installer refuses to run while any container exists and `daemon.json` lacks its network keys, demanding
 `docker rm $(docker ps -a -q) -f`, which on a live host means a full teardown.
 
 The by-hand route avoids that. It registers the runtime without the postinst's network
@@ -536,7 +536,13 @@ does not stop you doing it under a running worker. The new daemons do not know t
 already running, so the worker is left up and broken. Stop the sysbox containers first; stopping the
 worker interrupts every agent turn on it.
 
+The installer also refuses to run while `docker ps -a` lists any container, stopped ones included,
+unless `daemon.json` already has `bip` and `default-address-pools`. A host set up by the by-hand route
+above does not have them. Check before stopping anything, and add them the way
+`scripts/converge-sysbox.sh` does, with `jq --indent 4`, if either is missing:
+
 ```bash
+jq '.bip, ."default-address-pools"' /etc/docker/daemon.json   # neither may be null
 docker stop <worker>                              # and any other sysbox container
 apt-get install -y /tmp/sysbox.deb                # the pinned release, checksum verified as above
 systemctl is-active sysbox sysbox-mgr sysbox-fs   # expect: active, three times
@@ -590,11 +596,11 @@ overlap with anything else `sysbox-fs` is doing.
 ### What Zimmer does about it
 
 **The worker's nested `dockerd` runs `bin/nested-docker/runc` instead of `runc`.** The entrypoint puts
-that directory first on `dockerd`'s `PATH`, so `docker run`, compose and `docker build` all use it. It
-moves a container's `net.*` sysctls out of the OCI config and into a `createRuntime` hook, which
+that directory first on `dockerd`'s `PATH`, so everything `dockerd` starts goes through it. It moves a container's `net.*` sysctls out of the OCI config and into a `createRuntime` hook, which
 writes them with a plain `open(2)` that sysbox does not intercept. The container gets the same values,
-and `sysbox-fs` never holds the descriptor. If the config cannot be rewritten, the wrapper prints a
-warning to `/tmp/dockerd.log` in the worker and runs `runc` unchanged.
+and `sysbox-fs` never holds the descriptor. If the config cannot be rewritten, the wrapper
+appends the reason to `/run/zimmer-nested-runc.log` in the worker and runs `runc` unchanged. A hook that
+fails to write a value fails that container's start, as `runc` would.
 
 **The sysbox pin is 0.7.2, and both halves matter.** 0.7.1 fixed two other deadlocks with the same
 symptom ([#998](https://github.com/nestybox/sysbox/issues/998),
@@ -616,7 +622,7 @@ runs a different version and does not upgrade it; see
 `.github/workflows/nested-docker-sysbox.yml` checks the wrapper under the pinned sysbox on a
 disposable runner. It counts the opens `sysbox-fs` intercepts: at least one for a container started
 with stock `runc`, none with the wrapper. It then starts 200 containers through the wrapper, eight at a
-time, and checks that they all finish. It runs when these files change, and weekly, because a Docker
+time, and checks that they all finish and leave no request stuck in `sysbox-fs`. It runs when these files change, and weekly, because a Docker
 or runc release can change the behaviour too.
 
 ### What it does not cover
@@ -624,7 +630,7 @@ or runc release can change the behaviour too.
 The worker and its nested containers still share one `sysbox-fs`, so any other fault in it still
 reaches both. These still go through the interception:
 
-- a sysctl outside `net.*`, such as `docker run --sysctl kernel.sem=…`;
+- a sysctl outside `net.*`, or one spelled with slashes (`net/ipv4/…`);
 - a container runtime *inside* a nested container, such as kind or Docker-in-Docker, which runs its
   own `runc`;
 - any other program that opens a file under `/proc/sys` with `openat2`.

@@ -24,8 +24,8 @@ boot() {
   docker run -d --init --name "$1" --runtime=sysbox-runc worker \
     sh -c "PATH=\"$2\$PATH\" exec dockerd >/tmp/dockerd.log 2>&1" >/dev/null
   for _ in $(seq 60); do
-    if docker exec "$1" docker info >/dev/null 2>&1; then
-      docker save "$IMAGE" | docker exec -i "$1" docker load >/dev/null
+    if timeout 10 docker exec "$1" docker info >/dev/null 2>&1; then
+      docker save "$IMAGE" | timeout 120 docker exec -i "$1" docker load >/dev/null
       return 0
     fi
     sleep 1
@@ -33,6 +33,20 @@ boot() {
   echo "::error::the nested dockerd in '$1' did not come up"
   docker exec "$1" tail -20 /tmp/dockerd.log || true
   exit 1
+}
+
+# Connections with a request nobody has answered for ten seconds running. A read from inside
+# the container is not a substitute: some still succeed while sysbox-fs is deadlocked.
+stuck_connections() {
+  local conn stuck=0
+  while read -r conn; do
+    for _ in $(seq 10); do
+      [ "$(sudo cat "$conn" 2>/dev/null || echo 0)" != 0 ] || continue 2
+      sleep 1
+    done
+    stuck=$((stuck + 1))
+  done < <(sudo find /sys/fs/fuse/connections -name waiting)
+  echo "$stuck"
 }
 
 # nested <outer container> <docker arguments...>
@@ -74,11 +88,12 @@ expect "a container on the host network still starts" ok \
   "$(nested wrapped run --rm --network host "$IMAGE" echo ok)"
 expect "the container's exit status comes back" 7 \
   "$(nested wrapped run --rm "$IMAGE" sh -c 'exit 7' >/dev/null 2>&1; echo $?)"
-expect "docker build runs its steps" 0 \
+# BuildKit sets no sysctls, so this is only a check that builds work through the wrapper.
+expect "docker build still works" 0 \
   "$(printf 'FROM %s\nRUN true\n' "$IMAGE" | nested wrapped build -q - >/dev/null; echo $?)"
 expect "opens trapped by sysbox-fs over all of the above" 0 "$(($(traps) - before))"
-expect "the wrapper never fell back to runc's own write" 0 \
-  "$(docker exec wrapped grep -c 'could not defer' /tmp/dockerd.log || true)"
+expect "the wrapper logged no fallback" 0 \
+  "$(docker exec wrapped sh -c 'cat /run/zimmer-nested-runc.log 2>/dev/null | wc -l')"
 
 # Many starts at once, which is when the hang was likeliest. Bounded, so a hang is a failure
 # and not a stuck job.
@@ -88,8 +103,7 @@ timeout 600 docker exec wrapped sh -c \
   "seq 200 | xargs -P 8 -I{} docker run --rm $IMAGE true" || burst=$?
 expect "the burst finished with every container exiting 0" 0 "$burst"
 expect "opens trapped by sysbox-fs, burst included" 0 "$(($(traps) - before))"
-expect "sysbox-fs still answers the worker" 0 \
-  "$(timeout 20 docker exec wrapped cat /proc/sys/kernel/hostname >/dev/null; echo $?)"
+expect "sysbox-fs has no stuck requests" 0 "$(stuck_connections)"
 
 docker rm -f wrapped >/dev/null
 exit "$((failures > 0))"
