@@ -375,7 +375,9 @@ class ForkSessionService
     end
 
     # Clean up Claude-specific files that shouldn't be inherited
-    cleanup_inherited_files(new_clone_path)
+    # Under per-session uids #copy_tree left them out instead: the copy is not its session's
+    # yet, and the paths in it are the source's doing.
+    cleanup_inherited_files(new_clone_path) unless SessionUid.enabled?
   end
 
   # Whether this fork gets an empty working directory instead of a copy.
@@ -518,7 +520,7 @@ class ForkSessionService
       @logger.info("Copying clone directory", **log_context)
 
       # Use file_system.cp_r for deep copy (allows mocking in tests)
-      file_system.cp_r(source_clone_path, new_clone_path, exclude: exclusions)
+      copy_tree(source_clone_path, new_clone_path, exclusions)
     rescue Errno::ENOENT => e
       delay = COPY_RETRY_DELAYS[attempt - 1]
       raise if delay.nil? || !retryable_copy_target?(source_clone_path, new_clone_path)
@@ -544,6 +546,17 @@ class ForkSessionService
       sleep(delay)
       retry
     end
+  end
+
+  # Under per-session uids a live source decides what the copy reads, so it is read as the
+  # source session (SessionUid::CloneCopy), after the files the app wrote there since the
+  # last handover have become that session's.
+  def copy_tree(source_clone_path, new_clone_path, exclusions)
+    return file_system.cp_r(source_clone_path, new_clone_path, exclude: exclusions) unless SessionUid.enabled?
+
+    SessionUid.hand_over_clone!(source_session, source_clone_path, again: true)
+    omit = inherited_files(source_clone_path).map { |path| path.delete_prefix("#{source_clone_path}/") }
+    SessionUid::CloneCopy.call(source_clone_path, new_clone_path, exclude: exclusions, omit: omit)
   end
 
   # An ENOENT is only worth another attempt while both ends of the copy are
@@ -603,9 +616,16 @@ class ForkSessionService
     @logger.warn("Failed to remove partial forked clone", path: path, error: e.message)
   end
 
+  # Remove the spawn artifacts the source session's process left in the clone -
+  # the new session will create its own.
   def cleanup_inherited_files(clone_path)
-    # Remove the spawn artifacts the source session's process left in the clone -
-    # the new session will create its own. The list comes from the runtime the
+    inherited_files(clone_path).each do |path|
+      file_system.rm_rf(path) if file_system.exists?(path)
+    end
+  end
+
+  def inherited_files(clone_path)
+    # The list comes from the runtime the
     # fork will be driven by, so a forked Codex session sheds codex_stderr.log and
     # codex_events.jsonl rather than a Claude filename it never writes. Shedding
     # the Codex event log is not tidiness: it names the SOURCE session's Codex
@@ -617,9 +637,7 @@ class ForkSessionService
     # If there's a subdirectory, also clean up there
     directories << File.join(clone_path, source_session.subdirectory) if source_session.subdirectory.present?
 
-    directories.flat_map { |dir| adapter_class.spawn_artifact_paths(dir) }.each do |path|
-      file_system.rm_rf(path) if file_system.exists?(path)
-    end
+    directories.flat_map { |dir| adapter_class.spawn_artifact_paths(dir) }
   end
 
   # Generate MCP configuration and inject skills for the forked session using AIR CLI.

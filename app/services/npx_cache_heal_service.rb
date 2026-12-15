@@ -137,7 +137,7 @@ class NpxCacheHealService
           next unless NpxCacheLayout.within_clone_cache?(path)
           next unless File.exist?(path)
 
-          FileUtils.rm_rf(path)
+          SessionUid::PathGuard.rm_rf(path)
           removed << path
           logger.warn(
             "[NpxCacheHealService] Removed corrupt _npx cache tree for MCP server " \

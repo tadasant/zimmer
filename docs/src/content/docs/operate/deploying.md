@@ -524,6 +524,8 @@ empty, and `ZIMMER_SESSION_UID_DOCKER` at `0`:
 | Read the app's environment, files or credentials, or another session's | The kernel: a uid of its own, no capabilities, `no_new_privs` |
 | Use the nested Docker daemon | No supplementary groups |
 | Start a session that runs as the app's user, over REST, MCP or a trigger | The runtime refusal, at creation and again at spawn |
+| Redirect what the app reads, writes or deletes in its clone, or what a prepare or a fork copies | `SessionUid::PathGuard`, and commands run as the session |
+| Name one of the app's secrets in its own MCP config and have it filled in | `SessionUid::PrepareStage`: only catalog entries are resolved |
 | Have the app clone a local repository, or pass git an option, through `git_root` | `GitCloneSource`, at creation and again at clone |
 | Read another session's prompt or system prompt from its command line | Prompts travel on stdin and in files |
 | List another session's processes | `/proc` mounted `hidepid=2`, where the container can remount it |
@@ -538,7 +540,7 @@ Not covered yet:
   working directories in argv, and session ids.
 - **The network.** Sessions share the worker's network, so anything listening there without a
   password answers them.
-- The unguarded reads and writes, and the rest, in
+- The rest, in
   [Limitations](/limitations/#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
 
 ### Rolling it back

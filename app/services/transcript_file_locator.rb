@@ -229,7 +229,7 @@ class TranscriptFileLocator
     end
 
     def each_line(path, &block)
-      File.foreach(path, mode: "rb", &block)
+      SessionUid::PathGuard.foreach(path, mode: "rb", &block)
     end
   end
 end

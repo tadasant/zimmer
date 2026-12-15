@@ -47,6 +47,9 @@ module SecretProviders
   # a clone's `.env`, a spawn environment. Encrypted credentials, then ENV, and
   # never the Parameter Store link.
   #
+  # ENV without the names no agent's config may draw on (AgentEnv.withheld?): a
+  # `${VAR}` in a config must not fetch what the spawn environment is scrubbed of.
+  #
   # ENV is not entirely store-free: GhTokenProvisioner publishes the store's
   # GitHub tokens into it. That is a known exception, listed in limitations.md.
   #
@@ -61,7 +64,7 @@ module SecretProviders
   # @param env [Hash]
   # @return [SecretProviders::Chain]
   def agent_surface_chain(env: ENV)
-    Chain.new([ RailsCredentials.new, Env.new(env) ])
+    Chain.new([ RailsCredentials.new, AgentEnv.new(env) ])
   end
 
   # Drop the memoized chain (and any cached values inside it). Used by tests and

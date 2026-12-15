@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "open3"
-
 # Keeps the files Zimmer injects into a session clone out of the clone's commits,
 # whatever the cloned repository's own `.gitignore` says (tadasant/zimmer#1382).
 #
@@ -155,7 +153,7 @@ class InjectedFilesGitGuard
     wanted = self.class.injected_paths(@session.agent_runtime).map { |path| "/#{escape(prefix)}#{path}".b }
 
     exclude_path = within_own_clone!(exclude_path)
-    make_exclude_directory!(File.dirname(exclude_path))
+    SessionUid::PathGuard.mkdir_p(File.dirname(exclude_path))
     # Binary: the file is the user's too, and a line in another encoding must
     # not make the comparison raise.
     #
@@ -190,18 +188,6 @@ class InjectedFilesGitGuard
     return File.join(root, exclude_path.delete_prefix("#{prefix}/")) if prefix
 
     raise Error, "the exclude file git reports for #{@working_directory} is outside its clone: #{exclude_path}"
-  end
-
-  # As the clone's owner where that is a session, so a symlink on the way can only lead
-  # somewhere the session could already write.
-  def make_exclude_directory!(directory)
-    return if File.directory?(directory)
-
-    command, env, options = SessionUid.as_owner_of(@working_directory, [ "mkdir", "-p", directory ])
-    return FileUtils.mkdir_p(directory) if options.empty?
-
-    _stdout, stderr, status = Open3.capture3(env, *command, **options)
-    raise Error, "could not create #{directory}: #{stderr.strip}" unless SubprocessStatus.success?(status)
   end
 
   def skip_tracked_secret_files!

@@ -143,9 +143,9 @@ module AtomicCloneRemoval
       # (ForkSessionService disposes of a destination that may be "a partially
       # written tree, a bare directory, or nothing"), and skipping those would leak
       # them forever.
-      FileUtils.rm_rf(full_path)
+      SessionUid::PathGuard.rm_rf(full_path)
 
-      # `rm_rf` is `rm_r(force: true)`: it swallows every error and returns
+      # `rm_rf` swallows every error and returns
       # normally, so the count cannot come from the call. An unwritable subtree
       # would otherwise be reported as reaped on every run, forever, while sitting
       # on disk and consuming one of the REAP_LIMIT slots in silence.

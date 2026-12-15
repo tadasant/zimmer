@@ -331,6 +331,12 @@ directory), passes `--skip-validation`, and gives it no secret but the catalog p
 post-processor resolves every `${VAR}` itself and raises the same `SecretResolutionError` for one
 nobody holds.
 
+Either way, the names every session's environment is scrubbed of (`RAILS_MASTER_KEY`,
+`SECRET_KEY_BASE` and the rest of `CliSpawnEnv::SCRUBBED_SECRET_ENV_VARS`) are not in `air prepare`'s
+environment and resolve to nothing, unless the deployment put one in `mcp_secrets` itself. And in a
+clone that belongs to a [session with its own uid](/sessions/spawning/#a-session-can-run-as-its-own-uid),
+`--target` is a directory of the app's, not the clone: the result is installed as the session.
+
 ### Injected files stay out of the clone's commits
 
 What a prepare writes is runtime state, and some of it holds credentials in plain text:

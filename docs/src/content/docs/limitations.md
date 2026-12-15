@@ -2293,34 +2293,35 @@ It is off by default. Here is what it does not do.
   key in every session's `.mcp.json`, reach Zimmer's whole REST and MCP surface. A uid boundary does
   nothing about a credential the session was handed on purpose. Per-session tokens are the fix for
   that.
-- **Not every write the app makes into a session's directories is guarded.** The app holds
-  `CAP_DAC_OVERRIDE`. The writes whose content a session controls, or which could truncate an app
-  file, go through `SessionUid::PathGuard.open_for_write`: the runtime's stderr log, Claude Code's
-  system prompt file, the credential store and its lock, `.bundle/config`, git's `info/exclude`, and
-  the HOME's `.gitconfig`. It opens every component with
-  `O_NOFOLLOW`. Directories inside a session's tree are made as the session's uid. The rest of the
-  app's writes into a clone are not guarded: AIR prepare's output, `.mcp.json` and the clone's env
-  file. A session that swaps one of those for a symlink can redirect the app's write, with the app's
-  content, onto an app-owned file. That can break the app; it does not hand the session the file.
-- **Not every read of a session's file is guarded.** `SessionUid::PathGuard` covers
-  `RealFileSystemAdapter`, `ClaudeCredentialStore` and token ingestion, which carry the transcript
-  poller, the MCP-log poller, the stderr readers and credential reconciliation. A direct `File.read`
-  of a session path elsewhere in the app is not covered. Neither is `air prepare`, which runs as the
-  app inside the clone on every turn: if it reads a file the session replaced with a symlink, and
-  writes what it read back into the clone, the session gets that content.
-- **Only `git` and `bundle` run as the clone's owner.** Any other app subprocess with an isolated
-  clone as its working directory runs as the app, without the app's capabilities unless it needs them
-  to reach the session's files: `air prepare` and the `du` that sizes a clone keep them. A git command
-  in an isolated clone also gets no GitHub credentials: the rebuilt
-  environment carries no token routing. Nothing in the app fetches or pushes from an isolated clone
-  today; warm clones, which do, are the app's own.
-- **A clone out of scope is still the app's.** A session running as uid 1000 (see above) leaves a tree
-  uid 1000 owns, and the app's git and bundler read its config as uid 1000 too. They run without the
-  app's capabilities, which is also how the session ran.
-- **Some children keep the app's capabilities.** `BoundedSubprocess` strips them by default, and so do
+- **What the app does in a session's directories.** The app holds `CAP_DAC_OVERRIDE`, and an isolated
+  session chooses what is at every path below its own directories. So the app writes, deletes and
+  changes modes there only through `SessionUid::PathGuard`, which never follows a link out of the
+  directory, or by running a command as the session. A test lists every other direct write in the
+  app with the reason no session can reach it, and fails on a new one. That test reads source lines:
+  a write it can't recognise, such as one made through a gem, gets past it.
+- **Reads are guarded by content, not by existence.** File contents are read through `PathGuard`.
+  Checks such as "does this file exist" and directory listings are not, so they follow a link. They
+  tell the app about the target; none of them hands a session its contents.
+- **`${VAR}` in a file an isolated session wrote stays as it is.** Zimmer fills in the references in
+  catalog entries only. A repository that ships its own `.mcp.json` with a `${VAR}` in it gets the
+  value only if the session's own environment has that name. The same goes for hooks in its
+  `.claude/settings.json`.
+- **A prepare can fail on the session's own links.** Where `.claude` or a directory in it is a link to
+  somewhere the session can't write, the install fails and so does the turn, until the session's clone
+  is fixed. A link that stays inside the clone works.
+- **Git in an isolated clone has no GitHub credentials.** Commands run as the clone's owner get a
+  rebuilt environment, which carries no token routing. Nothing in the app fetches or pushes from an
+  isolated clone today; warm clones, which do, are the app's own.
+- **A clone out of scope is still the app's.** A session on a root outside `ZIMMER_SESSION_UID_ROOTS`
+  runs as uid 1000, so there is no boundary between it and what the app runs in its clone. Two things
+  are narrower than that: nothing the app runs there holds a capability, and the app refuses to read or
+  write through such a clone into `/proc` or an isolated session's file. Isolating every root is what
+  closes the rest.
+- **Some children keep the app's capabilities.** `BoundedSubprocess` always strips them, and so do
   session spawns, `DockerCleanupJob`, `BundleInstallJob`, Live mode and headless inference. Children
   started another way, none of them in a clone, still inherit them: the catalog's `air resolve`, the
-  runtime login flow, `ps` and `pgrep`, and the Codex and Pi credential helpers.
+  runtime login flow, `ps` and `pgrep`, the Codex and Pi credential helpers, and the `chown` and `rm`
+  that hand over and delete a session's directories.
 - **What a session's Claude config reaches in the shared `~/.claude` is unchecked.** The lockdown
   closes `~/.claude`, `~/.npm` and the rest of the app's HOME. If anything in a session's
   `CLAUDE_CONFIG_DIR` points back into them (a plugin or a shared setting), the isolated session

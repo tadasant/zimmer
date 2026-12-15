@@ -76,8 +76,8 @@ module ClaudeCredentialStore
       # session could have planted as a symlink. Opened without following one.
       SessionUid::PathGuard.open_for_write(temp_path, File::WRONLY | File::CREAT | File::TRUNC, 0o600) do |file|
         file.write(JSON.pretty_generate(data))
+        file.chmod(0o600)
       end
-      File.chmod(0o600, temp_path)
       File.rename(temp_path, path)
       hand_to_session(path)
     end

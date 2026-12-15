@@ -149,7 +149,7 @@ class NpxBinExecutableGuard
       # Permission bits only: setuid/setgid/sticky are dropped rather than carried
       # into a file this guard is about to make executable.
       mode = File.stat(target).mode & 0o777
-      File.chmod(mode | execute_bits_for(mode), target)
+      SessionUid::PathGuard.chmod(mode | execute_bits_for(mode), target)
       target
     rescue => e
       logger.warn("[NpxBinExecutableGuard] Could not repair #{shim}: #{e.message}")

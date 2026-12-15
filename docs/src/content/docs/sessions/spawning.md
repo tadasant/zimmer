@@ -1163,8 +1163,8 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   session's clone, its Claude config directory, its scratch directory, its HOME and its attachment
   directories, then sets each to 0700. `-P` and GNU chown's `O_NOFOLLOW` traversal mean a symlink the
   session planted can't steer it. `--from=1000` means it only takes files the app wrote. It has to
-  run every time: the app keeps writing there between turns (AIR prepare, `.mcp.json`, the clone's
-  env file, credentials, uploads), and under the flag the app's umask is 077.
+  run every time: the app keeps writing there between turns (the clone's env file, credentials,
+  uploads), and under the flag the app's umask is 077.
 - **The clone, earlier.** A clone decides what git and bundler execute, so the app hands it (and the
   session's HOME) over as soon as it exists rather than at the first spawn:
   `SessionUid.hand_over_clone!`, called after a fresh clone, a re-clone, a fork's copy and an
@@ -1193,7 +1193,18 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   Ownership is read off the clone's root, not the directory the command runs in, because the session
   decides what is inside. A test fails if the app starts git any way other than `BoundedSubprocess`.
 - **The app's other subprocesses.** `BoundedSubprocess` strips the app's ambient capabilities from
-  what it starts. A caller that has to reach a session's files asks to keep them.
+  everything it starts. A command that works in a session's directory is told whose
+  (`as_owner_of:`), and runs as that session: the `du` that sizes a clone does.
+- **The prepare.** `air prepare` and the config steps after it need the catalog and the deployment's
+  MCP secrets, so they can't run as the session, and they don't run in its clone.
+  `SessionUid::PrepareStage` gives them an empty directory of the app's. The session's own `.mcp.json`
+  entries and `.claude/settings.json` are merged in afterwards as data, and no `${VAR}` in them is
+  filled in. `tar` then unpacks the result in the clone *as the session*, so it can write only where the
+  session could. What AIR does when it prepares a directory in place still holds: a skill or hook the
+  repository ships wins over the catalog's, and one the session no longer selects is removed.
+- **Forks.** `SessionUid::CloneCopy` reads the source with a `tar` running as the source session and
+  writes the copy with one running without capabilities, into a directory no session can enter yet.
+  Links stay links. The copy is then handed to the fork's uid.
 - **The app's PATH.** The image build fails if any uid but root and the app could add or replace a
   command on it (`scripts/assert-path-closed.sh`).
 - **Reading what a session wrote.** The app holds `CAP_DAC_OVERRIDE`, so a session could point its
@@ -1202,12 +1213,13 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   `SessionUid::PathGuard`. It checks the file actually opened: it must be owned by that session's uid,
   or be an app file physically inside that session's own directory. A FIFO or anything else that is
   not a regular file is refused too, so it can't hang the reader. Anything else is `EACCES`.
-- **Writing into what a session owns.** The writes the app makes there whose content the session
-  controls, or that could truncate an app file, go through `PathGuard.open_for_write`. That covers
-  the runtime's stderr log, Claude Code's system prompt file, the credential store and its lock, `.bundle/config` and the HOME's
-  `.gitconfig`. It opens every component below the session's root with `O_NOFOLLOW`, each relative to
-  the last through `/proc/self/fd`, so there is nothing to swap. Directories inside a tree the
-  session already owns are made by `mkdir -p` running as the session.
+- **Writing into what a session owns.** Every write, delete and mode change the app makes there goes
+  through `PathGuard` too; `RealFileSystemAdapter` uses it, so most code gets it without asking. It
+  opens every component below the session's root with `O_NOFOLLOW`, each relative to the last through
+  `/proc/self/fd`, so there is nothing to swap. A link the repository ships that stays inside the
+  clone works; one that leaves it is refused. What the app creates belongs to the session at once.
+  Trees are deleted with `rm` running as the session. `test/services/session_uid_direct_writes_test.rb`
+  fails on a new direct write.
 - **Giving a uid back.** `EmptyTrashJob` frees a uid only after the session's directories are gone.
   First it kills any process still running as that uid and deletes its files in `/tmp` and
   `/dev/shm`, so a detached process can't wait for the next session handed that uid.
@@ -1217,7 +1229,9 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
 The guarantee is tested by `test/services/session_uid_boundary_test.rb`, which runs the scenario as
 root in a throwaway container. It uses the entrypoint's real capability set and the real `Sandbox`
 and `wrap` argv, and asserts that the session can't read the worker's environ, the app's
-credentials or another session's file.
+credentials or another session's file. `test/services/session_uid_clone_access_test.rb` runs the app's
+own write, fork and install code the same way, against clones whose owner puts links in its path and
+swaps directories while it works.
 
 ## Secrets outside the clone (`ZIMMER_SECRETS_OUTSIDE_CLONE`)
 

@@ -87,6 +87,9 @@ module SessionUid
   # source would be.
   SCOPE_ROOT_KEY = "session_uid_scope_root"
 
+  # How long a command run as a session may take (#run_as_owner).
+  AS_OWNER_TIMEOUT_SECONDS = 300
+
   # Raised when a session in scope cannot be given its uid. The spawn fails rather
   # than running the session as the app's uid: an operator who turned the flag on is
   # relying on the boundary, and silently running without it is the one outcome they
@@ -393,7 +396,7 @@ module SessionUid
     env_vars["SSH_PRIVATE_KEY_PATH"] = nil
     # The login-free gh directory GithubTokens hands every routed session is shared and
     # owned by the app; each isolated session gets one of its own in its HOME.
-    env_vars["GH_CONFIG_DIR"] = File.join(context.home, ".config", "gh")
+    env_vars["GH_CONFIG_DIR"] = File.join(context.home, ".config/gh")
     %w[XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME].each { |key| env_vars[key] = nil }
     env_vars
   end
@@ -454,6 +457,19 @@ module SessionUid
     child_env = base.merge("HOME" => home, "USER" => "zimmer-s#{uid}", "LOGNAME" => "zimmer-s#{uid}")
                     .merge(env.to_h.compact)
     [ wrap(command, uid: uid, env: {}), child_env, { unsetenv_others: true } ]
+  end
+
+  # Run a command as the session that owns `dir`, for a step that acts on paths the
+  # session controls: whatever they lead to, the command reaches no more than the session.
+  # As the app, without its capabilities, when no session uid owns `dir`.
+  #
+  # Always bounded: the session can stop a process that runs as its uid.
+  #
+  # @param stdin [String, nil] bytes
+  # @return [Array(String, String, Process::Status)]
+  # @raise [BoundedSubprocess::TimeoutError]
+  def run_as_owner(dir, command, stdin: nil, timeout: AS_OWNER_TIMEOUT_SECONDS)
+    BoundedSubprocess.run(command, as_owner_of: dir, cwd: "/", stdin_data: stdin, timeout: timeout)
   end
 
   # The directory a git argv acts on: the value after `-C`, else `cwd`.

@@ -76,6 +76,17 @@ class McpSecretPlaceholders
     end
   end
 
+  # For an entry nothing may be resolved in: keep the values behind the placeholders an
+  # earlier prepare of this session put there, and look nothing else up.
+  def keep_placeholders!(node)
+    case node
+    when String
+      node.scan(OWN_PLACEHOLDER_PATTERN) { |(name)| claim_exact(name, @previous[name]) if @previous.key?(name) }
+    when Array then node.each { |item| keep_placeholders!(item) }
+    when Hash then node.each_value { |item| keep_placeholders!(item) }
+    end
+  end
+
   # The fields resolved with SecretsInterpolator#resolve_hash_values!'s contract.
   HASH_FIELDS = %w[env headers http_headers].freeze
 

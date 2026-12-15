@@ -26,6 +26,8 @@ module SessionUid
     # Mode of every per-session root once handed over: the session alone.
     ROOT_MODE = 0o700
 
+    MKDIR_TIMEOUT_SECONDS = 30
+
     # The handover, as an argv. Public so the boundary test runs exactly this.
     def self.chown_command(uid, root)
       [ "chown", "-R", "-P", "--from=#{APP_UID}", "#{uid}:#{uid}", root.to_s ]
@@ -188,7 +190,8 @@ module SessionUid
 
       argv, env, extra = [ SessionUid.wrap([ "mkdir", "-p", path ], uid: @uid, env: {}),
                            ENV.to_h.slice("PATH").merge("HOME" => root), { unsetenv_others: true } ]
-      _out, err, status = Open3.capture3(env, *argv, **extra)
+      # `timeout` keeps the app's capabilities, so it can end a process the session stopped.
+      _out, err, status = Open3.capture3(env, "timeout", "-s", "KILL", MKDIR_TIMEOUT_SECONDS.to_s, *argv, **extra)
       raise Unavailable, "could not create #{path} as uid #{@uid}: #{err.strip}" unless status.success?
     end
 

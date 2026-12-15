@@ -143,8 +143,8 @@ module ClaudeSessionConfigDirectory
     return unless Dir.exist?(path)
 
     projects = File.join(path, PROJECTS_DIRNAME)
-    File.delete(projects) if File.symlink?(projects)
-    FileUtils.rm_rf(path)
+    SessionUid::PathGuard.delete(projects) if File.symlink?(projects)
+    SessionUid::PathGuard.rm_rf(path)
     # A REAL `projects/` here — the pre-symlink layout — goes with the rest of
     # the directory, and that is correct rather than inconsistent with
     # #ensure_for: this runs when the session is being reaped, so its transcripts

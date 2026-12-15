@@ -173,7 +173,7 @@ module ClaudeSpawnEnv
     @logger.info "Setting MCP_TIMEOUT=#{timeout_ms}ms for MCP server startup"
 
     npm_cache_dir = File.join(working_dir, ".npm-cache")
-    FileUtils.mkdir_p(npm_cache_dir)
+    SessionUid::PathGuard.mkdir_p(npm_cache_dir)
     env_vars["NPM_CONFIG_CACHE"] = npm_cache_dir
     @logger.info "Isolating npm cache to #{npm_cache_dir}"
 

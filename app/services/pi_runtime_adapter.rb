@@ -286,7 +286,7 @@ class PiRuntimeAdapter
       @file_system.write(stderr_log_path, "")
       File.open(File::NULL, "w")
     else
-      File.open(stderr_log_path, "w")
+      SessionUid::PathGuard.open_for_write(stderr_log_path, File::WRONLY | File::CREAT | File::TRUNC, 0o666)
     end
 
     env_vars = load_env_file(working_dir)

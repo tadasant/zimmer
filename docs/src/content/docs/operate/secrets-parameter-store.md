@@ -26,8 +26,8 @@ So the store is not a source for anything an agent can read:
 
 | Agent surface | Reads from |
 | --- | --- |
-| `air prepare`'s environment (what AIR resolves into `.mcp.json` / `.codex/config.toml`) | encrypted `mcp_secrets`, then process `ENV` |
-| `${VAR}`s Zimmer resolves after AIR (injected Zimmer servers, anything AIR left) | `SecretsInterpolator.for_agent_surface`: X tokens, encrypted `mcp_secrets`, then `ENV` (no store link) |
+| `air prepare`'s environment (what AIR resolves into `.mcp.json` / `.codex/config.toml`) | encrypted `mcp_secrets`, then process `ENV` without the names sessions are scrubbed of |
+| `${VAR}`s Zimmer resolves after AIR (injected Zimmer servers, anything AIR left) | `SecretsInterpolator.for_agent_surface`: X tokens, encrypted `mcp_secrets`, then `ENV` without those names (no store link) |
 | The clone's `.env` | encrypted `mcp_secrets` only, narrowed by `SessionSecretScope` |
 
 The backend chain below keeps the store first. Connector status, readiness probes, Slack,
