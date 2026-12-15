@@ -336,6 +336,7 @@ class AppSetting < ApplicationRecord
   validates :default_runtime,
     inclusion: { in: -> { RuntimeRegistry.registered_runtimes }, message: "%{value} is not a registered runtime" },
     allow_blank: true
+  validate :default_runtime_allowed_here, if: :will_save_change_to_default_runtime?
   before_validation :canonicalize_default_model
   validate :default_model_valid_for_runtime
   validate :only_one_row, on: :create
@@ -656,6 +657,14 @@ class AppSetting < ApplicationRecord
     return if default_model.blank?
 
     self.default_model = ModelCatalog.canonical_model_id(default_runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME, default_model)
+  end
+
+  # Every spawn that names no runtime takes this one, so a runtime this deployment refuses
+  # would fail them all.
+  def default_runtime_allowed_here
+    return if default_runtime.blank? || !SessionUid.runtime_refused?(default_runtime)
+
+    errors.add(:default_runtime, SessionUid.refusal_message(default_runtime))
   end
 
   def default_model_valid_for_runtime

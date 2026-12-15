@@ -245,6 +245,9 @@ class ForkSessionService
       return "Source session's transcript is in object storage; restore it (restore_transcript) before forking"
     end
 
+    # Before the clone is copied. Session validates it again when the fork's row is written.
+    return SessionUid.refusal_message(source_session.agent_runtime) if SessionUid.runtime_refused?(source_session.agent_runtime)
+
     clone_error = validate_source_clone
     return clone_error if clone_error
 

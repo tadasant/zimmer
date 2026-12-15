@@ -297,12 +297,15 @@ and spawns a new session instead.
 **Claude Code:**
 
 ```bash
-claude --dangerously-skip-permissions \
+claude -p --dangerously-skip-permissions \
   --disallowedTools Monitor ScheduleWakeup "Bash(sleep *)" "Skill(schedule)" AskUserQuestion \
-  [--model MODEL] [--effort LEVEL] [--append-system-prompt SYSTEM_PROMPT] [--mcp-config PATH] \
-  (--session-id UUID | --resume UUID) \
-  -- <prompt>
+  [--model MODEL] [--effort LEVEL] [--append-system-prompt-file <config dir>/zimmer-system-prompt.md] \
+  [--mcp-config PATH] (--session-id UUID | --resume UUID)   # prompt on stdin
 ```
+
+With images attached it also passes
+`--input-format stream-json --output-format stream-json --verbose`, and stdin carries one JSON
+message. A resume with nothing to say gets an empty stdin.
 
 `--effort` is the session's reasoning-effort level, `config["effort"]` — one of `low`, `medium`,
 `high`, `xhigh`, `max`. It is passed on every spawn of the session, fresh or resumed, including the
@@ -319,7 +322,7 @@ model does not take is refused when it is set, not passed through. The levels an
 codex exec --json --dangerously-bypass-approvals-and-sandbox \
   --cd <working_dir> [-m MODEL] \
   --output-last-message <wd>/codex_last_message.txt [-i image]... \
-  <prompt>
+  -   # prompt on stdin
 ```
 
 **Pi:**
@@ -329,7 +332,7 @@ pi -p --mode json --approve \
   --session-dir <wd>/.pi/sessions --session-id UUID [--model provider/id] \
   [--append-system-prompt <wd>/pi_system_prompt.md] \
   -e /opt/pi-extensions/node_modules/... (once per extension) \
-  -- [@image]... <prompt>
+  -- [@image]...   # prompt on stdin
 ```
 
 Two of those flags have no counterpart on the other two runtimes. `--approve` trusts
@@ -337,17 +340,17 @@ project-local files for the run: without it Pi treats the `.pi/skills/` and `.mc
 just wrote as untrusted third-party content and, with no TTY in `-p` mode to ask about them,
 silently ignores everything that was prepared. `-e` loads a [Pi
 extension](/sessions/runtimes/#pi-brings-no-mcp-hooks-or-plugins-of-its-own), and is passed once
-per extension because Pi has no MCP, hooks or plugins of its own. `--` ends option parsing so a
-prompt starting with a dash is not read as a flag, and an image is attached as `@<path>` rather
-than through a flag.
+per extension because Pi has no MCP, hooks or plugins of its own. An image is attached as `@<path>`
+rather than through a flag, after `--`, which ends option parsing.
 
-The system prompt is staged to a file rather than passed inline because the orchestrator prompt
-runs to many kilobytes and Linux caps one argv entry at 128 KiB — inline, a long prompt fails the
-spawn with `E2BIG` instead of running. It is rewritten on every spawn, so a resumed turn never
-appends a stale prompt.
+**No prompt is ever in an argv.** Any process in the container can read another's command line with
+`ps`, whatever uid it runs as. The prompt goes through a pipe (`PromptStdin`), and the system prompt
+through a file: in the session's own config directory for Claude Code, in the clone for Pi, in
+`AGENTS.md` for Codex. Each is rewritten on every spawn, so a resumed turn never appends a stale
+one. It also keeps a long prompt clear of Linux's 128 KiB cap on one argv entry.
 
 All three are spawned with `pgroup: true` (so the whole process group can be killed as a unit),
-stdin and stdout to `/dev/null`, and stderr to `claude_stderr.log` / `codex_stderr.log` /
+stdout to `/dev/null` (Codex's to `codex_events.jsonl`), and stderr to `claude_stderr.log` / `codex_stderr.log` /
 `pi_stderr.log` inside the **working directory** — which is the clone root for a session without
 an agent root, and the agent root's subdirectory for one with.
 
@@ -431,7 +434,7 @@ forever.
 | --- | --- | --- | --- |
 | Session ID | Zimmer generates it, passes `--session-id` | Codex mints its own; Zimmer captures it from the transcript | Zimmer generates it, passes `--session-id` — Pi creates the session with that exact id when none carries it |
 | MCP config | `--mcp-config <path>` | `~/.codex/config.toml` (no flag) | `.mcp.json` in the working directory (no flag — `pi-mcp-adapter` finds it by convention) |
-| System prompt | `--append-system-prompt` | Written into `AGENTS.md` below a marker | `--append-system-prompt <file>` |
+| System prompt | `--append-system-prompt-file` | Written into `AGENTS.md` below a marker | `--append-system-prompt <file>` |
 | Resume | `--resume UUID` | `codex exec resume UUID` — and no `--cd` (the subcommand rejects it) | no resume subcommand — re-run with the same `--session-id` |
 | Transcript | plain `.jsonl` | zstd-compressed `.jsonl.zst` rollouts | plain `.jsonl`, in `<clone>/.pi/sessions/` rather than a host-global tree |
 
@@ -465,11 +468,12 @@ messages](/sessions/hierarchy-and-human-messages/#where-they-show-up).
 A blank base prompt is returned untouched, which is what lets the initial-spawn guard catch a
 task-less spawn instead of launching an agent on a bare goal string.
 
-### Large prompts and images switch transport
+### The prompt goes through a pipe
 
-If images are attached, or the prompt exceeds `LARGE_PROMPT_THRESHOLD` (100 KB), the Claude
-adapter switches to stream-json mode and feeds the payload through an `IO.pipe` written on a
-background thread. A regular file doesn't work here — the CLI reads nothing from it.
+`PromptStdin` feeds each runtime its prompt through an `IO.pipe` written on a background thread. For
+Claude Code that is the plain text, or one stream-json message when images are attached. A regular
+file doesn't work for stream-json: the CLI reads nothing from it. Text prompts stay on text mode
+because `ClaudeRetryStrategy` recognises a failed resume from what that mode prints on stderr.
 
 ## Brokered MCP entries get a per-turn token
 
@@ -1137,6 +1141,20 @@ a uid of its own instead of the app's uid 1000. In scope means a Claude Code ses
 in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
 (`app/services/session_uid.rb`) holds the decisions.
 
+- **Runtimes that can't be isolated are refused** when the flag covers every root. Codex and Pi would
+  run as uid 1000, and any session can start another one, so leaving them on would hand every session
+  a way out. `Session` refuses such a runtime whenever one is chosen: REST, MCP, the web forms,
+  triggers, forks and the supervisor all write through that model. `SessionUid.context_for` refuses
+  the spawn too, which covers a session that already had the runtime. The operator can permit a
+  runtime by name with `ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES`.
+- **What the app clones for a session** is checked (`GitCloneSource`), because `git clone` runs as the
+  app before the session has a uid. With the flag on, the address must be an http(s), ssh or git URL,
+  never a local path. With it on or off, an address can't be read as a git option or name a remote
+  helper, and a subdirectory must resolve to a directory inside the clone.
+- **Other sessions' processes are hidden** where the container allows it. The entrypoint remounts
+  `/proc` with `hidepid=2,gid=1000` (`bin/hide-processes-from-sessions`), so a session sees only its
+  own processes and the app still sees all of them. It is skipped when `ZIMMER_SESSION_UID_DOCKER=1`,
+  which puts sessions in the group the app is exempted by.
 - **The uid.** Allocated on the first isolated spawn and kept in `sessions.agent_uid`, which has a
   unique index, so two sessions can never share one. The search starts at `id mod range-size`, so a
   freed uid is not handed straight back out. `EmptyTrashJob` frees it once the session's files are
@@ -1173,7 +1191,7 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   not a regular file is refused too, so it can't hang the reader. Anything else is `EACCES`.
 - **Writing into what a session owns.** The writes the app makes there whose content the session
   controls, or that could truncate an app file, go through `PathGuard.open_for_write`. That covers
-  the runtime's stderr log, the credential store and its lock, `.bundle/config` and the HOME's
+  the runtime's stderr log, Claude Code's system prompt file, the credential store and its lock, `.bundle/config` and the HOME's
   `.gitconfig`. It opens every component below the session's root with `O_NOFOLLOW`, each relative to
   the last through `/proc/self/fd`, so there is nothing to swap. Directories inside a tree the
   session already owns are made by `mkdir -p` running as the session.

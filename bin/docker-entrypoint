@@ -147,6 +147,19 @@ if [ "$(id -u)" = "0" ]; then
       echo "Warning: ZIMMER_SESSION_UID_MAX=$zimmer_session_uid_max is outside this container's" >&2
       echo "user namespace (ids 0-$((zimmer_uid_span - 1))); sessions given a uid above it will fail to start." >&2
     fi
+    # Sessions run in the worker only. A failure warns and carries on: the uid boundary
+    # holds without it, and what is left visible is other sessions' command lines, which
+    # carry no prompt (PromptStdin). Before dockerd, so nothing has /proc open yet.
+    if [ "$zimmer_role" = worker ] && [ "${ZIMMER_SESSION_UID_DOCKER:-0}" = "1" ]; then
+      echo "Sessions can list each other's processes: ZIMMER_SESSION_UID_DOCKER=1 puts them in the app's group." >&2
+    elif [ "$zimmer_role" = worker ]; then
+      if /rails/bin/hide-processes-from-sessions "$zimmer_session_uid_min"; then
+        echo "Each session sees only its own processes (/proc mounted hidepid=2)." >&2
+      else
+        echo "Warning: /proc could not be remounted with hidepid, so sessions can list each" >&2
+        echo "other's processes and command lines. Expected without sysbox." >&2
+      fi
+    fi
     echo "Per-session uids are on: agent sessions run as uids $zimmer_session_uid_min-$zimmer_session_uid_max ($zimmer_role)." >&2
   fi
 

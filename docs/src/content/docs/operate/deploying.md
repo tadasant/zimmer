@@ -481,6 +481,7 @@ cover is in [Limitations](/limitations/#per-session-uids-are-opt-in-claude-code-
 | `ZIMMER_SESSION_UID` | unset | `1` turns isolation on. `0` keeps the root start without isolation, for a rollback deploy. Unset changes nothing. |
 | `ZIMMER_SESSION_UID_ROOTS` | empty | Comma-separated agent roots to isolate. Empty means every root. Use one throwaway root for a canary. |
 | `ZIMMER_SESSION_UID_DOCKER` | `0` | `1` gives isolated sessions the nested Docker socket. That voids the boundary, because the inner daemon will bind-mount any path in the container. |
+| `ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES` | empty | Comma-separated runtimes (`codex`, `pi`) to run as the app's user even though every root is isolated. Empty refuses them. It only matters when `ZIMMER_SESSION_UID_ROOTS` is empty. Each one listed gives up the boundary for the whole worker, because any session can start one. |
 | `ZIMMER_SESSION_UID_MIN` / `_MAX` | `20000` / `49999` | The uid range. It has to fit inside the container's user namespace, which is ids 0–65535 under sysbox and Incus by default. The entrypoint warns if it does not. |
 
 All of them are read at deploy time by `config/deploy.production.yml` and `config/deploy.staging.yml`
@@ -502,12 +503,46 @@ it on there is a change in that repo, made by the root that owns production depl
 2. Start a session on that root. Its `/supervisor` page shows its `agent_uid`, and its log says
    `Session runs as uid N (SessionUid)`. A spawn that cannot be isolated fails with an error naming
    what is missing. It never quietly runs as uid 1000.
-3. Widen `ZIMMER_SESSION_UID_ROOTS`, then clear it.
+3. Widen `ZIMMER_SESSION_UID_ROOTS`, then clear it. Clearing it also turns off Codex and Pi, unless
+   `ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES` lists them. Before you do, check three things that would
+   otherwise fail every time: the default runtime on the Settings page, any agent root whose
+   `default_runtime` is one of them, and any trigger that names one. Each such start is refused with
+   a message naming the setting. A trigger keeps reporting the failure each time it fires.
 
 Existing sessions are safe to carry across. On the first isolated spawn the worker closes the app's
 files to other users and hands the session's own directories to its uid. A session from before the
 flag also has its Claude transcripts moved out of the shared tree into its own config directory, so
 `--resume` keeps working.
+
+### What the boundary covers, and what it does not yet
+
+With `ZIMMER_SESSION_UID=1`, `ZIMMER_SESSION_UID_ROOTS` and `ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES`
+empty, and `ZIMMER_SESSION_UID_DOCKER` at `0`:
+
+| A session cannot | Enforced by |
+| --- | --- |
+| Read the app's environment, files or credentials, or another session's | The kernel: a uid of its own, no capabilities, `no_new_privs` |
+| Use the nested Docker daemon | No supplementary groups |
+| Start a session that runs as the app's user, over REST, MCP or a trigger | The runtime refusal, at creation and again at spawn |
+| Have the app clone a local repository, or pass git an option, through `git_root` | `GitCloneSource`, at creation and again at clone |
+| Read another session's prompt or system prompt from its command line | Prompts travel on stdin and in files |
+| List another session's processes | `/proc` mounted `hidepid=2`, where the container can remount it |
+
+Not covered yet:
+
+- **Codex and Pi.** They are refused rather than isolated. Permitting one brings the gap back.
+- **Every session holds a Zimmer API key** with that key's whole REST and MCP surface. The boundary
+  stops it getting the app's user, not reading or messaging other sessions through the API.
+- **`/proc` on a container that can't remount it**, which is any worker not under sysbox. The worker's
+  boot log says which it got. Without it, sessions still see each other's process names, flags,
+  working directories in argv, and session ids.
+- **Preparation before a session's first turn.** Until the first spawn hands a clone to its session's
+  uid, work the app does in it (installing gems, reading git state) runs as the app. Those paths are
+  being closed separately.
+- **The network.** Sessions share the worker's network, so anything listening there without a
+  password answers them.
+- The unguarded reads and writes, and the rest, in
+  [Limitations](/limitations/#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
 
 ### Rolling it back
 

@@ -242,7 +242,7 @@ can learn whether the key is set without any surface being able to tell it what 
 | --- | --- | --- | --- |
 | Session id | Zimmer generates it, `--session-id` | Codex mints its own; Zimmer reads it off `codex exec --json` | Zimmer's id **is** Pi's id, `--session-id` (it creates the session when missing) |
 | MCP config | `--mcp-config <path>` | `~/.codex/config.toml` (no flag) | `.mcp.json` in the working directory, read by the `pi-mcp-adapter` extension (no flag) |
-| System prompt | `--append-system-prompt` | written into `AGENTS.md` below a marker | `--append-system-prompt <file>` |
+| System prompt | `--append-system-prompt-file` | written into `AGENTS.md` below a marker | `--append-system-prompt <file>` |
 | Resume | `--resume UUID` | `codex exec resume UUID` | re-run with the same `--session-id` — no resume subcommand |
 | Transcript | `~/.claude/projects/…/*.jsonl` | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl{,.zst}` | `<clone>/.pi/sessions/*.jsonl` |
 | Config dir | `~/.claude` | `CODEX_HOME` (`~/.codex`) | `PI_CODING_AGENT_DIR` (`~/.pi/agent`) |

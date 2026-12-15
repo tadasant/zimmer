@@ -1,16 +1,13 @@
 # Service for executing Claude CLI commands
 # Encapsulates all interactions with the claude CLI binary
 #
-# Supports two modes of operation:
-# 1. Text-only prompts: Uses direct CLI arguments (for small prompts)
-# 2. Prompts with images or large text: Uses stream-json input mode with -p flag
-#
-# When images are provided or the prompt exceeds LARGE_PROMPT_THRESHOLD, the adapter
-# uses the stream-json format:
+# The prompt is delivered on stdin and the system prompt as a file. Neither goes in argv,
+# which every process in the container can read with `ps` (PromptStdin), and which the OS
+# caps in size. A prompt with images has to be a stream-json message:
+#   echo "<prompt>" | claude -p ...
 #   echo '{"type":"user","message":{...}}' | claude -p --input-format stream-json ...
-#
-# This prevents "Argument list too long" errors from the OS when spawning processes
-# with very large command-line arguments.
+# Text prompts stay off stream-json because its output format moves what the CLI reports,
+# and ClaudeRetryStrategy reads a failed resume from the text mode's stderr.
 #
 # MCP Server Timeout:
 #   When MCP servers are configured, the adapter sets MCP_TIMEOUT environment variable
@@ -71,7 +68,7 @@ class ClaudeCliAdapter
   # makes that enforceable instead of advisory.
   #
   # Note: ScheduleWakeup is also env-disabled via CLAUDE_CODE_DISABLE_CRON
-  # (set in spawn_process/spawn_process_with_stdin). Listing it here too is
+  # (set in the spawn env). Listing it here too is
   # belt-and-suspenders — if the env var is ever dropped, the CLI flag still
   # blocks the tool.
   DISALLOWED_TOOLS = [ "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion" ].freeze
@@ -82,17 +79,9 @@ class ClaudeCliAdapter
   # auto_compact_window kwarg on execute/resume.
   DEFAULT_AUTO_COMPACT_WINDOW = 1_000_000
 
-  # Threshold for switching to stdin-based prompt delivery
-  # When a prompt exceeds this size, we use stream-json input via stdin
-  # instead of passing the prompt as a CLI argument.
-  #
-  # ARG_MAX on Linux is typically 2MB (getconf ARG_MAX), but this limit is shared
-  # by command-line arguments AND environment variables. We use 100KB as a
-  # conservative threshold to leave room for:
-  # - Large environment variables (API keys, config)
-  # - Other CLI arguments (session_id, mcp_config_path, etc.)
-  # - Platform variation (some systems may have lower limits)
-  LARGE_PROMPT_THRESHOLD = 100.kilobytes
+  # The system prompt's file, in the session's own config directory. Rewritten on every
+  # spawn, so a resumed turn never appends a stale one.
+  SYSTEM_PROMPT_FILENAME = "zimmer-system-prompt.md"
 
   attr_accessor :process_manager, :file_system, :zimmer_session_id
 
@@ -120,36 +109,13 @@ class ClaudeCliAdapter
   def execute(prompt:, session_id:, working_dir:, mcp_config_path: nil, images: nil,
               append_system_prompt: nil, model: nil, effort: nil, dangerously_skip_permissions: true, debug: false,
               auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
-    # Use stdin-based delivery for images or large prompts to avoid ARG_MAX limits
-    use_stdin = images.present? || large_prompt?(prompt)
+    raise ClaudeCliError, "Cannot spawn Claude CLI: the prompt is nil" if prompt.nil? && images.blank?
 
-    if use_stdin
-      execute_with_stdin(
-        prompt: prompt,
-        session_id: session_id,
-        working_dir: working_dir,
-        mcp_config_path: mcp_config_path,
-        images: images,
-        append_system_prompt: append_system_prompt,
-        model: model,
-        effort: effort,
-        dangerously_skip_permissions: dangerously_skip_permissions,
-        debug: debug,
-        auto_compact_window: auto_compact_window
-      )
-    else
-      command = build_command(
-        prompt: prompt,
-        session_id: session_id,
-        mcp_config_path: mcp_config_path,
-        append_system_prompt: append_system_prompt,
-        model: model,
-        effort: effort,
-        dangerously_skip_permissions: dangerously_skip_permissions,
-        debug: debug
-      )
-      spawn_process(command, working_dir: working_dir, has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
-    end
+    flags = { session_id: session_id, mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt,
+              model: model, effort: effort, dangerously_skip_permissions: dangerously_skip_permissions, debug: debug }
+    command = images.present? ? build_stream_json_command(**flags) : print_mode(build_command(**flags))
+    spawn_process(command, working_dir: working_dir, stdin_content: stdin_for(prompt, images),
+                  has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
   end
 
   # Resume an existing Claude CLI session
@@ -170,36 +136,15 @@ class ClaudeCliAdapter
   def resume(session_id:, working_dir:, prompt: nil, images: nil, mcp_config_path: nil,
              append_system_prompt: nil, model: nil, effort: nil, dangerously_skip_permissions: true, debug: false,
              auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
-    # Use stdin-based delivery for images or large prompts to avoid ARG_MAX limits
-    use_stdin = images.present? || large_prompt?(prompt)
-
-    if use_stdin
-      resume_with_stdin(
-        session_id: session_id,
-        working_dir: working_dir,
-        prompt: prompt,
-        images: images,
-        mcp_config_path: mcp_config_path,
-        append_system_prompt: append_system_prompt,
-        model: model,
-        effort: effort,
-        dangerously_skip_permissions: dangerously_skip_permissions,
-        debug: debug,
-        auto_compact_window: auto_compact_window
-      )
-    else
-      command = build_resume_command(
-        session_id: session_id,
-        prompt: prompt,
-        mcp_config_path: mcp_config_path,
-        append_system_prompt: append_system_prompt,
-        model: model,
-        effort: effort,
-        dangerously_skip_permissions: dangerously_skip_permissions,
-        debug: debug
-      )
-      spawn_process(command, working_dir: working_dir, has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
+    flags = { session_id: session_id, mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt,
+              model: model, effort: effort, dangerously_skip_permissions: dangerously_skip_permissions, debug: debug }
+    # With no prompt, the CLI just continues the conversation.
+    command = if images.present? then build_stream_json_resume_command(**flags)
+    elsif prompt.present? then print_mode(build_resume_command(**flags))
+    else build_resume_command(**flags)
     end
+    spawn_process(command, working_dir: working_dir, stdin_content: stdin_for(prompt.presence, images),
+                  has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
   end
 
   # Spawn an idle Claude Code process for WarmProcessPool.
@@ -274,7 +219,7 @@ class ClaudeCliAdapter
   # operator-facing session logs. Part of the RuntimeCliAdapter contract — each
   # runtime owns its own representation so callers never re-fabricate a
   # binary+flags string (which is how Codex sessions ended up logging "claude").
-  # The verbose --append-system-prompt value is omitted and the prompt is
+  # The system prompt is omitted and the prompt is
   # truncated; this is a debugging summary, not an exact reproduction.
   def command_summary(session_id:, prompt:, mcp_config_path: nil, resume: false)
     parts = [ binary_name, "--dangerously-skip-permissions" ]
@@ -309,55 +254,9 @@ class ClaudeCliAdapter
 
   private
 
-  # Check if a prompt is large enough to require stdin-based delivery
-  #
-  # @param prompt [String, nil] The prompt to check
-  # @return [Boolean] True if prompt exceeds LARGE_PROMPT_THRESHOLD
-  def large_prompt?(prompt)
-    return false if prompt.blank?
-    prompt.bytesize > LARGE_PROMPT_THRESHOLD
-  end
-
-  # Execute using stream-json input mode (for images or large prompts)
-  #
-  # This method uses the -p (print) mode with stream-json input/output to send
-  # the prompt to Claude. The process receives the message via stdin pipe.
-  #
-  # IMPORTANT: This uses -p mode which is single-turn and exits after response.
-  # For multi-turn sessions, the session_id persists the conversation.
-  def execute_with_stdin(prompt:, session_id:, working_dir:, mcp_config_path:, images:,
-                         append_system_prompt:, model:, effort:, dangerously_skip_permissions:, debug:,
-                         auto_compact_window:)
-    command = build_stream_json_command(
-      session_id: session_id,
-      mcp_config_path: mcp_config_path,
-      append_system_prompt: append_system_prompt,
-      model: model,
-      effort: effort,
-      dangerously_skip_permissions: dangerously_skip_permissions,
-      debug: debug
-    )
-
-    message_json = build_message_json(prompt: prompt, images: images)
-    spawn_process_with_stdin(command, working_dir: working_dir, stdin_content: message_json, has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
-  end
-
-  # Resume using stream-json input mode (for images or large prompts)
-  def resume_with_stdin(session_id:, working_dir:, prompt:, images:, mcp_config_path:,
-                        append_system_prompt:, model:, effort:, dangerously_skip_permissions:, debug:,
-                        auto_compact_window:)
-    command = build_stream_json_resume_command(
-      session_id: session_id,
-      mcp_config_path: mcp_config_path,
-      append_system_prompt: append_system_prompt,
-      model: model,
-      effort: effort,
-      dangerously_skip_permissions: dangerously_skip_permissions,
-      debug: debug
-    )
-
-    message_json = build_message_json(prompt: prompt, images: images)
-    spawn_process_with_stdin(command, working_dir: working_dir, stdin_content: message_json, has_mcp: mcp_config_path.present?, auto_compact_window: auto_compact_window)
+  # What the CLI reads on stdin, in the format the command asks it to expect.
+  def stdin_for(prompt, images)
+    images.present? ? build_message_json(prompt: prompt, images: images) : prompt
   end
 
   # Build command for stream-json mode (new session)
@@ -368,7 +267,7 @@ class ClaudeCliAdapter
     cmd << "--debug" if debug
     cmd << "--model" << model if model.present?
     cmd << "--effort" << effort if effort.present?
-    cmd << "--append-system-prompt" << append_system_prompt if append_system_prompt.present?
+    append_system_prompt_file(cmd, append_system_prompt)
     cmd << "--input-format" << "stream-json"
     cmd << "--output-format" << "stream-json"
     cmd << "--verbose"
@@ -385,7 +284,7 @@ class ClaudeCliAdapter
     cmd << "--debug" if debug
     cmd << "--model" << model if model.present?
     cmd << "--effort" << effort if effort.present?
-    cmd << "--append-system-prompt" << append_system_prompt if append_system_prompt.present?
+    append_system_prompt_file(cmd, append_system_prompt)
     cmd << "--mcp-config" << mcp_config_path if mcp_config_path
     cmd << "--input-format" << "stream-json"
     cmd << "--output-format" << "stream-json"
@@ -481,111 +380,48 @@ class ClaudeCliAdapter
     end
   end
 
-  # Spawn process with stdin input (for stream-json mode)
-  #
-  # CRITICAL: stdin MUST be delivered through a pipe, not a regular file.
-  # Claude CLI's `--input-format stream-json` reader only consumes stdin when it
-  # is a pipe (a non-seekable stream). When stdin is a regular file, the CLI
-  # silently reads nothing, processes no message, and exits 0 — which means an
-  # image/large-prompt follow-up gets dropped with no error (this was the bug
-  # where a follow-up with an image attachment never reached the agent). We feed
-  # the payload via an IO.pipe and write it from a background thread so the
-  # caller never blocks on the OS pipe buffer (~64KB) for large base64 payloads.
-  def spawn_process_with_stdin(command, working_dir:, stdin_content:, has_mcp: false, auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
-    validate_spawn_args!(command, working_dir)
-    @logger.info "Spawning Claude CLI with stream-json: #{command.join(' ')}"
+  # Answer what is on stdin, then exit.
+  def print_mode(command) = command.insert(1, "-p")
 
-    stderr_log_path = self.class.stderr_log_path(working_dir)
-
-    # For mock testing, handle stderr differently
-    stderr_file = if !@file_system.is_a?(RealFileSystemAdapter)
-      @file_system.write(stderr_log_path, "")
-      File.open(File::NULL, "w")
-    else
-      open_stderr_log(stderr_log_path)
-    end
-
-    # Deliver stdin through a pipe (NOT a regular file — see method comment).
-    # The child reads from `stdin_reader`; we write the payload to `stdin_writer`
-    # on a background thread and close it to signal EOF.
-    stdin_reader, stdin_writer = IO.pipe
-
-    env_vars = build_claude_spawn_env(working_dir: working_dir, has_mcp: has_mcp, auto_compact_window: auto_compact_window)
-
-    pid = @process_manager.spawn(
-      env_vars,
-      *confine_session_command(command, working_dir),
-      chdir: working_dir,
-      pgroup: true,
-      in: stdin_reader,
-      out: File::NULL,
-      err: stderr_file
-    )
-
-    # The child holds its own dup of the read end; close ours so the pipe has a
-    # single reader and the child sees EOF once the writer closes.
-    stdin_reader.close
-    stderr_file.close
-
-    # Write the payload from a background thread. Writing inline would block the
-    # caller once the payload exceeds the OS pipe buffer (~64KB) until the child
-    # drains it — large base64 image payloads routinely exceed that. Errno::EPIPE
-    # (child exited early) and IOError (writer already closed) are expected and
-    # benign here.
-    Thread.new do
-      stdin_writer.write(stdin_content)
-    rescue Errno::EPIPE, IOError
-      # Child closed stdin before consuming everything — nothing to do.
-    ensure
-      stdin_writer.close unless stdin_writer.closed?
-    end
-
-    { pid: pid, stderr_log_path: stderr_log_path }
-  rescue ClaudeSpawnEnv::MissingCredentialsError
-    # Not a spawn fault — the pool has nothing to hand the child. Let it through
-    # unwrapped so ProcessLifecycleManager can report it as the configuration
-    # problem it is rather than page on it as a runtime failure.
-    stdin_reader&.close unless stdin_reader&.closed?
-    stdin_writer&.close unless stdin_writer&.closed?
-    stderr_file&.close
-    raise
-  rescue => e
-    stdin_reader&.close unless stdin_reader&.closed?
-    stdin_writer&.close unless stdin_writer&.closed?
-    stderr_file&.close
-    raise ClaudeCliError, "Failed to spawn Claude CLI via stdin: #{e.message}"
+  def build_command(session_id:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
+    text_command(mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt, model: model, effort: effort,
+                 dangerously_skip_permissions: dangerously_skip_permissions, debug: debug) << "--session-id" << session_id
   end
 
-  def build_command(prompt:, session_id:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
+  def build_resume_command(session_id:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
+    text_command(mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt, model: model, effort: effort,
+                 dangerously_skip_permissions: dangerously_skip_permissions, debug: debug) << "--resume" << session_id
+  end
+
+  def text_command(mcp_config_path:, append_system_prompt:, model:, effort:, dangerously_skip_permissions:, debug:)
     cmd = [ "claude" ]
     cmd << "--dangerously-skip-permissions" if dangerously_skip_permissions
     append_disallowed_tools(cmd)
     cmd << "--debug" if debug
     cmd << "--model" << model if model.present?
     cmd << "--effort" << effort if effort.present?
-    cmd << "--append-system-prompt" << append_system_prompt if append_system_prompt.present?
+    append_system_prompt_file(cmd, append_system_prompt)
     cmd << "--mcp-config" << mcp_config_path if mcp_config_path
-    cmd << "--session-id" << session_id
-    # Use "--" to signal end of options, so prompts starting with dashes
-    # (e.g., "---- forked conversation") are not interpreted as unknown flags
-    cmd << "--" << prompt
     cmd
   end
 
-  def build_resume_command(session_id:, prompt:, mcp_config_path:, append_system_prompt:, model: nil, effort: nil, dangerously_skip_permissions:, debug:)
-    cmd = [ "claude" ]
-    cmd << "--dangerously-skip-permissions" if dangerously_skip_permissions
-    append_disallowed_tools(cmd)
-    cmd << "--debug" if debug
-    cmd << "--model" << model if model.present?
-    cmd << "--effort" << effort if effort.present?
-    cmd << "--append-system-prompt" << append_system_prompt if append_system_prompt.present?
-    cmd << "--mcp-config" << mcp_config_path if mcp_config_path
-    cmd << "--resume" << session_id
-    # Use "--" to signal end of options, so prompts starting with dashes
-    # (e.g., "---- forked conversation") are not interpreted as unknown flags
-    cmd << "--" << prompt if prompt.present?
-    cmd
+  # Pass the system prompt as a file, readable only by the session. Written while the
+  # config directory is being prepared: SessionUid::Sandbox hands it to the session's uid
+  # with the rest of that directory, after this and before the spawn.
+  def append_system_prompt_file(cmd, system_prompt)
+    return if system_prompt.blank?
+
+    cmd << "--append-system-prompt-file" << write_system_prompt(system_prompt)
+  end
+
+  def write_system_prompt(system_prompt)
+    raise ClaudeCliError, "Cannot pass a system prompt without a Zimmer session id" if @zimmer_session_id.blank?
+
+    path = File.join(ClaudeSessionConfigDirectory.ensure_for(@zimmer_session_id), SYSTEM_PROMPT_FILENAME)
+    SessionUid::PathGuard.open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, 0o600) do |file|
+      file.write(system_prompt)
+    end
+    path
   end
 
   # Append --disallowedTools with the DISALLOWED_TOOLS list, unconditionally.
@@ -595,7 +431,8 @@ class ClaudeCliAdapter
     cmd.concat(DISALLOWED_TOOLS)
   end
 
-  def spawn_process(command, working_dir:, has_mcp: false, auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
+  # @param stdin_content [String, nil] what the CLI reads, or nil for an empty stdin
+  def spawn_process(command, working_dir:, stdin_content: nil, has_mcp: false, auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
     validate_spawn_args!(command, working_dir)
     @logger.info "Spawning Claude CLI: #{command.join(' ')}"
 
@@ -614,21 +451,25 @@ class ClaudeCliAdapter
 
     env_vars = build_claude_spawn_env(working_dir: working_dir, has_mcp: has_mcp, auto_compact_window: auto_compact_window)
 
-    pid = @process_manager.spawn(
-      env_vars,
-      *confine_session_command(command, working_dir),
-      chdir: working_dir,
-      pgroup: true,
-      in: File::NULL,
-      out: File::NULL,
-      err: stderr_file
-    )
+    pid = PromptStdin.feed(stdin_content) do |stdin|
+      @process_manager.spawn(
+        env_vars,
+        *confine_session_command(command, working_dir),
+        chdir: working_dir,
+        pgroup: true,
+        in: stdin,
+        out: File::NULL,
+        err: stderr_file
+      )
+    end
 
     stderr_file.close
 
     { pid: pid, stderr_log_path: stderr_log_path }
   rescue ClaudeSpawnEnv::MissingCredentialsError
-    # See #spawn_process_with_stdin: a configuration problem, not a spawn fault.
+    # Not a spawn fault — the pool has nothing to hand the child. Let it through
+    # unwrapped so ProcessLifecycleManager can report it as the configuration
+    # problem it is rather than page on it as a runtime failure.
     stderr_file&.close
     raise
   rescue => e

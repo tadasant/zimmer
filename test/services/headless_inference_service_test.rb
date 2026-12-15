@@ -117,9 +117,11 @@ class HeadlessInferenceServiceTest < ActiveSupport::TestCase
     # Headless inference is currently fulfilled by the Claude CLI in `-p` mode.
     # This pins the concrete backing command so a change to it is deliberate.
     command_captured = nil
+    prompt_captured = nil
 
     @mock_process_manager.spawn_hook = ->(command, options) do
       command_captured = command
+      prompt_captured = File.read(options[:in][0])
       if options[:out].is_a?(Array)
         File.write(options[:out][0], "Response")
       elsif options[:out].is_a?(String)
@@ -138,7 +140,8 @@ class HeadlessInferenceServiceTest < ActiveSupport::TestCase
     refute command_captured.include?("--dangerously-skip-permissions")
     assert_equal "opus", command_captured[command_captured.index("--model") + 1]
     assert command_captured.include?("-p")
-    assert command_captured.include?("Test prompt")
+    assert_equal "Test prompt", prompt_captured
+    refute command_captured.include?("Test prompt"), "an argv is readable by every process in the container"
   end
 
   test "uses floating opus alias instead of inheriting host default model" do

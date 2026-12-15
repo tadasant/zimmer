@@ -10,7 +10,7 @@
 #
 #   pi -p --mode json --session-dir <dir> --session-id <uuid> \
 #      --model <provider/id> --append-system-prompt <file> \
-#      --approve -e <ext> ... -- <prompt>
+#      --approve -e <ext> ... -- [@<image> ...]   (prompt on stdin)
 #
 # - `-p/--print` is Pi's non-interactive mode: process the prompt and exit.
 # - `--mode json` streams session events as JSONL on stdout. Zimmer discards
@@ -37,7 +37,8 @@
 #   and plugin extensions are configured through the environment rather than a
 #   flag — see #apply_air_bridge_env.
 # - `@<path>` attaches a file (including images) to the message.
-# - `--` ends option parsing so a prompt beginning with a dash is not read as a flag.
+# - `--` ends option parsing, so an attachment path is never read as a flag.
+# - Piped stdin is the message. Pi trims it and runs it as it would an argument.
 #
 # == Differences from CodexRuntimeAdapter ==
 #
@@ -132,14 +133,13 @@ class PiRuntimeAdapter
     self.class.validate_working_dir!(working_dir)
 
     command = build_command(
-      prompt: prompt,
       session_id: session_id,
       working_dir: working_dir,
       images: images,
       append_system_prompt: append_system_prompt,
       model: model
     )
-    spawn_process(command, working_dir: working_dir)
+    spawn_process(command, working_dir: working_dir, prompt: prompt.presence)
   end
 
   # Resume an existing Pi session with an optional follow-up prompt.
@@ -162,14 +162,13 @@ class PiRuntimeAdapter
     self.class.validate_working_dir!(working_dir)
 
     command = build_command(
-      prompt: prompt,
       session_id: session_id,
       working_dir: working_dir,
       images: images,
       append_system_prompt: append_system_prompt,
       model: model
     )
-    spawn_process(command, working_dir: working_dir)
+    spawn_process(command, working_dir: working_dir, prompt: prompt.presence)
   end
 
   # The CLI binary this adapter spawns. Part of the RuntimeCliAdapter contract.
@@ -218,7 +217,7 @@ class PiRuntimeAdapter
   # Build the `pi -p` command. One builder serves both execute and resume,
   # because `--session-id` is what distinguishes "start" from "continue" and it
   # is present either way.
-  def build_command(prompt:, session_id:, working_dir:, images:, append_system_prompt:, model:)
+  def build_command(session_id:, working_dir:, images:, append_system_prompt:, model:)
     cmd = [ binary_name, "-p", "--mode", "json", "--approve" ]
     cmd << "--session-dir" << PiTranscriptSource.session_directory(working_directory: working_dir)
     cmd << "--session-id" << session_id.to_s if session_id.present?
@@ -229,11 +228,10 @@ class PiRuntimeAdapter
 
     PiExtensions.resolved_paths(file_system: @file_system).each { |path| cmd << "-e" << path }
 
-    # Everything after `--` is message content, so a prompt starting with a dash
-    # cannot be mistaken for a flag.
+    # The prompt is not here: `pi -p` takes piped stdin as the message, and an argv is
+    # readable by every process in the container (PromptStdin).
     cmd << "--"
     append_images(cmd, images)
-    cmd << prompt if prompt.present?
     cmd
   end
 
@@ -271,7 +269,7 @@ class PiRuntimeAdapter
   # its own group (pgroup: true) so the whole tree can be terminated, and
   # stdin/stdout are detached (the transcript pipeline reads Pi's session JSONL
   # rather than stdout).
-  def spawn_process(command, working_dir:)
+  def spawn_process(command, working_dir:, prompt: nil)
     self.class.validate_working_dir!(working_dir)
 
     @logger.info "Spawning Pi CLI: #{command.join(' ')}"
@@ -314,18 +312,21 @@ class PiRuntimeAdapter
     # The provider credential Pi resolves per request. Without this the key set on
     # the Inference page's Pi tab reaches the store and stops there.
     env_vars = apply_provider_key(env_vars)
-    # Last, so the clone's env file cannot override it. A no-op until SessionUid covers Pi.
+    # Last, so the clone's env file cannot override it. SessionUid does not
+    # cover Pi: this refuses the spawn where it isolates every session, and is a no-op elsewhere.
     env_vars = apply_session_uid_env(env_vars, working_dir)
 
-    pid = @process_manager.spawn(
-      env_vars,
-      *confine_session_command(command, working_dir),
-      chdir: working_dir,
-      pgroup: true,
-      in: File::NULL,
-      out: File::NULL,
-      err: stderr_file
-    )
+    pid = PromptStdin.feed(prompt) do |stdin|
+      @process_manager.spawn(
+        env_vars,
+        *confine_session_command(command, working_dir),
+        chdir: working_dir,
+        pgroup: true,
+        in: stdin,
+        out: File::NULL,
+        err: stderr_file
+      )
+    end
 
     stderr_file.close
 
