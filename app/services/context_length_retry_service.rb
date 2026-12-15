@@ -354,7 +354,7 @@ class ContextLengthRetryService
   # @param working_directory [String] The working directory
   # @return [Symbol] :success, :exhausted, or recursive call result
   def attempt_recovery_retry(working_directory)
-    session.reload
+    with_db_retry { session.reload }
 
     if BUDGET.exhausted?(session)
       add_log("All compact attempts exhausted", level: "warning")

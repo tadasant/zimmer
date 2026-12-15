@@ -2,9 +2,10 @@
 
 # One auto-recovery retry budget, declared once and read everywhere.
 #
-# Zimmer bounds nine distinct auto-recovery loops — SIGTERM retry, API-error retry,
+# Zimmer bounds ten distinct auto-recovery loops — SIGTERM retry, API-error retry,
 # signal-death resume, MCP connection retry, context-length compact, session-id
-# conflict recovery, empty-turn restart, silent recovery restart, lost-clone recovery.
+# conflict recovery, empty-turn restart, silent recovery restart, lost-clone recovery,
+# database-outage resume.
 # Each one counts its attempts in a `session.metadata` key, stamps when it last fired,
 # has a maximum, and clears a set of keys once the process has been stable again for a
 # while. Those four facts used to live in five different classes, in three naming
@@ -185,9 +186,7 @@ class RetryBudget
     Reset.new(previous_count: previous_count, elapsed_seconds: elapsed)
   end
 
-  # --- The nine budgets ------------------------------------------------------------
-  #
-  # Key strings and maxima are exactly what each loop used before this object existed.
+  # --- The ten budgets -------------------------------------------------------------
 
   SIGTERM = define(
     name: :sigterm,
@@ -345,5 +344,20 @@ class RetryBudget
     clears: %w[lost_clone_recovery_count last_lost_clone_recovery_at],
     label: "Lost-clone recovery",
     counter_label: "Lost-clone recovery counter"
+  )
+
+  # Bounds Sessions::ResumeAfterDatabaseOutage, which a five-minute sweep drives. A minute
+  # of stability proves nothing there: a database that goes away every few minutes would
+  # hand the budget back between attempts. Three inside the window is a database that is
+  # not coming back on its own.
+  DATABASE_OUTAGE = define(
+    name: :database_outage,
+    key: "database_outage_recovery_count",
+    max: 3,
+    stamp: "last_database_outage_recovery_at",
+    clears: %w[database_outage_recovery_count last_database_outage_recovery_at],
+    label: "Database-outage resume",
+    counter_label: "Database-outage resume counter",
+    reset_after: 30.minutes.to_i
   )
 end

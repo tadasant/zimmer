@@ -113,6 +113,18 @@ class CleanupOrphanedSessionsJob < ApplicationJob
       )
     end
 
+    # And sessions whose turn ended because the database went away.
+    Sessions::ResumeAfterDatabaseOutage.candidates.find_each do |session|
+      # Asked first, because claiming clears the failure from the session. One that cannot be
+      # continued keeps saying why it stopped.
+      next if validate_session_for_continue(session).any?
+      next unless Sessions::ResumeAfterDatabaseOutage.claim!(session)
+
+      continued_count += 1 if continue_recovered_session(session)
+    rescue => e
+      Rails.logger.error "[CleanupOrphanedSessionsJob] Error resuming session #{session.id} after a database outage: #{e.message}"
+    end
+
     if continued_count > 0
       Rails.logger.info "[CleanupOrphanedSessionsJob] Auto-continued #{continued_count} recovery-paused session(s)"
     end

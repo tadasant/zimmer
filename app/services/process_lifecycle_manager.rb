@@ -665,7 +665,7 @@ class ProcessLifecycleManager
   # @return [ExitDecision, nil] a decision that ends exit handling, or nil to continue
   def exit_handling_preflight(working_dir)
     # Check session status before making retry decisions
-    session.reload
+    with_db_retry { session.reload }
     unless session.running?
       add_log("Session no longer running (status: #{session.status}), skipping exit handling", level: "info")
       @mutex.synchronize { @state = :idle }
@@ -826,7 +826,7 @@ class ProcessLifecycleManager
       # We must sync state immediately to prevent race conditions
       @mutex.synchronize do
         # Reload session to get the PID stored by retry service
-        session.reload
+        with_db_retry { session.reload }
         @current_pid = session.metadata&.dig("process_pid")
         @stderr_log_path = rebuilt_stderr_log_path
         @state = :running
@@ -1016,7 +1016,7 @@ class ProcessLifecycleManager
       # We must sync state immediately to prevent race conditions
       @mutex.synchronize do
         # Reload session to get the PID stored by compact service
-        session.reload
+        with_db_retry { session.reload }
         @current_pid = session.metadata&.dig("process_pid")
         @stderr_log_path = rebuilt_stderr_log_path
         @state = :running
@@ -1122,6 +1122,8 @@ class ProcessLifecycleManager
     )
 
     new_pid = spawn_result[:pid]
+    # Known from here on, so a failure below still leaves the job a process to clean up.
+    @mutex.synchronize { @current_pid = new_pid }
 
     add_log(
       "Spawned continuation process with PID #{new_pid}",
@@ -1144,6 +1146,10 @@ class ProcessLifecycleManager
 
     ExitDecision.new(action: :continue)
   rescue => e
+    # Not a failed continuation: the job's own rescue records it as a lost database, which
+    # is what gets the session resumed.
+    raise if DatabaseRetry.lost_connection?(e)
+
     add_log("Failed to continue after #{reason}: #{e.message}", level: "error")
     @logger.error("#{reason.capitalize} continuation failed", error: e.message)
     @mutex.synchronize { @state = :idle }
@@ -1301,7 +1307,7 @@ class ProcessLifecycleManager
   # Note: Called while in :handling_exit state. Must transition to :running
   # on success or :idle on failure before returning.
   def handle_session_id_conflict(working_dir)
-    session.reload
+    with_db_retry { session.reload }
     attempt = SESSION_ID_CONFLICT_BUDGET.next_attempt(session)
 
     if SESSION_ID_CONFLICT_BUDGET.exhausted?(session)
@@ -1378,7 +1384,7 @@ class ProcessLifecycleManager
       return ExitDecision.new(action: :aborted)
     end
 
-    session.reload
+    with_db_retry { session.reload }
 
     prompt = recovery_prompt
     unless prompt.present?
@@ -1442,6 +1448,8 @@ class ProcessLifecycleManager
     )
 
     new_pid = spawn_result[:pid]
+    # Known from here on, so a failure below still leaves the job a process to clean up.
+    @mutex.synchronize { @current_pid = new_pid }
 
     add_log("Fresh start recovery successful, spawned PID #{new_pid}", level: "info")
 
@@ -1463,6 +1471,8 @@ class ProcessLifecycleManager
 
     ExitDecision.new(action: :continue)
   rescue => e
+    raise if DatabaseRetry.lost_connection?(e) # as in #spawn_continuation
+
     error_msg = "Fresh start recovery after #{reason} failed: #{e.message}"
     add_log(error_msg, level: "error")
     @logger.error("Fresh start recovery failed", reason: reason, error: e.message)
@@ -1504,7 +1514,7 @@ class ProcessLifecycleManager
   # Whether a normal-looking exit should be answered by restarting the turn
   # because the runtime never wrote anything. See #handle_empty_turn.
   def empty_turn_recovery_needed?(working_dir)
-    session.reload
+    with_db_retry { session.reload }
     return false if EMPTY_TURN_BUDGET.exhausted?(session)
     return false if recovery_prompt.blank?
 
@@ -1659,7 +1669,7 @@ class ProcessLifecycleManager
   def wait_and_confirm_still_running
     STATUS_CONFIRMATION_CHECKS.times do |attempt|
       sleep(STATUS_CONFIRMATION_DELAY) if attempt > 0
-      session.reload
+      with_db_retry { session.reload }
       return false unless session.running?
     end
     true
@@ -2077,7 +2087,7 @@ class ProcessLifecycleManager
     case retry_result
     when :success
       @mutex.synchronize do
-        session.reload
+        with_db_retry { session.reload }
         @current_pid = session.metadata&.dig("process_pid")
         @stderr_log_path = rebuilt_stderr_log_path
         @state = :running
@@ -2167,7 +2177,7 @@ class ProcessLifecycleManager
     case result
     when :success
       @mutex.synchronize do
-        session.reload
+        with_db_retry { session.reload }
         @current_pid = session.metadata&.dig("process_pid")
         @stderr_log_path = rebuilt_stderr_log_path
         @state = :running

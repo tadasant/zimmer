@@ -82,7 +82,8 @@ class SlackErrorReply
 
   # Failures Zimmer resumes by itself: DeploymentRecoveryJob picks up a session a deploy killed, and
   # McpOauthResumeService one that was waiting on an MCP server's OAuth. Neither is the end of the
-  # request, so neither gets the "failed" reply.
+  # request, so neither gets the "failed" reply. Nor does a session a database outage ended, which
+  # Sessions::ResumeAfterDatabaseOutage answers for.
   RECOVERABLE_EXCEPTION_CLASSES = %w[GoodJob::InterruptError].freeze
   RECOVERABLE_FAILURE_REASONS = %w[oauth_required].freeze
 
@@ -217,7 +218,8 @@ class SlackErrorReply
 
   def recoverable_failure?
     RECOVERABLE_EXCEPTION_CLASSES.include?(metadata["exception_class"]) ||
-      RECOVERABLE_FAILURE_REASONS.include?(metadata["failure_reason"])
+      RECOVERABLE_FAILURE_REASONS.include?(metadata["failure_reason"]) ||
+      Sessions::ResumeAfterDatabaseOutage.owed?(session)
   end
 
   # Waiting on inference quota: the account pool is out, or the spot gate is holding it for quota.

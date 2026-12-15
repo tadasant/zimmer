@@ -300,7 +300,78 @@ class DatabaseRetryTest < ActiveSupport::TestCase
     assert_match(/terminating connection/, error.message)
   end
 
+  # --- Outliving an outage (#1801) ---
+
+  test "a lost connection is retried for a minute while outlasting an outage, with capped waits" do
+    host = host_on_a_clock
+
+    result = DatabaseRetry.outlast_outages do
+      host.with_db_retry { host.delays.sum < 60 ? refuse_connection : :back }
+    end
+
+    assert_equal :back, result
+    assert_equal DatabaseRetry::OUTAGE_MAX_DELAY, host.delays.max
+  end
+
+  test "an outage longer than the budget still raises, and later calls do not wait it out again" do
+    host = host_on_a_clock
+
+    DatabaseRetry.outlast_outages do
+      assert_raises(ActiveRecord::ConnectionNotEstablished) { host.with_db_retry { refuse_connection } }
+      assert_in_delta DatabaseRetry::OUTAGE_BUDGET, host.delays.sum, DatabaseRetry::OUTAGE_MAX_DELAY
+
+      host.delays.clear
+      assert_raises(ActiveRecord::ConnectionNotEstablished) { host.with_db_retry { refuse_connection } }
+      assert_equal [ 0.5, 1.0 ], host.delays
+    end
+  end
+
+  test "pool exhaustion and deadlocks keep the attempt limit while outlasting an outage" do
+    [ ActiveRecord::ConnectionTimeoutError, ActiveRecord::Deadlocked ].each do |error|
+      host = host_on_a_clock
+      DatabaseRetry.outlast_outages do
+        assert_raises(error) { host.with_db_retry { raise error, "busy" } }
+      end
+      assert_equal [ 0.5, 1.0 ], host.delays, error.name
+    end
+  end
+
+  test "a connection lost inside a transaction keeps the attempt limit" do
+    host = host_on_a_clock
+    DatabaseRetry.outlast_outages do
+      ActiveRecord::Base.transaction(requires_new: true) do
+        assert_raises(ActiveRecord::ConnectionNotEstablished) { host.with_db_retry { refuse_connection } }
+      end
+    end
+    assert_equal [ 0.5, 1.0 ], host.delays
+  end
+
+  test "the longer budget ends with its block and does not reach other threads" do
+    DatabaseRetry.outlast_outages do
+      assert DatabaseRetry.current_outage
+      assert_nil Thread.new { DatabaseRetry.current_outage }.value
+      assert DatabaseRetry.outage_tolerant_thread { DatabaseRetry.current_outage }.value
+    end
+    assert_nil DatabaseRetry.current_outage
+  end
+
   private
+
+  # A host whose waits move the clock the outage budget is measured on.
+  def host_on_a_clock
+    now = 0.0
+    DatabaseRetry.stubs(:monotonic_now).returns(now)
+    Host.new.tap do |host|
+      host.define_singleton_method(:sleep) do |seconds|
+        super(seconds)
+        DatabaseRetry.stubs(:monotonic_now).returns(now += seconds)
+      end
+    end
+  end
+
+  def refuse_connection
+    raise ActiveRecord::ConnectionNotEstablished, "connection refused"
+  end
 
   # `pg_terminate_backend` signals the backend and returns without waiting for it to
   # die, so a statement issued immediately afterwards can still land on a live

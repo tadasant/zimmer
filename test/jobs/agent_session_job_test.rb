@@ -6878,13 +6878,13 @@ class AgentSessionJobTest < ActiveJob::TestCase
   end
 
   # Tests for SIGTERM retry counter reset functionality (issue pulsemcp/agents#459)
-  test "every budget but the two no-output ones shares the 60-second reset threshold" do
+  test "every budget but the no-output and database-outage ones shares the 60-second reset threshold" do
     assert_equal 60, RetryBudget::DEFAULT_RESET_AFTER
-    # Every budget but the empty-turn restart and the silent-recovery restart shares
-    # it. RetryBudgetTest owns the assertion about which ones depart from it, and why
-    # they have to: both fire only while the session is producing nothing, so "the
-    # process has been up a minute" is not evidence the incident is over.
-    off_default = RetryBudget.all - [ RetryBudget::EMPTY_TURN, RetryBudget::SILENT_RECOVERY ]
+    # RetryBudgetTest owns the assertion about which ones depart from it, and why they
+    # have to: for each, "the process has been up a minute" is not evidence the incident
+    # is over.
+    off_default = RetryBudget.all -
+      [ RetryBudget::EMPTY_TURN, RetryBudget::SILENT_RECOVERY, RetryBudget::DATABASE_OUTAGE ]
     assert_equal [ 60 ], off_default.map(&:reset_after).uniq
   end
 

@@ -630,6 +630,7 @@ class Session < ApplicationRecord
     recovery_refused_superseded_by
     stranded_sleep_rescues
     stranded_sleep_abandoned
+    database_outage_recovery_abandoned
     deliberate_sleep_at
     orphaned_trigger_fire_reported_at
   ] + SpotSessionPause::METADATA_KEYS + Sessions::StopRecord::STOP_KEYS).freeze

@@ -800,7 +800,7 @@ class ApiErrorRetryService
   # @param working_directory [String] The working directory
   # @return [Symbol] :success, :exhausted, :aborted
   def execute_retry(working_directory)
-    session.reload
+    with_db_retry { session.reload }
     current_retry_count = BUDGET.count_for(session)
 
     if BUDGET.exhausted?(session)

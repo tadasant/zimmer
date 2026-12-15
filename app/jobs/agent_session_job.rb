@@ -316,7 +316,8 @@ class AgentSessionJob < ApplicationJob
   around_perform do |job, block|
     LIVE_EXECUTIONS.add(job.job_id)
     begin
-      block.call
+      # The agent does not need the database, so a restart of it must not end the turn.
+      DatabaseRetry.outlast_outages { block.call }
     ensure
       LIVE_EXECUTIONS.delete(job.job_id)
     end
@@ -334,7 +335,8 @@ class AgentSessionJob < ApplicationJob
   # to a thread that overruns it (see LogStream#stop!). Sized for the common case
   # rather than the worst one: a typical stop lands in the 0.5s sleep and returns in
   # well under a second, while a stop that lands inside a retrying LogBuffer#flush
-  # pays DatabaseRetry's 0.5s + 1.0s backoff first and can legitimately exceed this.
+  # pays DatabaseRetry's backoff first and can legitimately exceed this, by up to
+  # DatabaseRetry::OUTAGE_BUDGET while the database is away.
   # That overrun is logged, not escalated.
   LOG_STREAM_STOP_TIMEOUT = 5
 
@@ -407,6 +409,13 @@ class AgentSessionJob < ApplicationJob
       joined
     end
   end
+
+  # How many monitoring passes in a row, less than LOST_PASS_WINDOW seconds apart, may be
+  # cut short by a lost connection before the turn ends. Each one has already waited for
+  # the database to answer, so this only bounds a pass that keeps failing while a plain
+  # read succeeds.
+  MAX_LOST_PASSES = 10
+  LOST_PASS_WINDOW = 60
 
   # Upper bound (characters) on the exception message persisted into
   # metadata["exception_message"] when a session fails. The actionable part of a
@@ -531,7 +540,7 @@ class AgentSessionJob < ApplicationJob
       monitor_pid = options.fetch("monitor_pid", options.fetch(:monitor_pid, monitor_pid))
     end
 
-    session = Session.find(session_id)
+    session = with_db_retry { Session.find(session_id) }
     clone_path = nil
     # The directory the runtime CLI is spawned in — the clone root, or a
     # subdirectory of it when the session has an agent root. Every path through
@@ -2018,17 +2027,19 @@ class AgentSessionJob < ApplicationJob
         # another writer set between this job's last read and this line survives. The
         # reload is still needed — the may_start?/may_resume? branch below reads the
         # session's STATUS, which an external actor may have moved while we spawned.
-        session.reload
+        with_db_retry { session.reload }
         # Drop any stale interrupt_terminate_pid from a prior turn as we record
         # the new pid: it targeted a different (now-dead) process, and clearing
         # it here closes the theoretical window where the OS recycles that pid for
         # this fresh process and the worker loop mistakes the new turn for the
         # interrupted one.
-        session.record_agent_process!(
-          process_pid,
-          { "runtime_started" => true },
-          [ "interrupt_terminate_pid" ]
-        )
+        with_db_retry do
+          session.record_agent_process!(
+            process_pid,
+            { "runtime_started" => true },
+            [ "interrupt_terminate_pid" ]
+          )
+        end
 
         # Now that process_pid is stored, transition to running (unless clone-only).
         #
@@ -2110,10 +2121,17 @@ class AgentSessionJob < ApplicationJob
         last_attempt && [ last_attempt, monitoring_started_at ].max
       end
 
+      lost_passes = 0
+      last_lost_pass_at = nil
+      answering_exit = false
+      pass_began_at = nil
+
       loop do
         loop_iteration += 1
+        answering_exit = false
+        pass_began_at = DatabaseRetry.monotonic_now
         # 1. Check if session was archived or paused externally
-        session.reload
+        with_db_retry { session.reload }
         if session.archived?
           log_buffer.add(
             "Session archived, terminating process",
@@ -2348,6 +2366,7 @@ class AgentSessionJob < ApplicationJob
         # This must happen BEFORE timeout check to avoid marking completed sessions as failed
         wait_result = lifecycle_manager.wait_nonblock
         if wait_result
+          answering_exit = true
           pid, status = wait_result
 
           # Process has exited - do one final transcript poll
@@ -2364,7 +2383,7 @@ class AgentSessionJob < ApplicationJob
             when :continue
               # Retry was successful - continue monitoring the new process
               # Update local variables from session metadata (retry service stored new PID there)
-              session.reload
+              with_db_retry { session.reload }
               process_pid = session.metadata&.dig("process_pid")
               stderr_log_path = session.stderr_log_path
               first_output = next_first_output.start!
@@ -2384,7 +2403,7 @@ class AgentSessionJob < ApplicationJob
               # queued message instead would re-spawn straight into the same quota
               # or auth wall. Read the park markers rather than sniffing the error
               # string, so every park routes the same way.
-              parked = parked_exit?(session.reload)
+              parked = parked_exit?(with_db_retry { session.reload })
               # A decision that carries a reason is a stop, not a finished turn — a
               # quota wall past its re-check ceiling, or one whose re-check could not
               # be scheduled — and is recorded as one even though nothing parked it.
@@ -2420,13 +2439,15 @@ class AgentSessionJob < ApplicationJob
                 "#{runtime_label} CLI failed: #{exit_decision.error_message}",
                 level: "error"
               )
-              session.merge_metadata!(
-                {
-                  "failure_reason" => failure_reason_for(exit_decision.error_message),
-                  "exit_status" => exit_decision.error_message
-                },
-                %w[transcript_recovery_expected transcript_recovery_base_line_count]
-              )
+              with_db_retry do
+                session.merge_metadata!(
+                  {
+                    "failure_reason" => failure_reason_for(exit_decision.error_message),
+                    "exit_status" => exit_decision.error_message
+                  },
+                  %w[transcript_recovery_expected transcript_recovery_base_line_count]
+                )
+              end
               session.fail! if session.may_fail?
             when :aborted
               # Session status changed (e.g., user paused) - just log and exit
@@ -2449,6 +2470,7 @@ class AgentSessionJob < ApplicationJob
         # 3. Fallback process detection using signal 0 (handles zombie processes)
         # Process.wait may not detect exit if the process became a zombie
         unless lifecycle_manager.running?
+          answering_exit = true
           log_buffer.add(
             "Process #{process_pid} no longer running (detected via signal check)",
             level: "warning"
@@ -2481,7 +2503,7 @@ class AgentSessionJob < ApplicationJob
           if exit_decision&.action == :continue
             # A recovery spawned a replacement process — keep monitoring it rather
             # than ending the turn. Same bookkeeping as section 2's :continue.
-            session.reload
+            with_db_retry { session.reload }
             process_pid = session.metadata&.dig("process_pid")
             stderr_log_path = session.stderr_log_path
             first_output = next_first_output.start!
@@ -2499,13 +2521,15 @@ class AgentSessionJob < ApplicationJob
               "#{runtime_label} CLI failed: #{exit_decision.error_message}",
               level: "error"
             )
-            session.merge_metadata!(
-              {
-                "failure_reason" => failure_reason_for(exit_decision.error_message),
-                "exit_status" => exit_decision.error_message
-              },
-              %w[transcript_recovery_expected transcript_recovery_base_line_count]
-            )
+            with_db_retry do
+              session.merge_metadata!(
+                {
+                  "failure_reason" => failure_reason_for(exit_decision.error_message),
+                  "exit_status" => exit_decision.error_message
+                },
+                %w[transcript_recovery_expected transcript_recovery_base_line_count]
+              )
+            end
             session.fail! if session.may_fail?
           when :aborted
             # Someone else owns this exit (the session left running, another job took
@@ -2523,7 +2547,7 @@ class AgentSessionJob < ApplicationJob
             # pending_sleep, and must not hand off to a queued message that would
             # re-spawn into the same wall. Read the markers rather than the error
             # string, matching section 2.
-            parked_reason = session.reload.metadata&.dig("auth_outage_reason")
+            parked_reason = with_db_retry { session.reload }.metadata&.dig("auth_outage_reason")
             parked = parked_exit?(session)
             if parked || exit_decision&.error_message.present?
               log_buffer.add(
@@ -2658,10 +2682,33 @@ class AgentSessionJob < ApplicationJob
         # Process exit detection via wait_nonblock is very cheap (non-blocking syscall),
         # and the main work (transcript polling) only happens when there are changes.
         sleep 0.5
+      rescue *DatabaseRetry::RETRYABLE_EXCEPTIONS => e
+        # The connection was lost partway through a pass, outside any with_db_retry. Every
+        # step is decided afresh from the row, so wait for the database and go round again
+        # with the agent untouched.
+        #
+        # Not once an exit is being answered. Its status has been collected and a recovery
+        # may already have spawned a replacement, so a second go could put two agents on
+        # the clone. That turn ends in the rescue below and the orphan sweep resumes it.
+        raise if answering_exit || !DatabaseRetry.lost_connection?(e)
+
+        # Measured to the start of this pass: the pass itself may have spent the whole
+        # outage budget before it got here.
+        lost_passes = 0 if last_lost_pass_at && pass_began_at - last_lost_pass_at > LOST_PASS_WINDOW
+        lost_passes += 1
+        raise if lost_passes > MAX_LOST_PASSES
+
+        Rails.logger.warn(
+          "[AgentSessionJob] Session #{session.id} lost the database while monitoring PID #{process_pid} " \
+          "(#{e.class}: #{e.message.to_s.squish}); leaving the agent running and waiting for it"
+        )
+        with_db_retry { session.reload }
+        last_lost_pass_at = DatabaseRetry.monotonic_now
+        sleep 0.5
       end
 
       job_type = follow_up_prompt.present? ? "Follow-up" : "Session"
-      session.reload
+      with_db_retry { session.reload }
       if session.failed?
         log_buffer.add(
           "#{job_type} job ended with failed session status: #{failed_session_detail(session)}",
@@ -2684,7 +2731,7 @@ class AgentSessionJob < ApplicationJob
       log_buffer.flush
 
       # Clear running_job_id when this job is no longer supervising a process.
-      session.update!(running_job_id: nil)
+      with_db_retry { session.update!(running_job_id: nil) }
 
     # NOTE: GoodJob::InterruptError is NOT caught here. GoodJob's InterruptErrors
     # extension raises it in an around_perform callback BEFORE perform() runs,
@@ -2769,6 +2816,7 @@ class AgentSessionJob < ApplicationJob
         )
 
         if parked
+          note_database_outage_resume(session, e, attachments: images.present? || files.present?, log_buffer: log_buffer)
           # Broadcast status immediately for snappy UI updates, as the other park
           # paths do, rather than waiting for the transition's commit callback.
           @broadcast_service.session_status(session)
@@ -2795,7 +2843,7 @@ class AgentSessionJob < ApplicationJob
       WarmProcessPool.finish!(@warm_process, session: session) if @warm_process
 
       # Flush any remaining logs first
-      log_buffer.flush if log_buffer&.any?
+      flush_without_masking(session, log_buffer)
       # Stop log streaming thread
       log_streaming_thread&.stop!
 
@@ -2815,8 +2863,7 @@ class AgentSessionJob < ApplicationJob
       # A handed-off process is exempt from all of it. This job stopped supervising it on
       # purpose, and the job that took ownership is the one responsible for terminating it
       # and for cleaning up the clone it is still using.
-      if session && !handed_off_process
-        session.reload
+      if session && !handed_off_process && reread_for_cleanup(session, process_pid)
         if session.archived?
           # Kill the process; leave the clone alone.
           #
@@ -2896,6 +2943,55 @@ class AgentSessionJob < ApplicationJob
   end
 
   private
+
+  # A parked turn says nothing will be retried. For one the database ended that is only true
+  # when it carried attachments, which the park does not keep: re-sending the prompt without
+  # them would be a different request, so that one is left for a person.
+  def note_database_outage_resume(session, error, attachments:, log_buffer:)
+    return unless DatabaseRetry.lost_connection?(error)
+    return session.merge_metadata!(Sessions::ResumeAfterDatabaseOutage::ABANDONED_KEY => Time.current.iso8601) if attachments
+
+    log_buffer.add(
+      "The database was unreachable, so this one is retried: Zimmer delivers the prompt itself within a few " \
+      "minutes. There is no need to send it again.",
+      level: "info"
+    )
+    log_buffer.flush
+  end
+
+  # The last flush of a turn, from its `ensure` block. Lost log lines must not replace the
+  # exception that is ending the turn, or skip the cleanup after it.
+  def flush_without_masking(session, log_buffer)
+    log_buffer.flush if log_buffer&.any?
+  rescue *DatabaseRetry::RETRYABLE_EXCEPTIONS => e
+    Rails.logger.error(
+      "[AgentSessionJob] Session #{session&.id}: the turn's last log lines were not saved (#{e.class}: #{e.message})"
+    )
+  end
+
+  # Re-read the row the `ensure` block decides from.
+  #
+  # With no database there is no telling whether this session is over, so a process the row
+  # names is left running: recovery re-attaches to it once the database is back. One the row
+  # does not name is ended, because nothing could find it and the next turn would start a
+  # second agent beside it.
+  #
+  # @return [Boolean] false when the row could not be read and cleanup must be skipped
+  def reread_for_cleanup(session, process_pid)
+    with_db_retry { session.reload }
+    true
+  rescue *DatabaseRetry::RETRYABLE_EXCEPTIONS => e
+    # The last metadata read or written successfully. A write that failed is not in it.
+    unrecorded = process_pid && session.metadata&.dig("process_pid").to_i != process_pid.to_i
+    Rails.logger.error(
+      "[AgentSessionJob] Session #{session.id}: could not re-read the session to clean up after its turn " \
+      "(#{e.class}: #{e.message}); #{unrecorded ? "ending unrecorded" : "leaving"} PID #{process_pid.inspect}"
+    )
+    if unrecorded
+      ProcessTerminationService.new(process_pid: process_pid, process_manager: @process_manager).terminate
+    end
+    false
+  end
 
   # Has this monitoring job been sent for a process the session no longer has?
   #
@@ -3444,6 +3540,16 @@ class AgentSessionJob < ApplicationJob
       content: "Job interrupted before it finished (worker shutdown, or its row was re-picked): #{error.message}",
       level: "warning"
     )
+
+    # The job died but its agent did not. A database outage longer than the turn waits for
+    # does this: the worker is still up, and only the job lost its connection. Re-attach
+    # rather than pause, because resuming would end a healthy agent mid-turn. `:alive` is
+    # proof that this is the process the row names, on this machine; after a deploy it is
+    # gone and this does not fire.
+    if session.running? && AgentProcessLiveness.status(session) == :alive
+      SessionRecoveryService.new(session, process_manager: @process_manager).recover
+      return
+    end
 
     # `waiting` is reached three different ways, and the branch here used to force
     # all of them through waiting → running → needs_input.
@@ -4802,7 +4908,7 @@ class AgentSessionJob < ApplicationJob
   def poll_and_broadcast_transcript(session)
     # Skip polling if another job has taken over this session (Bug pulsemcp/agents#550)
     # This prevents duplicate broadcasts during job transitions
-    session.reload
+    with_db_retry { session.reload }
     if session.running_job_id.present? && session.running_job_id != job_id
       Rails.logger.debug "[AgentSessionJob] Skipping transcript poll - another job (#{session.running_job_id}) owns this session"
       return nil  # Return nil (waiting) to avoid incrementing failure counter
@@ -6377,7 +6483,7 @@ class AgentSessionJob < ApplicationJob
   def start_log_streaming(session, process_pid, stderr_log_path, working_directory)
     stop_flag = Concurrent::AtomicBoolean.new(false)
 
-    thread = Thread.new do
+    thread = DatabaseRetry.outage_tolerant_thread do
       # Thread-local log buffer for streaming logs
       thread_log_buffer = LogBuffer.new(session)
       stderr_position = 0
