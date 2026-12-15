@@ -7944,8 +7944,15 @@ in the store reads as configured there, and a session that selects it fails with
   own token while the credential file exists.
 - **Other repositories.** With the default `repository` scope, a session's token reaches its own
   repository only: `gh` against a sibling repository fails, and the `public-github-write-guard` hook
-  cannot read another repository's visibility. Set
-  `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to widen it to the installation.
+  cannot read another repository's visibility. Name the agent root in
+  `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS` to give its sessions every repository the owner's
+  installation covers, or set `ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE=installation` to give it to
+  every session. There is nothing in between: a token cannot be limited to a chosen few repositories.
+- **The repository a session was created against.** A token is minted for the repository recorded on the
+  session, not for wherever `origin` points. A session that repoints `origin` to its own fork mid-way
+  keeps a token for the original repository.
+- **Forks of a session on a listed root.** A forked session records no agent root, so it gets neither the
+  root's `installation` scope nor its further owners.
 - **Other owners.** A session reaches another owner's repositories only when the operator lists that
   owner in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` and the App is installed there. Such a token covers
   the App's whole installation on that owner, whatever the repository scope. An owner without an
@@ -7961,7 +7968,7 @@ in the store reads as configured there, and a session that selects it fails with
   which a session running as the same user can still read from disk.
 - **Sessions share a uid without `ZIMMER_SESSION_UID`.** Every session then runs as the same user,
   so a session that goes looking can read another session's credential file under
-  `~/.zimmer/github-app-credentials/`. Each token is scoped and short-lived, but the files are not
+  `~/.zimmer/github-app-credentials/`, including one with `installation` scope. Each token is scoped and short-lived, but the files are not
   isolated from one another. With per-session uids each session's directory is its own uid's.
 - **Isolated sessions do not get the stored login.** With `ZIMMER_SESSION_UID`, a session whose mint
   failed (`on_with_fallback`) or that has no App token falls back only to a seeded `GH_TOKEN` for

@@ -166,4 +166,22 @@ class GithubAppSessionTokenJobsTest < ActiveJob::TestCase
       assert_nil GithubAppSessionToken.active.find_by!(session_id: session.id).last_error
     end
   end
+
+  test "refresh: a live session's own token wider than the configuration is narrowed at once, not at expiry" do
+    session = sessions(:running)
+    session.update_columns(git_root: "https://github.com/tadasant/zimmer.git", metadata: { "agent_root_key" => "gate" })
+    wide = GithubAppSessionTokens.mint_for_spawn!(session_id: session.id, repository: "tadasant/zimmer", client: @client,
+                                                  scope: "installation")
+    ENV["ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS"] = "gate"
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client)
+    assert_equal wide, File.read(GithubAppSessionTokens.credential_file(session.id)), "still listed: untouched"
+
+    ENV.delete("ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS")
+    GithubAppSessionTokenRefreshJob.perform_now(client: @client)
+
+    assert_includes @api.revoked, wide
+    assert_equal "repository", GithubAppSessionToken.active.find_by!(session_id: session.id).repository_scope
+  ensure
+    ENV.delete("ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS")
+  end
 end

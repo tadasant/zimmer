@@ -22,7 +22,8 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
 
   VARIABLES = %w[
     ZIMMER_GITHUB_APP_SESSION_TOKENS ZIMMER_GITHUB_APP_ID ZIMMER_GITHUB_CREDENTIAL_ROUTING GH_TOKEN
-    GH_TOKEN__PULSEMCP ZIMMER_GITHUB_DEFAULT_OWNER
+    GH_TOKEN__PULSEMCP ZIMMER_GITHUB_DEFAULT_OWNER ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS
+    ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE
   ].freeze
 
   LONG_LIVED_MAP = {
@@ -47,6 +48,8 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
   end
 
   def host = Host.new(logger: @logger, session_id: @session.id)
+
+  def record_repository(slug) = @session.update_columns(git_root: "https://github.com/#{slug}.git")
 
   # --- switch off: the long-lived behaviour, unchanged ----------------------------------
 
@@ -102,7 +105,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
     GithubAppSessionTokens.stubs(:client).returns(api.client)
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("tadasant/zimmer")
+    record_repository("tadasant/zimmer")
 
     env = host.apply!({}, "/clone")
 
@@ -134,7 +137,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
     GithubAppSessionTokens.stubs(:client).returns(stub("client"))
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).returns(nil)
+    @session.update_columns(git_root: "/srv/local/checkout")
     GithubAppSessionTokens.expects(:mint_for_spawn!).never
 
     env = host.apply!({}, "/clone")
@@ -148,7 +151,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
     GithubAppSessionTokens.stubs(:client).returns(stub("client"))
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).returns("tadasant/zimmer")
+    record_repository("tadasant/zimmer")
     GithubAppSessionTokens.stubs(:mint_for_spawn!).raises(GithubAppSessionTokens::MintError, "GitHub answered 500")
 
     error = assert_raises(GithubAppSessionTokens::MintError) { host.apply!({}, "/clone") }
@@ -160,7 +163,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on_with_fallback"
     GithubAppSessionTokens.stubs(:client).returns(stub("client"))
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).returns("tadasant/zimmer")
+    record_repository("tadasant/zimmer")
     GithubAppSessionTokens.stubs(:mint_for_spawn!).raises(GithubAppSessionTokens::MintError, "GitHub answered 500")
     GithubTokens.stubs(:owner_for_working_directory).returns("tadasant")
     ErrorReporter.expects(:report_message).with(includes("fell back"), has_entry(fingerprint: [ "github-app-session-token-fallback" ]))
@@ -176,7 +179,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
     GithubAppSessionTokens.stubs(:client).returns(nil)
     GithubTokens.stubs(:owner_for_working_directory).returns("tadasant")
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("tadasant/zimmer")
+    record_repository("tadasant/zimmer")
     ErrorReporter.expects(:report_message).with(anything, has_entry(fingerprint: [ "github-app-session-token-not-configured" ]))
 
     assert_equal "github_pat_tadasant", host.apply!({}, "/clone")["GH_TOKEN"]
@@ -185,7 +188,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
   test "switch set, no App, and a clone that is not a github.com repository: nothing to report" do
     ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
     GithubAppSessionTokens.stubs(:client).returns(nil)
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/local").returns(nil)
+    @session.update_columns(git_root: "/srv/local/checkout")
     ErrorReporter.expects(:report_message).never
 
     host.apply!({}, "/local")
@@ -208,7 +211,7 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     @session.update_columns(metadata: (@session.metadata || {}).merge("agent_root_key" => "gate"))
     ENV["ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS"] = "gate:other-org, other-root:never"
     GithubAppSessionTokens.stubs(:client).returns(api.client)
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("tadasant/zimmer")
+    record_repository("tadasant/zimmer")
 
     host.apply!({}, "/clone")
 
@@ -245,16 +248,114 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
     original_base = ENV["ZIMMER_GITHUB_APP_API_BASE_URL"]
     ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = api.base_url
     GithubAppSessionTokens.stubs(:clients).returns(GithubAppSessionTokens::Clients.new(env: env, chain: store.chain))
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/clone").returns("second-org/repo")
-    GithubAppSessionTokens.stubs(:repository_for_working_directory).with("/other").returns("tadasant/zimmer")
+    record_repository("second-org/repo")
 
     minted = host.apply!({}, "/clone")
     assert_equal "777", api.minted.fetch(minted["GH_TOKEN"])[:app_id]
 
+    record_repository("tadasant/zimmer")
     ErrorReporter.expects(:report_message).with(includes("ZIMMER_GITHUB_APP_ID is unset"), anything)
     assert_nil host.apply!({}, "/other")["ZIMMER_GITHUB_APP_CREDENTIAL_FILE"], "no App for tadasant: the long-lived path"
   ensure
     original_base.nil? ? ENV.delete("ZIMMER_GITHUB_APP_API_BASE_URL") : ENV["ZIMMER_GITHUB_APP_API_BASE_URL"] = original_base
     api&.stop
+  end
+
+  # --- scope per agent root -----------------------------------------------------------
+
+  # Spawn `session` for real against the fake and return its env and the repositories its
+  # own token was narrowed to (nil for the whole installation).
+  def spawn_scope(api, session, working_dir = "/clone")
+    GithubAppSessionTokens.stubs(:client).returns(api.client)
+    env = Host.new(logger: @logger, session_id: session.id).apply!({}, working_dir)
+    [ env, api.minted.fetch(env["GH_TOKEN"])[:body]["repositories"] ]
+  end
+
+  def with_wide_root(entry = "gate")
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on"
+    ENV["ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS"] = entry
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 })
+    record_repository("tadasant/zimmer")
+    yield api
+  ensure
+    api&.stop
+  end
+
+  def record_root(session, root)
+    session.update_columns(metadata: (session.metadata || {}).merge("agent_root_key" => root))
+  end
+
+  test "a listed agent root spawns on the whole installation; every other session on its own repository" do
+    with_wide_root do |api|
+      env, repositories = spawn_scope(api, @session)
+      assert_equal [ "zimmer" ], repositories, "a session with no root"
+      assert_equal "tadasant/zimmer", env["ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY"]
+
+      record_root(@session, "ordinary")
+      assert_equal [ "zimmer" ], spawn_scope(api, @session).last, "an unlisted root"
+
+      record_root(@session, "gate")
+      env, repositories = spawn_scope(api, @session)
+      assert_nil repositories
+      assert env.key?("ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY")
+      assert_nil env["ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY"]
+    end
+  end
+
+  test "repointing the clone's origin changes neither the repository nor the scope of the next turn's token" do
+    with_wide_root do |api|
+      Dir.mktmpdir do |clone|
+        system("git", "init", "-q", clone, exception: true)
+        system("git", "-C", clone, "remote", "add", "origin", "https://github.com/other-org/private.git", exception: true)
+
+        env, repositories = spawn_scope(api, @session, clone)
+        assert_equal [ "zimmer" ], repositories
+        assert_equal "tadasant", env["ZIMMER_GITHUB_DEFAULT_OWNER"]
+
+        record_root(@session, "gate")
+        env, = spawn_scope(api, @session, clone)
+        assert_equal 42, api.minted.fetch(env["GH_TOKEN"])[:installation_id], "a wide root stays on its own owner"
+      end
+    end
+  end
+
+  test "nothing a session can write reads as its agent root: custom metadata, config, or sharing the root's repository" do
+    with_wide_root("zimmer") do |api|
+      root = AgentRootsConfig.find("zimmer")
+      @session.update_columns(git_root: root.url, subdirectory: root.subdirectory, metadata: {},
+                              custom_metadata: { "agent_root_key" => "zimmer", "agent_root" => "zimmer" },
+                              config: (@session.config || {}).merge("agent_root_key" => "zimmer"))
+      assert_equal "zimmer", @session.reload.agent_root_key, "the display fallback does place it on the root"
+
+      assert_equal [ GithubAppSessionTokens.repository_for_session(@session).split("/").last ],
+                   spawn_scope(api, @session).last
+    end
+  end
+
+  test "on_with_fallback: the long-lived token is the recorded owner's, wherever origin points" do
+    LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on_with_fallback"
+    record_repository("tadasant/zimmer")
+    GithubTokens.stubs(:owner_for_working_directory).returns("pulsemcp")
+    GithubAppSessionTokens.stubs(:mint_for_spawn!).raises(GithubAppSessionTokens::MintError, "GitHub answered 500")
+
+    [ stub("client"), nil ].each do |client|
+      GithubAppSessionTokens.stubs(:client).returns(client)
+      env = host.apply!({}, "/clone")
+      assert_equal "github_pat_tadasant", env["GH_TOKEN"], client ? "a failed mint" : "no App configured"
+      assert_equal "tadasant", env["ZIMMER_GITHUB_DEFAULT_OWNER"]
+    end
+  end
+
+  test "on_with_fallback: a session that breaks its own credential file gets a failed spawn, not the long-lived token" do
+    LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
+    with_wide_root do |api|
+      ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on_with_fallback"
+      GithubAppSessionTokens.stubs(:client).returns(api.client)
+      FileUtils.mkdir_p(File.join(GithubAppSessionTokens.credential_file(@session.id), "blocker"))
+
+      assert_raises(GithubAppSessionTokens::RecordError) { host.apply!({}, "/clone") }
+      assert_empty api.live_tokens, "the token it minted is revoked"
+    end
   end
 end
