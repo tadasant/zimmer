@@ -445,7 +445,43 @@ class WorkerWedgeAlertTest < ActiveSupport::TestCase
     assert_includes details, WorkerWedgeAlert::RUNBOOK
   end
 
+  test "a silent sysbox-fs is reported as that, and not as a wedge" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0)) }
+
+    assert_equal "sysbox-fs is not answering in the worker on zimmer-host", sent[:title]
+    assert_includes sent[:details], "`docker exec` into it works"
+    assert_includes sent[:details], "got no answer (no answer within 20s)"
+    assert_includes sent[:details], WorkerWedgeAlert::SYSBOXFS_RUNBOOK
+    assert_includes sent[:details], "Do not restart sysbox-fs on its own"
+    assert_not_includes sent[:details], "OOM"
+  end
+
+  test "a blocked exec is not described as a working one" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("exec", 3)) }
+
+    assert_includes sent[:details], "`docker exec` may not work either"
+    assert_not_includes sent[:details], "into it works"
+  end
+
+  test "waiting processes alone are not claimed as proof of sysbox-fs" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("waiting_processes", 8)) }
+
+    assert_includes sent[:details], "8 processes have been waiting on the same FUSE reads"
+    assert_includes sent[:details], "not proof"
+  end
+
   private
+
+  def sysboxfs_payload(evidence, waiting)
+    {
+      schema: 1, kind: "sysboxfs_hung", host: "zimmer-host", detected_at: "2026-12-15T10:27:00Z",
+      container: { id: "8f1c", name: "zimmer-worker", running: true },
+      sysboxfs: {
+        evidence: evidence, detail: "no answer within 20s", consecutive_failures: 3, waiting_processes: waiting
+      },
+      recovery: { attempted: false, outcome: "skipped", steps: "" }
+    }.to_json
+  end
 
   # Intercept the one call this service makes, and hand back what it was asked to send.
   def capture_alert

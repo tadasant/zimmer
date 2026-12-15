@@ -21,6 +21,7 @@ sidebar:
 | `docs_site` | Builds this documentation site |
 | `image_excludes_docs` | Asserts `docs/` is absent from the image build context — see [Deploying](/operate/deploying/#the-docs-never-ship-in-the-image) |
 | `shellcheck` | ShellCheck at `--severity=info` over every tracked `*.sh` file |
+| `watchdog-fuse-hang` | `scripts/worker-watchdog-fuse_test.py` — the worker watchdog against a real FUSE mount that stops answering, as root on a throwaway runner |
 | `all-checks-pass` | Aggregate gate — `needs:` every job above and fails unless each one succeeded or was skipped |
 
 ## The single branch-protection gate

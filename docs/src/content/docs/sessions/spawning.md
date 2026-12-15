@@ -1541,6 +1541,35 @@ blocked on a buffer nobody drains; a file has neither failure mode and is readab
 process is monitoring now. Both redirects open with `"w"`, so each spawn starts a log describing only
 its own run and a resumed or fresh-started turn never reads the previous run's thread id back.
 
+### A process that never speaks is ended
+
+A process can hang while starting: alive, never exiting, and never writing a line. The loop would
+wait on it for ever, holding an `agents` thread. `AgentFirstOutput` bounds that.
+
+The question is asked of the process, not the session. The transcript file is fingerprinted just
+before the spawn, and once the limit is reached any change to it settles the matter for the life of
+that process. Codex answers on its `--json` stream instead. So a long tool call or a slow model
+response is never judged, however long it runs. A recovery that spawns a replacement process gets its
+own limit. A job that re-attaches to a process another job spawned does not apply one.
+
+The limit is the MCP startup budget (`McpStartupTimeout`, 180s, or the longest any of the session's
+servers declares) plus two minutes: **five minutes** by default. Measured over 34 first starts on a
+production worker, the first transcript line came 2.7s after the spawn at p50 and 7.4s at p90.
+
+When it is reached, the turn is reported first: an ERROR log line, "Agent turn hung at startup",
+naming the session, runtime, pid and process state, plus a GlitchTip event. Then the process is
+killed. One blocked in an uninterruptible read does not die until the read returns, but the SIGKILL
+stays pending and it runs nothing more, so the turn ends either way and the thread goes back to the
+lane. Termination reads only `/proc/<pid>` and never runs `ps`, which reads files
+[sysbox-fs](/operate/nested-docker/#when-sysbox-fs-stops-answering) serves and would hang with it.
+
+A follow-up is [parked with its prompt kept](/sessions/lifecycle/), like any undelivered turn. A first
+turn fails with `failure_reason: "no_first_output"`, and restarting the session runs it again. If an
+earlier process in the same turn had already worked and its replacement hung, the turn fails with
+`"replacement_no_output"` instead and the prompt is not offered again, because it was delivered. A pause
+or a newer turn that arrives while the process is being killed is left as it is. Nothing is retried
+automatically: whatever hung one start will hang the next.
+
 ### Every exit polls the transcript one last time
 
 The loop leaves through several doors — the session was archived, it was paused into

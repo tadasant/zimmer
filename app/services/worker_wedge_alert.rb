@@ -83,6 +83,7 @@ class WorkerWedgeAlert
   }.freeze
 
   RUNBOOK = "https://docs.zimmer.tadasant.com/operate/nested-docker/#when-the-worker-wedges"
+  SYSBOXFS_RUNBOOK = "https://docs.zimmer.tadasant.com/operate/nested-docker/#when-sysbox-fs-stops-answering"
   ISSUE_502 = "#502 (https://github.com/tadasant/zimmer/issues/502)"
 
   # @param payload [String] the watchdog's incident JSON, read from stdin
@@ -146,8 +147,16 @@ class WorkerWedgeAlert
   # is an alarm nobody trusts the next time.
   def paused? = data["kind"].to_s == "paused"
 
+  # `docker exec` works, but sysbox-fs, the host daemon serving parts of the container's
+  # /proc and /sys, is not answering. Not a wedge by the signature above: the container is
+  # reachable and its running processes carry on. What cannot happen is a new agent
+  # process starting.
+  def sysboxfs_hung? = data["kind"].to_s == "sysboxfs_hung"
+  def sysboxfs = data["sysboxfs"].is_a?(Hash) ? data["sysboxfs"] : {}
+
   def title
     return "Worker watchdog reported a wedge (unreadable payload)" unless parsed?
+    return "sysbox-fs is not answering in the worker on #{host}" if sysboxfs_hung?
     return "No worker container running on #{host}" if absent?
     return "Worker container is paused on #{host}" if paused?
 
@@ -158,6 +167,7 @@ class WorkerWedgeAlert
     return unparseable_details unless parsed?
     return absent_details if absent?
     return paused_details if paused?
+    return sysboxfs_details if sysboxfs_hung?
 
     lines = [
       impact_sentence,
@@ -193,6 +203,43 @@ class WorkerWedgeAlert
     end
 
     lines.join("\n")
+  end
+
+  def sysboxfs_details
+    exec_blocked = sysboxfs["evidence"] == "exec"
+    opening = if exec_blocked
+      "The worker container is running, but a `runc` process is blocked on a FUSE read inside it, so `docker exec` " \
+      "may not work either. This is not the #502 wedge, whose exec fails at once."
+    else
+      "The worker container is running and `docker exec` into it works, but reads served by sysbox-fs on the host " \
+      "are not being answered."
+    end
+    seen = if exec_blocked
+      "#{sysboxfs["waiting_processes"] || "?"} processes have been waiting on FUSE reads since the last check. " \
+      "The watchdog has stopped starting new execs, because each would leave another process that cannot be killed."
+    elsif sysboxfs["evidence"] == "waiting_processes"
+      "A probe reading one file from each sysbox-fs mount was answered, but " \
+      "#{sysboxfs["waiting_processes"] || "?"} processes have been waiting on the same FUSE reads across checks. " \
+      "That fits a daemon answering some requests and not others; it is not proof that the filesystem is sysbox-fs."
+    else
+      "A process inside the container that reads one file from each sysbox-fs mount got no answer " \
+      "(#{truncate(sysboxfs["detail"].presence || "no detail", MAX_ERROR_CHARS)}). " \
+      "#{sysboxfs["waiting_processes"] || "?"} other processes have been waiting on FUSE reads since the last check."
+    end
+
+    <<~DETAILS
+      #{opening}
+
+      #{seen}
+
+      A new agent process reads those files while starting, so expect new turns to hang with no output until their first-output limit ends them. Jobs and agents already running may be unaffected, so queue throughput can look normal.
+
+      Host: #{host}
+      Container: #{container["name"].presence || "?"} (`#{container["id"].presence || "?"}`)
+      Detected: #{data["detected_at"].presence || "?"}, after #{sysboxfs["consecutive_failures"] || "?"} consecutive checks
+
+      The watchdog took no action, and the #502 recovery ladder does not apply. Ending sessions does not clear this: blocked processes ignore SIGKILL until their read returns. Do not restart sysbox-fs on its own, which leaves them stuck for good. Rebooting the host is what is known to clear them, and it ends every live session. Runbook: #{SYSBOXFS_RUNBOOK}
+    DETAILS
   end
 
   def paused_details

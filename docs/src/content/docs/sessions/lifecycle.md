@@ -1915,7 +1915,9 @@ rest in `needs_input` instead, on five conditions:
 
 1. **No agent process was spawned by this job** — asked of `ProcessLifecycleManager#current_pid`
    and the job's own local pid. A turn that died after its process existed is a runtime fault with
-   a transcript to read, and still fails.
+   a transcript to read, and still fails. The exception is a process that
+   [never wrote anything](/sessions/spawning/#a-process-that-never-speaks-is-ended): there is no
+   transcript, and the turn is as undelivered as one that never spawned.
 2. **No further attempt is queued.** `AgentSessionJob` declares `retry_on` for `Timeout::Error`,
    `Errno::ECONNRESET` and `Errno::ETIMEDOUT`, and the catch-all re-raises — so a turn dying on one
    of those is *not over*, and another attempt will run this same prompt. Parking it would announce

@@ -616,10 +616,9 @@ detection needs no Rails and delivery needs no secret on the host.
 
 Production's deploy lives in the private companion repo and reaches its droplet differently.
 The installer takes what that path needs — `ZIMMER_WATCHDOG_SSH_EXTRA="-F <config>"` to reach
-the host, and `ZIMMER_WATCHDOG_RECOVER=0` for detect-and-alert only, because restarting the
-worker there would kill every in-flight agent session — so it converges the same script rather
-than reimplementing it. That step has not landed in the companion repo yet, so production has
-no watchdog today. Both variables are inert when unset. See
+the host, and `ZIMMER_WATCHDOG_RECOVER` to declare whether recovery is armed — so it converges
+the same script rather than reimplementing it, on every production deploy. A change to the script
+reaches production with the next one. Both variables are inert when unset. See
 [Calling it from a deploy that is not this one](/operate/deploying/#calling-it-from-a-deploy-that-is-not-this-one).
 
 ### What the page may claim
@@ -712,6 +711,49 @@ Before reaching for any of it, confirm the shape rather than assuming it. `dmesg
 oom-kill` names both the scope and the victim, and the two cases read differently: a
 `uid=1000` kill in the scope root is a plain-`runc` worker, which recovers on its own; the
 sysbox wedge carries the uid-shifted `uid=101000` and `task_memcg=.../init.scope`.
+
+## When sysbox-fs stops answering
+
+sysbox-fs is the host daemon that serves `/proc/sys`, `/proc/uptime`, `/proc/swaps` and parts of
+`/sys` to the worker container, over FUSE. If it stops answering, a process that reads one of those
+files blocks until it does. An agent CLI reads some of them while starting, so every new agent
+process hangs with no output. Nothing about the container looks wrong: it is running, `docker exec`
+works, jobs that do not read those files keep finishing, and the worker's heartbeat is fresh. On
+2026-12-15 that lasted five hours. The closest upstream match is
+[nestybox/sysbox#1018](https://github.com/nestybox/sysbox/issues/1018), a sysbox-fs deadlock in
+`fuse_flush` that no sysbox release fixes, so detecting it matters whatever version is pinned
+([#1792](https://github.com/tadasant/zimmer/issues/1792)).
+
+After its `docker exec` check passes, `zimmer-worker-watchdog` asks this second question, from the
+host and without reading a sysbox-fs file itself:
+
+| Evidence | How it is gathered |
+| --- | --- |
+| The probe | `docker exec` starts a shell named `zimmer-fsprobe` that reads files from each sysbox-fs mount. No answer within `ZIMMER_WATCHDOG_PROBE_TIMEOUT` (20s) counts |
+| Waiting processes | any process in the worker's cgroup with a thread blocked in the kernel's FUSE client on two checks in a row, waiting either for a reply or for an inode lock another blocked thread holds. Two or more count, even when the probe was answered, because the daemon can hang on one file and answer for the rest |
+
+Three checks in a row with either kind of evidence send a page titled "sysbox-fs is not answering in
+the worker", two to three minutes after the hang starts, or about a minute later when only waiting
+processes show it. It repeats hourly while the condition lasts.
+
+If the daemon answers nothing at all, `docker exec` itself blocks, in the `runc` that enters the
+container. An exec that times out with a `runc` process blocked on FUSE is reported as this, not as the
+wedge above, and no further exec is started while that process is still there.
+
+A read blocked in FUSE can ignore SIGKILL, so a hung probe cannot be cleaned up. The watchdog looks
+for the previous one before starting another, and while it is still there counts that as the failure.
+There is never more than one stuck probe per container, and it exits when its read returns. If the
+container's processes cannot be listed, the check is skipped and the journal says so.
+
+The watchdog does not restart anything here, whatever `ZIMMER_WATCHDOG_RECOVER` says, and the ladder
+above does not apply. The container is not wedged, and ending a session does not release its blocked
+processes. Do not restart `sysbox-fs` on its own either: as above, that orphans whatever is blocked in
+it until the host reboots. A host reboot is what is known to clear it. That ends every live session, so
+it is a person's call.
+
+`scripts/worker-watchdog-fuse_test.py` checks the kernel side of this against a real FUSE mount that
+stops answering. It needs root on a throwaway machine, so the `watchdog-fuse-hang` CI job runs it.
+Never run it on a worker.
 
 ## Kernel requirements
 

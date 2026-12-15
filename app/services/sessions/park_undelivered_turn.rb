@@ -36,7 +36,8 @@ module Sessions
   #
   # ## The five conditions, and why each one is load-bearing
   #
-  # 1. **Nothing was spawned.** The caller answers this from
+  # 1. **Nothing was spawned**, or what was spawned wrote nothing (`no_output`, from
+  #    AgentFirstOutput: the process hung while starting and was ended). The caller answers this from
   #    `ProcessLifecycleManager#current_pid` and its own local pid, so the question
   #    is "did THIS job start an agent", not "is there an agent somewhere". A turn
   #    that died after its process existed is a runtime fault with a transcript to
@@ -118,6 +119,8 @@ module Sessions
     # @param error [Exception] the exception #perform's catch-all caught
     # @param prompt [String, nil] the prompt this turn was carrying
     # @param spawned [Boolean] whether this job started an agent process
+    # @param no_output [Boolean] the process this job started never wrote anything, so
+    #   the turn is as undelivered as one that never spawned
     # @param retry_pending [Boolean] whether the caller is about to have this
     #   exception retried — see condition 2 in the class comment
     # @param log_buffer [LogBuffer, nil] the caller's buffer, so the disposition
@@ -128,17 +131,18 @@ module Sessions
       new(session, **kwargs).call
     end
 
-    def initialize(session, error:, prompt:, spawned:, retry_pending: false, log_buffer: nil)
+    def initialize(session, error:, prompt:, spawned:, no_output: false, retry_pending: false, log_buffer: nil)
       @session = session
       @error = error
       @prompt = prompt
       @spawned = spawned
+      @no_output = no_output
       @retry_pending = retry_pending
       @log_buffer = log_buffer
     end
 
     def call
-      return false if @spawned
+      return false if @spawned && !@no_output
       return false if @retry_pending
       return false if @prompt.blank?
 
@@ -171,7 +175,7 @@ module Sessions
       )
 
       add_log(
-        "This turn stopped before the agent started, so the prompt it was carrying was never delivered " \
+        "This turn stopped #{stopped_when}, so the prompt it was carrying was never delivered " \
         "(#{@error.class.name}). Nothing ran and nothing is retried — the session is coming to rest in the " \
         "action queue rather than failing where nobody looks. The prompt is kept below, and on the session " \
         "as `#{PROMPT_KEY}`, so it can be sent again by hand:\n\n" \
@@ -203,8 +207,8 @@ module Sessions
       parked = session.needs_input? || (came_to_rest && session.waiting?)
       if parked
         Rails.logger.warn(
-          "[Sessions::ParkUndeliveredTurn] Session #{session.id} parked in #{session.status}: its turn raised " \
-          "#{@error.class.name} before the agent started, and the prompt was never delivered"
+          "[Sessions::ParkUndeliveredTurn] Session #{session.id} parked in #{session.status}: its turn ended with " \
+          "#{@error.class.name} #{stopped_when}, and the prompt was never delivered"
         )
       end
       parked
@@ -220,6 +224,10 @@ module Sessions
     private
 
     attr_reader :session
+
+    def stopped_when
+      @no_output ? "before the agent wrote anything" : "before the agent started"
+    end
 
     def add_log(content, level:)
       @log_buffer&.add(content, level: level)

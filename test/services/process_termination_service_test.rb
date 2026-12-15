@@ -595,6 +595,30 @@ class ProcessTerminationServiceTest < ActiveSupport::TestCase
     assert result.success?, "a NoMethodError from the logging fallback must not be reported as a failed kill"
   end
 
+  # `ps` and the boot id both read files sysbox-fs serves. When an agent is hung because
+  # that daemon is silent, ending it must not ask the daemon anything.
+  test "ending a process reads nothing sysbox-fs serves" do
+    skip "needs /proc" unless File.exist?("/proc/self/stat")
+    AgentProcessLiveness.boot_id
+    pid = Process.spawn("sleep", "60", pgroup: true)
+    identity = AgentProcessLiveness.identity_for(pid)
+    asked = []
+    read = File.method(:read)
+    recording_read = lambda do |path, *rest|
+      asked << path.to_s if path.to_s.start_with?("/proc/sys", "/proc/uptime", "/proc/swaps")
+      read.call(path, *rest)
+    end
+
+    result = Open3.stub(:capture2, ->(*args) { asked << args.join(" "); [ "", nil ] }) do
+      File.stub(:read, recording_read) do
+        ProcessTerminationService.new(process_pid: pid, identity: identity).terminate
+      end
+    end
+
+    assert_equal :terminated, result.status
+    assert_empty asked
+  end
+
   # === Grandchild cleanup: the process group SIGKILL sweep ===
 
   test "terminate sweeps the process group with SIGKILL when members outlive the leader" do

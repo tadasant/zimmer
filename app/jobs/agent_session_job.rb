@@ -541,6 +541,9 @@ class AgentSessionJob < ApplicationJob
     # three: the adapter refuses to spawn without a working directory.
     working_directory = nil
     process_pid = nil
+    # Nil for a turn that re-attaches to a process another job spawned: when that one
+    # started is not known here, and its silence since is not startup.
+    first_output = nil
     stderr_log_path = nil
     log_streaming_thread = nil
     reusing_existing_clone = false
@@ -1910,6 +1913,11 @@ class AgentSessionJob < ApplicationJob
 
         @startup_stages.mark(:context)
 
+        # Taken before any prompt is handed over, so the process's first write is seen.
+        first_output = AgentFirstOutput.new(
+          session: session, working_directory: working_directory, file_system: @file_system
+        )
+
         # A claimed warm process takes the prompt instead of a new process being
         # spawned; any refusal there falls through to the ordinary spawn below.
         if @warm_process
@@ -1971,6 +1979,7 @@ class AgentSessionJob < ApplicationJob
 
         process_pid = spawn_result.pid
         stderr_log_path = spawn_result.stderr_log_path
+        first_output.start!
         @startup_stages.mark(:spawn)
         @startup_stages.report(log_buffer, warm_process: session.metadata&.dig("warm_process"),
                                            warm_clone: session.metadata&.dig("warm_clone"))
@@ -2347,6 +2356,8 @@ class AgentSessionJob < ApplicationJob
           # Use ProcessLifecycleManager to handle the exit decision
           # This encapsulates SIGTERM retry, context length recovery, etc.
           unless session.archived?
+            # For the process a recovery may spawn in there, as for the first one.
+            next_first_output = first_output_watch(session, working_directory, replacing: first_output)
             exit_decision = lifecycle_manager.handle_exit(status, working_dir: working_directory)
 
             case exit_decision.action
@@ -2356,6 +2367,7 @@ class AgentSessionJob < ApplicationJob
               session.reload
               process_pid = session.metadata&.dig("process_pid")
               stderr_log_path = session.stderr_log_path
+              first_output = next_first_output.start!
               # Restart every budget's stability clock: the process the reset logic
               # measures is this new one, whichever budget paid for it.
               last_retry_attempt_at = RetryBudget.all.index_with { Time.current }
@@ -2458,6 +2470,7 @@ class AgentSessionJob < ApplicationJob
           # there is no status, and inventing one would either spend a resume budget
           # on a death that may not have happened or assert a completion we cannot
           # see. See the method's own comment.
+          next_first_output = first_output_watch(session, working_directory, replacing: first_output)
           exit_decision =
             if session.archived?
               nil
@@ -2471,6 +2484,7 @@ class AgentSessionJob < ApplicationJob
             session.reload
             process_pid = session.metadata&.dig("process_pid")
             stderr_log_path = session.stderr_log_path
+            first_output = next_first_output.start!
             last_sigterm_retry_at = Time.current
             last_api_error_retry_at = Time.current
             last_signal_death_at = Time.current
@@ -2602,6 +2616,18 @@ class AgentSessionJob < ApplicationJob
         # and let handle_exit route to compact recovery on the next loop iteration.
         if check_and_handle_prompt_too_long_hang(session, process_pid, log_buffer)
           next
+        end
+
+        # 4d. A process that has written nothing in the time any healthy start takes is
+        # hung. End the turn so it gives its `agents` thread back.
+        if first_output&.overdue?
+          end_silent_turn(
+            session, process_pid, first_output,
+            runtime_label: runtime_label, prompt: follow_up_prompt, log_buffer: log_buffer
+          )
+          # Not `break`: the code after the loop reports a completed job and clears
+          # `running_job_id`, which may be a newer turn's by now.
+          return
         end
 
         # 5. Reset retry budgets whose process has been running successfully for the
@@ -5972,6 +5998,79 @@ class AgentSessionJob < ApplicationJob
   rescue => e
     Rails.logger.error "[AgentSessionJob] Error checking for prompt too long hang: #{e.message}"
     false
+  end
+
+  # The watch for a process a recovery spawns in place of one that exited. `replacing` is
+  # nil when this job re-attached to that one, and then it is assumed to have worked.
+  def first_output_watch(session, working_directory, replacing:)
+    AgentFirstOutput.new(
+      session: session, working_directory: working_directory, file_system: @file_system,
+      turn_had_output: replacing.nil? || replacing.turn_had_output?
+    )
+  end
+
+  # End a turn whose agent process never wrote anything (AgentFirstOutput).
+  #
+  # Reported before anything is signalled, so the report does not depend on the kill. The
+  # process may be in an uninterruptible wait, where SIGKILL stays pending until the read
+  # it is blocked on returns. ProcessTerminationService waits a bounded time and says so,
+  # and the turn ends either way: a process with a pending SIGKILL runs nothing more.
+  #
+  # Nothing is retried. What hangs one start hangs the next, and a retry would hold the
+  # thread for another whole limit.
+  #
+  # A follow-up comes to rest in the action queue with its prompt kept, like any other
+  # turn that was never delivered. A first turn fails, where `restart` runs it again. So
+  # does a turn whose earlier process worked and whose replacement hung: its prompt WAS
+  # delivered, and offering it to be sent again could repeat what it already did.
+  def end_silent_turn(session, process_pid, first_output, runtime_label:, prompt:, log_buffer:)
+    state = AgentProcessLiveness.process_snapshot(process_pid)&.fetch(:state)
+    message = "#{runtime_label} process #{process_pid} produced no first output in " \
+              "#{first_output.elapsed_seconds}s (limit #{first_output.limit_seconds}s, " \
+              "process state #{state || 'unknown'}#{' uninterruptible' if state == 'D'})"
+
+    Rails.logger.error("[AgentSessionJob] Agent turn hung at startup: session #{session.id}: #{message}; ending the turn")
+    ErrorReporter.report_message(
+      "Agent turn hung at startup",
+      level: :error,
+      context: {
+        source: "AgentSessionJob", details: message, session_id: session.id,
+        agent_runtime: session.agent_runtime, process_pid: process_pid, process_state: state
+      }
+    )
+    log_buffer.add("#{message}. Ending the turn.", level: "error")
+    log_buffer.flush
+
+    result = terminate_process(session, process_pid, log_buffer)
+    unless result&.success?
+      Rails.logger.warn(
+        "[AgentSessionJob] Session #{session.id}: hung process #{process_pid} did not die " \
+        "(#{result&.message}); it exits when the call it is blocked on returns"
+      )
+    end
+
+    # Ending a process that will not die takes seconds. A pause, an archive or a newer turn
+    # that arrived meanwhile has already settled what this session does next.
+    session.reload
+    unless session.in_turn_state? && session.running_job_id == job_id
+      log_buffer.add("The session moved on while its hung process was being ended; leaving it as it is", level: "info")
+      log_buffer.flush
+      return
+    end
+
+    replacement = first_output.turn_had_output?
+    parked = !replacement && Sessions::ParkUndeliveredTurn.call(
+      session, error: AgentFirstOutput::Timeout.new(message), prompt: prompt,
+      spawned: true, no_output: true, log_buffer: log_buffer
+    )
+    unless parked
+      reason = replacement ? AgentFirstOutput::REPLACEMENT_FAILURE_REASON : AgentFirstOutput::FAILURE_REASON
+      session.reload
+      session.merge_metadata!("failure_reason" => reason, "exit_status" => message)
+      session.fail! if session.may_fail?
+    end
+    remove_running_loader(session)
+    @broadcast_service.session_status(session.reload)
   end
 
   # Hand back every retry budget the running process has earned back.
