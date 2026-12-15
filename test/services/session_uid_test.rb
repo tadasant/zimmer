@@ -177,6 +177,101 @@ class SessionUidTest < ActiveSupport::TestCase
     assert_nil env["SSH_PRIVATE_KEY_PATH"]
   end
 
+  # --- A runtime that cannot be isolated ------------------------------------------------
+
+  ALL_ROOTS = { "ZIMMER_SESSION_UID" => "1", "ZIMMER_SESSION_UID_ROOTS" => nil,
+                "ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES" => nil }.freeze
+
+  test "an unisolated runtime is refused only where every root is isolated, unless permitted" do
+    unisolated = RuntimeRegistry.registered_runtimes - SessionUid::ISOLATED_RUNTIMES
+    assert_includes unisolated, "codex"
+
+    unisolated.each do |runtime|
+      assert SessionUid.runtime_refused?(runtime, FLAG_ON), runtime
+      refute SessionUid.runtime_refused?(runtime, {}), runtime
+      refute SessionUid.runtime_refused?(runtime, FLAG_ON.merge("ZIMMER_SESSION_UID_ROOTS" => "canary")), runtime
+      refute SessionUid.runtime_refused?(runtime, FLAG_ON.merge("ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES" => "x, #{runtime}")), runtime
+    end
+    SessionUid::ISOLATED_RUNTIMES.each { |runtime| refute SessionUid.runtime_refused?(runtime, FLAG_ON), runtime }
+  end
+
+  test "no session can be created on, or moved to, a refused runtime" do
+    session = create_session
+    existing = create_session(agent_runtime: "codex")
+
+    with_env(ALL_ROOTS) do
+      error = assert_raises(ActiveRecord::RecordInvalid) { create_session(agent_runtime: "codex") }
+      assert_match(/codex is turned off on this deployment.*ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES/, error.message)
+      assert_raises(ActiveRecord::RecordInvalid) { session.update!(agent_runtime: "pi") }
+
+      assert existing.update(title: "still editable"), "a row that predates the setting must stay saveable"
+    end
+    with_env(ALL_ROOTS.merge("ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES" => "codex")) do
+      assert create_session(agent_runtime: "codex").persisted?
+    end
+  end
+
+  # The session model is the one door to a runtime. Anything that goes around it, or a row
+  # from before the setting, meets this one.
+  test "nothing spawns as the app where every root is isolated" do
+    codex = create_session(agent_runtime: "codex")
+
+    with_env(ALL_ROOTS) do
+      [ codex.id, nil, 0 ].each do |id|
+        assert_raises(SessionUid::Refused, id.inspect) { SessionUid.context_for(id, working_dir: Dir.pwd) }
+      end
+    end
+    with_env(ALL_ROOTS.merge("ZIMMER_SESSION_UID_ROOTS" => "canary")) do
+      [ codex.id, nil, 0 ].each { |id| assert_nil SessionUid.context_for(id, working_dir: Dir.pwd) }
+    end
+  end
+
+  test "every runtime adapter's spawn reaches the refusal before a process starts" do
+    codex = create_session(agent_runtime: "codex")
+    adapters = RuntimeRegistry.registered_runtimes.map { |runtime| RuntimeRegistry.cli_adapter_class_for(runtime) } - [ ClaudeCliAdapter ]
+    assert_not_empty adapters
+
+    Dir.mktmpdir do |dir|
+      with_env(ALL_ROOTS) do
+        adapters.each do |adapter_class|
+          adapter = adapter_class.new
+          adapter.process_manager = MockProcessManager.new
+          adapter.zimmer_session_id = codex.id
+          error = assert_raises(StandardError, adapter_class.name) { adapter.execute(prompt: "go", session_id: "u", working_dir: dir) }
+          assert_match(/turned off on this deployment/, error.message)
+          assert_empty adapter.process_manager.spawned_processes
+        end
+      end
+    end
+  end
+
+  test "a refused runtime is not offered, and cannot be the deployment's default" do
+    with_env(ALL_ROOTS) do
+      assert_equal SessionUid::ISOLATED_RUNTIMES, AgentRootsConfig.available_runtimes
+      setting = AppSetting.new(default_runtime: "codex")
+      setting.valid?
+      assert_match(/turned off/, setting.errors[:default_runtime].join)
+      refute_match(/### Codex/, Mcp::Tools::GetConfigs.new(context: Mcp::Context.new(tool_groups: "sessions")).call("sections" => [ "models" ]).to_s)
+    end
+    assert_equal RuntimeRegistry.registered_runtimes, AgentRootsConfig.available_runtimes
+  end
+
+  # --- What the app clones and prepares for a session -----------------------------------
+
+  test "a session's repository and subdirectory stay inside what was asked for" do
+    with_env("ZIMMER_SESSION_UID" => nil) do
+      assert create_session(git_root: "/srv/repo").persisted?
+      assert_raises(ActiveRecord::RecordInvalid) { create_session(git_root: "--option") }
+      [ "../other", "a/../../b" ].each do |path|
+        assert_raises(ActiveRecord::RecordInvalid, path) { create_session(subdirectory: path) }
+      end
+      assert create_session(subdirectory: "apps/web..v2").persisted?
+    end
+    with_env(ALL_ROOTS) do
+      assert_raises(ActiveRecord::RecordInvalid) { create_session(git_root: "/srv/repo") }
+    end
+  end
+
   # --- Flag off is today ---------------------------------------------------------------
 
   test "without the flag no session gets a context and no subprocess changes" do

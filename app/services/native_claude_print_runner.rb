@@ -4,7 +4,7 @@ require "tmpdir"
 require "timeout"
 require "fileutils"
 
-# The native print-mode backend: shells out to `claude -p "<prompt>"`, waits for
+# The native print-mode backend: shells out to `claude -p` with the prompt on stdin, waits for
 # it to finish, and returns its stdout. This is Zimmer's default, historically
 # proven headless-inference path; it is selected unless the
 # `pty_transport` extension is enabled.
@@ -72,6 +72,9 @@ class NativeClaudePrintRunner
     temp_dir = Dir.mktmpdir("headless_inference_")
     output_file = File.join(temp_dir, "output.txt")
     error_file = File.join(temp_dir, "error.txt")
+    # On stdin, not in argv: every process in the container can read an argv (PromptStdin).
+    prompt_file = File.join(temp_dir, "prompt.txt")
+    File.write(prompt_file, prompt, perm: 0o600)
 
     # The env overlay goes first, as Process.spawn's optional leading hash. It
     # carries this process's credentials: without it the CLI reads whatever the
@@ -79,8 +82,9 @@ class NativeClaudePrintRunner
     # file nothing writes — every call answers "Not logged in" and exits 1.
     pid = @process_manager.spawn(
       ClaudeHeadlessCredentials.env,
-      *SessionUid.strip_capabilities(build_command(prompt)),
+      *SessionUid.strip_capabilities(build_command),
       chdir: temp_dir,
+      in: [ prompt_file, "r" ],
       out: [ output_file, "w" ],
       err: [ error_file, "w" ]
     )
@@ -122,14 +126,14 @@ class NativeClaudePrintRunner
     wait_result[1]&.exitstatus
   end
 
-  def build_command(prompt)
+  def build_command
     cmd = [ @claude_binary, *ClaudePrintRunner::TEXT_ONLY_ARGS ]
     # `--model` is omitted only when no model is supplied (a diagnostics-only
     # path), in which case `claude` inherits its own default. The production
     # consumer (HeadlessInferenceService) always pins a model, so the live path
     # never inherits the host default.
     cmd << "--model" << @model if @model.present?
-    cmd << "-p" << prompt
+    cmd << "-p"
     cmd
   end
 

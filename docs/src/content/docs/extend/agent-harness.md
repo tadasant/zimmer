@@ -339,7 +339,8 @@ backwards and a session's real history is thrown away; leave it unimplemented an
 2. `ModelCatalog::MODELS["<runtime>"]` — exactly one entry with `default: true`.
 3. CLI adapter — `include RuntimeCliAdapter` + `CliSpawnEnv`. Identical kwargs.
    Declare `self.stderr_log_filename` (`<runtime>_stderr.log`) and guard `execute`/`resume`
-   with `validate_working_dir!`. `pgroup: true`, NULL stdin. If the runtime writes anything
+   with `validate_working_dir!`. `pgroup: true`. Deliver the prompt on stdin through
+   `PromptStdin.feed`, and the system prompt as a file: every process in the container can read an argv. If the runtime writes anything
    else into the working directory, add it to `self.spawn_artifact_paths` so forks shed it —
    and if it prints a structured event stream on stdout, capture that rather than sending it
    to NULL (see `CodexEventStream`).

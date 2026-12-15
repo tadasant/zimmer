@@ -36,7 +36,12 @@ require "set"
 # does not cover yet (ISOLATED_RUNTIMES). Such a session can still read every file uid
 # 1000 owns, and with nested Docker on it has the socket, which reaches everything. So
 # the boundary only holds on a deployment where every session is in scope.
-# docs/src/content/docs/limitations.md says so.
+#
+# So where the flag covers every root (ROOTS empty), a runtime it does not cover is
+# refused: no session can be created with one (Session validates it), and none that
+# already has one can spawn (#context_for). Otherwise any session could use its Zimmer
+# API key to start one that runs as the app. An operator who wants such a runtime anyway
+# names it in ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES, and gives up the boundary for it.
 #
 # With the flag unset nothing here runs: #wrap is never reached, #confine returns its
 # argument unchanged, and no file is chowned or chmodded. That is the posture every
@@ -47,6 +52,7 @@ module SessionUid
   RANGE_MIN = "ZIMMER_SESSION_UID_MIN"
   RANGE_MAX = "ZIMMER_SESSION_UID_MAX"
   DOCKER = "ZIMMER_SESSION_UID_DOCKER"
+  UNISOLATED_RUNTIMES = "ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES"
 
   # Inside the 65536 ids a sysbox or Incus user namespace maps by default, and clear
   # of the 1000s a distribution hands to real users. bin/docker-entrypoint writes a
@@ -59,7 +65,8 @@ module SessionUid
   # Only claude_code today. Codex keeps one CODEX_HOME for every session (auth.json the
   # account pool and the CLI both rotate, and every rollout), and Pi one
   # PI_CODING_AGENT_DIR; splitting those per session is its own change. Until then their
-  # sessions run as the app uid with capabilities stripped. See limitations.md.
+  # sessions are refused where every root is isolated (#runtime_refused?), and elsewhere run
+  # as the app uid with capabilities stripped. See limitations.md.
   ISOLATED_RUNTIMES = %w[claude_code].freeze
 
   # The capabilities the app keeps after the entrypoint drops it to uid 1000, as
@@ -86,6 +93,10 @@ module SessionUid
   # would never notice.
   class Unavailable < StandardError; end
 
+  # Raised instead of spawning a session as the app's uid on a deployment that isolates
+  # every session.
+  class Refused < Unavailable; end
+
   # What a spawn needs to know about an isolated session.
   Context = Struct.new(:session_id, :uid, :home, keyword_init: true)
 
@@ -99,6 +110,31 @@ module SessionUid
   # @return [Array<String>] the agent roots isolation is limited to; empty means all
   def scoped_roots(env = ENV)
     env[ROOTS].to_s.split(",").map(&:strip).reject(&:empty?)
+  end
+
+  # @return [Boolean] whether the deployment asked for every session to be isolated, so
+  #   that nothing a session can start may run as the app
+  def covers_every_root?(env = ENV)
+    enabled?(env) && scoped_roots(env).empty?
+  end
+
+  # @return [Array<String>] the uncovered runtimes the operator chose to run as the app
+  def permitted_unisolated_runtimes(env = ENV)
+    env[UNISOLATED_RUNTIMES].to_s.split(",").map(&:strip).reject(&:empty?)
+  end
+
+  # Whether this deployment refuses to run `runtime` at all.
+  def runtime_refused?(runtime, env = ENV)
+    runtime = runtime.to_s
+    covers_every_root?(env) && !ISOLATED_RUNTIMES.include?(runtime) &&
+      !permitted_unisolated_runtimes(env).include?(runtime)
+  end
+
+  # What a caller who chose a refused runtime is told.
+  def refusal_message(runtime)
+    "#{runtime} is turned off on this deployment: it isolates every session under its own unix user, " \
+      "and #{runtime} sessions cannot be isolated yet. Use #{ISOLATED_RUNTIMES.to_sentence(two_words_connector: ' or ', last_word_connector: ', or ')}, " \
+      "or have the operator list #{runtime} in #{UNISOLATED_RUNTIMES}."
   end
 
   # @return [Boolean] whether isolated sessions also get the nested-Docker socket
@@ -223,7 +259,8 @@ module SessionUid
   end
 
   # The context a spawn for `session_id` needs, after its directories have been handed
-  # to its uid. Nil when the session is out of scope.
+  # to its uid. Nil when the session is out of scope, which on a deployment that covers
+  # every root means only a runtime the operator permitted.
   #
   # @param session_id [Integer, String, nil]
   # @param working_dir [String]
@@ -231,10 +268,15 @@ module SessionUid
   # @raise [Unavailable]
   def context_for(session_id, working_dir:, env: ENV)
     return nil unless enabled?(env)
-    return nil if session_id.blank?
 
-    session = Session.find_by(id: session_id)
-    return nil if session.nil? || !applies_to?(session, env)
+    session = Session.find_by(id: session_id) if session_id.present?
+    if session.nil?
+      raise Refused, "no session row for #{session_id.inspect}, so it has no uid to run as" if covers_every_root?(env)
+
+      return nil
+    end
+    raise Refused, refusal_message(session.agent_runtime) if runtime_refused?(session.agent_runtime, env)
+    return nil unless applies_to?(session, env)
 
     require_capabilities!(session)
     apply_lockdown!

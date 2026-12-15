@@ -977,24 +977,7 @@ class AgentSessionJobTest < ActiveJob::TestCase
     spawned_prompt = mock_cli_adapter.executed_commands.first[:prompt]
     refute_nil spawned_prompt, "Initial spawn prompt must not be nil"
     assert_includes spawned_prompt, "Investigate the bug",
-      "Initial spawn must carry the session's original prompt as the positional argument"
-
-    # And the actual argv the real adapter builds from that prompt must contain the
-    # prompt as the trailing positional argument and have NO nil element — directly
-    # asserting the crash signature ("command contains a nil argument") cannot recur.
-    command = ClaudeCliAdapter.new.send(
-      :build_command,
-      prompt: spawned_prompt,
-      session_id: session_id,
-      mcp_config_path: nil,
-      append_system_prompt: "system prompt",
-      model: "opus",
-      dangerously_skip_permissions: true,
-      debug: false
-    )
-    assert_nil command.index(nil), "Built command must not contain a nil argument: #{command.inspect}"
-    assert_equal "--", command[-2], "Prompt must follow the '--' options terminator"
-    assert_equal spawned_prompt, command[-1], "Prompt must be the trailing positional argument"
+      "Initial spawn must carry the session's original prompt"
   end
 
   # A clone reused after a job retry spawns without a prepare, so the job itself

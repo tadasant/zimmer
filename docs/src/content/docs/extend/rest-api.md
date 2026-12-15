@@ -183,7 +183,9 @@ archive retained gets cleaned up — preserved clone artifacts, the scratch dire
 attachments. A clean clone is deleted well before that, at the end of the undo window.
 
 **`git_root` is a string; `agent_root` is a catalog name.** `git_root` is a free-form repository URL
-or local path stored on the session. `agent_root` names a preconfigured [agent
+or local path stored on the session. Where sessions run under
+[their own uid](/operate/deploying/#running-agent-sessions-as-their-own-uid) a local path is a 422, and
+so is an `agent_runtime` that deployment refuses. `agent_root` names a preconfigured [agent
 root](/air/agent-roots/) — `zimmer`, say — that resolves to a `git_root` plus defaults for `branch`,
 `subdirectory`, `mcp_servers`, `catalog_skills`, `catalog_hooks`, `catalog_plugins`, and `model`.
 Passing `agent_root` is the recommended way to spawn on a configured root.

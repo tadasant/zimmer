@@ -100,15 +100,12 @@ class PiRuntimeAdapterTest < ActiveSupport::TestCase
     assert_includes command, "--approve"
   end
 
-  # Everything after `--` is message content, so a prompt starting with a dash is
-  # not read as a flag.
-  test "the prompt is passed after the option terminator" do
+  # An argv is readable by every process in the container.
+  test "the prompt goes on stdin, not in argv" do
     execute!(prompt: "-- not a flag")
 
-    terminator = command.index("--")
-    assert terminator, "expected a `--` terminator in #{command.inspect}"
-    assert_equal "-- not a flag", command.last
-    assert_operator command.index("-- not a flag"), :>, terminator
+    assert_equal "-- not a flag", @process_manager.spawned_processes.last[:stdin].read
+    assert_equal "--", command.last
   end
 
   test "the model is passed through verbatim as a provider-qualified pattern" do
@@ -151,13 +148,14 @@ class PiRuntimeAdapterTest < ActiveSupport::TestCase
 
     assert_not_includes command, "resume"
     assert_flag_value "--session-id", SESSION_ID
-    assert_equal "keep going", command.last
+    assert_equal "keep going", @process_manager.spawned_processes.last[:stdin].read
   end
 
   test "resume tolerates a blank prompt" do
     @adapter.resume(session_id: SESSION_ID, working_dir: WORKING_DIR, prompt: nil)
 
     assert_equal "--", command.last
+    assert_equal File::NULL, @process_manager.spawned_processes.last[:options][:in]
   end
 
   test "the session directory is created before spawning" do
@@ -172,7 +170,6 @@ class PiRuntimeAdapterTest < ActiveSupport::TestCase
     options = @process_manager.spawned_processes.last[:options]
     assert_equal WORKING_DIR, options[:chdir]
     assert options[:pgroup]
-    assert_equal File::NULL, options[:in]
     assert_equal File::NULL, options[:out]
   end
 

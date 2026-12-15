@@ -183,7 +183,7 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     expected = [
       "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--cd", "/clone/dir",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
-      "do the thing"
+      "-"
     ]
     assert_equal expected, command
   end
@@ -360,8 +360,8 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
 
     assert_includes_subsequence command, [ "-i", "/tmp/a.png" ]
     assert_includes_subsequence command, [ "-i", "/tmp/b.png" ]
-    # Prompt is the trailing positional argument.
-    assert_equal "describe these", command.last
+    # `-` is the trailing positional argument: the prompt comes on stdin.
+    assert_equal "-", command.last
   end
 
   # ===== RESUME COMMAND BUILDING =====
@@ -377,7 +377,7 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     expected = [
       "codex", "exec", "resume", "abc-123-uuid", "--json", "--dangerously-bypass-approvals-and-sandbox",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
-      "continue"
+      "-"
     ]
     assert_equal expected, command
   end
@@ -611,13 +611,22 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     assert_equal "exec", spawned[:command][1]
   end
 
-  test "spawn uses a process group and detaches stdin" do
+  test "spawn uses a process group and delivers the prompt on stdin, never in argv" do
     @adapter.execute(prompt: "go", session_id: "uuid", working_dir: @test_dir)
 
     spawned = @mock_process_manager.spawned_processes.last
     assert_equal true, spawned[:options][:pgroup]
     assert_equal @test_dir, spawned[:options][:chdir]
-    assert_equal File::NULL, spawned[:options][:in]
+    assert_equal "go", spawned[:stdin].read
+    assert_not_includes spawned[:command], "go"
+
+    @adapter.resume(prompt: "PROMPT-TEXT", session_id: "uuid", working_dir: @test_dir)
+    spawned = @mock_process_manager.spawned_processes.last
+    assert_equal "PROMPT-TEXT", spawned[:stdin].read
+    assert_not_includes spawned[:command], "PROMPT-TEXT"
+
+    @adapter.resume(session_id: "uuid", working_dir: @test_dir)
+    assert_equal File::NULL, @mock_process_manager.spawned_processes.last[:options][:in]
   end
 
   # ===== --json EVENT STREAM CAPTURE (#109) =====

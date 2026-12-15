@@ -105,7 +105,10 @@ class MockProcessManager < ProcessManager
       command = args[1..-1]
     end
 
-    @spawned_processes << { pid: pid, command: command, options: options, env: env }
+    # The caller closes its read end once the child has its own copy, so keep one, as the
+    # child would: `spawned[:stdin].read` is what the process was told.
+    stdin = options[:in].dup if options[:in].is_a?(IO) && !options[:in].is_a?(File)
+    @spawned_processes << { pid: pid, command: command, options: options, env: env, stdin: stdin }
     spawn_hook&.call(args, options) if spawn_hook
     pid
   end

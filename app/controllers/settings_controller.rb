@@ -13,7 +13,8 @@ class SettingsController < ApplicationController
     # per-runtime catalog data: which models each runtime offers and each
     # runtime's own default.
     @app_setting = AppSetting.current
-    runtimes = RuntimeRegistry.registered_runtimes
+    # What this deployment will run, plus the saved one, so the form shows what is set.
+    runtimes = AgentRootsConfig.available_runtimes | [ @app_setting.default_runtime.presence ].compact
     @runtimes_for_select = runtimes.map { |runtime| { id: runtime, label: RuntimeRegistry.label_for(runtime) } }
     @runtime_models = runtimes.index_with { |runtime| ModelCatalog.model_ids_for(runtime) }
     @runtime_default_models = runtimes.index_with { |runtime| ModelCatalog.default_for(runtime) }
