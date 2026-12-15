@@ -251,7 +251,12 @@ class CloneArtifactService
     # Capture all uncommitted changes (staged + unstaged + untracked) as a single patch.
     # Stage everything first so untracked files are included in the diff.
     # The clone is about to be deleted so modifying its index is fine.
-    run_git("add", "-A", cwd: clone_path)
+    # One file git cannot read makes it stage nothing, and the empty diff that follows would
+    # say there was nothing to preserve.
+    _, add_stderr, add_status = run_git("add", "-A", cwd: clone_path)
+    unless SubprocessStatus.success?(add_status)
+      raise ArtifactError, "git add failed (#{SubprocessStatus.describe_failure(add_status, add_stderr)})"
+    end
     # Capture the diff as raw bytes (binmode) so content with non-UTF-8 bytes
     # (e.g. a text file in a non-UTF-8 locale) does not raise
     # Encoding::CompatibilityError when String ops touch it. The ASCII-8BIT

@@ -22,6 +22,8 @@ module Github
     def call
       dir = @session.working_directory
       return nil if !dir.is_a?(String) || !File.directory?(dir)
+      # git would run as the app in a tree the session wrote. The next turn hands it over.
+      return nil if SessionUid.clone_awaiting_handover?(@session, @session.clone_root.presence || dir)
 
       branch = git(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
       return nil if branch.nil?

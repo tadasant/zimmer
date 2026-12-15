@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "open3"
+
 # Keeps the files Zimmer injects into a session clone out of the clone's commits,
 # whatever the cloned repository's own `.gitignore` says (tadasant/zimmer#1382).
 #
@@ -152,10 +154,14 @@ class InjectedFilesGitGuard
   def append_excludes!(exclude_path, prefix)
     wanted = self.class.injected_paths(@session.agent_runtime).map { |path| "/#{escape(prefix)}#{path}".b }
 
-    FileUtils.mkdir_p(File.dirname(exclude_path))
+    exclude_path = within_own_clone!(exclude_path)
+    make_exclude_directory!(File.dirname(exclude_path))
     # Binary: the file is the user's too, and a line in another encoding must
     # not make the comparison raise.
-    File.open(exclude_path, File::RDWR | File::CREAT, 0o644) do |file|
+    #
+    # Through the guard: in a clone an isolated session owns, any part of this path may
+    # be a symlink the session made.
+    SessionUid::PathGuard.open_for_write(exclude_path, File::RDWR | File::CREAT, 0o644) do |file|
       file.flock(File::LOCK_EX)
       existing = file.read.b
       present = existing.lines.map(&:strip)
@@ -169,6 +175,33 @@ class InjectedFilesGitGuard
       file.write(block)
       missing.map { |line| line.dup.force_encoding(Encoding::UTF_8) }
     end
+  end
+
+  # git names the exclude file, and in a clone an isolated session owns git answers from
+  # what the session wrote. The app writes there only if it is inside that same clone.
+  #
+  # git may spell the path through the real location of the clones directory, so either
+  # spelling of the clone's root will do. What comes back uses the one PathGuard knows.
+  def within_own_clone!(exclude_path)
+    return exclude_path if SessionUid.owner_uid_for(@working_directory).nil?
+
+    root = SessionUid::PathGuard.session_root_for(@working_directory)
+    prefix = [ root, root && File.realpath(root) ].compact.find { |dir| exclude_path.start_with?("#{dir}/") }
+    return File.join(root, exclude_path.delete_prefix("#{prefix}/")) if prefix
+
+    raise Error, "the exclude file git reports for #{@working_directory} is outside its clone: #{exclude_path}"
+  end
+
+  # As the clone's owner where that is a session, so a symlink on the way can only lead
+  # somewhere the session could already write.
+  def make_exclude_directory!(directory)
+    return if File.directory?(directory)
+
+    command, env, options = SessionUid.as_owner_of(@working_directory, [ "mkdir", "-p", directory ])
+    return FileUtils.mkdir_p(directory) if options.empty?
+
+    _stdout, stderr, status = Open3.capture3(env, *command, **options)
+    raise Error, "could not create #{directory}: #{stderr.strip}" unless SubprocessStatus.success?(status)
   end
 
   def skip_tracked_secret_files!

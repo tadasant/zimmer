@@ -53,6 +53,39 @@ class AgentSessionJobInlineBundleTest < ActiveJob::TestCase
     refute_includes all_log_content, "Gems ready"
   end
 
+  # Bundler evaluates the branch's Gemfile, so the clone has to be the session's before
+  # either path can start (SessionUid.hand_over_clone!).
+  test "the clone is handed to its session before bundler is asked anything, inline or queued" do
+    order = sequence("handover first")
+    SessionUid.expects(:hand_over_clone!).with(@session, CLONE_PATH).in_sequence(order)
+    BundleInstallJob.expects(:adopt_image_bundle_now).with(CLONE_PATH).in_sequence(order).returns(nil)
+    BundleInstallJob.expects(:perform_later).with(@session.id, CLONE_PATH).in_sequence(order)
+
+    run_clone_setup
+  end
+
+  test "a clone that cannot be handed over is deleted before the retry, and bundler never sees it" do
+    SessionUid.stubs(:hand_over_clone!).raises(SessionUid::Unavailable, "no capabilities")
+    BundleInstallJob.expects(:adopt_image_bundle_now).never
+    AtomicCloneRemoval.expects(:remove).with(CLONE_PATH, file_system: anything).once
+
+    assert_no_enqueued_jobs(only: BundleInstallJob) do
+      run_clone_setup
+    rescue SessionUid::Unavailable
+      nil
+    end
+    assert_nil @session.reload.clone_root
+  end
+
+  test "a clone from an earlier attempt is handed over before it is reused" do
+    @session.update!(session_id: nil, metadata: { "clone_path" => CLONE_PATH, "working_directory" => CLONE_PATH })
+    order = sequence("handover first")
+    SessionUid.expects(:hand_over_clone!).with(@session, CLONE_PATH).at_least_once.in_sequence(order)
+    AirPrepareService.any_instance.stubs(:ensure_baseline_mcp_config!).in_sequence(order)
+
+    run_clone_setup
+  end
+
   test "a clone with no Gemfile is neither probed nor queued" do
     BundleInstallJob.expects(:adopt_image_bundle_now).never
 

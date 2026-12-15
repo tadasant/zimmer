@@ -16,7 +16,7 @@
 # directly — a SINGLE shared stack, not for parallel use. ac.sh overrides it with
 # `-p zimmer-dev-<name>` to give each session its own isolated project. Both start
 # with `zimmer-dev-`, which is exactly the prefix DockerCleanupJob reaps and keeps
-# them consistent with DockerComposeCleanupService's path-based teardown.
+# them consistent with the rest of the dev tooling.
 
 name: zimmer-dev-local
 

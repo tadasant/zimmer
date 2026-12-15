@@ -1181,6 +1181,10 @@ class AgentSessionJob < ApplicationJob
           log_buffer.add("Clone recreated at #{clone_path}", level: "info")
         end
 
+        # Recreated or not: a clone from before the session came into scope is still the
+        # app's, and the prepare below runs git in it (SessionUid).
+        SessionUid.hand_over_clone!(session, clone_path)
+
         # Self-heal a regressed on-disk transcript before resuming. `--resume` reads
         # the clone's local <session_id>.jsonl, NOT session.transcript. If a prior
         # clone recreation (or an interrupted write) left that file shorter than the
@@ -1292,6 +1296,7 @@ class AgentSessionJob < ApplicationJob
           clone_path = existing_clone
           working_directory = session.working_directory
           reusing_existing_clone = true
+          SessionUid.hand_over_clone!(session, clone_path)
 
           log_buffer.add(
             "Resuming with existing clone from previous attempt: #{clone_path}",
@@ -1455,6 +1460,17 @@ class AgentSessionJob < ApplicationJob
               "Working directory set to subdirectory: #{working_directory}",
               level: "info"
             )
+          end
+
+          # Before bundler or git runs in it: both execute what the branch says, so the
+          # clone belongs to the session's own uid from here on (SessionUid). The
+          # BundleInstallJob enqueued below may start before the agent does.
+          begin
+            SessionUid.hand_over_clone!(session, clone_path)
+          rescue StandardError
+            # Nothing names this clone yet, so the retry could not find it to delete.
+            AtomicCloneRemoval.remove(clone_path, file_system: @file_system)
+            raise
           end
 
           # Inject the secrets this session's artifacts ask for into its .env file

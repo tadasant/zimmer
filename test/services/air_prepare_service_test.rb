@@ -829,7 +829,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "run_air_prepare_command! retries a transient github.com clone failure then succeeds" do
     sleeps = []
     attempts = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       if attempts == 1
         # The exact failure signature observed in the incident: AIR's catalog
@@ -857,7 +857,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "run_air_prepare_command! retries with backoff then raises after exhausting transient failures" do
     sleeps = []
     attempts = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       [ "", "Error: spawnSync git ETIMEDOUT", stub(success?: false, exitstatus: 1) ]
     }
@@ -880,7 +880,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "run_air_prepare_command! does not retry a non-transient (deterministic config) failure" do
     sleeps = []
     attempts = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       [ "", "Error: catalog entry 'foo' not found", stub(success?: false, exitstatus: 1) ]
     }
@@ -907,7 +907,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "run_air_prepare_command! retries an unparseable-config failure then succeeds" do
     sleeps = []
     attempts = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       if attempts == 1
         # The exact failure signature observed in the incident. air-sdk parses the
@@ -936,7 +936,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
 
   test "run_air_prepare_command! retries the newer Node wording for the same failure" do
     attempts = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       if attempts == 1
         [ "", %(Error: Unexpected token '<', "<html>" is not valid JSON), stub(success?: false, exitstatus: 1) ]
@@ -962,7 +962,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     sleeps = []
     attempts = 0
     @mock_fs.write(File.join(@working_dir, ".mcp.json"), '{"mcpServers":{}}')
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       [ "", "Error: Unexpected end of JSON input", stub(success?: false, exitstatus: 1) ]
     }
@@ -990,7 +990,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
 
   test "the config-file report flags a file that does not parse" do
     @mock_fs.write(File.join(@working_dir, ".mcp.json"), '{"mcpServers": {"a":')
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       [ "", "Error: Unexpected end of JSON input", stub(success?: false, exitstatus: 1) ]
     }
 
@@ -1009,7 +1009,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "the config-file report leaves the target directory untouched" do
     mcp_path = File.join(@working_dir, ".mcp.json")
     @mock_fs.write(mcp_path, '{"mcpServers": {"a":')
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       [ "", "Error: Unexpected end of JSON input", stub(success?: false, exitstatus: 1) ]
     }
 
@@ -1069,7 +1069,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     sleeps = []
     stderr = "Error: Unresolved variable in /tmp/x: ${GITHUB_TOKEN}. Ensure all variables are " \
              "provided via environment or a secrets transform. Unexpected end of JSON input"
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       [ "", stderr, stub(success?: false, exitstatus: 1) ]
     }
@@ -1093,7 +1093,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     # Same ordering invariant on the other deterministic branch: this must end as
     # a graceful RootResolutionError, not a plain (paging) AirPrepareError.
     stderr = %(Error: Root "zimmer" not found. Unexpected end of JSON input)
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       [ "", stderr, stub(success?: false, exitstatus: 1) ]
     }
 
@@ -1113,7 +1113,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     # Appending a report about two unrelated files would contradict the message
     # it is decorating.
     named = "Error: Failed to parse /tmp/x/.claude/hooks/foo/HOOK.json: Unexpected end of JSON input"
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       [ "", named, stub(success?: false, exitstatus: 1) ]
     }
 
@@ -1135,7 +1135,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "run_air_prepare_command! treats a watchdog TimeoutError as transient and retries" do
     sleeps = []
     attempts = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       attempts += 1
       # First attempt hangs and is watchdog-killed; a hung air prepare is exactly
       # what wedges a session in `waiting`, so it must be retried.
@@ -1167,7 +1167,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     sleeps = []
     prepare_attempts = 0
     update_calls = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       case command_array[1]
       when "prepare"
         prepare_attempts += 1
@@ -1205,7 +1205,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "prepare! fetches before air prepare when the provider cache is behind the catalog snapshot" do
     AirCatalogService.stubs(:disk_cache_behind_snapshot?).returns(true)
     commands = []
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       commands << command_array[1]
       [ "", "", stub(success?: true, exitstatus: 0) ]
     }
@@ -1223,7 +1223,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "prepare! bounds the catch-up fetch far shorter than air prepare itself" do
     AirCatalogService.stubs(:disk_cache_behind_snapshot?).returns(true)
     bounds = {}
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       bounds[command_array[1]] = timeout
       [ "", "", stub(success?: true, exitstatus: 0) ]
     }
@@ -1240,7 +1240,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "prepare! does not fetch when the provider cache is as fresh as the catalog snapshot" do
     AirCatalogService.stubs(:disk_cache_behind_snapshot?).returns(false)
     commands = []
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       commands << command_array[1]
       [ "", "", stub(success?: true, exitstatus: 0) ]
     }
@@ -1255,7 +1255,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   test "prepare! still runs air prepare when the catch-up fetch fails" do
     AirCatalogService.stubs(:disk_cache_behind_snapshot?).returns(true)
     commands = []
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       commands << command_array[1]
       ok = command_array[1] != "update"
       [ "", ok ? "" : "fatal: unable to access github.com", stub(success?: ok, exitstatus: ok ? 0 : 128) ]
@@ -1275,7 +1275,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     # and must only refresh the cache once (guarded by catalog_refreshed).
     prepare_attempts = 0
     update_calls = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       case command_array[1]
       when "prepare"
         prepare_attempts += 1
@@ -1308,7 +1308,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     # surfaces as a graceful RootResolutionError.
     prepare_attempts = 0
     update_calls = 0
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       case command_array[1]
       when "prepare"
         prepare_attempts += 1
@@ -1348,7 +1348,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     prepare_attempts = 0
     update_calls = 0
     sleeps = []
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       case command_array[1]
       when "prepare"
         prepare_attempts += 1
@@ -1384,7 +1384,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     stderr = "Error: Unresolved variables in /tmp/clone: ${REFRAME_MCP_PLATFORM_API_KEY}, " \
              "${some_lowercase_var}. Ensure all variables are provided via environment " \
              "or a secrets transform."
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       [ "", stderr, stub(success?: false, exitstatus: 1) ]
     }
 
@@ -1447,7 +1447,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
 
   test "run_air_prepare! bounds the air prepare exec with AIR_PREPARE_TIMEOUT_SECONDS" do
     captured_timeout = nil
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       captured_timeout = timeout
       [ "", "", stub(success?: true, exitstatus: 0) ]
     }
@@ -1938,7 +1938,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
   # shape work regardless of which seam ran the command.
   def stub_air_subprocess(response, &test)
     original_bounded = BoundedSubprocess.method(:run)
-    bounded = ->(command_array, timeout:, env: {}, cwd: nil) {
+    bounded = ->(command_array, timeout:, env: {}, cwd: nil, keep_capabilities: false) {
       if health_check_call?(command_array)
         original_bounded.call(command_array, timeout: timeout, env: env, cwd: cwd)
       else

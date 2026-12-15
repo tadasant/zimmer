@@ -229,7 +229,7 @@ class DockerCleanupJob < ApplicationJob
   FailedStatus = Struct.new(:success?, :exitstatus, :termsig)
 
   def run_command(*args)
-    Open3.capture3(*args)
+    Open3.capture3(*SessionUid.strip_capabilities(args))
   rescue StandardError => e
     Rails.logger.error "[DockerCleanupJob] Command failed: #{args.join(' ')} — #{e.message}"
     [ "", e.message, FailedStatus.new(false) ]

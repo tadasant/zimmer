@@ -50,6 +50,13 @@ module SessionUid
       home
     end
 
+    # The clone and the session's HOME alone, for SessionUid.hand_over_clone!. The HOME
+    # goes first: git and bundler run as the session look for their config there.
+    def hand_over_clone!(clone_path)
+      hand_over!(ensure_home!)
+      hand_over!(clone_path)
+    end
+
     # Every per-session directory the session should own. The clone first: it is the
     # largest, and the one whose failure matters most.
     def roots

@@ -240,7 +240,9 @@ module CloneDiskGuard
   def directory_size(path)
     stdout, _stderr, status = BoundedSubprocess.run(
       [ "du", "-sk", "--", path.to_s ],
-      timeout: SIZING_TIMEOUT_SECONDS
+      timeout: SIZING_TIMEOUT_SECONDS,
+      # The clone it measures may belong to a session's own uid (SessionUid).
+      keep_capabilities: true
     )
     return nil unless SubprocessStatus.success?(status)
 

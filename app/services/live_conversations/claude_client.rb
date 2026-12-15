@@ -157,7 +157,7 @@ module LiveConversations
       files = write_inputs(temp_dir, prompt, system, mcp_token)
       out_file = File.join(temp_dir, "out.json")
       err_file = File.join(temp_dir, "err.txt")
-      pid = @process_manager.spawn(@env, *command(model, files), chdir: temp_dir,
+      pid = @process_manager.spawn(@env, *SessionUid.strip_capabilities(command(model, files)), chdir: temp_dir,
                                    in: [ files[:prompt], "r" ], out: [ out_file, "w" ], err: [ err_file, "w" ])
       status = Timeout.timeout(@timeout) { @process_manager.wait(pid) }
       process_status = status.is_a?(Array) ? status[1] : nil

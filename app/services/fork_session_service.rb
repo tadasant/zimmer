@@ -52,6 +52,9 @@ class ForkSessionService
   # can still exhaust the budget and fail, loudly, which is the right outcome.
   COPY_RETRY_DELAYS = [ 0.5, 2.0 ].freeze
 
+  # `git init` in an empty directory: instant, or wedged.
+  SCAFFOLD_GIT_TIMEOUT_SECONDS = 30
+
   # What a fork's title is built from — see #generate_forked_title.
   FORK_TITLE_PREFIX = "Fork of "
   TITLE_OMISSION = "…"
@@ -170,6 +173,17 @@ class ForkSessionService
       # 48h sweep would ever collect it.
       discard_partial_clone(new_clone_path)
       return failure("Failed to create forked session record")
+    end
+
+    # The fork's tree is a copy of one a session wrote, `.git/config` included. Under
+    # per-session uids it goes to the fork's own uid here, before anything below (or an
+    # archive of a fork that never ran) runs git in it.
+    begin
+      SessionUid.hand_over_clone!(forked_session, new_clone_path)
+    rescue StandardError => e
+      @logger.error("Could not hand the fork's clone to its session", error: e.message)
+      cleanup_on_failure(forked_session, new_clone_path)
+      return failure("Could not hand the fork's clone to its session: #{e.message}")
     end
 
     # Generate the fork's MCP configuration — AFTER the fork record exists, because
@@ -434,8 +448,8 @@ class ForkSessionService
   def initialize_scaffold_repository(new_clone_path)
     return unless File.directory?(new_clone_path)
 
-    _out, error, status = Open3.capture3("git", "init", "--quiet", new_clone_path)
-    return if status.success?
+    _out, error, status = BoundedSubprocess.run([ "git", "init", "--quiet", new_clone_path ], timeout: SCAFFOLD_GIT_TIMEOUT_SECONDS)
+    return if SubprocessStatus.success?(status)
 
     @logger.warn("Could not initialize a repository in a scaffolded clone", path: new_clone_path, error: error.to_s.strip)
   rescue StandardError => e
@@ -702,6 +716,9 @@ class ForkSessionService
           "broadcast_message_count" => @truncated_message_count, # Set to transcript length to prevent replay
           "runtime_started" => resumable_transcript?(truncated_transcript) # --resume mode on first follow-up
         }.merge(extra_metadata)
+
+        scope_root = SessionUid.scope_root(source_session)
+        new_metadata[SessionUid::SCOPE_ROOT_KEY] = scope_root if scope_root.present?
 
         new_metadata[McpEvents::HumanCapture::METADATA_KEY] = McpEvents::HumanCapture::INCOMPLETE if McpEvents::HumanCapture.reached?(source_session)
 

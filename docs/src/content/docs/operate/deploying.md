@@ -536,9 +536,6 @@ Not covered yet:
 - **`/proc` on a container that can't remount it**, which is any worker not under sysbox. The worker's
   boot log says which it got. Without it, sessions still see each other's process names, flags,
   working directories in argv, and session ids.
-- **Preparation before a session's first turn.** Until the first spawn hands a clone to its session's
-  uid, work the app does in it (installing gems, reading git state) runs as the app. Those paths are
-  being closed separately.
 - **The network.** Sessions share the worker's network, so anything listening there without a
   password answers them.
 - The unguarded reads and writes, and the rest, in
@@ -1426,6 +1423,12 @@ bakes in:
 **`Dockerfile` → `ghcr.io/tadasant/zimmer`** — the app image. Copies the app onto the base, re-runs
 `bundle install` (which catches Gemfile drift against the base), precompiles assets, drops to
 `USER 1000:1000`, and runs `bin/thrust bin/rails server`.
+
+The build also closes `/usr/local/bundle`, which the upstream ruby image ships world-writable with a
+missing `bin` on `PATH`, and then runs `scripts/assert-path-closed.sh`. That fails the build if any uid
+but root and the app could write to a directory on `PATH`, to a file in one, or to the place a missing
+entry would be created. It is what lets the app start `git` or `docker` by name while sessions run as
+[uids of their own](#running-agent-sessions-as-their-own-uid).
 
 ### The app image knows which commit it is
 

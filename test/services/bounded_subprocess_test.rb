@@ -59,4 +59,32 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
       assert_equal File.realpath(dir), File.realpath(out.strip)
     end
   end
+
+  # --- Under per-session uids (SessionUid) -------------------------------------------
+
+  def argv_under_session_uids(command, **options)
+    started = nil
+    capture = ->(_env, *argv, _spawn_options) { started = argv; [ "", "", nil ] }
+    SessionUid.stub(:enabled?, true) do
+      SessionUid.stub(:ambient_capabilities?, true) do
+        Open3.stub(:popen3, capture) { BoundedSubprocess.run(command, timeout: 1, **options) }
+      end
+    end
+    started
+  end
+
+  test "a child does not inherit the app's ambient capabilities" do
+    [ %w[docker ps], [ "git", "clone", "https://example.com/r.git" ] ].each do |command|
+      argv = argv_under_session_uids(command)
+
+      assert_equal "setpriv", argv.first
+      assert_includes argv, "--ambient-caps=-all"
+      assert_includes argv, "--inh-caps=-all"
+      assert_equal command, argv.last(command.size)
+    end
+  end
+
+  test "a child keeps them only when its caller says so" do
+    assert_equal %w[du -sk /x], argv_under_session_uids(%w[du -sk /x], keep_capabilities: true)
+  end
 end
