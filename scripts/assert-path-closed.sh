@@ -109,6 +109,9 @@ route_closed() {
     if [ -L "$at/$part" ]; then
       hops=$((hops + 1))
       [ "$hops" -le 40 ] || { fail "$1 is a loop of symlinks"; return 0; }
+      # In a sticky directory a link is its owner's to repoint, whoever owns the directory.
+      owner=$(stat -c '%u' "$at/$part")
+      [ "$owner" = 0 ] || [ "$owner" = "$app_uid" ] || fail "$at/$part is a symlink that belongs to uid $owner"
       target=$(readlink "$at/$part")
       rest="$target/$rest"
       case "$target" in /*) at="" ;; esac

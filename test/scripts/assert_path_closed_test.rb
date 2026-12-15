@@ -104,6 +104,17 @@ class AssertPathClosedTest < ActiveSupport::TestCase
     assert_closed "#{@bin}:#{@dir}/entry"
   end
 
+  test "fails for a symlink that belongs to another uid" do
+    skip "running as root" if Process.uid.zero?
+    link = File.join(@dir, "link")
+    File.symlink("/", link)
+
+    out, status = run_script("--path", "#{link}/nowhere", "--app-uid", "54321")
+
+    refute status.success?
+    assert_match(/#{Regexp.escape(link)} is a symlink that belongs to uid #{Process.uid}/, out)
+  end
+
   test "fails for a loop of symlinks rather than following it forever" do
     File.symlink("loop", File.join(@bin, "loop"))
     assert_open "#{@bin}:#{@bin}/loop/x", /is a loop of symlinks/
