@@ -451,7 +451,7 @@ fuse_waiters() {
 # Read files from each place sysbox-fs is mounted. The daemon can hang on one file and
 # answer for the rest, so the list names the ones a starting process reads, and
 # ip_unprivileged_port_start, which every nested container start touches and which is the
-# file in the upstream report (https://github.com/nestybox/sysbox/issues/998).
+# file named in a related upstream report (https://github.com/nestybox/sysbox/issues/998).
 #
 # Shell builtins only after the rename, so the process that blocks is the one carrying the
 # name. A file this image or kernel does not have is skipped: what is being asked is

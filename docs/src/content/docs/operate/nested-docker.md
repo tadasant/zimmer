@@ -719,9 +719,10 @@ sysbox-fs is the host daemon that serves `/proc/sys`, `/proc/uptime`, `/proc/swa
 files blocks until it does. An agent CLI reads some of them while starting, so every new agent
 process hangs with no output. Nothing about the container looks wrong: it is running, `docker exec`
 works, jobs that do not read those files keep finishing, and the worker's heartbeat is fresh. On
-2026-12-15 that lasted five hours. The kernel stack matched a known sysbox-fs deadlock,
-[nestybox/sysbox#998](https://github.com/nestybox/sysbox/issues/998). Moving the pinned version past
-it is [#1792](https://github.com/tadasant/zimmer/issues/1792).
+2026-12-15 that lasted five hours. The closest upstream match is
+[nestybox/sysbox#1018](https://github.com/nestybox/sysbox/issues/1018), a sysbox-fs deadlock in
+`fuse_flush` that no sysbox release fixes, so detecting it matters whatever version is pinned
+([#1792](https://github.com/tadasant/zimmer/issues/1792)).
 
 After its `docker exec` check passes, `zimmer-worker-watchdog` asks this second question, from the
 host and without reading a sysbox-fs file itself:
