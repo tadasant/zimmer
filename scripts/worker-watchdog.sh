@@ -17,6 +17,29 @@
 # the signature. Everything else it collects -- OOMKilled, the cgroup's oom_kill
 # counter, the live-process census -- is evidence for the human, not the trigger.
 #
+# THE SECOND FAILURE: EXEC WORKS, SYSBOX-FS DOES NOT
+# --------------------------------------------------
+# sysbox-fs is the host daemon that serves /proc/sys, /proc/uptime and parts of /sys to
+# the container, over FUSE. When it stops answering, a process that reads one of those
+# files blocks for as long as the daemon is silent, and `docker exec ... /bin/true` keeps
+# succeeding because it reads none of them. On 2026-12-15 every new agent process hung that
+# way for five hours behind a passing exec probe.
+#
+# Two pieces of evidence, because the daemon can stop answering some requests and not
+# others:
+#   * a probe process inside the container reads one file from each sysbox-fs mount;
+#   * a walk of the container's cgroup looks for processes blocked inside the kernel's
+#     FUSE client, whatever file they asked for.
+# Neither reads a sysbox-fs file from this script, so nothing here can block on it.
+#
+# A read stuck in FUSE may ignore SIGKILL, so a probe that hangs cannot be cleaned up.
+# The next run looks for the last one first, and while it is still there counts that as
+# the failure and starts nothing: at most one stuck probe per container, however long the
+# hang lasts. It exits by itself when the read returns.
+#
+# This is reported and never recovered. The worker is full of live sessions, and the
+# daemon to restart is the host's.
+#
 # WHY IT RUNS ON THE HOST
 # -----------------------
 # The wedged container cannot report on itself, and the app cannot report on it
@@ -94,6 +117,15 @@ PROBE_TIMEOUT="${ZIMMER_WATCHDOG_PROBE_TIMEOUT:-20}"
 # the container id, so a redeploy resets it rather than inheriting a partial streak.
 FAILURES_TO_ACT="${ZIMMER_WATCHDOG_FAILURES_TO_ACT:-3}"
 
+# Consecutive checks that must find sysbox-fs silent before it is reported. At the 60s
+# cadence the page goes out two to three minutes after the hang starts.
+FS_FAILURES_TO_ACT="${ZIMMER_WATCHDOG_FS_FAILURES_TO_ACT:-3}"
+
+# How many processes must be waiting on FUSE, the same ones on every check, to count as a
+# failure when the probe itself got its answers. One could be a session's own broken FUSE
+# mount. The probe hanging needs no second opinion.
+FS_STUCK_TO_ACT="${ZIMMER_WATCHDOG_FS_STUCK_TO_ACT:-2}"
+
 # 1 = attempt the bounded recovery above; 0 = detect and alert only. Detection is the
 # floor and works with this off.
 RECOVER="${ZIMMER_WATCHDOG_RECOVER:-1}"
@@ -120,7 +152,17 @@ DOCKER_TIMEOUT="${ZIMMER_WATCHDOG_DOCKER_TIMEOUT:-30}"
 
 STATE_DIR="${ZIMMER_WATCHDOG_STATE_DIR:-/var/lib/zimmer-worker-watchdog}"
 STATE_FILE="${STATE_DIR}/state"
+FS_STATE_FILE="${STATE_DIR}/sysboxfs-state"
+FS_STUCK_FILE="${STATE_DIR}/sysboxfs-stuck"
 INCIDENT_DIR="${STATE_DIR}/incidents"
+
+# The probe's process name, which is how the next run finds one that is still stuck.
+# The kernel keeps 15 characters.
+FS_PROBE_NAME="zimmer-fsprobe"
+
+# Where processes are read from. Tests point these at a directory.
+PROC_ROOT="${ZIMMER_WATCHDOG_PROC_ROOT:-/proc}"
+CGROUP_ROOT="${ZIMMER_WATCHDOG_CGROUP_ROOT:-/sys/fs/cgroup}"
 
 TAG="zimmer-worker-watchdog"
 
@@ -158,6 +200,8 @@ numeric_or_default() {
 
 PROBE_TIMEOUT=$(numeric_or_default ZIMMER_WATCHDOG_PROBE_TIMEOUT "$PROBE_TIMEOUT" 20)
 FAILURES_TO_ACT=$(numeric_or_default ZIMMER_WATCHDOG_FAILURES_TO_ACT "$FAILURES_TO_ACT" 3)
+FS_FAILURES_TO_ACT=$(numeric_or_default ZIMMER_WATCHDOG_FS_FAILURES_TO_ACT "$FS_FAILURES_TO_ACT" 3)
+FS_STUCK_TO_ACT=$(numeric_or_default ZIMMER_WATCHDOG_FS_STUCK_TO_ACT "$FS_STUCK_TO_ACT" 2)
 EXIT_WAIT=$(numeric_or_default ZIMMER_WATCHDOG_EXIT_WAIT "$EXIT_WAIT" 30)
 REALERT_INTERVAL=$(numeric_or_default ZIMMER_WATCHDOG_REALERT_INTERVAL "$REALERT_INTERVAL" 3600)
 DOCKER_TIMEOUT=$(numeric_or_default ZIMMER_WATCHDOG_DOCKER_TIMEOUT "$DOCKER_TIMEOUT" 30)
@@ -282,22 +326,22 @@ probe() {
 # ---------------------------------------------------------------------------
 find_cgroup() {
   local pid="$1" full="$2" rel c
-  for c in "/sys/fs/cgroup/system.slice/docker-${full}.scope" "/sys/fs/cgroup/docker/${full}"; do
+  for c in "${CGROUP_ROOT}/system.slice/docker-${full}.scope" "${CGROUP_ROOT}/docker/${full}"; do
     if [ -d "$c" ]; then
       printf '%s' "$c"
       return
     fi
   done
-  if [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "/proc/${pid}/cgroup" ]; then
-    rel=$(awk -F: '$1 == "0" { print $3 }' "/proc/${pid}/cgroup" 2>/dev/null)
+  if [ -n "$pid" ] && [ "$pid" != "0" ] && [ -r "${PROC_ROOT}/${pid}/cgroup" ]; then
+    rel=$(awk -F: '$1 == "0" { print $3 }' "${PROC_ROOT}/${pid}/cgroup" 2>/dev/null)
     rel="${rel%/init.scope}"
     # On a hybrid-cgroup host the v2 line is often bare `/`, which would resolve to
     # /sys/fs/cgroup itself -- the HOST root. A census from there counts every process
     # on the box and reports it as the container's, so refuse the degenerate answer and
     # report "unknown" instead, which is the safe reading.
     case "$rel" in "" | "/") rel="" ;; esac
-    if [ -n "$rel" ] && [ -d "/sys/fs/cgroup${rel}" ]; then
-      printf '%s' "/sys/fs/cgroup${rel}"
+    if [ -n "$rel" ] && [ -d "${CGROUP_ROOT}${rel}" ]; then
+      printf '%s' "${CGROUP_ROOT}${rel}"
       return
     fi
   fi
@@ -350,6 +394,168 @@ cgroup_field() {
   [ -n "$dir" ] && [ -r "${dir}/memory.events" ] &&
     v=$(awk -v k="$key" '$1 == k { print $2 }' "${dir}/memory.events" 2>/dev/null)
   printf '%s' "$v"
+}
+
+# ---------------------------------------------------------------------------
+# sysbox-fs: is it answering? See "THE SECOND FAILURE" at the top.
+# ---------------------------------------------------------------------------
+
+# Every pid in the container's cgroup subtree, one per line.
+container_pids() {
+  find "$1" -name cgroup.procs -exec cat {} + 2>/dev/null | sort -un
+}
+
+# Is a probe from an earlier run still in there? Reads `comm` only, which the kernel
+# answers without touching the process's memory or anything it is blocked on.
+fs_probe_outstanding() {
+  local p comm
+  while read -r p; do
+    [ -n "$p" ] || continue
+    comm=""
+    read -r comm 2>/dev/null <"${PROC_ROOT}/${p}/comm" || true
+    [ "$comm" = "$FS_PROBE_NAME" ] && return 0
+  done <<<"$1"
+  return 1
+}
+
+# Processes with a thread blocked in the kernel's FUSE client, as "<pid>:<start time>"
+# lines, the probe excluded. The start time keeps a recycled pid from reading as the same
+# process. `wchan` names the kernel function a thread sleeps in, and two kinds count:
+#   request_wait_answer   sent a request, waiting for the daemon's reply
+#   fuse_flush and kin    waiting for an inode lock that the first kind is holding, which
+#                         is what the 2026-12-15 hang looked like from the kernel
+# `fuse_dev_*` is a FUSE daemon's own side, where an idle one waits for work, so it does
+# not count. Checked per THREAD because a runtime reads files on a worker thread while its
+# main one sits in epoll.
+fuse_waiters() {
+  local p comm stat
+  while read -r p; do
+    [ -n "$p" ] || continue
+    cat "${PROC_ROOT}/${p}"/task/*/wchan 2>/dev/null </dev/null |
+      grep -oE '(request_wait_answer|_*fuse_[a-z_]+)' | grep -qv '^_*fuse_dev_' || continue
+    comm=""
+    read -r comm 2>/dev/null <"${PROC_ROOT}/${p}/comm" || true
+    [ "$comm" = "$FS_PROBE_NAME" ] && continue
+    stat=""
+    read -r stat 2>/dev/null <"${PROC_ROOT}/${p}/stat" || true
+    # Fields after the last ")" start at field 3, so start time (22) is the 20th.
+    printf '%s:%s\n' "$p" "$(printf '%s' "${stat##*) }" | cut -d' ' -f20)"
+  done <<<"$1"
+}
+
+# Read files from each place sysbox-fs is mounted. The daemon can hang on one file and
+# answer for the rest, so the list names the ones a starting process reads, and
+# ip_unprivileged_port_start, which every nested container start touches and which is the
+# file in the upstream report (https://github.com/nestybox/sysbox/issues/998). Shell builtins only after the
+# rename, so the process that blocks is the one carrying the name. A file this image or
+# kernel does not have is skipped: what is being asked is whether an answer comes back.
+fs_probe() {
+  # shellcheck disable=SC2016  # expanded by the shell inside the container
+  timeout -k 5 "$PROBE_TIMEOUT" docker exec "$1" /bin/sh -c '
+    printf %s "$0" >/proc/self/comm
+    for f in /proc/uptime /proc/swaps /proc/sys/kernel/random/boot_id \
+      /proc/sys/kernel/pid_max /proc/sys/vm/overcommit_memory \
+      /proc/sys/net/ipv4/ip_unprivileged_port_start \
+      /sys/kernel/mm/transparent_hugepage/enabled /sys/devices/virtual/*; do
+      [ -f "$f" ] && read -r _ <"$f"
+    done 2>/dev/null
+    exit 0' "$FS_PROBE_NAME" 2>&1
+}
+
+# Called only after the exec probe succeeded, so "exec works" is established.
+check_sysboxfs() {
+  local cid="$1" full="$2" name="$3" cg pids evidence="" detail="" now waiting stuck persistent=0 seen out rc payload
+  local hung_probe=false
+
+  cg=$(find_cgroup "$(dk inspect -f '{{.State.Pid}}' "$cid" 2>/dev/null)" "$full")
+  pids=$([ -n "$cg" ] && container_pids "$cg")
+  if [ -z "$pids" ]; then
+    # Without the cgroup a stuck probe could not be found again, and starting another
+    # every minute is the pile-up this must not cause.
+    log "${name}: sysbox-fs not checked -- could not list the container's processes"
+    return
+  fi
+
+  if fs_probe_outstanding "$pids"; then
+    hung_probe=true
+    detail="a probe from an earlier check is still blocked reading"
+  else
+    out=$(fs_probe "$cid")
+    rc=$?
+    case "$rc" in
+      0) ;;
+      124 | 137)
+        hung_probe=true
+        detail="no answer within ${PROBE_TIMEOUT}s"
+        ;;
+      *) log "${name}: sysbox-fs probe could not run (rc=${rc}): ${out}" ;;
+    esac
+  fi
+
+  # Processes waiting now that were also waiting on the last check of this container.
+  waiting=$(fuse_waiters "$pids")
+  stuck="$waiting"
+  seen=$(grep -sxF "container ${full}" "$FS_STUCK_FILE" >/dev/null && cat "$FS_STUCK_FILE")
+  if [ -n "$stuck" ] && [ -n "$seen" ]; then
+    stuck=$(printf '%s\n' "$stuck" | grep -xF "$seen" || true)
+    persistent=$(printf '%s' "$stuck" | grep -c . || true)
+  fi
+  { printf 'container %s\n%s\n' "$full" "$waiting"; } >"${FS_STUCK_FILE}.new" &&
+    mv "${FS_STUCK_FILE}.new" "$FS_STUCK_FILE"
+
+  if [ "$hung_probe" = "true" ]; then
+    evidence="probe"
+  elif [ "$persistent" -ge "$FS_STUCK_TO_ACT" ]; then
+    evidence="waiting_processes"
+    detail="the probe was answered, but the same processes are still waiting on FUSE reads"
+  fi
+
+  STATE_FILE="$FS_STATE_FILE"
+  if [ -z "$evidence" ]; then
+    clear_state
+    log "${name}: sysbox-fs OK"
+    return
+  fi
+
+  read_state "$full"
+  now=$(date -u +%s)
+  STREAK=$((STREAK + 1))
+  write_state "$full" "$STREAK" "$LAST_REPORT"
+  log "${name}: sysbox-fs NOT ANSWERING (${STREAK}/${FS_FAILURES_TO_ACT}): ${detail}; ${persistent} other process(es) waiting on FUSE since the last check"
+  [ "$STREAK" -ge "$FS_FAILURES_TO_ACT" ] || return
+  if [ "$LAST_REPORT" -gt 0 ] && [ $((now - LAST_REPORT)) -lt "$REALERT_INTERVAL" ]; then
+    log "${name}: already reported $((now - LAST_REPORT))s ago -- suppressed"
+    return
+  fi
+  write_state "$full" "$STREAK" "$now"
+
+  payload=$(
+    cat <<JSON
+{
+  "schema": 1,
+  "kind": "sysboxfs_hung",
+  "host": "$(json_escape "$(hostname)")",
+  "detected_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "container": {
+    "id": "$(json_escape "$cid")",
+    "name": "$(json_escape "$name")",
+    "running": true
+  },
+  "sysboxfs": {
+    "evidence": "${evidence}",
+    "detail": "$(json_escape "$detail")",
+    "consecutive_failures": ${STREAK},
+    "waiting_processes": ${persistent}
+  },
+  "recovery": { "attempted": false, "outcome": "skipped", "steps": "" }
+}
+JSON
+  )
+  err "${name} (${cid}): sysbox-fs is not answering; new agent processes will hang"
+  printf '%s\n' "$payload" >"${INCIDENT_DIR}/$(date -u +%Y-%m-%dT%H-%M-%SZ)-${cid}-sysboxfs.json"
+  command -v logger >/dev/null 2>&1 &&
+    logger -t "$TAG" -p daemon.err "worker ${name}: sysbox-fs is not answering (${detail}); ${persistent} other processes waiting"
+  alert "$payload" || write_state "$full" "$STREAK" "$((now - REALERT_INTERVAL + ALERT_RETRY_INTERVAL))"
 }
 
 # ---------------------------------------------------------------------------
@@ -631,6 +837,7 @@ probe_rc=$?
 if [ "$probe_rc" -eq 0 ]; then
   clear_state
   log "${name}: exec probe OK"
+  check_sysboxfs "$cid" "$full" "$name"
   exit 0
 fi
 

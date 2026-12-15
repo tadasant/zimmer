@@ -2703,6 +2703,14 @@ noise. It throttles under its own `wedged_lane:<queue>` code, and `SystemHealthM
 header over a body about held threads goes looking for the wrong thing, and on a phone the header is
 all they see before deciding whether to open the thread.
 
+**An `agents` lane that has stopped starting work is a `warning`.** `agents` has no execution ceiling,
+because a turn may hold its thread for hours, so none of the gates above can call it wedged. When a
+turn has been waiting 15 minutes and none has started or ended in that time,
+`agents_lane_not_starting` replaces "Queue processing normally" with how many are waiting, how many are
+running and when the newest of those started. It does not page. Eight long turns and eight hung ones
+look the same from the queue, and telling them apart is
+[the turn's own check](/sessions/spawning/#a-process-that-never-speaks-is-ended).
+
 `queue_statistics` therefore carries nine more keys alongside the totals, and `ready_count_by_queue`
 and `oldest_ready_age_seconds_by_queue` are also what the `zimmer-host` obs collector scrapes off
 `/health/export_diagnostics` to label its `zimmer_good_job_*` series by queue:

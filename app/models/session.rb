@@ -2314,7 +2314,8 @@ class Session < ApplicationRecord
       # Sessions::ParkUndeliveredTurn deliberately does not make.
       klass = metadata&.dig("exception_class").presence
       detail = klass ? " (#{klass})" : ""
-      "This turn stopped before the agent started#{detail}, so its prompt was never delivered. " \
+      stopped = klass == AgentFirstOutput::Timeout.name ? "the agent wrote anything" : "the agent started"
+      "This turn stopped before #{stopped}#{detail}, so its prompt was never delivered. " \
         "The prompt is kept on this session's timeline — send it again to run the turn"
     when AgentSessionJob::BOOTSTRAP_EXHAUSTED_FAILURE_REASON
       # `humanize` would render "Bootstrap retries exhausted" — jargon that names
@@ -2329,6 +2330,9 @@ class Session < ApplicationRecord
       "This session never started: its setup failed #{spent + 1} times#{detail}, each time before " \
         "the agent ran, and the automatic retries are spent. Nothing was done and nothing was lost — " \
         "restart it to re-run the whole setup"
+    when AgentFirstOutput::FAILURE_REASON
+      "This turn's agent process started and wrote nothing at all, so Zimmer ended it. Nothing ran — " \
+        "restart the session to run the turn again"
     when "safeguards_flagged"
       # `humanize` would render "Safeguards flagged" — a verdict with no verb for
       # the reader. The two remedies are the CLI's own; both are the human's call,

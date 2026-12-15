@@ -438,6 +438,19 @@ jobs:
       - name: Test GHCR retention selection logic
         run: ruby scripts/ghcr_retention_test.rb
 
+  # The worker watchdog against a real FUSE daemon that stops answering: the kernel-side
+  # facts the stubbed tests in test/scripts/worker_watchdog_test.rb take as given.
+  watchdog-fuse-hang:
+    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect a hung filesystem without piling up probes
+        run: |
+          sudo modprobe fuse || true
+          sudo timeout 240 python3 scripts/worker-watchdog-fuse_test.py
+
   # ShellCheck over every tracked *.sh file.
   #
   # The scripts under scripts/ are not conveniences: clear-root-password-expiry.sh rewrites
@@ -837,6 +850,7 @@ jobs:
       - image_includes_extensions
       - retention_logic
       - shellcheck
+      - watchdog-fuse-hang
       # The iOS jobs skip on a change that does not touch ios/**; a skip is a non-answer,
       # not a pass, which is the property described above.
       - ios-changes

@@ -1,0 +1,113 @@
+# frozen_string_literal: true
+
+# Has the agent process this turn spawned written anything yet, and has it had long
+# enough that the answer "no" means it is hung?
+#
+# WHY THIS EXISTS
+# ---------------
+# A process that blocks while starting (a read from a filesystem daemon that has
+# stopped answering, for example) is alive by every check the monitoring loop makes:
+# signal 0 succeeds, it never exits, and a transcript that does not exist yet is
+# ordinary waiting. The turn holds its `agents` thread for as long as the block lasts,
+# and eight of them hold the lane.
+#
+# WHAT COUNTS AS OUTPUT
+# ---------------------
+# Output from THIS process. A resumed session already has a transcript, so the question
+# is whether the transcript changed since just before the spawn, not whether one exists.
+# Codex answers on its `--json` stream, which is truncated at every spawn and whose
+# first line is printed before the model is contacted.
+#
+# Asked once, when the limit is reached. One write settles it for the life of the
+# process, so a long tool call, a slow model response or an hour of thinking is never
+# judged here. Anything that cannot be read counts as output: not knowing is no reason
+# to end a turn.
+#
+# THE LIMIT
+# ---------
+# Measured over 34 first starts on a production worker, from opening the process's
+# stderr log to its first transcript line: p50 2.7s, p90 7.4s. The slowest attributable
+# start was the hang itself. What a healthy start may legitimately add to that is MCP
+# servers coming up, which the runtime is allowed McpStartupTimeout for, so the limit is
+# that budget (the longest any of the session's servers declares) plus MARGIN: five
+# minutes for a session that declares nothing.
+class AgentFirstOutput
+  MARGIN = 2.minutes
+
+  # Pi's stdout is discarded, and when its session file is first written has not been
+  # measured, so silence from it proves nothing yet.
+  UNWATCHED_RUNTIMES = %w[pi].freeze
+
+  # What a turn ended for this is recorded under, and what the failure surfaces name.
+  FAILURE_REASON = "no_first_output"
+
+  # The exception class a parked turn carries. Never raised: it names the cause for
+  # Sessions::ParkUndeliveredTurn, which records an error.
+  class Timeout < StandardError; end
+
+  def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  # Build one BEFORE the spawn it watches, so nothing the process writes can be mistaken
+  # for what was already there.
+  def initialize(session:, working_directory:, file_system: nil)
+    @session = session
+    @working_directory = working_directory
+    @file_system = file_system || RealFileSystemAdapter.new
+    @source = TranscriptRuntime.source_for(session, file_system: @file_system)
+    @watched = UNWATCHED_RUNTIMES.exclude?(session.agent_runtime.to_s)
+    @baseline = transcript_fingerprint if @watched
+  rescue StandardError => e
+    stand_down(e)
+  end
+
+  # The process has been spawned; the limit runs from here.
+  # @return [self]
+  def start!
+    @started_at = self.class.now
+    self
+  end
+
+  # @return [Boolean] true when the process has had its whole limit and written nothing
+  def overdue?
+    return false unless @watched && @started_at
+    return false if elapsed_seconds < limit_seconds
+
+    return true unless output?
+
+    @watched = false
+    false
+  rescue StandardError => e
+    stand_down(e)
+    false
+  end
+
+  def elapsed_seconds
+    (self.class.now - @started_at).round
+  end
+
+  def limit_seconds
+    @limit_seconds ||= McpStartupTimeout.ceiling_seconds(@session.all_mcp_servers) + MARGIN.to_i
+  end
+
+  private
+
+  def output?
+    return true if @source.runtime_session_id(session: @session, working_directory: @working_directory).present?
+
+    current = transcript_fingerprint
+    current.present? && current != @baseline
+  end
+
+  # Path and mtime of the runtime's transcript file, or nil while there is none.
+  def transcript_fingerprint
+    path = @source.locate(session: @session, working_directory: @working_directory)
+    path && [ path, @file_system.mtime(path) ]
+  end
+
+  def stand_down(error)
+    @watched = false
+    Rails.logger.warn(
+      "[AgentFirstOutput] Not watching session #{@session&.id} for first output: #{error.class}: #{error.message}"
+    )
+  end
+end

@@ -1956,6 +1956,63 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_nil @service.send(:wedged_lane, stats, 1)
   end
 
+  # The 2026-12-15 shape: every `agents` thread held by a turn that never spoke, turns
+  # queued behind them, and every other lane finishing jobs as usual.
+  test "an agents lane that has started nothing for fifteen minutes does not read as normal" do
+    register_workers
+    enqueue_lane("agents", 4, head_waiting_for: 20.minutes)
+    claim_lane("agents", 8, running_for: 25.minutes, job_class: "AgentSessionJob")
+    insert_good_jobs(1) { { queue_name: "pollers", finished_at: 5.seconds.ago } }
+
+    status = @service.system_health[:status]
+
+    assert status.warning?, status.message
+    assert_equal HealthMonitorService::AGENTS_IDLE_CODE, status.code
+    assert_includes status.message, "4 turn(s) waiting, the oldest for 20m"
+    assert_includes status.message, "8 running"
+  end
+
+  test "an agents lane nobody is claiming from is named too" do
+    register_workers
+    enqueue_lane("agents", 1, head_waiting_for: 16.minutes)
+
+    assert_equal HealthMonitorService::AGENTS_IDLE_CODE, @service.system_health[:status].code
+  end
+
+  test "an agents lane that started a turn recently reads as normal" do
+    register_workers
+    enqueue_lane("agents", 4, head_waiting_for: 2.hours)
+    claim_lane("agents", 7, running_for: 3.hours, job_class: "AgentSessionJob")
+    claim_lane("agents", 1, running_for: 2.minutes, job_class: "AgentSessionJob")
+
+    assert @service.system_health[:status].healthy?
+  end
+
+  test "an agents lane that ended a turn recently reads as normal" do
+    register_workers
+    enqueue_lane("agents", 4, head_waiting_for: 2.hours)
+    claim_lane("agents", 7, running_for: 3.hours, job_class: "AgentSessionJob")
+    insert_good_jobs(1) { { queue_name: "agents", finished_at: 2.minutes.ago } }
+
+    assert @service.system_health[:status].healthy?
+  end
+
+  test "a full agents lane with nothing waiting reads as normal" do
+    register_workers
+    claim_lane("agents", 8, running_for: 3.hours, job_class: "AgentSessionJob")
+
+    assert @service.system_health[:status].healthy?
+  end
+
+  test "a paused agents lane says it was paused" do
+    register_workers
+    enqueue_lane("agents", 1, head_waiting_for: 16.minutes)
+
+    QueueRecoveryMode.stub(:paused_queues, [ "agents" ]) do
+      assert_includes @service.system_health[:status].message, "Halted on purpose"
+    end
+  end
+
   test "a lane the running configuration does not size is never judged wedged" do
     register_workers
     enqueue_lane("nobody_sized_this", 40, head_waiting_for: 3.hours)

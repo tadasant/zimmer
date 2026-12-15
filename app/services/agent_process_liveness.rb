@@ -282,9 +282,13 @@ class AgentProcessLiveness
     end
 
     # The kernel's boot id: a random UUID regenerated on every boot of every machine.
+    #
+    # Read once per process. It cannot change while this process lives, and under sysbox
+    # `/proc/sys` is served by a daemon (sysbox-fs): re-reading it on the termination path
+    # would block the thread trying to end an agent hung on that same daemon.
     # @return [String, nil] nil where `/proc` is unavailable
     def boot_id
-      File.read("/proc/sys/kernel/random/boot_id").strip.presence
+      @boot_id ||= File.read("/proc/sys/kernel/random/boot_id").strip.presence
     rescue SystemCallError, IOError
       nil
     end
@@ -307,6 +311,17 @@ class AgentProcessLiveness
       return nil if fields.nil?
 
       { state: fields.first, started_at_ticks: fields.at(START_TIME_INDEX) }
+    end
+
+    # The effective uid a process runs as, from `/proc/<pid>/status`.
+    # @return [Integer, nil]
+    def process_uid(pid)
+      File.foreach("/proc/#{pid.to_i}/status") do |line|
+        return line.split[2].to_i if line.start_with?("Uid:")
+      end
+      nil
+    rescue SystemCallError, IOError
+      nil
     end
 
     private

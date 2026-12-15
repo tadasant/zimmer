@@ -9060,11 +9060,9 @@ namespace becomes unusable after the OOM, only that it does and that every docum
 Docker recovery path fails. The watchdog treats a symptom.
 
 **Detection has to be installed, and on production nothing in this repository installs it.**
-`Deploy staging` converges the timer on every deploy. The installer now takes the two knobs a
-different deploy path needs — `ZIMMER_WATCHDOG_SSH_EXTRA` for how to reach the host and
-`ZIMMER_WATCHDOG_RECOVER` for whether recovery is armed — but the production deploy workflow
-that would call it lives in the private companion repo, and until it does, production has no
-detection at all, silently.
+`Deploy staging` converges the timer on every deploy, and production's deploy workflow, which lives
+in the private companion repo, calls the same installer. Any other deploy path that does not call it
+has no detection at all, silently.
 
 **The trigger is not always the OOM, and the impact is not measured.** The signature the
 watchdog fires on — running container, failing `docker exec` — is shared by at least one
@@ -9082,6 +9080,29 @@ broken thing and the Slack credentials live in Rails' encrypted credentials rath
 anywhere a host script can read. If web is also down — a whole-host OOM rather than a
 cgroup-scoped one — the incident is still written to
 `/var/lib/zimmer-worker-watchdog/incidents/` and to journald, but nobody is paged.
+
+---
+
+## A hung start is ended, not prevented, and not every hang is covered
+
+`AgentFirstOutput` ends a turn whose process writes nothing for five minutes, and the host watchdog
+pages when [sysbox-fs stops answering](/operate/nested-docker/#when-sysbox-fs-stops-answering). Five
+gaps remain.
+
+- **A sustained hang works through the queue.** Each turn that starts during one is ended after its
+  limit and the next takes its thread, so turns are failed or parked at up to eight every five minutes
+  until the cause is fixed. Prompts are kept, but nothing re-runs them.
+- **Only the start is covered.** A process that writes a line and then hangs looks the same as one that
+  is working, and nothing ends it. The 15-minute inactivity check in `CleanupOrphanedSessionsJob` does
+  not: it is skipped while the turn's job is alive.
+- **Pi sessions are not watched.** Pi's stdout is discarded and when its session file is first written
+  has not been measured, so silence from it is not yet evidence.
+- **Only an agent's silence is bounded, not every child process.** A command run through
+  `BoundedSubprocess` can still hold its thread past its timeout when the child cannot be killed
+  ([#1797](https://github.com/tadasant/zimmer/issues/1797)).
+- **Health cannot show the worker's processes.** `/health` is served by the web container, so it reports
+  that the `agents` lane is not starting work, not which processes are blocked
+  ([#1796](https://github.com/tadasant/zimmer/issues/1796)).
 
 ---
 

@@ -220,6 +220,19 @@ class HealthMonitorService
     "triggers" => 15.minutes
   }.freeze
 
+  # How long the `agents` lane may have work waiting while no agent turn starts or ends
+  # before the report stops saying the queue is processing normally.
+  #
+  # `agents` is exempt from the critical gates because a turn may hold its thread for
+  # hours, so a lane full of hung turns and a lane full of long ones look the same by
+  # age. This does not tell them apart and does not page: it is a `warning` that states
+  # the fact. A hung start is reported per turn by AgentFirstOutput, whose five-minute
+  # limit is well inside this window, so a lane still reading this way is either busy
+  # with long turns or hung somewhere that check does not look.
+  AGENTS_LANE = "agents"
+  AGENTS_IDLE_START_AGE = 15.minutes
+  AGENTS_IDLE_CODE = "agents_lane_not_starting"
+
   # The `code` prefix a wedged-lane status carries. Shared with
   # SystemHealthMonitorJob so the page can title itself after the incident it is
   # reporting rather than after the gate that noticed it, without either side
@@ -2450,11 +2463,39 @@ class HealthMonitorService
       )
     end
 
+    idle = agents_lane_not_starting(queue_stats)
+    return idle if idle
+
     if depth >= QUEUE_DEPTH_WARNING_THRESHOLD
       HealthStatus.new(status: :warning, message: "Queue backlog elevated: #{depth} jobs ready")
     else
       HealthStatus.new(status: :healthy, message: "Queue processing normally")
     end
+  end
+
+  # The `agents` lane has had work waiting for AGENTS_IDLE_START_AGE, and in that time no
+  # turn has started or ended. Both are read because a turn that started and ended inside
+  # the window has left no claim behind, and any turn that ends hands its thread on.
+  #
+  # @return [HealthStatus, nil]
+  def agents_lane_not_starting(queue_stats)
+    waiting = (queue_stats[:oldest_ready_age_seconds_by_queue] || {})[AGENTS_LANE]
+    return nil if waiting.nil? || waiting < AGENTS_IDLE_START_AGE
+
+    youngest = (queue_stats[:youngest_claimed_age_seconds_by_queue] || {})[AGENTS_LANE]
+    return nil if youngest && youngest < AGENTS_IDLE_START_AGE
+    # `retried_good_job_id: nil` is what lets the partial index on finished_at serve this.
+    return nil if GoodJob::Job.where(queue_name: AGENTS_LANE, retried_good_job_id: nil)
+                              .exists?(finished_at: AGENTS_IDLE_START_AGE.ago..)
+
+    ready = (queue_stats[:ready_count_by_queue] || {})[AGENTS_LANE].to_i
+    held = (queue_stats[:claimed_count_by_queue] || {})[AGENTS_LANE].to_i
+    message = "Agents lane not starting work: #{ready} turn(s) waiting, the oldest for #{format_wait(waiting)}, and " \
+              "none has started or ended in #{format_wait(AGENTS_IDLE_START_AGE)}; #{held} running"
+    message += youngest ? ", the newest for #{format_wait(youngest)}" : ""
+    message += ". Halted on purpose: agents is paused" if paused_queues.include?(AGENTS_LANE)
+
+    HealthStatus.new(status: :warning, code: AGENTS_IDLE_CODE, message: "#{message}.")
   end
 
   # Nothing at all is executing: no job has finished anywhere in

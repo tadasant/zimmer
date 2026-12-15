@@ -188,9 +188,13 @@ class ProcessTerminationService
     # Validate process_pid is an integer to prevent command injection
     return info unless process_pid.is_a?(Integer) && process_pid > 0
 
-    # On macOS, use ps command since /proc doesn't exist
-    # On Linux, we could use /proc/#{pid}/stat
-    # Using Open3 with array syntax to prevent command injection
+    # Where there is a `/proc`, read the process's own files and never run `ps`: it also
+    # reads `/proc/uptime` and `/proc/sys`, which sysbox-fs serves. When that daemon has
+    # stopped answering, `ps` hangs with no timeout, on the thread trying to end an agent
+    # that is hung for the same reason.
+    return process_info_from_proc(info) if AgentProcessLiveness.process_snapshot(Process.pid)
+
+    # macOS has no /proc. Using Open3 with array syntax to prevent command injection
     begin
       require "open3"
       ps_output, _status = Open3.capture2("ps", "-o", "uid=,stat=", "-p", process_pid.to_s)
@@ -231,6 +235,23 @@ class ProcessTerminationService
   end
 
   private
+
+  def process_info_from_proc(info)
+    snapshot = process_snapshot
+    if snapshot
+      uid = AgentProcessLiveness.process_uid(process_pid)
+      return info.merge(
+        exists: true, is_zombie: snapshot[:state] == AgentProcessLiveness::ZOMBIE_STATE,
+        uid: uid, state: snapshot[:state], owned_by_us: uid == Process.uid
+      )
+    end
+
+    # Not in /proc: a mock process manager in tests is the only thing that can still
+    # call it running.
+    return info unless @process_manager.running?(process_pid)
+
+    info.merge(exists: true, owned_by_us: true, uid: Process.uid, state: "S")
+  end
 
   # The result to return WITHOUT signalling anything, or nil when the ladder may run.
   # See "Nothing is signalled that cannot be shown to be the process we meant" above.
