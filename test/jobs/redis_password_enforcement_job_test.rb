@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class RedisPasswordEnforcementJobTest < ActiveJob::TestCase
   URL = "redis://redis.invalid:6379"

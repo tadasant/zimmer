@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 # Rails.cache lives in a Redis the app does not assume it has to itself. These hold the
 # read side to that: bytes this deployment did not sign are a miss, and what is signed
