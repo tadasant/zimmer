@@ -149,11 +149,12 @@ the mechanism the script relies on.)
 
 - **No worker process.** GoodJob runs `:async` inside the Rails process in development.
 - **No CSS watcher.** `tailwindcss:build` runs once. Re-run it after changing styles.
-- **Redis is the deployment's.** `REDIS_URL` is inherited and points at the real
-  `zimmer-redis`; development's cache store selects database 1 while the deployment uses
-  0, so they land in different logical databases.
-- **A booted dev app holds real credentials.** `RAILS_MASTER_KEY` and the session's
-  environment are present. It is not a sandbox. It binds `127.0.0.1` by default for that
+- **No cache.** A session is not given the deployment's Redis (`REDIS_URL` and
+  `REDIS_PASSWORD` are cleared from its environment), so development falls back to
+  `redis://localhost:6379`, finds nothing, and every `Rails.cache` read misses. Pages render;
+  features that count or remember through the cache do not. Export a `REDIS_URL` of your own if
+  a change needs one.
+- **A booted dev app holds the session's environment.** It is not a sandbox. It binds `127.0.0.1` by default for that
   reason; `BINDING=0.0.0.0` would offer it to every other container on the Kamal bridge.
 
 :::caution[A dev boot runs the development cron schedule]

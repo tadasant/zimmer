@@ -240,6 +240,11 @@ env:
     - RAILS_MASTER_KEY
     - API_KEYS
     - DATABASE_PASSWORD
+<% unless ENV.fetch("STAGING_REDIS_PASSWORD", "").strip.empty? %>
+    # The app's Redis (AppRedis). Optional: with STAGING_REDIS_PASSWORD unset in the deploy
+    # environment nothing about Redis renders differently.
+    - REDIS_PASSWORD
+<% end %>
     # Base64 of the operator SSH private key. OperatorSshKeyProvisioner decodes it into
     # ~/.ssh/zimmer_operator_ed25519 so agent sessions (and the ssh-* MCP servers they
     # attach) have an SSH identity; without it they have none. See .kamal/secrets.staging.
@@ -288,6 +293,16 @@ accessories:
   redis:
     image: redis:7
     host: <%= ENV["STAGING_HOST"] %>
+<% if ENV.fetch("STAGING_REDIS_PASSWORD", "").strip.empty? %>
+<% else %>
+    # Starts Redis requiring REDIS_PASSWORD. A deploy does not recreate an accessory that
+    # exists, so on a running deployment RedisPasswordEnforcementJob sets it instead.
+    # Through the image's entrypoint, which drops to the redis user and fixes ownership.
+    env:
+      secret:
+        - REDIS_PASSWORD
+    cmd: sh -c 'exec docker-entrypoint.sh redis-server --requirepass "$REDIS_PASSWORD"'
+<% end %>
     volumes:
       - zimmer_redisdata:/data
   # The scratch Postgres agent sessions boot `bin/agent-dev` against -- the same

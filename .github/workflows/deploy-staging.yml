@@ -700,6 +700,8 @@ jobs:
           STAGING_SECRET_BASE: ${{ secrets.STAGING_SECRET_BASE }}
           STAGING_API_KEYS: ${{ secrets.STAGING_API_KEYS }}
           STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          # Optional: makes the app's Redis require a password (config/deploy.staging.yml).
+          STAGING_REDIS_PASSWORD: ${{ secrets.STAGING_REDIS_PASSWORD }}
           STAGING_RAILS_MASTER_KEY: ${{ secrets.STAGING_RAILS_MASTER_KEY }}
           # Base64 of the operator SSH private key (see .kamal/secrets.staging). Unset
           # is survivable: the app boots, but sessions get no SSH identity and every

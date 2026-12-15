@@ -73,11 +73,11 @@ module GithubTokenStatus
 
   def probe(token)
     key = cache_key(token)
-    cached = Rails.cache.read(key)
+    cached = read_probe(key)
     return cached if cached
 
     result = fetch(token)
-    Rails.cache.write(key, result, expires_in: result.error ? FAILURE_CACHE_TTL : CACHE_TTL)
+    Rails.cache.write(key, result.to_h, expires_in: result.error ? FAILURE_CACHE_TTL : CACHE_TTL)
     result
   end
 
@@ -87,10 +87,15 @@ module GithubTokenStatus
   def cached_login(token)
     return nil if token.blank?
 
-    probe = Rails.cache.read(cache_key(token))
-    probe.respond_to?(:login) ? probe.login.presence : nil
+    read_probe(cache_key(token))&.login.presence
   rescue StandardError
     nil
+  end
+
+  # The cache holds the fields, not the Struct: the cache coder stores plain types only.
+  def read_probe(key)
+    fields = Rails.cache.read(key)
+    Probe.new(**fields) if fields.is_a?(Hash)
   end
 
   # Keyed by a digest of the token, never the token.

@@ -1,4 +1,6 @@
 require "active_support/core_ext/integer/time"
+require_relative "../../lib/app_redis"
+require_relative "../../lib/signed_cache_coder"
 
 # Set Redis URL for development
 ENV["REDIS_URL"] ||= "redis://localhost:6379"
@@ -36,7 +38,9 @@ Rails.application.configure do
   # "redis://redis:6379/0" into "redis://redis:6379/0/1", whose path redis-client
   # reads as the database number, and every Rails.cache call raises
   # `ArgumentError: invalid value for Integer(): "0/1"` (#822).
-  config.cache_store = :redis_cache_store, { url: ENV["REDIS_URL"], db: 1 }
+  config.cache_store = :redis_cache_store, {
+    url: ENV["REDIS_URL"], db: 1, **AppRedis.credentials, coder: SignedCacheCoder.new
+  }
 
   # Store uploaded files on the local file system (see config/storage.yml for options).
   config.active_storage.service = :local

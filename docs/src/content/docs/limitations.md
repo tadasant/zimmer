@@ -2226,6 +2226,21 @@ a new runner, new images, credential brokering, cloud provisioning — and it is
 is ever built, the seam it grows from is `RuntimeRegistry` and `ProcessLifecycleManager`, which is
 where sessions actually start, rather than an abstraction kept warm beside them.
 
+### The app's Redis has no password until a deployment sets one
+
+Sessions share a network with the Redis behind `Rails.cache`. Without `PROD_REDIS_PASSWORD` or
+`STAGING_REDIS_PASSWORD` ([Deploying](/operate/deploying/#closing-the-apps-redis-to-sessions)) it
+answers anything on that network. Sessions aren't told its address, but the address is in this
+repository.
+
+Cache entries are signed, so a session that does reach it can't make the app run or believe content
+the app did not write. Three things are still open to it. It can delete entries. It can change the
+counters that `increment` keeps, which Redis stores as bare integers, so the rate limiters built on
+them can be reset. And it can copy one valid entry over another, because an entry isn't bound to its
+key. The password closes all three, as long as Redis requires it. If Redis restarts from a container
+created before the password was set, it is open again for up to a minute, until
+`RedisPasswordEnforcementJob` next runs.
+
 ### Per-session uids are opt-in, Claude Code only, and unproven in production
 
 `ZIMMER_SESSION_UID=1` ([Spawning](/sessions/spawning/#a-session-can-run-as-its-own-uid),
