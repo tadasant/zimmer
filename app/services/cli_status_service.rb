@@ -412,7 +412,13 @@ class CliStatusService
     # Extract first version-like pattern (e.g., "2.1.87", "0.3.47")
     match = output.match(/(\d+\.\d+\.\d+)/)
     match ? match[1] : output.truncate(30)
-  rescue Errno::ENOENT, Errno::EACCES, BoundedSubprocess::TimeoutError
+  rescue BoundedSubprocess::TimeoutError => e
+    # ERROR, because it pages. A version check answers in milliseconds, so one that spends
+    # its whole limit is usually not slow but blocked while starting, and then every new
+    # agent process is about to block the same way. This is the earliest sign of that.
+    Rails.logger.error("[CliStatusService] `#{command}` did not answer within #{VERSION_TIMEOUT}s: #{e.message}")
+    nil
+  rescue Errno::ENOENT, Errno::EACCES
     nil
   end
 end

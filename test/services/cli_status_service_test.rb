@@ -425,6 +425,19 @@ class CliStatusServiceTest < ActiveSupport::TestCase
     end
   end
 
+  # A CLI that cannot print its version is the earliest sign that new processes are
+  # blocking at startup, and an ERROR record is what pages.
+  test "a version check that times out is logged as an error naming the command" do
+    log = StringIO.new
+    killed = ->(_command, timeout:) { raise BoundedSubprocess::TimeoutError, "command timed out after #{timeout}s" }
+
+    Rails.stub(:logger, ActiveSupport::Logger.new(log, formatter: Logger::Formatter.new)) do
+      BoundedSubprocess.stub(:run, killed) { CliStatusService.new.send(:get_version, "claude --version") }
+    end
+
+    assert_match(/ERROR.*`claude --version` did not answer within 10s/, log.string)
+  end
+
   test "get_version is nil when the binary is missing" do
     BoundedSubprocess.stub(:run, ->(*, **) { raise Errno::ENOENT, "nope" }) do
       assert_nil CliStatusService.new.send(:get_version, "nope --version")
