@@ -67,8 +67,12 @@ class AgentProcessReport
     SILENT_CODE if processes.any? { |process| process["silence_overdue"] }
   end
 
-  # Whether every recorded process could be found and read.
-  def all_found? = usable? && counts["unknown"].zero?
+  # Whether every process could be found, and looked at for a kernel wait. One that could not
+  # may be hung, so a reading that includes it does not show that nothing is. An unknown first
+  # output is only noted in the message: that process was still seen not to be blocked.
+  def all_checked?
+    usable? && counts["unknown"].zero? && processes.none? { |process| process["waits_readable"] == false }
+  end
 
   # How old the reading is, or the last word from the worker when there is no reading.
   def age_seconds
@@ -79,7 +83,8 @@ class AgentProcessReport
   def message
     case condition
     when :missing
-      "The worker has not published what its agent processes are doing, so it is not known."
+      "What the worker's agent processes are doing is not known: there is no reading from it. Either it has " \
+        "not published one, or the cache that holds it cannot be read."
     when :stale
       "The worker last published what its agent processes are doing #{ago(read_at || published_at)}, " \
         "which is too old to say what they are doing now."
@@ -112,7 +117,12 @@ class AgentProcessReport
     parts << "#{counts["unknown"]} not readable from the worker" if counts["unknown"].positive?
     sentence = "The worker's agent processes: #{parts.join(", ")} (read #{ago(read_at)})."
 
-    [ sentence, unchecked_sentence ].compact.join(" ")
+    [ sentence, left_over_sentence, unchecked_sentence ].compact.join(" ")
+  end
+
+  def left_over_sentence
+    count = processes.count { |process| process["turn_over"] }
+    "#{count} of them outlived the turn that started #{count == 1 ? "it" : "them"}." if count.positive?
   end
 
   def blocked_part
@@ -129,11 +139,11 @@ class AgentProcessReport
   def unchecked_sentence
     live = processes.select { |process| %w[alive no_output].include?(process["state"]) }
     waits = live.count { |process| !process["waits_readable"] }
-    output = live.count { |process| process["output"] == "unknown" }
+    output = live.count { |process| process["output"] == "unknown" && !process["turn_over"] }
     parts = []
     parts << "#{waits} could not be fully checked for a kernel wait" if waits.positive?
     parts << "#{output} could not be checked for first output" if output.positive?
-    "Of those, #{parts.join(" and ")}." if parts.any?
+    "#{parts.join(", and ")}." if parts.any?
   end
 
   def ago(time) = "#{format_wait((@now - time).abs)} ago"

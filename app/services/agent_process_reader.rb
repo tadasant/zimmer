@@ -21,7 +21,13 @@
 # user (SessionUid) the D state is still readable and the FUSE wait is not, and the process
 # says so in `waits_readable` rather than passing for checked.
 #
-# Keep one instance between readings: it remembers the waits the last one saw.
+# A TURN THAT IS OVER
+# -------------------
+# A process blocked this way ignores SIGKILL, so it outlives the turn it belonged to, and its
+# session no longer says it is running anything. Every process seen once is therefore followed
+# until it has really gone, with `turn_over` set once its session has moved on.
+#
+# Keep one instance between readings: it remembers those processes, and the waits it saw.
 class AgentProcessReader
   # A FUSE client waiting for its daemon, or for a lock held by another that is. The
   # `fuse_dev_*` functions are a daemon's own side, where waiting is being idle. The same
@@ -29,6 +35,7 @@ class AgentProcessReader
   FUSE_WAIT = /\A(request_wait_answer|_*fuse_(?!dev_)[a-z_]+)/
 
   UNINTERRUPTIBLE = "D"
+  SLEEPING = "S"
 
   # How long past its first-output limit a silent process may go before that is a fault.
   # The turn ends it at the limit, so one still here well after has nobody ending it.
@@ -37,6 +44,7 @@ class AgentProcessReader
   def initialize(proc_root: "/proc")
     @proc_root = proc_root
     @waits = {}
+    @followed = {}
   end
 
   # `state` is one of:
@@ -44,14 +52,24 @@ class AgentProcessReader
   #   no_output  alive, and has written nothing since it was spawned
   #   alive      neither, as far as `waits_readable` and `output` say it could be checked
   #   gone       the recorded process has exited
-  #   unknown    recorded in another container, or present but not readable from here
+  #   unknown    recorded in another container or without an identity, or present but not
+  #              readable from here (`detail` says which)
   #
-  # @return [Array<Hash>] one per running session with a recorded agent process
+  # @return [Array<Hash>] one per running session with a recorded agent process, then one per
+  #   process that has outlived its turn
   def read
-    seen = {}
-    processes = recorded_processes.map { |session_id, identity| describe(session_id, identity, seen) }
-    @waits = seen
-    processes
+    @seen = {}
+    recorded = recorded_processes
+    rows = recorded.map { |session_id, identity| describe(session_id, identity) }
+    left_over = @followed.except(*recorded.map(&:last)).filter_map do |identity, session_id|
+      row = describe(session_id, identity)
+      [ session_id, identity, row.merge("turn_over" => true) ] unless row["state"] == "gone"
+    end
+
+    current = recorded.zip(rows).map { |(session_id, identity), row| [ session_id, identity, row ] } + left_over
+    @followed = current.filter_map { |session_id, identity, row| [ identity, session_id ] if followable?(row) }.to_h
+    @waits = @seen
+    current.map(&:last)
   end
 
   private
@@ -64,25 +82,32 @@ class AgentProcessReader
     metadata.map { |id, data| [ id, data[AgentProcessLiveness::IDENTITY_KEY] || { "pid" => data["process_pid"].to_i } ] }
   end
 
-  def describe(session_id, identity, seen)
+  # A process of another container, or one with no identity, means nothing here once its
+  # session stops naming it.
+  def followable?(row)
+    row["state"] != "gone" && %w[elsewhere unidentified].exclude?(row["detail"])
+  end
+
+  def describe(session_id, identity)
     pid = identity["pid"]
     row = { "session_id" => session_id, "pid" => pid }
     case AgentProcessLiveness.classify(identity)
-    when :dead then return row.merge(hidden?(pid) ? unknown("hidden") : { "state" => "gone" })
-    when :recycled then return row.merge("state" => "gone")
     when :alive then nil
-    else return row.merge(unknown("elsewhere"))
+    when :recycled then return row.merge("state" => "gone")
+    when :dead
+      return row.merge(unknown("hidden")) if hidden?(pid)
+      return row.merge("state" => "gone") unless outlived_by_a_thread?(identity)
+    else
+      unrecorded = AgentProcessLiveness.locality(identity) == :unrecorded
+      return row.merge(unknown(unrecorded ? "unidentified" : "elsewhere"))
     end
 
     threads = threads_of(pid)
     return row.merge(unknown("hidden")) if threads.empty?
 
-    blocked = longest_block(identity, threads, seen)
+    blocked = longest_block(identity, threads)
     output = output_of(session_id, pid)
-    row.merge(
-      "state" => state_for(blocked, output),
-      "waits_readable" => threads.any? { |thread| thread[:state] == UNINTERRUPTIBLE || thread[:wchan] }
-    ).merge(output, blocked || {})
+    row.merge("state" => state_for(blocked, output), "waits_readable" => waits_readable?(threads)).merge(output, blocked || {})
   end
 
   def unknown(detail) = { "state" => "unknown", "detail" => detail }
@@ -91,6 +116,13 @@ class AgentProcessReader
     return "blocked" if blocked
 
     output["output"] == "none" ? "no_output" : "alive"
+  end
+
+  # The kernel hides a process's waits as a whole, so one it shows answers for the others. A
+  # single thread can read "0" only because it woke while being read.
+  def waits_readable?(threads)
+    sleeping = threads.select { |thread| thread[:state] == SLEEPING }
+    sleeping.empty? || sleeping.any? { |thread| thread[:wchan] }
   end
 
   # /proc has no such process, yet signal 0 finds one: /proc is hiding other users'
@@ -104,6 +136,15 @@ class AgentProcessReader
     true
   rescue SystemCallError, RangeError
     false
+  end
+
+  # A killed process whose main thread has exited reads as a zombie in /proc/<pid>/stat, and
+  # stays one for as long as another of its threads is stuck.
+  def outlived_by_a_thread?(identity)
+    snapshot = AgentProcessLiveness.process_snapshot(identity["pid"])
+    return false if snapshot.nil? || snapshot[:started_at_ticks].to_s != identity["started_at_ticks"].to_s
+
+    threads_of(identity["pid"]).any? { |thread| thread[:state] != AgentProcessLiveness::ZOMBIE_STATE }
   end
 
   def threads_of(pid)
@@ -124,7 +165,7 @@ class AgentProcessReader
   end
 
   # @return [Hash, nil] how long the longest-blocked thread has been seen waiting, and in what
-  def longest_block(identity, threads, seen)
+  def longest_block(identity, threads)
     now = monotonic_now
     blocked = threads.filter_map do |thread|
       next unless thread[:state] == UNINTERRUPTIBLE || thread[:wchan]&.match?(FUSE_WAIT)
@@ -135,7 +176,7 @@ class AgentProcessReader
       key = [ identity["pid"], identity["started_at_ticks"], thread[:tid] ]
       before = @waits[key]
       repeated = before && before[:switches] == switches
-      seen[key] = repeated ? before : { switches: switches, since: now }
+      @seen[key] = repeated ? before : { switches: switches, since: now }
       [ now - before[:since], thread[:wchan] ] if repeated
     end
     return nil if blocked.empty?

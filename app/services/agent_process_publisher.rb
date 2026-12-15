@@ -87,7 +87,9 @@ class AgentProcessPublisher
       Thread.current.name = "agent-process-reader"
       processes = Rails.application.executor.wrap { @reader.read }
       envelope("read_at" => Time.current.iso8601, "processes" => processes)
-    rescue StandardError => e
+    rescue Exception => e # rubocop:disable Lint/RescueException
+      # Not only StandardError: what a thread dies of is raised again in whoever joins it, and
+      # that is the thread that has to keep publishing.
       Rails.logger.warn("[AgentProcessPublisher] Could not read the agent processes: #{e.class}: #{e.message}")
       # The class and not the message, which can carry connection detail.
       envelope("error" => e.class.name)

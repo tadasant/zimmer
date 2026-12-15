@@ -41,7 +41,7 @@ class AgentProcessReaderTest < ActiveSupport::TestCase
     read(at: 0)
 
     row = read(at: 30).sole
-    assert_equal [ "blocked", nil, true ], row.values_at("state", "waiting_in", "waits_readable")
+    assert_equal [ "blocked", nil ], row.values_at("state", "waiting_in")
   end
 
   test "a thread that has run since the last reading is not blocked" do
@@ -63,6 +63,48 @@ class AgentProcessReaderTest < ActiveSupport::TestCase
     thread(PID, state: "S", wchan: "0", switches: [ 7, 0 ])
 
     assert_equal [ "alive", false ], read.sole.values_at("state", "waits_readable")
+
+    thread(PID, tid: 4243, state: "D", wchan: "0", switches: [ 7, 0 ])
+    assert_equal false, read.sole["waits_readable"], "a visible D state says nothing about the hidden sleeps"
+  end
+
+  test "a process that outlives its turn is followed until it is gone" do
+    thread(PID, state: "D", wchan: "0", switches: [ 7, 0 ])
+    read(at: 0)
+    @session.update!(status: :failed)
+
+    row = read(at: 30).sole
+    assert_equal [ @session.id, "blocked", true ], row.values_at("session_id", "state", "turn_over")
+    assert_equal 60, read(at: 60).sole["blocked_seconds"], "still followed on the reading after"
+
+    AgentProcessLiveness.stubs(:classify).returns(:recycled)
+    assert_empty read(at: 90)
+    AgentProcessLiveness.stubs(:classify).returns(:alive)
+    assert_empty read(at: 120), "once gone it is not looked for again"
+  end
+
+  test "a session's new process and the stuck one before it are both listed" do
+    thread(PID, state: "D", wchan: "0", switches: [ 7, 0 ])
+    read(at: 0)
+    thread(PID + 1, state: "S", wchan: "ep_poll", switches: [ 1, 0 ])
+    @session.update!(metadata: { "process_pid" => PID + 1, AgentProcessLiveness::IDENTITY_KEY => identity(PID + 1) })
+
+    assert_equal [ [ PID + 1, "alive", nil ], [ PID, "blocked", true ] ],
+                 read(at: 30).map { |row| row.values_at("pid", "state", "turn_over") }
+  end
+
+  test "a zombie with a thread still stuck is blocked, not gone" do
+    AgentProcessLiveness.stubs(:classify).returns(:dead)
+    AgentProcessLiveness.stubs(:process_snapshot).returns({ state: "Z", started_at_ticks: "1" })
+    thread(PID, state: "Z", wchan: "0", switches: [ 9, 0 ])
+    assert_equal "gone", read(at: 0).sole["state"]
+
+    thread(PID, tid: 4243, state: "D", wchan: "0", switches: [ 7, 0 ])
+    read(at: 0)
+    assert_equal "blocked", read(at: 30).sole["state"]
+
+    AgentProcessLiveness.stubs(:process_snapshot).returns({ state: "Z", started_at_ticks: "2" })
+    assert_equal "gone", read(at: 60).sole["state"], "another process's zombie is not this one"
   end
 
   test "a process that has written nothing says so, and for how long" do
@@ -105,13 +147,16 @@ class AgentProcessReaderTest < ActiveSupport::TestCase
     AgentProcessLiveness.stubs(:classify).returns(:unknown)
 
     assert_equal [ "unknown", "elsewhere" ], read.sole.values_at("state", "detail")
+
+    @session.update!(status: :waiting)
+    assert_empty read, "another container's process cannot be followed from here"
   end
 
   test "a process recorded without an identity is unknown" do
     AgentProcessLiveness.unstub(:classify)
     @session.update!(metadata: { "process_pid" => PID })
 
-    assert_equal [ PID, "unknown" ], read.sole.values_at("pid", "state")
+    assert_equal [ PID, "unknown", "unidentified" ], read.sole.values_at("pid", "state", "detail")
   end
 
   test "a live process /proc does not show is unknown, not gone" do

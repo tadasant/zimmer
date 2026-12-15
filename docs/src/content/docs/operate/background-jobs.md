@@ -2885,18 +2885,22 @@ process and writes the result to `Rails.cache`:
 | `blocked` | A thread is in an uninterruptible wait, or waiting on a FUSE filesystem, and has not run at all since the previous reading. `blocked_seconds` counts from the reading that first saw the wait |
 | `no_output` | Running, and has written nothing since it was spawned, by the same measure that [ends a silent turn](/sessions/spawning/#a-process-that-never-speaks-is-ended) |
 | `gone` | The recorded process has exited |
-| `unknown` | Recorded in another container, or present but not readable from the worker |
+| `unknown` | Recorded in another container or without an identity, or present but not readable from the worker |
+
+A blocked process ignores SIGKILL, so it can outlive its turn. The worker follows every process it has
+seen until it has really exited, and lists one whose turn is over with `turn_over: true`.
 
 Any `blocked` process makes the section a `warning` (`agent_processes_blocked`). So does one still silent
 a minute past the limit its turn should have ended it at (`agent_processes_silent`). A young silent
-process is an ordinary start. An `unknown` one makes the section `unknown`. None of these page.
+process is an ordinary start. A process that is `unknown`, or whose kernel waits the worker may not read
+(`waits_readable: false`), makes the section `unknown`, because it may be hung. None of these page.
 
 **A reading that cannot be trusted has no counts.** `counts` and `processes` are null, the status is
 `unknown` with the code `process_tracking_unobservable`, and `condition` says why:
 
 | `condition` | What happened |
 | --- | --- |
-| `missing` | The worker has published nothing |
+| `missing` | The worker has published nothing, or the cache cannot be read |
 | `stale` | The last reading is more than two minutes old, so the worker or its publisher has stopped |
 | `blocked` | A reading started and has not returned |
 | `failed` | A reading raised an error |

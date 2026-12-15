@@ -708,11 +708,24 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_includes health[:status].message, "1 blocked in the kernel (longest 4h 0m)"
   end
 
-  test "a worker that cannot find one of its processes leaves the section unknown" do
+  test "a worker that cannot find or fully check one of its processes leaves the section unknown" do
     health = health_with_worker_reading([ worker_process("alive"), worker_process("unknown") ])
-
     assert health[:status].unknown?
     assert_includes health[:status].message, "1 not readable from the worker"
+
+    health = health_with_worker_reading([ worker_process("alive", "waits_readable" => false) ])
+    assert health[:status].unknown?
+    assert_includes health[:status].message, "1 could not be fully checked for a kernel wait"
+  end
+
+  test "orphans at the critical threshold do not hide a blocked process" do
+    orphans = (1..5).map { |pid| { pid: pid, command: "claude", running: true } }
+    @service.stub(:find_active_claude_processes, orphans) do
+      health = health_with_worker_reading([ worker_process("blocked", "blocked_seconds" => 60) ], local: false)
+
+      assert health[:status].critical?
+      assert_includes health[:status].message, "1 blocked in the kernel"
+    end
   end
 
   test "a stale or missing reading is unknown, whether or not a process is recorded" do

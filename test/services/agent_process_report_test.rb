@@ -39,12 +39,19 @@ class AgentProcessReportTest < ActiveSupport::TestCase
   test "an alive that was only partly checked says so" do
     message = report_of(row("alive"), row("alive", "waits_readable" => false, "output" => "unknown")).message
 
-    assert_includes message, "Of those, 1 could not be fully checked for a kernel wait and 1 could not be checked for first output."
+    assert_includes message, "1 could not be fully checked for a kernel wait, and 1 could not be checked for first output."
   end
 
-  test "a process the worker could not find or read leaves the reading incomplete" do
-    assert report_of(row("alive")).all_found?
-    assert_not report_of(row("alive"), row("unknown")).all_found?
+  test "a process the worker could not find, or could not check for a kernel wait, leaves the reading incomplete" do
+    assert report_of(row("alive", "output" => "unknown")).all_checked?
+    assert_not report_of(row("alive"), row("unknown")).all_checked?
+    assert_not report_of(row("alive"), row("alive", "waits_readable" => false)).all_checked?
+  end
+
+  test "a process that outlived its turn says so" do
+    message = report_of(row("blocked", "blocked_seconds" => 60, "turn_over" => true)).message
+
+    assert_includes message, "1 of them outlived the turn that started it."
   end
 
   {
@@ -58,7 +65,7 @@ class AgentProcessReportTest < ActiveSupport::TestCase
 
       assert_equal condition, report.condition
       assert_not report.usable?
-      assert_not report.all_found?
+      assert_not report.all_checked?
       assert_nil report.counts
       assert_nil report.processes
       assert_nil report.fault_code
@@ -78,9 +85,13 @@ class AgentProcessReportTest < ActiveSupport::TestCase
     assert_equal :missing, AgentProcessReport.new({ "published_at" => "yesterday" }, now: NOW).condition
   end
 
-  test "a cache that cannot be read is a missing reading" do
-    Rails.cache.stubs(:read).raises(Errno::ECONNREFUSED)
+  # RedisCacheStore answers nil when Redis is down, as it does for a key never written.
+  test "a cache that cannot be read is a missing reading, and is not blamed on the worker" do
+    Rails.cache.stubs(:read).returns(nil)
+    assert_equal :missing, AgentProcessReport.current.condition
+    assert_includes AgentProcessReport.current.message, "or the cache that holds it cannot be read"
 
+    Rails.cache.stubs(:read).raises(Errno::ECONNREFUSED)
     assert_equal :missing, AgentProcessReport.current.condition
   end
 

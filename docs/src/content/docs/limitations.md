@@ -9638,16 +9638,17 @@ spawn path in the worker, where the pid means something.
 
 The worker does publish
 [what its agent processes are doing](/operate/background-jobs/#what-the-workers-agent-processes-are-doing),
-and the panel shows it beside these counts. That reading starts from the sessions that recorded a
-process, so it cannot find an orphan either.
+and the panel shows it beside these counts. That reading starts from the processes of running sessions
+and follows those until they exit, so it misses a process that was never recorded on a session, and one
+whose turn ended before the first reading after it started.
 
 ## The worker's reading of its agent processes has gaps
 
 - **A FUSE wait is hidden for a session that runs as its own user.** The kernel names the function a
   thread sleeps in only to a process of the same user, or one with `CAP_SYS_PTRACE`, which the worker
   does not have. Under `ZIMMER_SESSION_UID=1` an isolated session that is stuck in state `D`, or that
-  has written nothing, is still reported. One waiting on a FUSE filesystem in an ordinary sleep is not,
-  so the report says that process "could not be fully checked for a kernel wait".
+  has written nothing, is still reported. One waiting on a FUSE filesystem in an ordinary sleep cannot be
+  told from an idle one, so the section reads `unknown` for as long as such a session is running.
 - **Only the recorded process is read, not its children.** An MCP server or a shell command that is
   blocked shows up only through its effect on the agent.
 - **Silence is known only for a turn this worker spawned.** A turn that re-attached to a running process,

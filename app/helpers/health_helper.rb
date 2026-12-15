@@ -106,6 +106,10 @@ module HealthHelper
 
   # One agent process as the worker last saw it: a row of AgentProcessReader.
   def agent_process_state(process)
+    "#{agent_process_activity(process)}#{", after its turn ended" if process["turn_over"]}"
+  end
+
+  def agent_process_activity(process)
     wait = ->(key) { HealthMonitorService.format_wait(process[key]) }
     case process["state"]
     when "blocked"
@@ -113,8 +117,12 @@ module HealthHelper
     when "no_output" then "no output yet, #{wait.("silent_seconds")} after it started"
     when "gone" then "exited"
     when "unknown"
-      process["detail"] == "elsewhere" ? "not known: started in another container" : "not known: the worker cannot read it"
-    else "alive"
+      case process["detail"]
+      when "elsewhere" then "not known: started in another container"
+      when "unidentified" then "not known: its identity was not recorded"
+      else "not known: the worker cannot read it"
+      end
+    else process["waits_readable"] == false ? "running, kernel waits not readable" : "alive"
     end
   end
 

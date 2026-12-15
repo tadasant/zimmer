@@ -81,6 +81,14 @@ class AgentProcessPublisherTest < ActiveSupport::TestCase
     assert_not_includes report.message, "secret"
   end
 
+  test "an error that is not a StandardError does not end the publishing" do
+    reader = Object.new
+    reader.define_singleton_method(:read) { raise NotImplementedError }
+
+    assert_nothing_raised { AgentProcessPublisher.new(reader: reader).publish }
+    assert_equal :failed, AgentProcessReport.current.condition
+  end
+
   test "a cache that refuses the write does not raise" do
     Rails.cache.stubs(:write).raises(Errno::ECONNREFUSED)
 

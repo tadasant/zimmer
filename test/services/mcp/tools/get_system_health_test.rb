@@ -104,8 +104,9 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
     ))
     assert_match(/- \*\*Agent processes:\*\* The worker's agent processes: 0 alive, 1 blocked in the kernel/, @tool.call({}))
 
+    # And when there is no reading at all.
     AgentProcessReport.stubs(:current).returns(AgentProcessReport.new(nil))
-    assert_match(/- \*\*Agent processes:\*\* The worker has not published .* not known\./, @tool.call({}))
+    assert_match(/- \*\*Agent processes:\*\* What the worker's agent processes are doing is not known/, @tool.call({}))
   end
 
   test "reports the warm router process and how router starts fared" do

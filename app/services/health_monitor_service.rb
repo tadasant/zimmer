@@ -2356,14 +2356,14 @@ class HealthMonitorService
     orphans = "#{orphaned_count} orphaned processes detected" if orphaned_count >= ORPHANED_PROCESS_WARNING_THRESHOLD
 
     if orphaned_count >= ORPHANED_PROCESS_CRITICAL_THRESHOLD
-      HealthStatus.new(status: :critical, message: orphans)
+      HealthStatus.new(status: :critical, message: [ orphans, (worker.message if worker.fault_code) ].compact.join(". "))
     elsif worker.fault_code
       HealthStatus.new(status: :warning, code: worker.fault_code, message: [ worker.message, orphans ].compact.join(" "))
     elsif orphans
       HealthStatus.new(status: :warning, message: orphans)
     elsif worker.usable?
       HealthStatus.new(
-        status: worker.all_found? ? :healthy : :unknown,
+        status: worker.all_checked? ? :healthy : :unknown,
         message: [ worker.message, ("Orphaned processes cannot be counted from here." unless observable) ].compact.join(" ")
       )
     elsif worker.expected? || !observable
