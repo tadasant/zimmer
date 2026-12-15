@@ -2273,7 +2273,7 @@ It is off by default. Here is what it does not do.
 - **Not every write the app makes into a session's directories is guarded.** The app holds
   `CAP_DAC_OVERRIDE`. The writes whose content a session controls, or which could truncate an app
   file, go through `SessionUid::PathGuard.open_for_write`: the runtime's stderr log, the credential
-  store and its lock, `.bundle/config`, and the HOME's `.gitconfig`. It opens every component with
+  store and its lock, `.bundle/config`, git's `info/exclude`, and the HOME's `.gitconfig`. It opens every component with
   `O_NOFOLLOW`. Directories inside a session's tree are made as the session's uid. The rest of the
   app's writes into a clone are not guarded: AIR prepare's output, `.mcp.json` and the clone's env
   file. A session that swaps one of those for a symlink can redirect the app's write, with the app's
@@ -2285,9 +2285,18 @@ It is off by default. Here is what it does not do.
   app inside the clone on every turn: if it reads a file the session replaced with a symlink, and
   writes what it read back into the clone, the session gets that content.
 - **Only `git` and `bundle` run as the clone's owner.** Any other app subprocess with an isolated
-  clone as its working directory runs as the app. It also gets no GitHub credentials: the rebuilt
+  clone as its working directory runs as the app, without the app's capabilities unless it needs them
+  to reach the session's files: `air prepare` and the `du` that sizes a clone keep them. A git command
+  in an isolated clone also gets no GitHub credentials: the rebuilt
   environment carries no token routing. Nothing in the app fetches or pushes from an isolated clone
   today; warm clones, which do, are the app's own.
+- **A clone out of scope is still the app's.** A session running as uid 1000 (see above) leaves a tree
+  uid 1000 owns, and the app's git and bundler read its config as uid 1000 too. They run without the
+  app's capabilities, which is also how the session ran.
+- **Some children keep the app's capabilities.** `BoundedSubprocess` strips them by default, and so do
+  session spawns, `DockerCleanupJob`, `BundleInstallJob`, Live mode and headless inference. Children
+  started another way, none of them in a clone, still inherit them: the catalog's `air resolve`, the
+  runtime login flow, `ps` and `pgrep`, and the Codex and Pi credential helpers.
 - **What a session's Claude config reaches in the shared `~/.claude` is unchecked.** The lockdown
   closes `~/.claude`, `~/.npm` and the rest of the app's HOME. If anything in a session's
   `CLAUDE_CONFIG_DIR` points back into them (a plugin or a shared setting), the isolated session
@@ -7545,15 +7554,17 @@ byte-stable across versions, so the check would go red on an unrelated dependenc
 hardcodes `name: zimmer-dev-local`, so running it directly (`docker compose -f
 .agent-containers/docker-compose.dev.yml up`) always uses the **same** Compose project regardless of
 which clone you run it from. Two clones started that way collide — they share containers, the
-`postgres_data` volume, and the port, and tearing one down (including
-`DockerComposeCleanupService` cleaning up a clone) takes the other with it.
+`postgres_data` volume, and the port. The project belongs to whichever clone started it last, which is
+the one whose cleanup tears it down.
 
 Per-session isolation comes only from `.agent-containers/ac.sh`, which passes `-p zimmer-dev-<name>`
 to give each session its own project, clone, and dynamic port. That's the path agents and anyone
 running several instances in parallel should use; the manual/devcontainer path is for a single
-instance. This is a consequence of `DockerComposeCleanupService` deriving the project name purely
-from the compose file path (no per-clone input), and isn't worth reworking that inherited service
-for — use `ac.sh` when you need isolation.
+instance.
+
+`DockerComposeCleanupService` finds a clone's stacks through the label Compose puts on their
+containers. A stack whose containers are already gone (a `down` without `-v`) has none, so its named
+volume is not found and stays until someone removes it.
 
 ---
 

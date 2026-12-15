@@ -79,7 +79,7 @@ class NativeClaudePrintRunner
     # file nothing writes — every call answers "Not logged in" and exits 1.
     pid = @process_manager.spawn(
       ClaudeHeadlessCredentials.env,
-      *build_command(prompt),
+      *SessionUid.strip_capabilities(build_command(prompt)),
       chdir: temp_dir,
       out: [ output_file, "w" ],
       err: [ error_file, "w" ]

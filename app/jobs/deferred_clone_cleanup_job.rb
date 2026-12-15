@@ -183,6 +183,10 @@ class DeferredCloneCleanupJob < ApplicationJob
       return
     end
 
+    # Everything below runs git in a tree a session wrote. One that never ran under its
+    # own uid (it predates the flag) is handed over first, so git runs as that session.
+    SessionUid.hand_over_clone!(session, clone_path)
+
     # Check for unpushed artifacts and preserve them before deleting clone
     dirty_result = artifact_service.check_dirty_state(clone_path)
     artifacts_preserved = false
@@ -269,7 +273,7 @@ class DeferredCloneCleanupJob < ApplicationJob
     end
 
     # Tear down Docker Compose resources before removing the clone directory.
-    # This must happen first because the compose file lives inside the clone.
+    # This must happen first because the clone's compose file is what says it may have any.
     docker_cleaned = begin
       DockerComposeCleanupService.cleanup(clone_path)
     rescue => e

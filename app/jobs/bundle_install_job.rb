@@ -129,6 +129,13 @@ class BundleInstallJob < ApplicationJob
     @working_directory = working_directory
     return unless File.file?(gemfile_path)
 
+    # Bundler evaluates the branch's Gemfile, so under per-session uids it only ever runs
+    # as the session. AgentSessionJob hands the clone over before it enqueues this; asking
+    # again makes that this job's own precondition rather than its caller's. It raises
+    # when the clone cannot be handed over, which retries and then gives up like any
+    # other failure here, with no gems and nothing evaluated.
+    SessionUid.hand_over_clone!(@session, @session.clone_root.presence || working_directory)
+
     if (bundle_path = adopt_image_bundle_for(working_directory))
       log_to_session(
         "Bundle ready: this clone's Gemfile.lock matches the image, so it resolves gems " \
@@ -403,12 +410,13 @@ class BundleInstallJob < ApplicationJob
   # `bundle install` evaluates the clone's Gemfile and builds native extensions: code the
   # session wrote. In a clone an isolated session owns (SessionUid), it runs as that
   # session, with only bundler's own variables — as uid 1000 it would be the session's
-  # code running with the app's privileges. Anywhere else this is the Open3 call it has
-  # always been.
+  # code running with the app's privileges. Anywhere else it runs as the app, without the
+  # app's ambient capabilities.
   def capture_bundler(env, *args)
     owned = SessionUid.owner_uid_for(working_directory)
     env = env.select { |key, _| key.start_with?("BUNDLE") } if owned
     command, child_env, extra = SessionUid.as_owner_of(working_directory, [ "bundle", *args ], env)
+    command = SessionUid.strip_capabilities(command) unless owned
     Open3.capture3(child_env, *command, chdir: working_directory, **extra)
   end
 

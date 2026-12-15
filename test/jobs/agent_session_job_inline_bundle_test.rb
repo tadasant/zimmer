@@ -53,6 +53,17 @@ class AgentSessionJobInlineBundleTest < ActiveJob::TestCase
     refute_includes all_log_content, "Gems ready"
   end
 
+  # Bundler evaluates the branch's Gemfile, so the clone has to be the session's before
+  # either path can start (SessionUid.hand_over_clone!).
+  test "the clone is handed to its session before bundler is asked anything, inline or queued" do
+    order = sequence("handover first")
+    SessionUid.expects(:hand_over_clone!).with(@session, CLONE_PATH).in_sequence(order)
+    BundleInstallJob.expects(:adopt_image_bundle_now).with(CLONE_PATH).in_sequence(order).returns(nil)
+    BundleInstallJob.expects(:perform_later).with(@session.id, CLONE_PATH).in_sequence(order)
+
+    run_clone_setup
+  end
+
   test "a clone with no Gemfile is neither probed nor queued" do
     BundleInstallJob.expects(:adopt_image_bundle_now).never
 

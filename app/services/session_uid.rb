@@ -75,6 +75,11 @@ module SessionUid
     "chown" => 0, "dac_override" => 1, "fowner" => 3, "kill" => 5, "setgid" => 6, "setuid" => 7
   }.freeze
 
+  # Metadata key carrying the root a fork is scoped by. A fork's row does not name an
+  # agent root, but its clone is a copy of its source's, so it is isolated whenever its
+  # source would be.
+  SCOPE_ROOT_KEY = "session_uid_scope_root"
+
   # Raised when a session in scope cannot be given its uid. The spawn fails rather
   # than running the session as the app's uid: an operator who turned the flag on is
   # relying on the boundary, and silently running without it is the one outcome they
@@ -123,7 +128,12 @@ module SessionUid
     return false unless ISOLATED_RUNTIMES.include?(session.agent_runtime.to_s)
 
     roots = scoped_roots(env)
-    roots.empty? || roots.include?(session.metadata&.dig("agent_root_key").to_s)
+    roots.empty? || roots.include?(scope_root(session).to_s)
+  end
+
+  # The agent root `session` is scoped by: its own, or the one its fork source had.
+  def scope_root(session)
+    session.metadata&.dig("agent_root_key").presence || session.metadata&.dig(SCOPE_ROOT_KEY).presence
   end
 
   # Whether this process holds every capability in APP_CAPABILITIES. False on every
@@ -226,22 +236,62 @@ module SessionUid
     session = Session.find_by(id: session_id)
     return nil if session.nil? || !applies_to?(session, env)
 
-    unless capable?
-      raise Unavailable,
-        "#{FLAG}=1 but this worker does not hold #{APP_CAPABILITIES.keys.join(', ')}. The worker " \
-        "must start as root so bin/docker-entrypoint can grant them; config/deploy.*.yml does " \
-        "that whenever #{FLAG} is set. Session #{session.id} was not started as uid #{APP_UID}."
-    end
-
-    begin
-      Lockdown.ensure_applied!
-    rescue SystemCallError => e
-      raise Unavailable, "could not close the app's files to sessions: #{e.message}"
-    end
+    require_capabilities!(session)
+    apply_lockdown!
 
     uid = allocate!(session, env)
     home = Sandbox.new(session: session, uid: uid, working_dir: working_dir).prepare!
     Context.new(session_id: session.id, uid: uid, home: home)
+  end
+
+  # Give an in-scope session its clone, before the app runs anything inside it.
+  #
+  # A clone's contents decide what some programs execute: git reads `.git/config`,
+  # bundler evaluates the Gemfile and `.bundle`. #as_owner_of runs both as the tree's
+  # owner, so the question that matters is who owns the tree, from the first command on.
+  # Waiting for the first spawn (Sandbox#prepare!) leaves a window in which the owner is
+  # the app: a fork that has not run yet, whose tree is a copy of one a session wrote,
+  # and a fresh clone of a branch the app did not write. So whatever creates a clone for
+  # a session calls this as soon as the tree exists, and the rule holds whatever key,
+  # hook, filter or plugin the tree names.
+  #
+  # Only the clone and the HOME its commands get: the session's other directories are
+  # still being filled in as the app, and the spawn hands those over.
+  #
+  # A no-op with the flag off, for a session out of scope, and for a clone already
+  # handed over.
+  #
+  # @param session [Session]
+  # @param clone_path [String] the root of the clone, not a subdirectory of it
+  # @return [Integer, nil] the uid the clone belongs to, nil when the session is out of scope
+  # @raise [Unavailable] when the session is in scope and its clone could not be handed
+  #   over; the caller must not go on to run the clone's code as the app
+  def hand_over_clone!(session, clone_path)
+    return nil unless enabled? && applies_to?(session)
+    return nil if clone_path.blank? || !File.directory?(clone_path)
+
+    require_capabilities!(session)
+    apply_lockdown!
+    uid = allocate!(session)
+    return uid if PathGuard.owner(clone_path) == uid
+
+    Sandbox.new(session: session, uid: uid, working_dir: clone_path).hand_over_clone!(clone_path)
+    uid
+  end
+
+  def require_capabilities!(session)
+    return if capable?
+
+    raise Unavailable,
+      "#{FLAG}=1 but this process does not hold #{APP_CAPABILITIES.keys.join(', ')}. The container " \
+      "must start as root so bin/docker-entrypoint can grant them; config/deploy.*.yml does " \
+      "that whenever #{FLAG} is set. Session #{session.id} was not started as uid #{APP_UID}."
+  end
+
+  def apply_lockdown!
+    Lockdown.ensure_applied!
+  rescue SystemCallError => e
+    raise Unavailable, "could not close the app's files to sessions: #{e.message}"
   end
 
   # Wrap an argv so it runs as `uid` with no capabilities and no way to regain any.
@@ -267,8 +317,9 @@ module SessionUid
   end
 
   # Wrap an argv so it runs as the app's uid WITHOUT the app's ambient capabilities.
-  # Used for every out-of-scope session while the flag is on. A no-op when this process
-  # carries no ambient capabilities, which is every deployment without the flag.
+  # Used for every out-of-scope session while the flag is on, and for the app's own
+  # children (BoundedSubprocess). A no-op when this process carries no ambient
+  # capabilities, which is every deployment without the flag.
   def strip_capabilities(command)
     return command unless enabled? && ambient_capabilities?
 
@@ -299,11 +350,16 @@ module SessionUid
 
   # The agent uid that owns `path`, when the flag is on, this process can switch to it,
   # and the owner is an agent uid. Nil otherwise — including always with the flag off.
+  #
+  # Inside a per-session directory the answer is the owner of that directory's root, not
+  # of `path` itself: below it the app's files and the session's are mixed, and the
+  # session decides what is a symlink. The root sits in a base only the app can write.
   def owner_uid_for(path)
     return nil unless enabled?
     return nil if path.blank?
 
-    uid = File.stat(path.to_s).uid
+    root = PathGuard.session_root_for(path)
+    uid = root ? PathGuard.owner(root) : File.stat(path.to_s).uid
     agent_uid?(uid) && capable? ? uid : nil
   rescue SystemCallError
     nil

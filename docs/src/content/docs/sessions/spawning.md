@@ -1147,6 +1147,12 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   session planted can't steer it. `--from=1000` means it only takes files the app wrote. It has to
   run every time: the app keeps writing there between turns (AIR prepare, `.mcp.json`, the clone's
   env file, credentials, uploads), and under the flag the app's umask is 077.
+- **The clone, earlier.** A clone decides what git and bundler execute, so the app hands it (and the
+  session's HOME) over as soon as it exists rather than at the first spawn:
+  `SessionUid.hand_over_clone!`, called after a fresh clone, a re-clone, a fork's copy and an
+  unarchive, and again by `BundleInstallJob` and the archive cleanup before they touch one. If the
+  handover fails, the caller stops: the fork fails, the install gives up, the spawn fails. A fork is
+  in scope when its source's agent root is.
 - **HOME.** Each isolated session gets `~/.zimmer/session-homes/<id>`, with a copy of the app's git
   identity and helper config and an empty `gh` directory. `GH_CONFIG_DIR` points there.
   `SSH_PRIVATE_KEY_PATH` is unset, because the operator key is a file only uid 1000 can read.
@@ -1165,6 +1171,12 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   `BundleInstallJob`) run *as the clone's owner*, with a rebuilt environment. Run as uid 1000, git
   would refuse a repository another user owns. Told to ignore that, it would run the session's
   `.git/config` and hooks with the app's privileges. `bundle install` evaluates the session's Gemfile.
+  Ownership is read off the clone's root, not the directory the command runs in, because the session
+  decides what is inside. A test fails if the app starts git any way other than `BoundedSubprocess`.
+- **The app's other subprocesses.** `BoundedSubprocess` strips the app's ambient capabilities from
+  what it starts. A caller that has to reach a session's files asks to keep them.
+- **The app's PATH.** The image build fails if any uid but root and the app could add or replace a
+  command on it (`scripts/assert-path-closed.sh`).
 - **Reading what a session wrote.** The app holds `CAP_DAC_OVERRIDE`, so a session could point its
   transcript at `~/.claude/.credentials.json` and wait for the poller to store it. Reads through
   `RealFileSystemAdapter`, `ClaudeCredentialStore` and token ingestion go through

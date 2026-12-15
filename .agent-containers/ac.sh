@@ -10,7 +10,7 @@
 #
 # The `zimmer-dev-` project prefix is not cosmetic: DockerCleanupJob
 # (app/jobs/docker_cleanup_job.rb) reaps stale stacks by exactly this prefix, and
-# DockerComposeCleanupService tears them down by compose-file path on clone
+# DockerComposeCleanupService tears them down by their Compose labels on clone
 # cleanup. Keep them in lockstep — see .agent-containers/README.md.
 #
 # Commands:

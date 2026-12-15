@@ -1340,6 +1340,12 @@ bakes in:
 `bundle install` (which catches Gemfile drift against the base), precompiles assets, drops to
 `USER 1000:1000`, and runs `bin/thrust bin/rails server`.
 
+The build also closes `/usr/local/bundle`, which the upstream ruby image ships world-writable with a
+missing `bin` on `PATH`, and then runs `scripts/assert-path-closed.sh`. That fails the build if any uid
+but root and the app could write to a directory on `PATH`, to a file in one, or to the place a missing
+entry would be created. It is what lets the app start `git` or `docker` by name while sessions run as
+[uids of their own](#running-agent-sessions-as-their-own-uid).
+
 ### The app image knows which commit it is
 
 The app image carries the commit it was built from, so a log record can say which deploy it came

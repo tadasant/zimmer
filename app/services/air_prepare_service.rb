@@ -960,7 +960,8 @@ class AirPrepareService
 
       begin
         stdout, stderr, status =
-          BoundedSubprocess.run(cmd, env: env, timeout: AIR_PREPARE_TIMEOUT_SECONDS)
+          # It writes into the clone, which may belong to the session's own uid (SessionUid).
+          BoundedSubprocess.run(cmd, env: env, timeout: AIR_PREPARE_TIMEOUT_SECONDS, keep_capabilities: true)
 
         return if SubprocessStatus.success?(status)
 

@@ -1179,6 +1179,7 @@ class AgentSessionJob < ApplicationJob
           # poller had not caught up before the clone was reaped, that means
           # resuming a conversation shorter than the one on disk.
           log_buffer.add("Clone recreated at #{clone_path}", level: "info")
+          SessionUid.hand_over_clone!(session, clone_path)
         end
 
         # Self-heal a regressed on-disk transcript before resuming. `--resume` reads
@@ -1456,6 +1457,11 @@ class AgentSessionJob < ApplicationJob
               level: "info"
             )
           end
+
+          # Before bundler or git runs in it: both execute what the branch says, so the
+          # clone belongs to the session's own uid from here on (SessionUid). The
+          # BundleInstallJob enqueued below may start before the agent does.
+          SessionUid.hand_over_clone!(session, clone_path)
 
           # Inject the secrets this session's artifacts ask for into its .env file
           inject_secrets_to_env_file(session, working_directory, log_buffer)

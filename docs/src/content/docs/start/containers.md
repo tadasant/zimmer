@@ -94,8 +94,8 @@ docker compose -f .agent-containers/docker-compose.dev.yml down -v
 `DockerCleanupJob` stops any Compose project named `zimmer-dev-*` (both the manual
 `zimmer-dev-local` and per-session `zimmer-dev-<name>`) that has outlived
 `MAX_DEV_SERVER_AGE`, every 6 hours; and `DockerComposeCleanupService` tears down a
-manual `zimmer-dev-local` stack by compose-file path when its Zimmer-managed clone
-is cleaned up. See [Background jobs](/operate/background-jobs/).
+stack started from a Zimmer-managed clone's `.agent-containers/` when that clone is cleaned
+up. It asks the daemon which projects those are and never reads the compose file. See [Background jobs](/operate/background-jobs/).
 
 The full playbook — infrastructure, `ac.sh`, and browser checks — is in
 `.agent-containers/VERIFY.md`.

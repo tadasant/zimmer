@@ -95,6 +95,16 @@ RUN /rails/bin/migration-version-guard
 # expects it.
 RUN test -x /usr/bin/gh && ln -sf /rails/bin/zimmer-gh /usr/local/bin/gh
 
+# Nothing the app resolves a command or a gem from may be writable by another uid. The
+# upstream ruby image ships its bundle directory world-writable and puts a `bin` that does
+# not exist inside it on PATH, ahead of the system directories. Agent sessions can run as
+# uids of their own in this image (ZIMMER_SESSION_UID), so close both, then assert the
+# outcome for the whole PATH: the BUILD fails if a directory on it, a file in one, or the
+# place a missing entry would be created is writable by anyone but root and the app.
+RUN install -d -m 0755 "${BUNDLE_PATH}" "${BUNDLE_PATH}/bin" && \
+    find "${BUNDLE_PATH}" ! -type l -perm /022 -exec chmod go-w {} + && \
+    /rails/scripts/assert-path-closed.sh --tree "${BUNDLE_PATH}" --tree /rails/bin
+
 # Fix ownership of runtime directories for the rails user (user already exists in base)
 RUN mkdir -p db log storage tmp && chown -R rails:rails db log storage tmp
 

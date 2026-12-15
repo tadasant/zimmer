@@ -662,6 +662,11 @@ class UnarchiveSessionService
   def regenerate_mcp_config(working_directory)
     return unless working_directory.present? && file_system.directory?(working_directory)
 
+    # The prepare below runs git in the clone, so from here it belongs to the session's
+    # own uid (SessionUid). After the preserved artifacts went in: applying them reads
+    # files only the app can open.
+    SessionUid.hand_over_clone!(session, session.clone_root)
+
     # Heal sessions whose mcp_servers column landed empty at creation time before
     # re-running AIR, so `air prepare --without-defaults` regenerates .mcp.json
     # from the root's currently-resolved defaults rather than degrading to just
