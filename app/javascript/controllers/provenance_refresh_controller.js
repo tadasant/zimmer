@@ -11,8 +11,13 @@ import { replaceRegion } from "lib/live_region_backfill"
 //
 // `data-provenance-session-ids` on the panel names every session its contents depend
 // on. A change always names a session that was already in the graph (the parent of a
-// new child, either end of an uncle edge), so a panel that does not list it cannot
-// have been changed by it.
+// new child, either end of an uncle edge), so an up-to-date panel that does not list it
+// cannot have been changed by it.
+//
+// "Up-to-date" is the condition. A page that missed the announcement of a new child does
+// not list the child, and would ignore everything that happens under it from then on. So
+// whenever this page may have missed one, it refetches without being told to: when its
+// socket comes back, and when Turbo restores it from its cache.
 //
 // A hidden tab waits until it is looked at: a refetch is a full panel render on a web
 // server with few threads, and nobody is reading it.
@@ -41,12 +46,22 @@ export default class extends Controller {
     document.addEventListener("provenance:changed", this.boundChanged)
     document.addEventListener("visibilitychange", this.boundVisibilityChange)
     this.element.addEventListener("turbo:frame-load", this.boundFrameLoad)
+    // The recovery reconciles this panel too, but leaves it alone while the focus is in
+    // it, which is where clicking a disclosure open leaves the focus.
+    this.boundRecovered = (event) => {
+      if (event.detail?.socketWasOpen === false && this.panel) this.refresher.request()
+    }
+    document.addEventListener("stream-visibility-recovery:recovered", this.boundRecovered)
+
+    // Contents already here at connect came out of Turbo's page cache, not the server.
+    if (this.panel) this.refresher.request()
   }
 
   disconnect() {
     document.removeEventListener("provenance:changed", this.boundChanged)
     document.removeEventListener("visibilitychange", this.boundVisibilityChange)
     this.element.removeEventListener("turbo:frame-load", this.boundFrameLoad)
+    document.removeEventListener("stream-visibility-recovery:recovered", this.boundRecovered)
     this.refresher.stop()
   }
 
@@ -65,12 +80,21 @@ export default class extends Controller {
     if (concerned) this.refresher.request()
   }
 
+  async refetch() {
+    // Named before this refresh began, so its response already covers them.
+    this.unjudged.clear()
+    try {
+      await this.fetchPanel()
+    } finally {
+      // Whatever was named meanwhile, including when the fetch failed: a change during
+      // the last retry still earns another.
+      this.judge()
+    }
+  }
+
   // Throwing means "try again": a network blip, or a server mid-deploy. A redirect or a
   // 4xx is an answer (signed out, session gone), and asking again would not change it.
-  async refetch() {
-    // Asked for before this refresh began, so this response already covers them.
-    this.unjudged.clear()
-
+  async fetchPanel() {
     const response = await fetch(this.element.src, {
       headers: { Accept: "text/html" },
       credentials: "same-origin",
@@ -83,10 +107,7 @@ export default class extends Controller {
     const fresh = new DOMParser().parseFromString(await response.text(), "text/html")
     const panel = this.panel
     const source = panel && fresh.getElementById(panel.id)
-    if (!source) return
-
-    replaceRegion(panel, source)
-    this.judge()
+    if (source) replaceRegion(panel, source)
   }
 
   get panel() {

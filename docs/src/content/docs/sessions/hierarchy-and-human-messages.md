@@ -890,6 +890,11 @@ sequenceDiagram
   change and at least five seconds after the last refetch. A change that lands while a refetch is
   running is owed another one, so a burst is skipped through but never ends on a stale panel. A hidden
   tab waits until it is looked at. A refetch that fails is tried three times.
+- **After a gap.** A page that missed the announcement of a new child does not list the child, and
+  would ignore what happens under it. So a page also refetches when its socket comes back and when
+  Turbo restores it from its cache. An announcement lost any other way (the circuit breaker was open,
+  or it was sent in the moment before a new page subscribed) is picked up by the next change to a
+  session the panel does list, or by a reload.
 
 It works this way because rendering on the server is quadratic: a panel for every session in the tree
 (up to `MAX_NODES`, 150), each one walking the whole tree, whether or not anybody has those pages open.

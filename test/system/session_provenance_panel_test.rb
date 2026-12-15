@@ -131,9 +131,8 @@ class SessionProvenancePanelTest < ApplicationSystemTestCase
     assert_equal router.id, worker.reload.parent_session_id
   end
 
-  # #329. The server used to render every panel in the lineage for every change; now it
-  # announces the change and an open page refetches its own panel. So this drives the
-  # announcement through a real socket and reads what the reader ends up seeing.
+  # The server announces a change and an open page refetches its own panel (#329), so this
+  # drives the announcement through a real socket and reads what the reader ends up seeing.
   test "an open panel follows a burst in its lineage in a few refetches, ending on the last change" do
     root = spawn_session(title: "Route the work")
     worker = spawn_session(parent: root, title: "Do the work")
@@ -179,6 +178,46 @@ class SessionProvenancePanelTest < ApplicationSystemTestCase
 
     panel = find("#session_#{worker.id}_provenance")
     capture("provenance-live-refresh", panel, focus: panel.find("p, div", text: /\AOne more thing\z/, match: :first))
+  end
+
+  # A page that missed a spawn does not list the child, so it would ignore what happens
+  # under it. These are the two ways a page comes back having missed one.
+  test "a panel that missed a spawn while its socket was down catches up, even with the focus inside it" do
+    root = spawn_session(title: "Route the work")
+    worker = spawn_session(parent: root, title: "Do the work")
+    visit session_path(worker)
+    open_provenance_panels
+    assert_text "2 sessions, origin ##{root.id}"
+    page.execute_script("document.querySelector(\"details[data-disclosure='hierarchy'] > summary\").focus()")
+
+    page.execute_script(<<~JS)
+      window.zimmerConsumer = document.querySelector("turbo-cable-stream-source").subscription.consumer
+      window.zimmerConsumer.disconnect()
+    JS
+    assert_no_selector "turbo-cable-stream-source[connected]", visible: :all
+    missed = spawn_session(parent: root, title: "Spawned in the gap")
+    page.execute_script("window.zimmerConsumer.connect()")
+
+    assert_text "Spawned in the gap", wait: 20
+    add_message(missed, content: "Said to the one it missed", at: Time.utc(2026, 8, 2, 4, 0, 0))
+    assert_text "Said to the one it missed", wait: 20
+  end
+
+  test "a panel restored by the Back button catches up on what happened while it was away" do
+    root = spawn_session(title: "Route the work")
+    worker = spawn_session(parent: root, title: "Do the work")
+    elsewhere = spawn_session(title: "Another family")
+    visit session_path(worker)
+    open_provenance_panels
+    assert_text "2 sessions, origin ##{root.id}"
+
+    page.execute_script("Turbo.visit(arguments[0])", session_path(elsewhere))
+    assert_current_path session_path(elsewhere)
+    spawn_session(parent: root, title: "Spawned while away")
+    page.go_back
+
+    assert_current_path session_path(worker)
+    assert_text "3 sessions, origin ##{root.id}", wait: 20
   end
 
   private

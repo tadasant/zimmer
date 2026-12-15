@@ -6,10 +6,9 @@ require "mocha/minitest"
 # What a change to a session's lineage or human messages costs, and who hears about it.
 #
 # Open session pages keep their provenance panel current by refetching it when a change
-# they depend on is announced. The announcement is one small message. It replaced a job
-# that rendered the panel of every session in the lineage for every change, which is
-# quadratic and held the whole `default` lane at 150 sessions (#329). These tests hold
-# the two properties that make the cheap version correct: announcing stays constant-cost
+# they depend on is announced. The announcement is one small message. Rendering the panel
+# of every session in the lineage for every change instead is quadratic, and at 150
+# sessions that holds the whole `default` lane (#329). These tests hold the two properties that make the cheap version correct: announcing stays constant-cost
 # however wide the lineage, and every panel that a change alters is told about it.
 class ProvenanceChangeTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
@@ -101,8 +100,7 @@ class ProvenanceChangeTest < ActiveSupport::TestCase
     assert_includes hierarchy.dependency_ids, ancestor.id
   end
 
-  # The regression test for the lane wedge: 150 sessions, where every change used to walk
-  # and render 150 panels.
+  # The regression test for the lane wedge (#329), at the node ceiling.
   test "a change in a 150-session lineage costs one small message, not a walk or a render" do
     leaf = wide_lineage.last
 
@@ -118,7 +116,8 @@ class ProvenanceChangeTest < ActiveSupport::TestCase
   test "a burst across a 150-session lineage queues no work" do
     sessions = wide_lineage
 
-    assert_no_enqueued_jobs(only: SessionProvenanceBroadcastJob) do
+    # The message's own follow-up is the one job a human message is allowed to queue.
+    assert_no_enqueued_jobs(except: HumanInterventionPromotionJob) do
       captured = capture_turbo_broadcasts { sessions.last(33).each { |s| add_message(s) } }
       assert_equal 33, captured.count { |b| b.action == :provenance_changed }
     end
