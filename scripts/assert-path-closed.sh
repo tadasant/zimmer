@@ -83,60 +83,39 @@ closed() {
   esac
 }
 
-# parent_of PATH -- dirname without starting a process, into $parent. This runs for every
-# symlink in every directory on PATH.
-parent_of() {
-  parent="${1%/*}"
-  [ -n "$parent" ] || parent=/
-}
-
-# above PATH -- hold every directory above PATH to the rule, both as PATH is written and
-# where that really is. A directory seen before has had everything above it checked too.
+# route_closed PATH -- resolve PATH the way the kernel does, one component at a time, and
+# hold every directory passed through to the rule. A symlink anywhere in it, first
+# component or last, restarts from where it points, so no step is taken unseen. If a
+# component does not exist, the directory it would be created in is held to the rule for
+# an entry.
+#
+# $at is always a real path with no symlink left in it ("" is the root directory).
 seen="|"
-above() {
-  parent_of "$1"
-  climb "$parent"
-}
-# climb DIR -- DIR and everything above it, following a directory that is a symlink to
-# what is above its target as well.
-climb() {
-  while :; do
-    case "$seen" in *"|$1|"*) return 0 ;; esac
-    seen="$seen$1|"
-    closed "$1" ancestor
-    if [ -L "$1" ]; then climb "$(readlink -f "$1")"; fi
-    [ "$1" != / ] || return 0
-    parent_of "$1"
-    set -- "$parent"
-  done
-}
-
-# route_closed PATH -- walk PATH to what it finally names, one symlink at a time, holding
-# the directories above each step to the rule: a link can be replaced at any of them. If
-# it names nothing, the nearest directory that exists is where that would be created.
 route_closed() {
-  step="$1"
+  at=""
+  rest="$1/"
   hops=0
-  while :; do
-    if [ -L "$step" ]; then
-      above "$step"
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    rest="${rest#*/}"
+    case "$part" in
+      "" | .) continue ;;
+      ..) at="${at%/*}"; continue ;;
+    esac
+    case "$seen" in
+      *"|${at:-/}|"*) ;;
+      *) seen="$seen${at:-/}|"; closed "${at:-/}" ancestor ;;
+    esac
+    if [ -L "$at/$part" ]; then
       hops=$((hops + 1))
       [ "$hops" -le 40 ] || { fail "$1 is a loop of symlinks"; return 0; }
-      target=$(readlink "$step")
-      case "$target" in
-        /*) step="$target" ;;
-        *) parent_of "$step"; step="$parent/$target" ;;
-      esac
-    elif [ -e "$step" ]; then
-      above "$step"
-      return 0
+      target=$(readlink "$at/$part")
+      rest="$target/$rest"
+      case "$target" in /*) at="" ;; esac
+    elif [ -e "$at/$part" ]; then
+      at="$at/$part"
     else
-      parent_of "$step"
-      step="$parent"
-      # A link that leads nowhere is followed by the next turn of the loop.
-      [ -d "$step" ] || continue
-      closed "$step" entry
-      above "$step/."
+      closed "${at:-/}" entry
       return 0
     fi
   done
@@ -185,10 +164,10 @@ $links
 LINKS
 }
 
-rest="$check_path:"
-while [ -n "$rest" ]; do
-  check_entry "${rest%%:*}"
-  rest="${rest#*:}"
+entries="$check_path:"
+while [ -n "$entries" ]; do
+  check_entry "${entries%%:*}"
+  entries="${entries#*:}"
 done
 
 while IFS= read -r tree; do

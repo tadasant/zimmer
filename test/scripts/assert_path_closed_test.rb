@@ -89,10 +89,24 @@ class AssertPathClosedTest < ActiveSupport::TestCase
     File.symlink(File.join(open_dir, "hop"), File.join(@dir, "entry"))
     assert_open File.join(@dir, "entry"), open
 
+    # The same link further up, whatever comes after it.
+    Dir.mkdir(File.join(safe, "bin"), 0o755)
+    File.write(File.join(safe, "bin", "t"), "")
+    File.chmod(0o755, File.join(safe, "bin", "t"))
+    [ "entry/", "entry/bin", "entry/missing" ].each { |entry| assert_open File.join(@dir, entry), open }
+    File.symlink(File.join(@dir, "entry/bin/t"), linked)
+    assert_open @bin, open
+    File.unlink(linked)
+
     # The same shapes with nothing open.
     File.chmod(0o755, open_dir)
     File.symlink("../open/target", linked)
     assert_closed "#{@bin}:#{@dir}/entry"
+  end
+
+  test "fails for a loop of symlinks rather than following it forever" do
+    File.symlink("loop", File.join(@bin, "loop"))
+    assert_open "#{@bin}:#{@bin}/loop/x", /is a loop of symlinks/
   end
 
   test "fails for a directory that belongs to another uid" do

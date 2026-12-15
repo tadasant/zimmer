@@ -103,6 +103,8 @@ class DockerComposeCleanupServiceTest < ActiveSupport::TestCase
   end
 
   test "returns false, and removes nothing, when docker cannot list containers" do
+    # A worker without nested Docker has no daemon, so this is routine there: no ERROR line.
+    Rails.logger.expects(:error).never
     with_docker(projects: "a\n", ps_status: false) { assert_not DockerComposeCleanupService.cleanup(@clone_path) }
 
     assert_empty downs, "a listing that failed is not a list"

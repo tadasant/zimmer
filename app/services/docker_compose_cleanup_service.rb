@@ -35,6 +35,9 @@ class DockerComposeCleanupService
   # The variables that name a file for Compose to load, wherever it runs from.
   NO_COMPOSE_FILE = { "COMPOSE_FILE" => nil, "COMPOSE_ENV_FILES" => nil, "COMPOSE_PROJECT_NAME" => nil }.freeze
 
+  # `docker ps` failed, so what there is to remove is unknown.
+  class ListingFailed < StandardError; end
+
   class << self
     # Clean up Docker Compose resources for a clone directory: every project started from
     # the clone's compose directory loses its containers, volumes, and networks.
@@ -54,6 +57,10 @@ class DockerComposeCleanupService
       end
       projects.each { |project| run_compose_down(project, deadline) }
       true
+    rescue ListingFailed
+      # Already logged, at WARN: a worker without nested Docker has no daemon to ask, so
+      # this is how every cleanup there goes.
+      false
     rescue StandardError => e
       Rails.logger.error "[DockerComposeCleanupService] Error during Docker cleanup for #{clone_path}: #{e.class} - #{e.message}"
       # Don't re-raise — Docker cleanup failure should not prevent clone directory cleanup
@@ -88,7 +95,7 @@ class DockerComposeCleanupService
       return stdout.lines.map(&:strip).uniq if SubprocessStatus.success?(status)
 
       log_failure("Listing the containers with #{label}=#{value}", stdout, stderr, status)
-      raise Errno::EIO, "docker could not list containers"
+      raise ListingFailed
     end
 
     def run_compose_down(project, deadline)
