@@ -188,7 +188,11 @@ if [ "$(id -u)" = "0" ]; then
 
     # --group 1000 hands the socket to the group the app runs as; without it the
     # socket is root-only and every `docker` call after the privilege drop fails.
-    dockerd --group 1000 >/tmp/dockerd.log 2>&1 &
+    #
+    # The PATH is for dockerd alone: it finds `runc` there, and the one in this directory
+    # keeps a container start from hanging the sysbox-fs that agent turns also depend on.
+    # bin/nested-docker/runc says how.
+    PATH="/rails/bin/nested-docker:$PATH" dockerd --group 1000 >/tmp/dockerd.log 2>&1 &
 
     # Wait, but never forever: a session that finds no daemon gets a clear error
     # from `docker` itself, which beats the container never becoming healthy.

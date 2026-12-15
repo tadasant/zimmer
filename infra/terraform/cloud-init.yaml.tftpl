@@ -296,8 +296,8 @@ runcmd:
   # checksum.
   - apt-get install -y jq fuse3 rsync
   - |
-    sysbox_url=https://github.com/nestybox/sysbox/releases/download/v0.7.0/sysbox-ce_0.7.0.linux_amd64.deb
-    sysbox_sha=eeff273671467b8fa351ab3d40709759462dc03d9f7b50a1b207b37982ce40a9
+    sysbox_url=https://github.com/nestybox/sysbox/releases/download/v0.7.2/sysbox-ce_0.7.2.linux_amd64.deb
+    sysbox_sha=50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9
     curl -fsSL --retry 3 -o /tmp/sysbox.deb "$sysbox_url" \
       && echo "$sysbox_sha  /tmp/sysbox.deb" | sha256sum -c - \
       && apt-get install -y /tmp/sysbox.deb \

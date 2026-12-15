@@ -1,0 +1,39 @@
+#!/usr/bin/env -S ruby --disable=gems
+# frozen_string_literal: true
+
+# defer-net-sysctls <config.json>
+#
+# Moves an OCI config's `net.*` sysctls into a createRuntime hook (set-net-sysctls beside
+# this file). bin/nested-docker/runc says why.
+#
+# Only for a container that gets a NEW network namespace. With no network namespace entry
+# the container shares the worker's, and with a path it joins somebody else's: runc has its
+# own rules for both, so those configs are left exactly as they are.
+#
+# Ruby rather than jq: OCI configs carry 64-bit limits (18446744073709551615), which some jq
+# versions round to a float that runc then rejects.
+
+require "json"
+
+path = ARGV.fetch(0)
+config = JSON.parse(File.read(path))
+linux = config["linux"] || {}
+
+namespace = (linux["namespaces"] || []).find { |entry| entry["type"] == "network" }
+exit 0 if namespace.nil? || !namespace["path"].to_s.empty?
+
+# The dotted spelling only. `net/ipv4/conf/eth0.100/...` is legal and stays with runc.
+deferred, kept = (linux["sysctl"] || {}).partition { |key, _| key.match?(/\Anet(\.[A-Za-z0-9_-]+)+\z/) }
+exit 0 if deferred.empty?
+
+linux["sysctl"] = kept.to_h
+hook = File.join(File.dirname(File.realpath(__FILE__)), "set-net-sysctls")
+hooks = (config["hooks"] ||= {})
+hooks["createRuntime"] = (hooks["createRuntime"] || []) + [
+  { "path" => hook, "args" => [ hook, *deferred.map { |key, value| "#{key}=#{value}" } ], "timeout" => 30 }
+]
+
+# Renamed into place, so runc reads either the old config or the new one.
+replacement = "#{path}.zimmer"
+File.write(replacement, JSON.generate(config), perm: File.stat(path).mode & 0o777)
+File.rename(replacement, path)

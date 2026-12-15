@@ -1,0 +1,26 @@
+#!/bin/sh
+# set-net-sysctls <key=value>...
+#
+# The createRuntime hook bin/nested-docker/defer-net-sysctls adds. runc runs it once the
+# container's namespaces exist and before its process starts, with the container's state on
+# stdin, so the values are in place before anything in the container can look.
+#
+# The shell's redirection is open(2), not openat2(2), which is the point: see
+# bin/nested-docker/runc. A failed write fails the container, as runc's own write would.
+set -eu
+# Hooks start with an empty environment.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+# The first "pid" in the state; container-supplied annotations come after it.
+pid="$(tr -d ' \n\t' | grep -o '"pid":[0-9]*' | head -n 1 | cut -d: -f2)"
+if [ -z "$pid" ] || [ "$pid" -le 0 ]; then
+  echo "set-net-sysctls: no container pid in the state runc passed" >&2
+  exit 1
+fi
+
+exec nsenter --net="/proc/$pid/ns/net" -- sh -eu -c '
+  for setting in "$@"; do
+    printf "%s" "${setting#*=}" > "/proc/sys/$(printf "%s" "${setting%%=*}" | tr . /)"
+  done
+' set-net-sysctls "$@"
