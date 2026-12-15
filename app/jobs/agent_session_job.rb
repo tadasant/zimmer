@@ -4679,6 +4679,7 @@ class AgentSessionJob < ApplicationJob
     # Runtimes without single-file restore (e.g. Codex) opt out; nothing to repair.
     return true if path.nil?
 
+    SessionUid.link_transcripts!(session, working_directory)
     on_disk = @file_system.exists?(path) ? @file_system.read(path) : nil
     return true unless on_disk.nil? || session.transcript_regression?(on_disk)
 
