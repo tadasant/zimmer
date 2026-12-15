@@ -456,6 +456,13 @@ class WorkerWedgeAlertTest < ActiveSupport::TestCase
     assert_not_includes sent[:details], "OOM"
   end
 
+  test "a blocked exec is not described as a working one" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("exec", 3)) }
+
+    assert_includes sent[:details], "`docker exec` may not work either"
+    assert_not_includes sent[:details], "into it works"
+  end
+
   test "waiting processes alone are not claimed as proof of sysbox-fs" do
     sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("waiting_processes", 8)) }
 

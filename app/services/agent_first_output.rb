@@ -47,9 +47,16 @@ class AgentFirstOutput
 
   def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
+  # A turn whose first process worked and whose replacement hung. Separate, because the
+  # prompt was delivered and work may have been done, so running it again could repeat it.
+  REPLACEMENT_FAILURE_REASON = "replacement_no_output"
+
   # Build one BEFORE the spawn it watches, so nothing the process writes can be mistaken
   # for what was already there.
-  def initialize(session:, working_directory:, file_system: nil)
+  #
+  # @param turn_had_output [Boolean] an earlier process in this same turn wrote something
+  def initialize(session:, working_directory:, file_system: nil, turn_had_output: false)
+    @turn_had_output = turn_had_output
     @session = session
     @working_directory = working_directory
     @file_system = file_system || RealFileSystemAdapter.new
@@ -79,6 +86,14 @@ class AgentFirstOutput
   rescue StandardError => e
     stand_down(e)
     false
+  end
+
+  # Has any process in this turn written anything? Unwatched or unreadable is yes: the
+  # answer decides whether a prompt may be called undelivered.
+  def turn_had_output?
+    @turn_had_output || !@watched || output?
+  rescue StandardError
+    true
   end
 
   def elapsed_seconds

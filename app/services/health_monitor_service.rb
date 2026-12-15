@@ -2492,7 +2492,9 @@ class HealthMonitorService
     held = (queue_stats[:claimed_count_by_queue] || {})[AGENTS_LANE].to_i
     message = "Agents lane not starting work: #{ready} turn(s) waiting, the oldest for #{format_wait(waiting)}, and " \
               "none has started or ended in #{format_wait(AGENTS_IDLE_START_AGE)}; #{held} running"
-    message += youngest ? ", the newest for #{format_wait(youngest)}" : ""
+    message += ", the newest for #{format_wait(youngest)}" if youngest
+    depth = queue_stats[:ready_count].to_i
+    message += ". Queue backlog elevated: #{depth} jobs ready" if depth >= QUEUE_DEPTH_WARNING_THRESHOLD
     message += ". Halted on purpose: agents is paused" if paused_queues.include?(AGENTS_LANE)
 
     HealthStatus.new(status: :warning, code: AGENTS_IDLE_CODE, message: "#{message}.")

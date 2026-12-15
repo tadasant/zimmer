@@ -2333,6 +2333,9 @@ class Session < ApplicationRecord
     when AgentFirstOutput::FAILURE_REASON
       "This turn's agent process started and wrote nothing at all, so Zimmer ended it. Nothing ran — " \
         "restart the session to run the turn again"
+    when AgentFirstOutput::REPLACEMENT_FAILURE_REASON
+      "This turn's agent process was replaced partway through and the new one wrote nothing, so Zimmer " \
+        "ended the turn. Work done before that stands — check it, then send a message to continue"
     when "safeguards_flagged"
       # `humanize` would render "Safeguards flagged" — a verdict with no verb for
       # the reader. The two remedies are the CLI's own; both are the human's call,

@@ -1914,7 +1914,9 @@ class AgentSessionJob < ApplicationJob
         @startup_stages.mark(:context)
 
         # Taken before any prompt is handed over, so the process's first write is seen.
-        first_output = first_output_watch(session, working_directory)
+        first_output = AgentFirstOutput.new(
+          session: session, working_directory: working_directory, file_system: @file_system
+        )
 
         # A claimed warm process takes the prompt instead of a new process being
         # spawned; any refusal there falls through to the ordinary spawn below.
@@ -2355,7 +2357,7 @@ class AgentSessionJob < ApplicationJob
           # This encapsulates SIGTERM retry, context length recovery, etc.
           unless session.archived?
             # For the process a recovery may spawn in there, as for the first one.
-            next_first_output = first_output_watch(session, working_directory)
+            next_first_output = first_output_watch(session, working_directory, replacing: first_output)
             exit_decision = lifecycle_manager.handle_exit(status, working_dir: working_directory)
 
             case exit_decision.action
@@ -2468,7 +2470,7 @@ class AgentSessionJob < ApplicationJob
           # there is no status, and inventing one would either spend a resume budget
           # on a death that may not have happened or assert a completion we cannot
           # see. See the method's own comment.
-          next_first_output = first_output_watch(session, working_directory)
+          next_first_output = first_output_watch(session, working_directory, replacing: first_output)
           exit_decision =
             if session.archived?
               nil
@@ -2623,7 +2625,9 @@ class AgentSessionJob < ApplicationJob
             session, process_pid, first_output,
             runtime_label: runtime_label, prompt: follow_up_prompt, log_buffer: log_buffer
           )
-          break
+          # Not `break`: the code after the loop reports a completed job and clears
+          # `running_job_id`, which may be a newer turn's by now.
+          return
         end
 
         # 5. Reset retry budgets whose process has been running successfully for the
@@ -5995,8 +5999,13 @@ class AgentSessionJob < ApplicationJob
     false
   end
 
-  def first_output_watch(session, working_directory)
-    AgentFirstOutput.new(session: session, working_directory: working_directory, file_system: @file_system)
+  # The watch for a process a recovery spawns in place of one that exited. `replacing` is
+  # nil when this job re-attached to that one, and then it is assumed to have worked.
+  def first_output_watch(session, working_directory, replacing:)
+    AgentFirstOutput.new(
+      session: session, working_directory: working_directory, file_system: @file_system,
+      turn_had_output: replacing.nil? || replacing.turn_had_output?
+    )
   end
 
   # End a turn whose agent process never wrote anything (AgentFirstOutput).
@@ -6010,7 +6019,9 @@ class AgentSessionJob < ApplicationJob
   # thread for another whole limit.
   #
   # A follow-up comes to rest in the action queue with its prompt kept, like any other
-  # turn that was never delivered. A first turn fails, where `restart` runs it again.
+  # turn that was never delivered. A first turn fails, where `restart` runs it again. So
+  # does a turn whose earlier process worked and whose replacement hung: its prompt WAS
+  # delivered, and offering it to be sent again could repeat what it already did.
   def end_silent_turn(session, process_pid, first_output, runtime_label:, prompt:, log_buffer:)
     state = AgentProcessLiveness.process_snapshot(process_pid)&.fetch(:state)
     message = "#{runtime_label} process #{process_pid} produced no first output in " \
@@ -6037,13 +6048,24 @@ class AgentSessionJob < ApplicationJob
       )
     end
 
-    parked = Sessions::ParkUndeliveredTurn.call(
+    # Ending a process that will not die takes seconds. A pause, an archive or a newer turn
+    # that arrived meanwhile has already settled what this session does next.
+    session.reload
+    unless session.in_turn_state? && session.running_job_id == job_id
+      log_buffer.add("The session moved on while its hung process was being ended; leaving it as it is", level: "info")
+      log_buffer.flush
+      return
+    end
+
+    replacement = first_output.turn_had_output?
+    parked = !replacement && Sessions::ParkUndeliveredTurn.call(
       session, error: AgentFirstOutput::Timeout.new(message), prompt: prompt,
       spawned: true, no_output: true, log_buffer: log_buffer
     )
     unless parked
+      reason = replacement ? AgentFirstOutput::REPLACEMENT_FAILURE_REASON : AgentFirstOutput::FAILURE_REASON
       session.reload
-      session.merge_metadata!("failure_reason" => AgentFirstOutput::FAILURE_REASON, "exit_status" => message)
+      session.merge_metadata!("failure_reason" => reason, "exit_status" => message)
       session.fail! if session.may_fail?
     end
     remove_running_loader(session)

@@ -73,6 +73,57 @@ class AgentSessionJobFirstOutputTest < ActiveJob::TestCase
     assert_includes @session.failure_summary, "before the agent wrote anything"
   end
 
+  # The first process worked, then died and was replaced. Calling the prompt undelivered
+  # would invite sending it again on top of what the first one did.
+  test "a replacement that hangs does not claim the turn never ran" do
+    dir = TranscriptRuntime.source_for(@session, file_system: @fs).transcript_directory(working_directory: CLONE_PATH)
+    exits = 0
+    @processes.wait_hook = lambda do |pid, _flags|
+      exits += 1
+      [ pid, MockProcessManager::MockStatus.new(143) ] if exits == 2 || !@alive
+    end
+    @processes.kill_hook = ->(_signal, _pid) { @alive = false }
+    ProcessLifecycleManager.any_instance.stubs(:handle_exit)
+                           .returns(ProcessLifecycleManager::ExitDecision.new(action: :continue))
+
+    errors = run_turn("Please continue") do
+      @fs.mkdir_p(dir)
+      @fs.write(File.join(dir, "#{@session.reload.session_id}.jsonl"),
+                %({"type":"user","message":{"role":"user","content":"Please continue"}}\n))
+    end
+
+    assert_equal 1, errors.size
+    @session.reload
+    assert_equal "failed", @session.status
+    assert_equal AgentFirstOutput::REPLACEMENT_FAILURE_REASON, @session.metadata["failure_reason"]
+    assert_nil @session.undelivered_prompt
+    assert_includes @session.failure_summary, "Work done before that stands"
+  end
+
+  test "a pause that lands while the process is being ended is left standing" do
+    @processes.kill_hook = lambda do |_signal, _pid|
+      Session.find(@session.id).pause! if @alive
+      @alive = false
+    end
+    run_turn
+
+    @session.reload
+    assert_equal "needs_input", @session.status
+    assert_nil @session.metadata["failure_reason"]
+  end
+
+  test "a newer turn that takes over meanwhile keeps the session" do
+    @processes.kill_hook = lambda do |_signal, _pid|
+      Session.find(@session.id).update_columns(running_job_id: "newer-job")
+      @alive = false
+    end
+    run_turn
+
+    @session.reload
+    assert_equal "running", @session.status
+    assert_equal "newer-job", @session.running_job_id
+  end
+
   test "a process that has written is left alone" do
     polls = 0
     dir = TranscriptRuntime.source_for(@session, file_system: @fs).transcript_directory(working_directory: CLONE_PATH)

@@ -9094,7 +9094,8 @@ gaps remain.
   until the cause is fixed. Prompts are kept, but nothing re-runs them.
 - **Only the start is covered.** A process that writes a line and then hangs looks the same as one that
   is working, and nothing ends it. The 15-minute inactivity check in `CleanupOrphanedSessionsJob` does
-  not: it is skipped while the turn's job is alive.
+  not: it is skipped while the turn's job is alive. A job that re-attaches to a process another job
+  spawned does not watch it either, because it cannot tell when that process started.
 - **Pi sessions are not watched.** Pi's stdout is discarded and when its session file is first written
   has not been measured, so silence from it is not yet evidence.
 - **Only an agent's silence is bounded, not every child process.** A command run through

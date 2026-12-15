@@ -206,7 +206,18 @@ class WorkerWedgeAlert
   end
 
   def sysboxfs_details
-    seen = if sysboxfs["evidence"] == "waiting_processes"
+    exec_blocked = sysboxfs["evidence"] == "exec"
+    opening = if exec_blocked
+      "The worker container is running, but a `runc` process is blocked on a FUSE read inside it, so `docker exec` " \
+      "may not work either. This is not the #502 wedge, whose exec fails at once."
+    else
+      "The worker container is running and `docker exec` into it works, but reads served by sysbox-fs on the host " \
+      "are not being answered."
+    end
+    seen = if exec_blocked
+      "#{sysboxfs["waiting_processes"] || "?"} processes have been waiting on FUSE reads since the last check. " \
+      "The watchdog has stopped starting new execs, because each would leave another process that cannot be killed."
+    elsif sysboxfs["evidence"] == "waiting_processes"
       "A probe reading one file from each sysbox-fs mount was answered, but " \
       "#{sysboxfs["waiting_processes"] || "?"} processes have been waiting on the same FUSE reads across checks. " \
       "That fits a daemon answering some requests and not others; it is not proof that the filesystem is sysbox-fs."
@@ -217,7 +228,7 @@ class WorkerWedgeAlert
     end
 
     <<~DETAILS
-      The worker container is running and `docker exec` into it works, but reads served by sysbox-fs on the host are not being answered.
+      #{opening}
 
       #{seen}
 

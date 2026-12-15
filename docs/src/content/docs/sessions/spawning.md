@@ -1555,8 +1555,11 @@ lane. Termination reads only `/proc/<pid>` and never runs `ps`, which reads file
 [sysbox-fs](/operate/nested-docker/#when-sysbox-fs-stops-answering) serves and would hang with it.
 
 A follow-up is [parked with its prompt kept](/sessions/lifecycle/), like any undelivered turn. A first
-turn fails with `failure_reason: "no_first_output"`, and restarting the session runs it again. Nothing
-is retried automatically: whatever hung one start will hang the next.
+turn fails with `failure_reason: "no_first_output"`, and restarting the session runs it again. If an
+earlier process in the same turn had already worked and its replacement hung, the turn fails with
+`"replacement_no_output"` instead and the prompt is not offered again, because it was delivered. A pause
+or a newer turn that arrives while the process is being killed is left as it is. Nothing is retried
+automatically: whatever hung one start will hang the next.
 
 ### Every exit polls the transcript one last time
 

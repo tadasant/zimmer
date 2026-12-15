@@ -732,7 +732,12 @@ host and without reading a sysbox-fs file itself:
 | Waiting processes | any process in the worker's cgroup with a thread blocked in the kernel's FUSE client on two checks in a row, waiting either for a reply or for an inode lock another blocked thread holds. Two or more count, even when the probe was answered, because the daemon can hang on one file and answer for the rest |
 
 Three checks in a row with either kind of evidence send a page titled "sysbox-fs is not answering in
-the worker", two to three minutes after the hang starts. It repeats hourly while the condition lasts.
+the worker", two to three minutes after the hang starts, or about a minute later when only waiting
+processes show it. It repeats hourly while the condition lasts.
+
+If the daemon answers nothing at all, `docker exec` itself blocks, in the `runc` that enters the
+container. An exec that times out with a `runc` process blocked on FUSE is reported as this, not as the
+wedge above, and no further exec is started while that process is still there.
 
 A read blocked in FUSE can ignore SIGKILL, so a hung probe cannot be cleaned up. The watchdog looks
 for the previous one before starting another, and while it is still there counts that as the failure.

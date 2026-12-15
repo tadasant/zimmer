@@ -26,7 +26,17 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
       exec)
         case "$*" in
           *worker_wedge_alert*) cat >>"$BOX/alerts"; exit "$(cat "$BOX/alert_rc")" ;;
-          *"/bin/true"*) exit "$(cat "$BOX/exec_rc")" ;;
+          *"/bin/true"*)
+            echo exec >>"$BOX/execs"
+            rc=$(cat "$BOX/exec_rc")
+            if [ "$rc" = 124 ]; then
+              pid=$((800 + $(wc -l <"$BOX/execs")))
+              mkdir -p "$BOX/proc/$pid/task/$pid"
+              echo "runc:[2:INIT]" >"$BOX/proc/$pid/comm"
+              printf request_wait_answer >"$BOX/proc/$pid/task/$pid/wchan"
+              echo $pid >>"$BOX/cgroup/docker/fullid/cgroup.procs"
+            fi
+            exit "$rc" ;;
           *zimmer-fsprobe*)
             echo probe >>"$BOX/probes"
             rc=$(cat "$BOX/probe_rc")
@@ -109,6 +119,17 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     assert_equal 2, alerts.sole.dig("sysboxfs", "waiting_processes")
   end
 
+  test "a thread that ends during the scan does not hide the ones still waiting" do
+    [ 201, 202 ].each do |pid|
+      add_process(pid, comm: "claude", wchans: %w[fuse_dev_do_read request_wait_answer], start: pid)
+      FileUtils.mkdir_p("#{@box}/proc/#{pid}/task/gone")
+      File.symlink("/nonexistent", "#{@box}/proc/#{pid}/task/gone/wchan")
+    end
+
+    4.times { run_watchdog }
+    assert_equal 2, alerts.sole.dig("sysboxfs", "waiting_processes")
+  end
+
   test "one waiting process, and an idle FUSE daemon, are not evidence" do
     add_process(201, comm: "cat", wchans: %w[request_wait_answer], start: 1)
     add_process(202, comm: "fuse-overlayfs", wchans: %w[fuse_dev_do_read.constprop.0], start: 2)
@@ -159,6 +180,29 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     output = nil
     4.times { output = run_watchdog }
     assert_includes output, "could not run (rc=126)"
+    assert_empty alerts
+  end
+
+  test "an exec blocked on sysbox-fs is reported as that, not as a wedge, and is not repeated" do
+    set(:exec_rc, 124)
+
+    5.times { run_watchdog }
+
+    assert_equal "sysboxfs_hung", alerts.sole["kind"]
+    assert_equal "exec", alerts.sole.dig("sysboxfs", "evidence")
+    assert_equal 1, File.readlines("#{@box}/execs").size
+    assert_equal 0, probes
+  end
+
+  test "an exec that fails in between starts the count again" do
+    set(:probe_rc, 124)
+    2.times { run_watchdog }
+    release_stuck_probe
+    set(:exec_rc, 1)
+    run_watchdog
+    set(:exec_rc, 0)
+    run_watchdog
+
     assert_empty alerts
   end
 

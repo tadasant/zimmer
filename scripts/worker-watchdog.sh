@@ -35,7 +35,9 @@
 # A read stuck in FUSE may ignore SIGKILL, so a probe that hangs cannot be cleaned up.
 # The next run looks for the last one first, and while it is still there counts that as
 # the failure and starts nothing: at most one stuck probe per container, however long the
-# hang lasts. It exits by itself when the read returns.
+# hang lasts. It exits by itself when the read returns. If the daemon answers nothing at
+# all, `docker exec` blocks too, in the runc that enters the container. That is recognised
+# the same way, reported as this failure rather than as the wedge, and not repeated.
 #
 # This is reported and never recovered. The worker is full of live sessions, and the
 # daemon to restart is the host's.
@@ -118,7 +120,8 @@ PROBE_TIMEOUT="${ZIMMER_WATCHDOG_PROBE_TIMEOUT:-20}"
 FAILURES_TO_ACT="${ZIMMER_WATCHDOG_FAILURES_TO_ACT:-3}"
 
 # Consecutive checks that must find sysbox-fs silent before it is reported. At the 60s
-# cadence the page goes out two to three minutes after the hang starts.
+# cadence the page goes out two to three minutes after the hang starts, or about a minute
+# later when only waiting processes show it, since those need a first sighting.
 FS_FAILURES_TO_ACT="${ZIMMER_WATCHDOG_FS_FAILURES_TO_ACT:-3}"
 
 # How many processes must be waiting on FUSE, the same ones on every check, to count as a
@@ -428,11 +431,13 @@ fs_probe_outstanding() {
 # not count. Checked per THREAD because a runtime reads files on a worker thread while its
 # main one sits in epoll.
 fuse_waiters() {
-  local p comm stat
+  local p comm stat waits
   while read -r p; do
     [ -n "$p" ] || continue
-    cat "${PROC_ROOT}/${p}"/task/*/wchan 2>/dev/null </dev/null |
-      grep -oE '(request_wait_answer|_*fuse_[a-z_]+)' | grep -qv '^_*fuse_dev_' || continue
+    # The exit status is ignored on purpose: a thread that ends during the scan makes grep
+    # report an error about its file, and says nothing about the others.
+    waits=$(grep -hoE '^(request_wait_answer|_*fuse_[a-z_]+)' "${PROC_ROOT}/${p}"/task/*/wchan 2>/dev/null)
+    [ -n "$(grep -vE '^(_*fuse_dev_.*)?$' <<<"$waits")" ] || continue
     comm=""
     read -r comm 2>/dev/null <"${PROC_ROOT}/${p}/comm" || true
     [ "$comm" = "$FS_PROBE_NAME" ] && continue
@@ -446,9 +451,11 @@ fuse_waiters() {
 # Read files from each place sysbox-fs is mounted. The daemon can hang on one file and
 # answer for the rest, so the list names the ones a starting process reads, and
 # ip_unprivileged_port_start, which every nested container start touches and which is the
-# file in the upstream report (https://github.com/nestybox/sysbox/issues/998). Shell builtins only after the
-# rename, so the process that blocks is the one carrying the name. A file this image or
-# kernel does not have is skipped: what is being asked is whether an answer comes back.
+# file in the upstream report (https://github.com/nestybox/sysbox/issues/998).
+#
+# Shell builtins only after the rename, so the process that blocks is the one carrying the
+# name. A file this image or kernel does not have is skipped: what is being asked is
+# whether an answer comes back.
 fs_probe() {
   # shellcheck disable=SC2016  # expanded by the shell inside the container
   timeout -k 5 "$PROBE_TIMEOUT" docker exec "$1" /bin/sh -c '
@@ -462,13 +469,52 @@ fs_probe() {
     exit 0' "$FS_PROBE_NAME" 2>&1
 }
 
-# Called only after the exec probe succeeded, so "exec works" is established.
-check_sysboxfs() {
-  local cid="$1" full="$2" name="$3" cg pids evidence="" detail="" now waiting stuck persistent=0 seen out rc payload
-  local hung_probe=false
+worker_pids() {
+  local cg
+  cg=$(find_cgroup "$(dk inspect -f '{{.State.Pid}}' "$1" 2>/dev/null)" "$2")
+  [ -n "$cg" ] && container_pids "$cg"
+}
 
-  cg=$(find_cgroup "$(dk inspect -f '{{.State.Pid}}' "$cid" 2>/dev/null)" "$full")
-  pids=$([ -n "$cg" ] && container_pids "$cg")
+# What the last check of this container found waiting; empty when there was none.
+previous_waiters() {
+  grep -sxF "container $1" "$FS_STUCK_FILE" >/dev/null && cat "$FS_STUCK_FILE"
+}
+
+# Is a `runc` process among the "<pid>:<start>" lines given? `docker exec` enters the
+# container through one, and it reads sysbox-fs files before it runs anything. If the
+# daemon answers nothing at all, that is where an exec stops, under runc's name.
+runc_among() {
+  local entry comm
+  while read -r entry; do
+    [ -n "$entry" ] || continue
+    comm=""
+    read -r comm 2>/dev/null <"${PROC_ROOT}/${entry%%:*}/comm" || true
+    case "$comm" in runc*) return 0 ;; esac
+  done <<<"$1"
+  return 1
+}
+
+# Would another `docker exec` only add a process that cannot be killed? Yes while an
+# earlier probe, or a runc that was already waiting on the last check, is still blocked.
+exec_would_pile_up() {
+  local pids seen waiting
+  pids=$(worker_pids "$1" "$2")
+  [ -n "$pids" ] || return 1
+  fs_probe_outstanding "$pids" && return 0
+  seen=$(previous_waiters "$2")
+  [ -n "$seen" ] || return 1
+  waiting=$(fuse_waiters "$pids" | grep -xF "$seen")
+  runc_among "$waiting"
+}
+
+# The fourth argument says what is already known about `docker exec`:
+#   ok       it works, so the probe can be started
+#   blocked  it is blocked on sysbox-fs itself, or would be, so nothing is started
+check_sysboxfs() {
+  local cid="$1" full="$2" name="$3" exec_state="$4"
+  local pids evidence="" detail="" now waiting stuck persistent=0 seen out rc payload hung_probe=false
+
+  pids=$(worker_pids "$cid" "$full")
   if [ -z "$pids" ]; then
     # Without the cgroup a stuck probe could not be found again, and starting another
     # every minute is the pile-up this must not cause.
@@ -479,6 +525,9 @@ check_sysboxfs() {
   if fs_probe_outstanding "$pids"; then
     hung_probe=true
     detail="a probe from an earlier check is still blocked reading"
+  elif [ "$exec_state" = "blocked" ]; then
+    evidence="exec"
+    detail="runc, which docker exec enters the container through, is blocked on a FUSE read"
   else
     out=$(fs_probe "$cid")
     rc=$?
@@ -490,12 +539,15 @@ check_sysboxfs() {
         ;;
       *) log "${name}: sysbox-fs probe could not run (rc=${rc}): ${out}" ;;
     esac
+    # Listed again, so a runc the probe left stuck before it could take its name is
+    # remembered and the next check starts nothing on top of it.
+    pids=$(worker_pids "$cid" "$full")
   fi
 
   # Processes waiting now that were also waiting on the last check of this container.
   waiting=$(fuse_waiters "$pids")
   stuck="$waiting"
-  seen=$(grep -sxF "container ${full}" "$FS_STUCK_FILE" >/dev/null && cat "$FS_STUCK_FILE")
+  seen=$(previous_waiters "$full")
   if [ -n "$stuck" ] && [ -n "$seen" ]; then
     stuck=$(printf '%s\n' "$stuck" | grep -xF "$seen" || true)
     persistent=$(printf '%s' "$stuck" | grep -c . || true)
@@ -505,7 +557,7 @@ check_sysboxfs() {
 
   if [ "$hung_probe" = "true" ]; then
     evidence="probe"
-  elif [ "$persistent" -ge "$FS_STUCK_TO_ACT" ]; then
+  elif [ -z "$evidence" ] && [ "$persistent" -ge "$FS_STUCK_TO_ACT" ]; then
     evidence="waiting_processes"
     detail="the probe was answered, but the same processes are still waiting on FUSE reads"
   fi
@@ -791,6 +843,7 @@ name=$(dk inspect -f '{{.Name}}' "$cid" 2>/dev/null | sed 's|^/||')
 # has to be paged as what it is.
 paused=$(dk inspect -f '{{.State.Paused}}' "$cid" 2>/dev/null)
 if [ "$paused" = "true" ]; then
+  rm -f "$FS_STATE_FILE"
   read_state "$full"
   now_epoch=$(date -u +%s)
   if [ "$LAST_REPORT" -gt 0 ] && [ $((now_epoch - LAST_REPORT)) -lt "$REALERT_INTERVAL" ]; then
@@ -831,15 +884,33 @@ fi
 
 read_state "$full"
 
+if exec_would_pile_up "$cid" "$full"; then
+  log "${name}: not running the exec probe -- an earlier one is still blocked on sysbox-fs"
+  check_sysboxfs "$cid" "$full" "$name" blocked
+  exit 0
+fi
+
 probe_err=$(probe "$cid")
 probe_rc=$?
 
 if [ "$probe_rc" -eq 0 ]; then
   clear_state
   log "${name}: exec probe OK"
-  check_sysboxfs "$cid" "$full" "$name"
+  check_sysboxfs "$cid" "$full" "$name" ok
   exit 0
 fi
+
+# An exec that timed out and left its runc blocked on a FUSE read is sysbox-fs not
+# answering, not the #502 wedge, whose exec fails fast. The wedge's page and runbook would
+# both be wrong for it.
+if [ "$probe_rc" -eq 124 ] && runc_among "$(fuse_waiters "$(worker_pids "$cid" "$full")")"; then
+  log "${name}: exec probe timed out, blocked on a FUSE read"
+  check_sysboxfs "$cid" "$full" "$name" blocked
+  exit 0
+fi
+
+# Any other failure says nothing about sysbox-fs, so its checks are not consecutive.
+rm -f "$FS_STATE_FILE"
 
 streak=$((STREAK + 1))
 now_epoch=$(date -u +%s)
