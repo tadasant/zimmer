@@ -543,7 +543,8 @@ on the session's next prepare.
 ## Session GitHub App tokens
 
 `ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
-`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`, and every
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`,
+`ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`, and every
 per-owner App's `ZIMMER_GITHUB_APP_ID__<OWNER>` and `ZIMMER_GITHUB_APP_SLUG__<OWNER>` are read
 the same way: `config/deploy.production.yml` and `config/deploy.staging.yml` render each one into
 both roles only when the deploy environment sets it, so a deployment that sets none of them is off
@@ -551,7 +552,7 @@ and renders exactly what it did before. The App's private key is never among the
 the Parameter Store. Production's values are set in the private companion repo. Staging takes the
 mode as the `github_app_session_tokens` input of `deploy-staging.yml` (off, on_with_fallback, on) and
 the rest from the `STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`,
-`STAGING_GITHUB_APP_REPOSITORY_SCOPE` and `STAGING_GITHUB_APP_EXTRA_OWNERS` repository variables.
+`STAGING_GITHUB_APP_REPOSITORY_SCOPE`, `STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS` and `STAGING_GITHUB_APP_EXTRA_OWNERS` repository variables.
 Staging's workflow carries the default App only; a per-owner App reaches staging only when the
 deploy environment itself sets its variables.
 What to set, in what order, and what breaks at each stage:

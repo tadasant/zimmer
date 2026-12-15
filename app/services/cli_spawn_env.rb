@@ -612,7 +612,14 @@ module CliSpawnEnv
     return false if mode == "off"
     return false if env_vars[GithubTokens::DEFAULT_VARIABLE].present?
 
-    repository = GithubAppSessionTokens.repository_for_working_directory(working_dir)
+    # The repository recorded on the session, not the clone's `origin`, which the session
+    # can rewrite between turns.
+    session = Session.find_by(id: @zimmer_session_id) if @zimmer_session_id.to_s.match?(/\A\d+\z/)
+    repository = if session
+      GithubAppSessionTokens.repository_for_session(session)
+    else
+      GithubAppSessionTokens.repository_for_working_directory(working_dir)
+    end
     # The App that mints for this repository's owner: its own, or the default one.
     clients = GithubAppSessionTokens.clients
     if clients.for_owner(GithubTokens.owner_from_slug(repository)).nil?
@@ -621,13 +628,14 @@ module CliSpawnEnv
       return false
     end
 
+    scope = GithubAppSessionTokens.own_scope(session: session, repository: repository)
     token = repository && GithubAppSessionTokens.mint_for_spawn!(session_id: @zimmer_session_id,
-                                                                 repository: repository, client: clients,
-                                                                 extra_owners: github_app_extra_owners)
-    GithubAppSessionTokens.session_env(token: token, repository: repository, session_id: @zimmer_session_id)
+                                                                 repository: repository, client: clients, scope: scope,
+                                                                 extra_owners: github_app_extra_owners(session))
+    GithubAppSessionTokens.session_env(token: token, repository: repository, session_id: @zimmer_session_id, scope: scope)
                           .each { |key, value| env_vars[key] = value unless env_vars[key].present? }
     # The token itself is never logged.
-    @logger.info "GitHub App token for session: #{repository ? "minted for #{repository}" : 'no GitHub repository, no token'}"
+    @logger.info "GitHub App token for session: #{repository ? "minted for #{repository}, scope #{scope}" : 'no GitHub repository, no token'}"
     true
   rescue GithubAppSessionTokens::MintError => e
     if mode == "on"
@@ -641,9 +649,8 @@ module CliSpawnEnv
   end
 
   # The further owners this session's agent root is configured to get a token for.
-  def github_app_extra_owners
-    root = Session.find_by(id: @zimmer_session_id)&.metadata&.dig("agent_root_key") if @zimmer_session_id.to_s.match?(/\A\d+\z/)
-    GithubAppSessionTokens.extra_owners(agent_root: root)
+  def github_app_extra_owners(session)
+    GithubAppSessionTokens.extra_owners(agent_root: session&.metadata&.dig("agent_root_key"))
   end
 
   def report_github_app_not_configured(mode)
