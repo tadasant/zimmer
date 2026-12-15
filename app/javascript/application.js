@@ -12,6 +12,8 @@ import "lib/optimistic_actions"
 // Hands a broadcast-rendered form the page's CSRF token, which it cannot carry itself;
 // see the module.
 import "lib/form_token_fill"
+// Teaches Turbo the `provenance_changed` stream action; see the module.
+import "lib/provenance_changed_action"
 
 // Prevent Turbo Stream updates from replacing elements that are being edited.
 // When a turbo-frame has data-editing="true" (set by editable-title controller),

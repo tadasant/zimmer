@@ -228,33 +228,14 @@ class Sessions::RemoveUncleEdgeTest < ActiveSupport::TestCase
   # which only fires for a destroyed record. A `delete_all`-style removal would
   # leave every open browser showing the edge until the next full page load — so
   # this pins that the service destroys the row rather than deleting it.
-  test "both ends are queued for a provenance repaint" do
+  test "both ends are announced to open pages" do
     uncle = create_session
     junior = create_session
     record(junior, uncle.id)
 
-    assert_enqueued_jobs 2, only: SessionProvenanceBroadcastJob do
-      remove(junior, uncle.id)
-    end
-  end
+    captured = capture_turbo_broadcasts { remove(junior, uncle.id) }
 
-  # The panel each end repaints is its own post-removal hierarchy, which is the
-  # whole point: after the edge is gone the two sessions may be in separate
-  # graphs, and each has to be told about the one it is now in.
-  test "the repaint renders the hierarchy without the removed edge" do
-    uncle = create_session
-    junior = create_session
-    record(junior, uncle.id)
-    broadcasts = []
-    Turbo::StreamsChannel.stubs(:broadcast_replace_to).with do |stream, **options|
-      broadcasts << [ stream, options ]
-      true
-    end
-
-    perform_enqueued_jobs(only: SessionProvenanceBroadcastJob) { remove(junior, uncle.id) }
-
-    junior_html = broadcasts.find { |stream, _| stream == "session_#{junior.id}_status" }&.last&.dig(:html)
-    assert_not_nil junior_html, "the junior's provenance panel was never repainted"
-    assert_not_includes junior_html, "also senior:"
+    announced = captured.select { |b| b.action == :provenance_changed }
+    assert_equal [ "#{junior.id} #{uncle.id}" ], announced.map { |b| b.attributes[:"session-ids"] }
   end
 end

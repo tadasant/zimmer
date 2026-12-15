@@ -61,10 +61,9 @@ class SessionHierarchy
   # it — megabytes on a session that ran for hours. A bare `Session.where(…)`
   # selected both, TOAST-detoasted both, and shipped both over the wire, to read a
   # title and two integers off each row. That is not a rounding error at this
-  # scale: the walk instantiates a level at a time and SessionProvenanceBroadcastJob
-  # runs the whole walk once per viewer, so a 47-session lineage loaded 2,452 full
-  # rows and shipped 2.5 GB of transcript nobody looked at — enough to hold both
-  # `default` threads for 17 minutes and starve every other lane behind a saturated
+  # scale: the walk instantiates a level at a time, and repeated across the pages of
+  # a 47-session lineage it once loaded 2,452 full rows and shipped 2.5 GB of
+  # transcript nobody looked at — enough to starve every queue lane behind a saturated
   # database ([#1063](https://github.com/tadasant/zimmer/issues/1063)). The
   # transcript now lives in `session_transcript_chunks` and a loaded row no longer
   # drags it along, but every other reason to name the columns still holds — and a
@@ -86,17 +85,13 @@ class SessionHierarchy
   #
   # ADDING A FIELD TO `Node` MEANS ADDING ITS COLUMN HERE, AND THE GUARD FOR THAT
   # IS IN CI RATHER THAN AT RUNTIME — deliberately, because at runtime there is
-  # no guard at all. A missing column raises `ActiveModel::MissingAttributeError`,
-  # which is a `StandardError`, and the render that would raise it happens inside
-  # the block `BroadcastService#broadcast_with_retry` runs under a bare `rescue`.
-  # So the panel would not blow up; it would silently stop repainting, and the
-  # five swallowed failures would open the service's circuit breaker and pause
-  # live updates for every user in the app.
+  # no guard at all. A missing column raises `ActiveModel::MissingAttributeError`
+  # from the render, and the panel is a deferred frame: the page around it loads
+  # fine and the panel alone never arrives.
   #
-  # Hence `session_provenance_broadcast_job_test.rb` renders the real partial
-  # from a projected record, through the same `SessionsController.render` call
-  # the fan-out uses. That is the assertion that a column left out of this list
-  # is caught by the build instead of by a user noticing a panel went quiet.
+  # Hence `provenance_change_test.rb` renders the real partial from a projected
+  # record. That is the assertion that a column left out of this list is caught by
+  # the build instead of by a user noticing a panel went quiet.
   COLUMNS = %w[
     id title status parent_session_id custom_metadata
     genesis scheduling_class metadata git_root subdirectory
@@ -264,6 +259,17 @@ class SessionHierarchy
   # gathered over.
   def session_ids = nodes.map(&:id)
 
+  # Every session whose edges or human messages could change what this hierarchy
+  # renders: the rendered tree, plus the ancestors the upward walk went through.
+  # The two differ when the ceiling cut the branch an ancestor sits on. That
+  # ancestor is not drawn, but a new senior of it still adds a root here.
+  #
+  # An open page checks an announced change against this set, so an id missing from
+  # it is a panel that quietly goes stale. See BroadcastService#provenance_changed.
+  def dependency_ids
+    (session_ids + @ancestor_ids).uniq
+  end
+
   def size = nodes.size
 
   # A single session tree is the common case; say so rather than drawing a
@@ -426,6 +432,7 @@ class SessionHierarchy
       frontier = level.map(&:id)
     end
 
+    @ancestor_ids = ancestors.map(&:id)
     anchors = topmost(ancestors + [ session ]) + graph_scope.where(id: stalled).to_a
 
     # The spawn origin leads, so the ordinary single-parent case renders exactly
@@ -594,7 +601,7 @@ class SessionHierarchy
     Node.new(
       id: record.id,
       title: record.title,
-      agent_root: record.agent_root_key,
+      agent_root: record.agent_root_key(roots: agent_roots),
       status: record.status,
       depth: depth,
       parent_id: record.lineage_parent_id,
@@ -630,6 +637,11 @@ class SessionHierarchy
       " (shown under uncle ##{node.render_parent_id}; it has no spawn parent)"
     end
   end
+
+  # Built once per hierarchy for the same reason as the overrides below: every
+  # `AgentRootsConfig.all` rebuilds the whole catalog, and doing that per node was
+  # most of the CPU a 150-node panel cost.
+  def agent_roots = @agent_roots ||= AgentRootsConfig.all
 
   # Read the per-genesis overrides once per hierarchy rather than once per node —
   # a 150-node tree would otherwise hit AppSetting 150 times to answer the same

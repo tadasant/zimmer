@@ -2968,6 +2968,11 @@ retrying it would spend `MAX_RETRIES` sleeps on a thread that is usually inside 
 `after_*_commit`. A block that returns `nil` means "nothing to say" and sends nothing, which is how
 a caller does its own lookups inside the guard.
 
+`#provenance_changed` renders nothing at all: it sends a custom `provenance_changed` stream action
+naming the sessions that changed, and open pages refetch their own panel. A repaint that would need a
+render per session belongs in that shape rather than in a job that loops over them. See
+[Hierarchy and human messages](/sessions/hierarchy-and-human-messages/#where-they-show-up).
+
 The UI says so while that lasts: a "Live updates paused" banner sits under the network-egress banner
 in the layout, on every page. It reports that broadcasts are failing, that your sessions are still
 running, and roughly when updates resume.
