@@ -378,6 +378,11 @@
       "class": "RedisPasswordEnforcementJob",
       "description": "Make the app's Redis require REDIS_PASSWORD, when the deployment sets one"
     },
+    "session_process_hiding_check": {
+      "cron": "* * * * *",
+      "class": "SessionProcessHidingCheckJob",
+      "description": "Check that an isolated session cannot see other users' processes, when per-session uids are on"
+    },
     "live_clone_integrity": {
       "cron": "40 * * * *",
       "class": "LiveCloneIntegrityJob",
@@ -767,6 +772,11 @@
       "cron": "* * * * *",
       "class": "RedisPasswordEnforcementJob",
       "description": "Make the app's Redis require REDIS_PASSWORD, when the deployment sets one"
+    },
+    "session_process_hiding_check": {
+      "cron": "* * * * *",
+      "class": "SessionProcessHidingCheckJob",
+      "description": "Check that an isolated session cannot see other users' processes, when per-session uids are on"
     },
     "live_clone_integrity": {
       "cron": "40 * * * *",

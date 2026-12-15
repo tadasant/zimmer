@@ -353,7 +353,7 @@ class HealthMonitorService
     retry_budget_health sigterm_retry_health api_error_retry_health
     post_deploy_task_health cron_health log_retention_health transcript_storage_health
     database_size_health inbound_event_health root_data_health operating_costs_health
-    redis_password_health
+    redis_password_health process_hiding_health
     warm_clone_pool_health warm_process_pool_health slack_fast_route_health trigger_poller_health security_health
   ].freeze
 
@@ -1350,6 +1350,27 @@ class HealthMonitorService
       end
 
     { status: HealthStatus.new(status: status, message: message), configured: !AppRedis.password.nil?, checked_at: last&.dig("checked_at") }
+  end
+
+  # Whether an isolated session is kept from seeing other users' processes, as
+  # SessionProcessHidingCheckJob last found it in the worker. Not in the overall status: a
+  # container that cannot remount /proc stays that way, and the uid boundary holds without it.
+  # @return [Hash]
+  def process_hiding_health
+    last = SessionUid::ProcessHiding.last_outcome if SessionUid.enabled?
+    status, message =
+      if !SessionUid.enabled? then [ :unknown, "#{SessionUid::FLAG} is off, so sessions run as the app's user" ]
+      elsif last.nil? then [ :unknown, "Not checked in the last #{SessionUid::ProcessHiding::OUTCOME_TTL.inspect}" ]
+      else
+        case last["outcome"]
+        when "active" then [ :healthy, "An isolated session sees only its own processes" ]
+        when "visible" then [ :warning, "An isolated session can list other users' processes: /proc is not mounted with hidepid in the worker" ]
+        when "docker" then [ :warning, "#{SessionUid::DOCKER}=1 lets sessions list each other's processes" ]
+        else [ :unknown, "The check could not run as a session's uid" ]
+        end
+      end
+
+    { status: HealthStatus.new(status: status, message: message), outcome: last&.dig("outcome"), checked_at: last&.dig("checked_at") }
   end
 
   # Agent-runtime authentication health: does the current Claude account hold a

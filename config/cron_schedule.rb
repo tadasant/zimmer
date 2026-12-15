@@ -639,6 +639,12 @@ module CronSchedule
       description: "Make the app's Redis require REDIS_PASSWORD, when the deployment sets one",
       environments: %i[production staging]
     },
+    session_process_hiding_check: {
+      cron: "* * * * *", # Every minute
+      class: "SessionProcessHidingCheckJob",
+      description: "Check that an isolated session cannot see other users' processes, when per-session uids are on",
+      environments: %i[production staging]
+    },
     live_clone_integrity: {
       cron: "40 * * * *", # Every hour at minute 40 (offset from the clone sweeps at :00)
       class: "LiveCloneIntegrityJob",

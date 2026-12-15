@@ -1152,8 +1152,10 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   never a local path. With it on or off, an address can't be read as a git option or name a remote
   helper, and a subdirectory must resolve to a directory inside the clone.
 - **Other sessions' processes are hidden** where the container allows it. The entrypoint remounts
-  `/proc` with `hidepid=2,gid=1000` (`bin/hide-processes-from-sessions`), so a session sees only its
-  own processes and the app still sees all of them. It is skipped when `ZIMMER_SESSION_UID_DOCKER=1`,
+  `/proc` with `hidepid=2` and a `gid` that exempts the app (`bin/hide-processes-from-sessions`), so a
+  session sees only its own processes and the app still sees all of them. Under sysbox that `gid` is
+  the host's number for the app's group (101000 for a container mapped at 100000), because sysbox
+  performs the mount from the host's user namespace. The remount is skipped when `ZIMMER_SESSION_UID_DOCKER=1`,
   which puts sessions in the group the app is exempted by.
 - **The uid.** Allocated on the first isolated spawn and kept in `sessions.agent_uid`, which has a
   unique index, so two sessions can never share one. The search starts at `id mod range-size`, so a

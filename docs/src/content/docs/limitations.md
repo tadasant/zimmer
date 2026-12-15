@@ -2273,7 +2273,8 @@ It is off by default. Here is what it does not do.
   that has Docker. It proves the mechanism works.
 - **Process listings depend on the container.** Where `/proc` can't be remounted with `hidepid`
   (anywhere but sysbox), a session can list other sessions' processes and command lines. Those carry
-  no prompt, but they do show flags, paths and session ids.
+  no prompt, but they do show flags, paths and session ids. `process_hiding_health` in
+  `GET /api/v1/health` says whether hiding is in force.
 - **A trigger that names a refused runtime fails on every fire.** Nothing disables it. GitHub label and
   MCP event triggers retry on each poll, so the failure is reported repeatedly until the trigger is
   changed.
