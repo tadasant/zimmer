@@ -88,7 +88,8 @@ own_repository="${ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY:-}"
 token=""
 if [ -z "$target" ] || [ "${target,,}" = "${own_owner,,}" ]; then
   [ -r "$credential_file" ] && token="$(tr -d '[:space:]' < "$credential_file")"
-  if [ -n "$target" ] && [ -n "$own_repository" ] && [ "${repository,,}" != "${own_repository,,}" ]; then
+  # `{repo}` in a `gh api` path is gh's own placeholder for the clone's repository.
+  if [ -n "$target" ] && [ -n "$own_repository" ] && [ "${repository#*/}" != "{repo}" ] && [ "${repository,,}" != "${own_repository,,}" ]; then
     printf 'zimmer-gh: this session'"'"'s GitHub App token covers only %s, so it cannot write to %s or read it if it is private. An operator can give this agent root every repository of %s with ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS.\n' \
       "$own_repository" "$repository" "$own_owner" >&2
   fi

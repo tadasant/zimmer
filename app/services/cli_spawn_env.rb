@@ -574,14 +574,23 @@ module CliSpawnEnv
   def apply_github_token(env_vars, working_dir)
     return env_vars if apply_github_app_session_token(env_vars, working_dir)
 
-    apply_long_lived_github_token(env_vars, working_dir)
+    # With App tokens off this is exactly the long-lived path. With them on, a fallback is
+    # for the owner recorded on the session, never one its `origin` was repointed to.
+    session = zimmer_session_record unless GithubAppSessionTokens.mode == "off"
+    return apply_long_lived_github_token(env_vars, working_dir) if session.nil?
+
+    apply_long_lived_github_token(env_vars, working_dir, owner: GithubTokens.owner_from_url(session.git_root))
+  end
+
+  def zimmer_session_record
+    Session.find_by(id: @zimmer_session_id) if @zimmer_session_id.to_s.match?(/\A\d+\z/)
   end
 
   # The long-lived half of #apply_github_token: the worker's token map, narrowed.
-  def apply_long_lived_github_token(env_vars, working_dir)
+  def apply_long_lived_github_token(env_vars, working_dir, owner: :from_clone)
     return env_vars unless GithubTokens.routing?
 
-    owner = GithubTokens.owner_for_working_directory(working_dir)
+    owner = GithubTokens.owner_for_working_directory(working_dir) if owner == :from_clone
     GithubTokens.session_env(owner).each do |key, value|
       next if env_vars[key].present?
 
@@ -604,7 +613,9 @@ module CliSpawnEnv
   # file wins everywhere else.
   #
   # Raises GithubAppSessionTokens::MintError when a mint fails in mode `on`, which
-  # fails the spawn: the long-lived token is never the quiet answer.
+  # fails the spawn: the long-lived token is never the quiet answer. A minted token that
+  # could not be stored (RecordError) fails the spawn in either mode, because a session
+  # can cause that itself and must not get the wider long-lived token for it.
   #
   # @return [Boolean] true when the session's GitHub environment is now the App's
   def apply_github_app_session_token(env_vars, working_dir)
@@ -614,7 +625,7 @@ module CliSpawnEnv
 
     # The repository recorded on the session, not the clone's `origin`, which the session
     # can rewrite between turns.
-    session = Session.find_by(id: @zimmer_session_id) if @zimmer_session_id.to_s.match?(/\A\d+\z/)
+    session = zimmer_session_record
     repository = if session
       GithubAppSessionTokens.repository_for_session(session)
     else
@@ -637,6 +648,8 @@ module CliSpawnEnv
     # The token itself is never logged.
     @logger.info "GitHub App token for session: #{repository ? "minted for #{repository}, scope #{scope}" : 'no GitHub repository, no token'}"
     true
+  rescue GithubAppSessionTokens::RecordError => e
+    raise GithubAppSessionTokens::RecordError, "Could not store this session's GitHub App token (#{e.message})."
   rescue GithubAppSessionTokens::MintError => e
     if mode == "on"
       raise GithubAppSessionTokens::MintError,

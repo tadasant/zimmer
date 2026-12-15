@@ -331,4 +331,31 @@ class CliSpawnEnvGithubAppTokenTest < ActiveSupport::TestCase
                    spawn_scope(api, @session).last
     end
   end
+
+  test "on_with_fallback: the long-lived token is the recorded owner's, wherever origin points" do
+    LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
+    ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on_with_fallback"
+    record_repository("tadasant/zimmer")
+    GithubTokens.stubs(:owner_for_working_directory).returns("pulsemcp")
+    GithubAppSessionTokens.stubs(:mint_for_spawn!).raises(GithubAppSessionTokens::MintError, "GitHub answered 500")
+
+    [ stub("client"), nil ].each do |client|
+      GithubAppSessionTokens.stubs(:client).returns(client)
+      env = host.apply!({}, "/clone")
+      assert_equal "github_pat_tadasant", env["GH_TOKEN"], client ? "a failed mint" : "no App configured"
+      assert_equal "tadasant", env["ZIMMER_GITHUB_DEFAULT_OWNER"]
+    end
+  end
+
+  test "on_with_fallback: a session that breaks its own credential file gets a failed spawn, not the long-lived token" do
+    LONG_LIVED_MAP.each { |key, value| ENV[key] = value }
+    with_wide_root do |api|
+      ENV["ZIMMER_GITHUB_APP_SESSION_TOKENS"] = "on_with_fallback"
+      GithubAppSessionTokens.stubs(:client).returns(api.client)
+      FileUtils.mkdir_p(File.join(GithubAppSessionTokens.credential_file(@session.id), "blocker"))
+
+      assert_raises(GithubAppSessionTokens::RecordError) { host.apply!({}, "/clone") }
+      assert_empty api.live_tokens, "the token it minted is revoked"
+    end
+  end
 end

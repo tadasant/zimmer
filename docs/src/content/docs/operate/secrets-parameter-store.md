@@ -1146,22 +1146,25 @@ line naming that repository and the setting.
 
 *A session cannot widen its own token.* The decision reads the operator's setting and two values
 recorded on the session's row when it was created, its agent root and its repository. No API or MCP
-tool changes either afterwards; the only editor is a signed-in person, who can correct a session's
-repository in `/supervisor`. The clone's remotes, working directory, `custom_metadata` and
+tool changes either afterwards, and the `/supervisor` edit form offers neither. The clone's remotes, working directory, `custom_metadata` and
 `config` are never read, so pointing `origin` at another repository does not change what the next
 turn's token covers. Resuming, unarchiving and a trigger that reuses a session keep the row, and so
 the scope. A fork records no agent root, so a fork of a wide root's session is narrow.
 A session that holds an API key able to start sessions can start one *on* a listed root. That is
 already true of everything else a root carries, such as its MCP servers, and `allowed_agent_roots` on
-the connection is what limits it.
+the connection is what limits it. The web UI's new-session form can too, so on a deployment without
+[web sign-in](/auth/overview/) any session that can reach the web UI can start one.
 
 The same limit as for every credential here applies: without `ZIMMER_SESSION_UID`, sessions share one uid, and
 a narrow session can read a wide one's credential file from disk. Per-session uids are what make the
 difference between the two scopes a boundary rather than a default.
 
 Taking a root off the list takes effect within ten minutes for running sessions: the refresh job
-replaces the wide token with a narrow one and revokes the wide one. A root added to the list reaches a running
-session at its next refresh or turn.
+replaces the current wide token with a narrow one, then revokes the wide one. A wide token that an earlier
+refresh had already replaced cannot be revoked, because only its fingerprint is kept, so a process
+still holding one from its spawn can use it until it expires, at most 25 minutes later. A root added to the list reaches a running
+session at its next refresh or turn. The repository line above is worked out at spawn, so it can lag a
+change that reaches a running session.
 
 **The permissions a session's token gets** (`GithubAppSessionTokens::SESSION_PERMISSIONS`). The App
 must be granted at least these, or GitHub refuses every mint:
@@ -1268,7 +1271,12 @@ warning on its timeline saying so.
 
 - `on`: the spawn fails, naming why. The long-lived token is never used.
 - `on_with_fallback`: the turn runs on the long-lived token. Every fallback is reported (fingerprint
-  `github-app-session-token-fallback`) and written as a warning on the session's timeline.
+  `github-app-session-token-fallback`) and written as a warning on the session's timeline. The
+  long-lived token is the one for the owner recorded on the session, wherever `origin` points.
+
+A token GitHub minted but Zimmer could not store (its row or its credential file) is the exception: it
+fails the spawn in both modes. A session with its own uid owns its credential directory, so it could
+otherwise break that write to be handed the wider long-lived token.
 
 Either way the fallback is decided at spawn only. A refresh that keeps failing mid-turn does not
 switch a running session to the long-lived token: its credential file goes stale and `git` and

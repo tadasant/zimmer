@@ -592,6 +592,21 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     refute GithubAppSessionTokens.wider_than_configured?(extra, @session), "a further owner's token is governed by its own list"
   end
 
+  test "narrowing puts the new token in place before it revokes the old one" do
+    place(root: "gate")
+    wide = mint_own("installation")
+    row = GithubAppSessionToken.active.find_by!(session_id: @session.id)
+    path = GithubAppSessionTokens.credential_file(@session.id)
+    at_revoke = nil
+    @client.define_singleton_method(:revoke_installation_token) { |token| at_revoke = [ token, File.read(path) ] }
+
+    assert GithubAppSessionTokens.refresh!(row, client: @client)
+
+    assert_equal wide, at_revoke.first
+    refute_equal wide, at_revoke.last
+    assert_equal File.read(path), at_revoke.last
+  end
+
   test "every mint logs its repository and scope, never the token" do
     lines = []
     Rails.logger.stubs(:info).with { |line = nil| lines << line.to_s }

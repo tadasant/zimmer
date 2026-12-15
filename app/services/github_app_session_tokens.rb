@@ -52,8 +52,9 @@ require "fileutils"
 # repointed it would otherwise choose its next turn's repository, or its owner.
 #
 # A row whose own token is wider than the configuration allows is
-# re-minted narrow, and the wide token revoked, on the refresh job's next tick
-# (#wider_than_configured?).
+# re-minted narrow, and that wide token revoked, on the refresh job's next tick
+# (#wider_than_configured?). A wide token an earlier refresh already replaced cannot be
+# revoked, since only its fingerprint is kept; it expires within REFRESH_BEFORE.
 #
 # == Other owners
 #
@@ -112,9 +113,11 @@ require "fileutils"
 # A mint that fails while on:
 #   `on`                → the spawn fails, naming why. The long-lived token is never
 #                         used.
-#   `on_with_fallback`  → the spawn gets the long-lived token, and the fallback is
-#                         reported (an error report, a warning on the timeline) every
-#                         time.
+#   `on_with_fallback`  → the spawn gets the long-lived token of the session's recorded
+#                         owner, and the fallback is reported (an error report, a
+#                         warning on the timeline) every time. The exception is a token
+#                         GitHub minted that could not be stored (RecordError): that
+#                         fails the spawn in either mode.
 module GithubAppSessionTokens
   MODE_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_TOKENS"
   APP_ID_VARIABLE = "ZIMMER_GITHUB_APP_ID"
@@ -128,7 +131,8 @@ module GithubAppSessionTokens
   CREDENTIAL_FILE_VARIABLE = "ZIMMER_GITHUB_APP_CREDENTIAL_FILE"
   # "owner/repo" when the session's own token covers that repository only, unset when
   # it covers the installation. Read by bin/zimmer-git-credential and bin/zimmer-gh,
-  # for a message that names the repository a call cannot write to. Not a control.
+  # for a message that names the repository a call cannot write to. Not a control, and
+  # fixed at spawn, so it lags a scope change that reaches a running session by refresh.
   CREDENTIAL_REPOSITORY_VARIABLE = "ZIMMER_GITHUB_APP_CREDENTIAL_REPOSITORY"
   # Further owners every session (or one agent root's sessions) also gets a token for.
   # Comma-separated entries, each `owner` (every root) or `agent_root:owner`.
@@ -192,6 +196,11 @@ module GithubAppSessionTokens
   CREDENTIAL_FILENAME = "token"
 
   class MintError < StandardError; end
+
+  # GitHub minted the token, but its row or its credential file could not be written.
+  # Never a reason to fall back to the long-lived token: the credential directory can
+  # belong to the session, which could otherwise break the write to get that token.
+  class RecordError < MintError; end
 
   module_function
 
@@ -629,8 +638,7 @@ module GithubAppSessionTokens
   end
 
   # Revoke the tokens the files hold for `rows` before newer ones replace them, and
-  # delete those files: the process that held them has exited, or may no longer hold a
-  # token that wide. Best effort; they expire anyway.
+  # delete those files: the process that held them has exited. Best effort; they expire anyway.
   def revoke_superseded(session_id, rows, client)
     rows.find_each do |current|
       path = credential_path(current)
@@ -644,6 +652,16 @@ module GithubAppSessionTokens
       end
       GithubAppCredentialFile.delete(path)
     end
+  end
+
+  # Revoke `token`, read from a live session's file before that file was rewritten, if it
+  # is the one `record` is about. Best effort, like #revoke_superseded.
+  def revoke_replaced(record, token, client)
+    return unless fingerprint(token) == record.token_fingerprint
+
+    revoking_client(client, GithubTokens.owner_from_slug(record.repository))&.revoke_installation_token(token)
+  rescue GithubAppClient::Error => e
+    Rails.logger.warn("[GithubAppSessionTokens] could not revoke a replaced token for session #{record.session_id}: #{e.message}")
   end
 
   def report_skipped_owner(session_id, owner, error)
@@ -687,7 +705,8 @@ module GithubAppSessionTokens
   #
   # `superseded` ends and revokes, `refreshed` ends without revoking, since a running
   # process may still hold that token. Either applies to `replacing` when given, and to
-  # every active row of the session when not.
+  # every active row of the session when not. With `replacing`, the session has a live
+  # process, so the new file is in place before the old token is revoked.
   #
   # @param minted [Array<Array(String, Array(GithubAppClient::Minted, String))>]
   #   [repository, [minted, scope]] pairs
@@ -702,7 +721,8 @@ module GithubAppSessionTokens
 
       ended = GithubAppSessionToken.active.where(session_id: session_id)
       ended = ended.where(id: replacing.id) if replacing
-      revoke_superseded(session_id, ended, client) if ending == "superseded"
+      outgoing = replacing && ending == "superseded" ? read_credential(credential_path(replacing)) : nil
+      revoke_superseded(session_id, ended, client) if ending == "superseded" && replacing.nil?
       ended.update_all(ended_at: now, end_reason: ending, updated_at: now)
 
       rows = minted.map do |repository, (token, scope)|
@@ -714,6 +734,7 @@ module GithubAppSessionTokens
       end
       # Last, so a failed row write leaves the files as they were.
       rows.zip(minted) { |row, (_repository, (token, _scope))| GithubAppCredentialFile.write(credential_path(row), token.token) }
+      revoke_replaced(replacing, outgoing, client) if outgoing
       rows.each do |row|
         Rails.logger.info("[GithubAppSessionTokens] session #{session_id}: token for #{row.repository}, " \
                           "scope #{row.repository_scope}#{' (refresh)' if replacing}")
@@ -723,7 +744,7 @@ module GithubAppSessionTokens
   rescue StandardError => e
     # A token nothing records would live out its hour unrevoked. Revoke them now.
     revoke_minted(minted, client)
-    raise MintError, "could not record the minted token: #{e.class}"
+    raise RecordError, "could not record the minted token: #{e.class}"
   end
 
   def revoke_minted(minted, client)

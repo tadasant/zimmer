@@ -213,6 +213,7 @@ class GithubAppCredentialScriptsTest < ActiveSupport::TestCase
 
   test "gh: the session's own repository, no named repository, and a wide token say nothing" do
     [ [ "pr", "list" ], [ "pr", "view", "-R", "TadasAnt/Zimmer" ], [ "api", "repos/tadasant/zimmer/pulls" ],
+      [ "api", "repos/tadasant/{repo}/pulls" ], [ "api", "repos/{owner}/{repo}/pulls" ],
       [ "pr", "view", "https://github.com/tadasant/zimmer/pull/3" ] ].each do |args|
       assert_empty shim_with_stderr(narrow_env, *args).last, args.join(" ")
     end

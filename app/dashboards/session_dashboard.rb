@@ -154,6 +154,10 @@ class SessionDashboard < Administrate::BaseDashboard
   #
   # The purpose-built surfaces (/sessions/:id, the REST API, the MCP tools) own
   # all of these; this panel reads them.
+  #
+  # `git_root` is on the create form only. It decides which repository a session's
+  # GitHub App token is minted for (GithubAppSessionTokens.repository_for_session), and
+  # without web sign-in this panel is reachable by the sessions themselves.
   FORM_ATTRIBUTES = %i[
     agent_runtime
     branch
@@ -164,9 +168,9 @@ class SessionDashboard < Administrate::BaseDashboard
     mcp_servers
     prompt
     goal
-    git_root
     status
   ].freeze
+  FORM_ATTRIBUTES_NEW = (FORM_ATTRIBUTES + %i[git_root]).freeze
 
   # COLLECTION_FILTERS
   # a hash that defines filters that can be used while searching via the search
