@@ -50,7 +50,7 @@ class SessionUidDirectWritesTest < ActiveSupport::TestCase
     "app/services/session_uid/lockdown.rb" => [ 2, "modes of the app's own directories" ],
     "app/services/session_uid/path_guard.rb" => [ 9, "the guard itself" ],
     "app/services/session_uid/prepare_stage.rb" => [ 10, "the stage, and AIR's manifest, both the app's" ],
-    "app/services/session_uid/sandbox.rb" => [ 12, "the app's links to a session's logs, and per-session roots still the app's" ],
+    "app/services/session_uid/sandbox.rb" => [ 11, "the app's links to a session's logs, and per-session roots still the app's" ],
     "app/services/token_usage_backfill_service.rb" => [ 1, "links in a temporary directory of the app's" ],
     "app/services/transcript_archive_splicer.rb" => [ 1, "the transcript archive" ],
     "app/services/transcript_archive_staging.rb" => [ 6, "the transcript archive's staging directory" ],

@@ -559,6 +559,7 @@ class UnarchiveSessionService
       return :skipped
     end
 
+    SessionUid.link_transcripts!(session, working_directory)
     return :adopted if adopt_longer_on_disk_transcript(source, transcript_file, transcript)
 
     file_system.mkdir_p(File.dirname(transcript_file))

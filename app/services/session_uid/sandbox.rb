@@ -59,6 +59,26 @@ module SessionUid
       hand_over!(clone_path)
     end
 
+    # Put back the link from the shared transcript tree to the directory of an isolated
+    # session, for SessionUid.link_transcripts!. Archiving removes the link with the clone
+    # and leaves the directory, so a restore that finds no link would write its copy into
+    # the shared tree, where #relocate_claude_transcripts! cannot take it from.
+    #
+    # Everything below the config directory goes through PathGuard: it is the session's.
+    def link_transcripts!
+      config_dir, private_dir, shared_dir = transcript_directories
+      if real_directory?(shared_dir)
+        # Anything but a copy of what is stored stays, for the spawn to refuse.
+        return unless restored_copy?(shared_dir)
+
+        TranscriptDirectoryReaper.remove_directory(shared_dir)
+      end
+
+      PathGuard.mkdir_p(private_dir)
+      carry_transcript_over(config_dir, private_dir)
+      replace_with_symlink(shared_dir, private_dir)
+    end
+
     # Every per-session directory the session should own. The clone first: it is the
     # largest, and the one whose failure matters most.
     def roots
@@ -128,18 +148,10 @@ module SessionUid
     # directory is still the app's (the session has never run isolated, or a rollback
     # handed it back) — never into a tree the session could have laid symlinks in.
     def relocate_claude_transcripts!
-      config_dir = ClaudeSessionConfigDirectory.ensure_for(@session.id)
-      projects = File.join(config_dir, ClaudeSessionConfigDirectory::PROJECTS_DIRNAME)
-      File.delete(projects) if File.symlink?(projects)
+      config_dir, private_dir, shared_dir = transcript_directories
 
-      key = PathSanitizer.sanitize(@working_dir)
-      private_dir = File.join(projects, key)
-      shared_dir = File.join(ClaudeTranscriptSource.projects_root, key)
-      FileUtils.mkdir_p(File.dirname(shared_dir))
-      refuse_shared_link!(shared_dir, private_dir)
-
-      if File.directory?(shared_dir) && !File.symlink?(shared_dir)
-        owner = File.lstat(config_dir).uid
+      if real_directory?(shared_dir)
+        owner = PathGuard.owner(config_dir)
         if SessionUid.agent_uid?(owner)
           raise Unavailable, "session #{@session.id}'s transcripts are still in the shared tree, but its " \
             "config directory already belongs to session uid #{owner}; refusing to copy into it"
@@ -153,6 +165,63 @@ module SessionUid
       mkdir_in_session(config_dir, private_dir)
       replace_with_symlink(shared_dir, private_dir)
     end
+
+    # @return [Array(String, String, String)] the session's config directory, its transcript
+    #   directory in there, and the name the shared tree has for it
+    def transcript_directories
+      config_dir = ClaudeSessionConfigDirectory.ensure_for(@session.id)
+      projects = File.join(config_dir, ClaudeSessionConfigDirectory::PROJECTS_DIRNAME)
+      File.delete(projects) if File.symlink?(projects)
+
+      key = PathSanitizer.sanitize(@working_dir)
+      private_dir = File.join(projects, key)
+      shared_dir = File.join(ClaudeTranscriptSource.projects_root, key)
+      FileUtils.mkdir_p(File.dirname(shared_dir))
+      refuse_shared_link!(shared_dir, private_dir)
+      [ config_dir, private_dir, shared_dir ]
+    end
+
+    def real_directory?(path) = File.directory?(path) && !File.symlink?(path)
+
+    # Whether a directory in the shared tree holds this session's transcript, no longer than
+    # the stored one, and nothing else: removing it then loses nothing.
+    def restored_copy?(shared_dir)
+      return false unless Dir.children(shared_dir) == [ transcript_name ]
+
+      copy = PathGuard.binread(File.join(shared_dir, transcript_name))
+      Session.transcript_line_count(copy) <= @session.transcript_line_count
+    end
+
+    # The transcript directory is named after the working directory, so a clone recreated at
+    # another path starts an empty one. Give it the longest copy of this conversation the
+    # session has under its earlier names, which may hold turns the stored one lacks. A
+    # shorter one already there is what an interrupted carry-over leaves.
+    def carry_transcript_over(config_dir, private_dir)
+      target = File.join(private_dir, transcript_name)
+      earlier = Dir.glob(File.join(config_dir, ClaudeSessionConfigDirectory::PROJECTS_DIRNAME, "*", transcript_name)) - [ target ]
+      return if earlier.empty?
+
+      length = Session.transcript_line_count(readable_copy(target))
+      longest = nil
+      earlier.each do |path|
+        copy = readable_copy(path)
+        lines = Session.transcript_line_count(copy)
+        longest, length = copy, lines if lines > length
+      end
+      PathGuard.binwrite(target, longest) if longest
+    end
+
+    # Bytes: a transcript cut off inside a character is still one to count and keep.
+    def readable_copy(path)
+      PathGuard.binread(path)
+    rescue Errno::ENOENT
+      nil
+    rescue SystemCallError => e
+      @logger.warn("[SessionUid] skipped a transcript of session #{@session.id}: #{e.message}")
+      nil
+    end
+
+    def transcript_name = "#{@session.session_id}.jsonl"
 
     # The shared transcript link names a working directory, so it can serve one session.
     # A second isolated session on the same working directory would re-point it and leave
@@ -186,7 +255,7 @@ module SessionUid
     # it; once it has, the session's own uid does, so a symlink it planted on the way can
     # only lead somewhere it could already write.
     def mkdir_in_session(root, path)
-      return FileUtils.mkdir_p(path) unless File.lstat(root).uid == @uid
+      return FileUtils.mkdir_p(path) unless PathGuard.owner(root) == @uid
 
       argv, env, extra = [ SessionUid.wrap([ "mkdir", "-p", path ], uid: @uid, env: {}),
                            ENV.to_h.slice("PATH").merge("HOME" => root), { unsetenv_others: true } ]
