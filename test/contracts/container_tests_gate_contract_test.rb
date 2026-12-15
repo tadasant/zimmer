@@ -4,8 +4,11 @@ require "test_helper"
 
 # A test that starts a real container goes through ContainerTestHelpers, so it fails without
 # Docker under CI and stays out of the way inside a sysbox container.
+#
+# A check of each file's text, so it knows the form these tests use, docker and its
+# subcommand as adjacent strings, and not a command built some other way.
 class ContainerTestsGateContractTest < ActiveSupport::TestCase
-  STARTS_A_CONTAINER = /"docker",\s*"(?:run|create|build|compose)"/
+  STARTS_A_CONTAINER = /"docker",\s*"(?:run|create|start|build|compose|container)"/
 
   test "every test file that starts a container asks require_container_runtime! first" do
     starters = Rails.root.glob("test/**/*_test.rb").select { |file| file.read.match?(STARTS_A_CONTAINER) }

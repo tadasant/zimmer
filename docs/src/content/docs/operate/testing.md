@@ -249,8 +249,8 @@ Tests that start a **real container** go through `require_container_runtime!`
 On a machine without Docker they skip. They also skip inside a sysbox container, which is where an
 agent session on a nested-Docker worker runs: the suite is parallel, and several nested containers
 starting at once can stall the Docker daemon that every session there shares. Rely on CI for those
-tests. `test/contracts/container_tests_gate_contract_test.rb` fails a test file that starts a container
-without asking.
+tests, and don't set `CI` yourself there, since it turns the skip off. `test/contracts/container_tests_gate_contract_test.rb` fails a test file that starts a container
+the usual way, `"docker", "run"`, and never calls it.
 
 The catalog-pinning tests used to be the worst case on this list — eight tests across four files,
 which left the whole feature with zero CI coverage — plus

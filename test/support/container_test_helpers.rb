@@ -15,7 +15,7 @@ module ContainerTestHelpers
   #
   # @param compose [Boolean] whether the test also needs the compose plugin
   def require_container_runtime!(compose: false)
-    under_ci = ENV["CI"].present?
+    under_ci = ENV["CI"].present? # so setting CI by hand inside sysbox runs them there
     if !under_ci && ContainerTestHelpers.inside_sysbox?
       skip "starts real containers, and this is a sysbox container: nested containers starting in " \
            "parallel can stall the Docker daemon other sessions share. It runs under CI."
@@ -30,7 +30,7 @@ module ContainerTestHelpers
   # Sysbox mounts its own filesystem over parts of /proc in every container it runs, and
   # containers nested in one inherit those mounts.
   def self.inside_sysbox?(mounts = "/proc/mounts")
-    File.foreach(mounts).any? { |line| line.start_with?("sysboxfs ") }
+    File.foreach(mounts).any? { |line| line.start_with?("sysboxfs /proc/") }
   rescue SystemCallError
     false
   end
