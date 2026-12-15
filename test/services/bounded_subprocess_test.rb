@@ -88,7 +88,9 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
       assert_includes error.message, "timed out after 1s"
       assert_includes error.message, "has not exited"
       assert pid, "the abandoned pid must be logged"
-      assert_includes log, "(sleep)"
+      assert_includes log, "(sleep, "
+      assert_includes BoundedSubprocess.instance_variable_get(:@abandoned)["sleep"].map(&:pid), pid,
+        "an abandoned child must count toward the cap"
       assert process_exists?(pid)
 
       Process.kill("KILL", pid)
@@ -114,7 +116,7 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
 
   test "the abandonment log names the program without its arguments" do
     with_unkillable_child([ "sh", "-c", "exec sleep 8 # s3cret" ]) do |_error, _elapsed, log, _pid|
-      assert_includes log, "(sh)"
+      assert_includes log, "(sh, "
       refute_includes log, "s3cret"
     end
   end
@@ -129,6 +131,18 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
     assert_includes error.message, "process group killed"
   end
 
+  test "kills a helper that holds the output open after the child itself has exited" do
+    Dir.mktmpdir do |dir|
+      pid_file = File.join(dir, "pid")
+      assert_raises(BoundedSubprocess::TimeoutError) do
+        BoundedSubprocess.run([ "sh", "-c", "sleep 8 & echo $! > #{pid_file}" ], timeout: 1)
+      end
+
+      helper = File.read(pid_file).to_i
+      assert_soon("the helper survived the timeout") { !running?(helper) }
+    end
+  end
+
   test "a child that closes its output and exits before the deadline keeps its exit status" do
     _out, _err, status = BoundedSubprocess.run(
       [ "sh", "-c", "exec >&- 2>&-; sleep 0.3; exit 7" ], timeout: 10
@@ -139,6 +153,7 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
 
   test "an exception unwinding the run kills the child and closes its pipes" do
     pid = nil
+    GC.start # so files left by earlier tests are not closed part-way through
     fds = open_fds
     interrupted = ->(*) { pid = child_pids.last; raise Interrupt }
 
@@ -148,7 +163,7 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
 
     assert pid
     refute process_exists?(pid)
-    assert_equal fds, open_fds
+    assert_operator open_fds, :<=, fds
   end
 
   test "neither normal runs nor timeouts leak descriptors, threads or children" do
@@ -160,12 +175,13 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
       end
     end
     run_both.call
+    GC.start
     fds, threads, children = open_fds, Thread.list.size, child_pids
 
     3.times { run_both.call }
 
-    assert_equal fds, open_fds
-    assert_equal children, child_pids
+    assert_operator open_fds, :<=, fds
+    assert_empty child_pids - children
     assert_soon("threads leaked") { Thread.list.size <= threads }
   end
 
@@ -210,6 +226,13 @@ class BoundedSubprocessTest < ActiveSupport::TestCase
     Process.kill(0, pid)
     true
   rescue Errno::ESRCH
+    false
+  end
+
+  # A helper is reaped by init rather than by this process, so a zombie counts as ended.
+  def running?(pid)
+    File.read("/proc/#{pid}/stat")[/\) (\S)/, 1] != "Z"
+  rescue Errno::ENOENT, Errno::ESRCH
     false
   end
 

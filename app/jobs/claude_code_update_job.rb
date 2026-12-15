@@ -77,11 +77,11 @@ class ClaudeCodeUpdateJob < ApplicationJob
   rescue Errno::ENOENT
     Rails.logger.error "[ClaudeCodeUpdateJob] claude binary not found in PATH"
     [ nil, "claude binary not found", nil ]
-  rescue BoundedSubprocess::TimeoutError
-    Rails.logger.error "[ClaudeCodeUpdateJob] Update timed out after #{UPDATE_TIMEOUT}s (process group killed)"
+  rescue BoundedSubprocess::TimeoutError => e
+    Rails.logger.error "[ClaudeCodeUpdateJob] Update timed out: #{e.message}"
     # The status is nil, so SubprocessStatus.describe_failure reaches for its
     # generic "child reaped before its waiter" wording — true of the #271 race
     # and not of this. The stderr slot is what corrects it in the same line.
-    [ nil, "timed out after #{UPDATE_TIMEOUT}s; process group SIGKILLed", nil ]
+    [ nil, e.message, nil ]
   end
 end

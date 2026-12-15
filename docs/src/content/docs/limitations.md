@@ -6950,8 +6950,8 @@ therefore still pages per tick, exactly as before.
 
 The deadline in `BoundedSubprocess.run` starts once the child is running its command. Before that, Ruby
 waits for the new process to change directory and `exec`, with no limit. If the working directory or
-the binary is on a filesystem that has stopped answering, the calling thread waits until it answers.
-Other threads keep running.
+the binary is on a filesystem that has stopped answering, the run waits until it answers. That wait can
+freeze every thread in the process, not only the caller.
 
 ### `BoundedSubprocess` can still return a nil `Process::Status`, and every caller has to remember
 

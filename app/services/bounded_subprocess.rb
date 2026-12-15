@@ -152,10 +152,12 @@ module BoundedSubprocess
     terminate_process_group(wait_thr.pid)
     return true if wait_thr.join(REAP_GRACE)
 
-    @abandoned_lock.synchronize { @abandoned[program] << wait_thr }
-    # The program and not its arguments, which can carry credentials.
-    Rails.logger.error "[BoundedSubprocess] Abandoned pid #{wait_thr.pid} (#{program}): still running " \
-      "#{REAP_GRACE}s after SIGKILL, so it is probably blocked in the kernel. It is reaped when it exits."
+    stuck = @abandoned_lock.synchronize { @abandoned[program].keep_if(&:alive?).push(wait_thr).size }
+    # An ERROR line pages, so only a program's first stuck child is one. The program and not
+    # its arguments, which can carry credentials.
+    Rails.logger.public_send(stuck == 1 ? :error : :warn,
+      "[BoundedSubprocess] Abandoned pid #{wait_thr.pid} (#{program}, #{stuck} stuck): still running " \
+      "#{REAP_GRACE}s after SIGKILL, so it is probably blocked in the kernel. It is reaped when it exits.")
     false
   end
 
@@ -182,18 +184,14 @@ module BoundedSubprocess
     end
   end
 
-  # SIGKILL an entire process group (negative pid). Best-effort: the process may
-  # already have exited, or we may lack permission, in which case we fall back to
-  # killing just the leader. A child we may not signal at all is one more child that
-  # did not exit, which #kill_and_reap handles.
+  # SIGKILL the child's whole process group. `pgroup: true` makes the child's pid the
+  # group's id, so this also reaches helpers whose parent has already exited. Best-effort:
+  # the group may be gone, or not ours to signal, and #kill_and_reap handles a child that
+  # did not exit.
   def terminate_process_group(pid)
-    Process.kill("KILL", -Process.getpgid(pid))
+    Process.kill("KILL", -pid)
   rescue Errno::ESRCH, Errno::EPERM
-    begin
-      Process.kill("KILL", pid)
-    rescue Errno::ESRCH, Errno::EPERM
-      # already gone, or not ours to signal
-    end
+    nil
   end
 
   def monotonic_now

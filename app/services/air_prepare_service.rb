@@ -1022,10 +1022,10 @@ class AirPrepareService
         json_parse_failure = JSON_PARSE_FAILURE_PATTERN.match?(error.message)
       rescue BoundedSubprocess::TimeoutError => e
         # A watchdog kill means `air prepare` hung — most likely the catalog clone
-        # stalled on a half-open github.com connection. The process group has been
-        # killed, so a retry starts clean. Always treat as transient.
+        # stalled on a half-open github.com connection. Always treat as
+        # transient. `e.message` says whether the process group was killed.
         error = AirPrepareError.new(
-          "AIR prepare timed out after #{AIR_PREPARE_TIMEOUT_SECONDS}s (process group killed): #{e.message}"
+          "AIR prepare timed out after #{AIR_PREPARE_TIMEOUT_SECONDS}s: #{e.message}"
         )
         transient = true
         root_not_found = false
