@@ -57,6 +57,7 @@ done
 
 if [ "$remounted" = 1 ]; then
   echo "hide-processes-from-sessions: no gid (tried ${gids[*]}) hides processes from a session and not from the app; undoing it" >&2
-  mount -o remount,hidepid=0 /proc
+  mount -o remount,hidepid=0 /proc ||
+    echo "hide-processes-from-sessions: could not undo it; the app may not see its sessions' processes" >&2
 fi
 exit 1

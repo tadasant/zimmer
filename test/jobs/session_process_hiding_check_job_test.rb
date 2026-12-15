@@ -20,8 +20,8 @@ class SessionProcessHidingCheckJobTest < ActiveJob::TestCase
   end
 
   def perform(exit_code)
-    status = stub(exitstatus: exit_code)
-    Open3.stubs(:capture3).returns([ "", "", status ])
+    Process.stubs(:spawn).returns(123)
+    Process.stubs(:wait2).with(123).returns([ 123, stub(exitstatus: exit_code) ])
     SessionProcessHidingCheckJob.perform_now
   end
 
@@ -29,7 +29,7 @@ class SessionProcessHidingCheckJobTest < ActiveJob::TestCase
 
   test "does nothing with per-session uids off" do
     ENV[SessionUid::FLAG] = nil
-    Open3.expects(:capture3).never
+    Process.expects(:spawn).never
     assert_nil SessionProcessHidingCheckJob.perform_now
     assert_nil SessionUid::ProcessHiding.last_outcome
     assert_match(/is off/, health[:status].message)
@@ -56,10 +56,21 @@ class SessionProcessHidingCheckJobTest < ActiveJob::TestCase
     2.times { perform(SessionUid::ProcessHiding::VISIBLE_EXIT) }
   end
 
-  test "the probe, run as a session's uid, gets none of the worker's environment" do
-    Open3.expects(:capture3).with do |env, *argv, **options|
-      env.keys == [ "PATH" ] && options[:unsetenv_others] && argv.include?("--reuid=#{SessionUid.range.first}")
-    end.returns([ "", "", stub(exitstatus: 0) ])
+  # The real probe, minus the switch of uid, which needs root.
+  test "a process the probe can see is visible, one it cannot is hidden, and a failed switch is neither" do
+    assert_equal :unknown, SessionUid::ProcessHiding.check unless Process.uid.zero?
+    SessionUid.stubs(:wrap).returns([ "/bin/sh", "-c", SessionUid::ProcessHiding::PROBE, "probe", "/proc/#{Process.pid}" ])
+    assert_equal :visible, SessionUid::ProcessHiding.check
+    SessionUid.stubs(:wrap).returns([ "/bin/sh", "-c", SessionUid::ProcessHiding::PROBE, "probe", "/proc/0" ])
+    assert_equal :active, SessionUid::ProcessHiding.check
+  end
+
+  test "the probe, run as a session's uid, gets none of the worker's environment and no pipe" do
+    Process.expects(:spawn).with do |env, *argv, **options|
+      env.keys == [ "PATH" ] && options[:unsetenv_others] &&
+        options.values_at(:in, :out, :err).uniq == [ File::NULL ] && argv.include?("--reuid=#{SessionUid.range.first}")
+    end.returns(123)
+    Process.stubs(:wait2).with(123).returns([ 123, stub(exitstatus: 0) ])
     assert_equal :active, SessionUid::ProcessHiding.check
   end
 end

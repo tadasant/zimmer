@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "open3"
-
 module SessionUid
   # Whether an isolated session is kept from seeing other users' processes.
   #
@@ -27,12 +25,14 @@ module SessionUid
       return :docker if SessionUid.docker_allowed?
 
       # A clean environment: the probe runs as a session's uid, and a process that uid owns
-      # has an environment that uid can read.
-      _out, _err, status = Open3.capture3(
-        ENV.to_h.slice("PATH"), "timeout", PROBE_TIMEOUT_SECONDS.to_s,
+      # has an environment that uid can read. And no pipes: that uid could hold one open, and
+      # reading it to the end would then outlast the timeout.
+      probe = Process.spawn(
+        ENV.to_h.slice("PATH"), "timeout", "-k", "1", PROBE_TIMEOUT_SECONDS.to_s,
         *SessionUid.wrap([ "/bin/sh", "-c", PROBE, "probe", "/proc/#{pid}" ], uid: SessionUid.range.first),
-        unsetenv_others: true
+        in: File::NULL, out: File::NULL, err: File::NULL, unsetenv_others: true
       )
+      _, status = Process.wait2(probe)
       case status.exitstatus
       when 0 then :active
       when VISIBLE_EXIT then :visible

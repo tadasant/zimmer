@@ -29,21 +29,38 @@ class HideProcessesFromSessionsTest < ActiveSupport::TestCase
     assert_equal "remount,hidepid=0", mounts.last
   end
 
+  test "a remount that hides nothing from a session is not reported as success" do
+    status, mounts = run_script(app_sees_under: 1000, session_blind: false)
+    assert_equal 1, status.exitstatus
+    assert_equal "remount,hidepid=0", mounts.last
+  end
+
+  test "a refused second gid still undoes the first" do
+    status, mounts = run_script(app_sees_under: 5, refuses: 101_000)
+    assert_equal 1, status.exitstatus
+    assert_equal %w[remount,hidepid=2,gid=1000 remount,hidepid=0], mounts
+  end
+
   private
 
   # @param app_sees_under [Integer] the gid= under which the app still sees every process
-  def run_script(app_sees_under:)
+  # @param session_blind [Boolean] whether a remount hides anything from a session
+  # @param refuses [Integer, nil] a gid= the remount is refused for
+  def run_script(app_sees_under:, session_blind: true, refuses: nil)
     Dir.mktmpdir do |dir|
       log = File.join(dir, "mounts")
-      stub(dir, "awk", %(echo 101000))
+      # The script's own awk program, over the gid map of a container mapped at 100000.
+      File.write(File.join(dir, "gid_map"), "         0     100000      65536\n")
+      stub(dir, "awk", %(exec #{`which awk`.strip} "$1" "$2" "$3" #{dir}/gid_map))
       stub(dir, "mount", <<~SH)
         [ "$LIBMOUNT_FORCE_MOUNT2" = always ] || exit 32
+        [ "$2" = "remount,hidepid=2,gid=#{refuses}" ] && exit 32
         echo "$2" >> #{log}
       SH
       stub(dir, "setpriv", <<~SH)
         case "$1" in
           --reuid=1000) [ "$(tail -1 #{log})" = "remount,hidepid=2,gid=#{app_sees_under}" ] ;;
-          *) exit 0 ;;
+          *) exit #{session_blind ? 0 : 1} ;;
         esac
       SH
       _out, _err, status = Open3.capture3({ "PATH" => "#{dir}:#{ENV["PATH"]}" }, "/bin/bash", SCRIPT, "20001")
