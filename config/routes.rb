@@ -16,6 +16,7 @@ Rails.application.routes.draw do
     resources :api_keys, only: [ :index, :show ]
     # Read-only: the iOS app registers and unregisters its own phones.
     resources :apns_devices, only: [ :index, :show ]
+    resources :apns_delivery_statuses, only: [ :index, :show ]
     resources :app_settings
     resources :catalog_pins
     resources :claude_accounts

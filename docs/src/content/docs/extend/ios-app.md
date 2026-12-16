@@ -897,7 +897,8 @@ failure never affects the web push or the notification record. Registered phones
 quiet, are listed at `/supervisor/apns_devices`.
 
 **What Apple answers is recorded**, one `apns_delivery_statuses` row per APNs environment: the last
-accepted push, the last refusal with its reason, and the refusals since the last acceptance.
+accepted push, the last refusal with its reason, and the refusals since the last acceptance. The rows
+are at `/supervisor/apns_delivery_statuses`.
 
 - When Apple refuses the provider token (`InvalidProviderToken`, `ExpiredProviderToken`,
   `BadEnvironmentKeyIdInToken`), the fault is

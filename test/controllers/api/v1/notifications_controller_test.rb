@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class Api::V1::NotificationsControllerTest < ActionDispatch::IntegrationTest
   setup do
