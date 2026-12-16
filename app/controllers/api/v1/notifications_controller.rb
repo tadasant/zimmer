@@ -91,6 +91,9 @@ class Api::V1::NotificationsController < Api::BaseController
   #
   # The notification title is derived from the session's title.
   # A Notification record is created for in-app tracking.
+  #
+  # Queued is not accepted: `iphone_push` says how Apple answered the pushes before
+  # this one (Apns::DeliveryReport), and is null when that could not be read.
   def push
     unless params[:session_id].present?
       render_api_error("Missing parameter", "session_id is required", status: :unprocessable_entity)
@@ -109,11 +112,21 @@ class Api::V1::NotificationsController < Api::BaseController
     render json: {
       success: true,
       message: "Push notification queued",
-      session_id: session.id
+      session_id: session.id,
+      iphone_push: iphone_push_json
     }
   end
 
   private
+
+  # The push is already queued, so this must not fail the request: a caller that
+  # retried would queue a second one.
+  def iphone_push_json
+    Apns::DeliveryReport.report.slice(:state, :message, :last_accepted_at, :last_refusal)
+  rescue StandardError => e
+    Rails.logger.warn("[NotificationsController] iPhone push status could not be read: #{e.class}")
+    nil
+  end
 
   def set_notification
     @notification = Notification.find(params[:id])

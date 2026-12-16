@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_16_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_16_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -112,6 +112,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_120000) do
     t.index ["external_app_id"], name: "index_api_keys_on_external_app_id"
     t.index ["token_digest"], name: "index_api_keys_on_token_digest", unique: true
     t.check_constraint "(\"grant\"::text = 'external_app'::text) = (external_app_id IS NOT NULL)", name: "api_keys_external_app_grant_has_app"
+  end
+
+  create_table "apns_delivery_statuses", force: :cascade do |t|
+    t.string "environment", null: false
+    t.datetime "last_accepted_at"
+    t.datetime "last_refused_at"
+    t.integer "last_refusal_status"
+    t.string "last_refusal_reason"
+    t.integer "refusals_since_accepted", default: 0, null: false
+    t.datetime "credentials_refused_since"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["environment"], name: "index_apns_delivery_statuses_on_environment", unique: true
   end
 
   create_table "apns_devices", force: :cascade do |t|

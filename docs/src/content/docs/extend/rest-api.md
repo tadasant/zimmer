@@ -1573,6 +1573,12 @@ Both are reads, on an API key or the app's sign-in.
 `PATCH /notifications/mark_all_read` · `DELETE /notifications/:id/dismiss` (422 if unread) ·
 `DELETE /notifications/dismiss_all_read` · `POST /notifications/push` (`session_id` + `message`).
 
+`POST /notifications/push` → `{success, message, session_id, iphone_push}`. The push is queued, not
+sent, when this answers. `iphone_push` is `{state, message, last_accepted_at, last_refusal}`, how Apple
+answered the pushes before it: `state` is `accepted`, `refused`, `credentials_refused`, `untried`,
+`no_phones` or `not_configured`. It is `null` when that could not be read. See
+[Push notifications](/extend/ios-app/#push-notifications).
+
 `POST /apns_devices` (`token` hex, `environment` `sandbox`|`production`, `device_name`, `app_version`)
 → 201 `{apns_device}` · `DELETE /apns_devices/:token` → 204 · `POST /apns_devices/failure` (`stage`
 `declined`|`apns`|`register`, `error`, `environment`, `device_name`, `app_version`) → 204, logged at WARN
