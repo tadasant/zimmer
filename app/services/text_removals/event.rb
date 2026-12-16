@@ -34,6 +34,8 @@ module TextRemovals
     KEPT_FIELD = /\A(?:type|subtype|role|name|model|status|level|version|cwd|gitBranch|timestamp|slug|hash|operation|userType|entrypoint|\w*(?:id|Id|ID|uuid|Uuid|UUID))\z/
     # What tells one record with no uuid from another.
     DISTINGUISHING_FIELD = /\A(?:timestamp|hash|id|\w*(?:Uuid|UUID|call_id))\z/
+    # Fields that hold what was said, as against what kind of thing said it.
+    TEXT_FIELD = /\A(?:text|content|thinking|message|prompt|lastPrompt|stdout|stderr|(?:aggregated_|formatted_)?output|summary|last_agent_message|user_instructions)\z/
     # Kept beside a message: its tool result once more.
     RESULT_COPIES = %w[toolUseResult mcpMeta].freeze
     # A last-prompt record keeps this much of a prompt.
@@ -42,7 +44,8 @@ module TextRemovals
     MIN_PASSAGE = 40
     MAX_PASSAGES = 50
     # A long tool result is written to a file of its own, and this takes its place.
-    SPILL_NOTICE = %r{\A\s*(?:<persisted-output>|Output too large)[^/]{0,400}saved to:\s*\S*/tool-results/([\w.-]+)}
+    SPILL_NOTICE = %r{\A\s*(?:<persisted-output>|Output too large|Error: result)[^/]{0,400}saved to:?\s*\S*/tool-results/([\w-]+(?:\.[\w-]+)*)}
+    SPILLED_PATH = %r{/tool-results/([\w-]+(?:\.[\w-]+)*)\z}
 
     class << self
       # @return [Array<Reference>]
@@ -62,15 +65,62 @@ module TextRemovals
         return content if content.is_a?(Array) && content.all?(Hash)
         return [ record["payload"] ] if record["payload"].is_a?(Hash)
 
-        [ { "type" => record["type"], "content" => content || record["content"] } ]
+        [ content.nil? ? record : { "type" => record["type"], "content" => content } ]
       end
 
-      # @param reference [Reference]
-      # @param text [String] the transcript it points into
-      # @return [Event, nil] nil when there is no such event
-      def locate(reference, text, copies: true)
-        identity = reference.tool ? tool_identity(reference.tool, text) : record_identity(reference, text)
-        identity && new(identity.merge("copies" => copies).compact_blank).tap { |event| event.learn(text) }
+      # Every record of a transcript, parsed once.
+      #
+      # @yield [Record]
+      def each_record(text)
+        seen = Hash.new(0)
+        text.each_line.with_index do |line, index|
+          fields = Spans.parse(line)
+          next unless fields.is_a?(Hash)
+
+          envelope = envelope(fields) unless fields["uuid"]
+          # Two records can be told apart by nothing but which comes first.
+          nth = (seen[envelope] += 1) if envelope
+          yield Record.new(fields: fields, line: line, index: index, envelope: envelope, nth: nth)
+        end
+      end
+
+      # @param references [Array<Reference>] into this transcript
+      # @param text [String]
+      # @return [Hash{Reference => Event}] without the ones that are not there
+      def locate(references, text, copies: true)
+        by_line = references.reject(&:tool).group_by(&:line)
+        by_tool = references.select(&:tool).group_by(&:tool)
+        found = {}
+        each_record(text) do |record|
+          by_line[record.index]&.each do |reference|
+            identity = record_identity(record, reference.block)
+            found[reference] = new(identity.merge("copies" => copies).compact_blank) if identity
+          end
+          next if by_tool.empty?
+
+          blocks(record.fields).each do |block|
+            by_tool[tool_id(block)]&.each { |reference| found[reference] ||= new({ "calls" => [ reference.tool ], "results" => [ reference.tool ], "copies" => copies }.compact_blank) }
+          end
+        end
+        learn(found.values, text)
+        found
+      end
+
+      # Have +events+ take in what they say in +text+. Asked of the stored transcript and
+      # of the runtime's file, which can differ by a masked credential.
+      def learn(events, text)
+        return if events.empty?
+
+        by_uuid = events.group_by { |event| event.identity["uuid"] }
+        by_tool = Hash.new { |hash, id| hash[id] = [] }
+        events.each { |event| (event.calls | event.results).each { |id| by_tool[id] << event } }
+        others = by_uuid.delete(nil).to_a.select { |event| event.identity["envelope"] || event.identity["line"] }
+        each_record(text) do |record|
+          mine = by_uuid[record.fields["uuid"]].to_a + blocks(record.fields).flat_map { |block| by_tool.fetch(tool_id(block), []) }
+          mine += others.select { |event| event.record?(record) } unless record.fields["uuid"]
+          mine.uniq(&:object_id).each { |event| event.take_in(record) }
+        end
+        events.each(&:settle)
       end
 
       # A digest of who a record with no uuid is, that does not depend on what it said: the
@@ -99,38 +149,37 @@ module TextRemovals
         lines.map { |line| Reference.new(line: line, **base) }
       end
 
-      def tool_identity(id, text)
-        known = text.each_line.any? do |line|
-          next unless line.include?(id)
-
-          record = Spans.parse(line)
-          record.is_a?(Hash) && blocks(record).any? { |block| tool_id(block) == id }
-        end
-        { "calls" => [ id ], "results" => [ id ] } if known
-      end
-
-      def record_identity(reference, text)
-        start = Spans.line_start(text, reference.line) or return
-        line = text.byteslice(start...(text.byteindex("\n", start) || text.bytesize))
-        record = Spans.parse(line)
-        return unless record.is_a?(Hash)
-
-        all = blocks(record)
-        chosen = reference.block ? [ all[reference.block] ].compact : all
+      def record_identity(record, block)
+        all = blocks(record.fields)
+        chosen = block ? [ all[block] ].compact : all
         return if chosen.empty?
 
-        envelope = envelope(record) unless record["uuid"]
+        uuid = record.fields["uuid"]
         {
-          "uuid" => record["uuid"], "envelope" => envelope, "block" => reference.block,
-          # A field of the envelope, to look for in a line before parsing it.
-          "mark" => (record.merge(record["payload"].is_a?(Hash) ? record["payload"] : {}).find { |key, value| DISTINGUISHING_FIELD.match?(key) && value.is_a?(String) }&.last if envelope),
+          "uuid" => uuid, "envelope" => record.envelope, "nth" => record.nth, "block" => block,
           # Nothing in it tells it from others like it, so it is known by being this line.
-          "line" => (TextRemovals.digest(line) unless record["uuid"] || envelope),
-          "calls" => chosen.select { |block| CALL_TYPES.include?(block["type"]) }.filter_map { |block| tool_id(block) },
-          "results" => chosen.select { |block| RESULT_TYPES.include?(block["type"]) }.filter_map { |block| tool_id(block) }
+          # Nor is there anything in most of them to remove.
+          "line" => (TextRemovals.digest(record.line.chomp) if uuid.nil? && record.envelope.nil? && spoken(record.fields).any?),
+          "calls" => chosen.select { |item| CALL_TYPES.include?(item["type"]) }.filter_map { |item| tool_id(item) },
+          "results" => chosen.select { |item| RESULT_TYPES.include?(item["type"]) }.filter_map { |item| tool_id(item) }
         }
       end
+
+      public
+
+      # The strings in +value+ that are what somebody or something said.
+      def spoken(value, key = nil)
+        case value
+        when Hash then value.flat_map { |name, inner| spoken(inner, name) }
+        when Array then value.flat_map { |inner| spoken(inner, key) }
+        when String then key.nil? || TEXT_FIELD.match?(key) ? [ value ] : []
+        else []
+        end
+      end
     end
+
+    # A parsed line. +envelope+ and +nth+ stand in for a uuid where there is none.
+    Record = Data.define(:fields, :line, :index, :envelope, :nth)
 
     # Everything needed to find the event and its copies again.
     attr_reader :identity, :passages
@@ -138,6 +187,7 @@ module TextRemovals
     def initialize(identity)
       @identity = identity
       @passages = []
+      forget
     end
 
     def calls = Array(identity["calls"])
@@ -148,64 +198,59 @@ module TextRemovals
     # Whether to remove what it said elsewhere than in the runtime's own records of it.
     def copies? = identity["copies"] == true
 
-    # Whether +record+, read from +line+, is this event's own.
-    def record?(record, line)
-      return record["uuid"] == identity["uuid"] if identity["uuid"]
-      return record["uuid"].nil? && self.class.envelope(record) == identity["envelope"] if identity["envelope"]
+    # Whether +record+ is this event's own.
+    def record?(record)
+      return record.fields["uuid"] == identity["uuid"] if identity["uuid"]
+      return record.envelope == identity["envelope"] && record.nth == identity["nth"] if identity["envelope"]
 
-      identity["line"].present? && TextRemovals.digest(line.chomp) == identity["line"]
-    end
-
-    # Take in what the event says in +text+. Asked of the stored transcript and of the
-    # runtime's file, which can differ by a masked credential.
-    def learn(text)
-      ids = (calls | results | [ identity["uuid"] || identity["mark"] ]).compact
-      said = []
-      files = []
-      text.each_line do |line|
-        next if ids.any? && ids.none? { |id| line.include?(id) }
-
-        record = Spans.parse(line)
-        next unless record.is_a?(Hash)
-
-        chosen = chosen_blocks(record, line)
-        next if chosen.empty?
-
-        said.concat(chosen)
-        files.concat(chosen.filter_map { |item| SPILL_NOTICE.match(item["content"].to_s)&.[](1) if Event::RESULT_TYPES.include?(item["type"]) })
-        said.concat(RESULT_COPIES.map { |key| { "content" => record[key] } }) if block.nil? || results.any?
-      end
-      remember(said, files)
+      identity["line"].present? && TextRemovals.digest(record.line.chomp) == identity["line"]
     end
 
     def spilled_to?(name) = Array(identity["files"]).include?(name)
 
+    # See Event.learn.
+    def take_in(record)
+      chosen = chosen_blocks(record)
+      return if chosen.empty?
+
+      beside = block.nil? || results.any? ? RESULT_COPIES.map { |key| record.fields[key] }.compact : []
+      outputs = chosen.select { |item| RESULT_TYPES.include?(item["type"]) }
+      # A tool call is known by its id, and its inputs (a path, a flag) are other events' too.
+      @words.concat((chosen.reject { |item| CALL_TYPES.include?(item["type"]) } + beside).flat_map { |item| self.class.spoken(item) })
+      @words.concat(chosen.filter_map { |item| item["signature"].presence || item["data"].presence if THINKING_TYPES.include?(item["type"]) })
+      @long.concat(strings(chosen + beside).select { |text| text.length >= MIN_PASSAGE && text.match?(/\s/) }) if copies?
+      @files.concat(outputs.flat_map { |item| strings(item) }.filter_map { |text| text[SPILL_NOTICE, 1] })
+      @files.concat(beside.grep(Hash).filter_map { |item| item["persistedOutputPath"].to_s[SPILLED_PATH, 1] })
+    end
+
+    # Turn what was taken in into what is kept.
+    def settle
+      whole = @words.map(&:strip).reject(&:empty?).uniq
+      cut = whole.select { |text| text.length > PROMPT_CUT }.flat_map { |text| [ "#{text.first(PROMPT_CUT)}…", "#{text.first(PROMPT_CUT).strip}…" ] }
+      identity["said"] = said | (whole + cut).map { |text| TextRemovals.digest(text) }
+      identity["files"] = Array(identity["files"]) | @files
+      # With a space in it, so that a path or an id, which other events have reason to
+      # repeat, is not taken for what was said.
+      @passages = (@passages + @long.uniq.max_by(MAX_PASSAGES, &:length).map { |text| Passage.new(text) }).uniq(&:identity)
+      forget
+    end
+
     private
 
-    def chosen_blocks(record, line)
-      blocks = self.class.blocks(record)
-      return block ? [ blocks[block] ].compact : blocks if (identity["uuid"] || identity["envelope"] || identity["line"]) && record?(record, line)
+    def forget
+      @words = []
+      @long = []
+      @files = []
+    end
+
+    def chosen_blocks(record)
+      blocks = self.class.blocks(record.fields)
+      return block ? [ blocks[block] ].compact : blocks if record?(record)
 
       blocks.select do |item|
         ids = CALL_TYPES.include?(item["type"]) ? calls : (results if RESULT_TYPES.include?(item["type"]))
         ids&.include?(self.class.tool_id(item))
       end
-    end
-
-    def remember(blocks, files)
-      # A tool call is known by its id, and its inputs (a path, a flag) are other events' too.
-      words = blocks.reject { |item| CALL_TYPES.include?(item["type"]) }.flat_map { |item| [ item["text"], item["thinking"], *strings(item["content"]), *strings(item["output"]), *strings(item["message"]) ] }
-      whole = words.compact.map(&:strip).reject(&:empty?)
-      cut = whole.select { |text| text.length > PROMPT_CUT }.flat_map { |text| [ "#{text.first(PROMPT_CUT)}…", "#{text.first(PROMPT_CUT).strip}…" ] }
-      signatures = blocks.filter_map { |item| item["signature"].presence || item["data"].presence if THINKING_TYPES.include?(item["type"]) }
-      identity["said"] = (said | (whole + cut + signatures).map { |text| TextRemovals.digest(text) })
-      identity["files"] = (Array(identity["files"]) | files)
-      return unless copies?
-
-      # With a space in it, so that a path or an id in a tool's input, which other events
-      # have reason to repeat, is not taken for what was said.
-      long = strings(blocks).select { |text| text.length >= MIN_PASSAGE && text.match?(/\s/) }.uniq
-      @passages = (@passages + long.max_by(MAX_PASSAGES, &:length).map { |text| Passage.new(text) }).uniq(&:identity)
     end
 
     def strings(value)

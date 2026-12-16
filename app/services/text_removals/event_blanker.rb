@@ -11,13 +11,17 @@ module TextRemovals
   class EventBlanker
     # Records that repeat what another one said. In these a whole string that a chosen
     # event said is a copy of it, however short.
-    COPY_RECORDS = %w[api-request-blob last-prompt queue-operation attachment event_msg progress].freeze
+    COPY_RECORDS = %w[api-request-blob last-prompt queue-operation attachment progress event_msg compacted item.started item.updated item.completed].freeze
     # Anywhere else a short string repeats by chance.
     MIN_REPEATED = 40
     # In a stored column other than a transcript.
     MIN_REPEATED_VALUE = 8
-    STARTED = /begin|start|requested/
-    ENDED = /end|output|complete|finish/
+    # In a record of a tool's execution: what it was asked.
+    INPUT_FIELD = /\A(?:command|parsed_cmd|invocation|arguments|input|action|query)\z/
+    # Nested in a record, what still says what a thing is and never what it says.
+    NESTED_KEPT_FIELD = /\A(?:type|id|uuid|parentUuid|toolUseID|toolUseId|tool_use_id|call_id)\z/
+    # Fields whose shape is the tool's own, so nothing in them is safe to keep.
+    FREE_FORM_FIELD = /\A(?:structured_content|structuredContent|arguments|input|_meta)\z/
 
     def initialize(events)
       @events = events
@@ -32,18 +36,16 @@ module TextRemovals
     def lines(text)
       return [ text, [] ] if @events.empty?
 
+      lines = text.lines
       changed = []
-      out = text.each_line.with_index.map { |line, index|
-        record = Spans.parse(line)
-        next line unless record.is_a?(Hash)
+      Event.each_record(text) do |record|
+        blanked = blank(record)
+        next if blanked == record.fields
 
-        blanked = blank(record, line)
-        next line if blanked == record
-
-        changed << index
-        JSON.generate(blanked) + line[/\s*\z/]
-      }
-      [ changed.empty? ? text : out.join, changed ]
+        changed << record.index
+        lines[record.index] = JSON.generate(blanked) + record.line[/\s*\z/]
+      end
+      [ changed.empty? ? text : lines.join, changed ]
     end
 
     # A column that is not a transcript: whole strings equal to what an event said.
@@ -66,14 +68,19 @@ module TextRemovals
       text.length >= MIN_REPEATED_VALUE && text != MARKER && @copied.include?(TextRemovals.digest(text))
     end
 
-    def blank(record, line)
-      own = @events.select { |event| event.record?(record, line) }
-      return blank_fields(record) if own.any? { |event| event.block.nil? } && !message?(record) && !record["payload"].is_a?(Hash)
+    def blank(record)
+      own = candidates(record).select { |event| event.record?(record) }
+      fields = record.fields
+      result = own.any? ? blank_chosen(fields, own) : fields
+      without_second_copies(fields, visit(result, COPY_RECORDS.include?(fields["type"])), own)
+    end
 
-      result = own.any? ? blank_chosen(record, own) : record
-      least = COPY_RECORDS.include?(record["type"]) ? 1 : MIN_REPEATED
-      result = visit(result, least)
-      without_second_copies(record, result, own)
+    def candidates(record)
+      @by_uuid ||= @events.group_by { |event| event.identity["uuid"] }
+      @by_envelope ||= @by_uuid[nil].to_a.group_by { |event| event.identity["envelope"] }
+      return @by_uuid[record.fields["uuid"]].to_a if record.fields["uuid"]
+
+      @by_envelope[record.envelope].to_a
     end
 
     def message?(record) = record["message"].is_a?(Hash) && !record["message"]["content"].nil?
@@ -88,41 +95,51 @@ module TextRemovals
       record.merge("message" => record["message"].merge("content" => content))
     end
 
-    def visit(node, least)
+    # @param copy [Boolean] whether the record is one that repeats what others said
+    def visit(node, copy, key = nil)
       case node
-      when Array then node.map { |inner| visit(inner, least) }
-      when Hash then visit_hash(node, least)
-      when String then said?(node, least) ? MARKER : node
+      when Array then node.map { |inner| visit(inner, copy, key) }
+      when Hash then visit_hash(node, copy)
+      when String then Event::TEXT_FIELD.match?(key.to_s) && said?(node, copy) ? MARKER : node
       else node
       end
     end
 
-    def visit_hash(node, least)
+    def visit_hash(node, copy)
       type = node["type"].to_s
       return blank_block(node) if Event::CALL_TYPES.include?(type) && @calls.include?(Event.tool_id(node))
       return blank_block(node) if Event::RESULT_TYPES.include?(type) && @results.include?(Event.tool_id(node))
       return node if Event::CALL_TYPES.include?(type)
-      return blank_fields(node) if about_chosen_call?(node, type)
+      return blank_execution(node) if (id = execution_id(node, type)) && (@calls.include?(id) || @results.include?(id))
       if Event::THINKING_TYPES.include?(type)
         signature = node["signature"].presence || node["data"].presence || node["thinking"]
         return signature.present? && @said.include?(TextRemovals.digest(signature)) ? blank_block(node) : node
       end
 
-      node.to_h { |key, inner| [ key, Event::KEPT_FIELD.match?(key) && !inner.is_a?(Enumerable) ? inner : visit(inner, least) ] }
+      node.to_h { |key, inner| [ key, visit(inner, copy, key) ] }
     end
 
-    # What a hook, a progress report or an execution record said about the call.
-    def about_chosen_call?(node, type)
-      id = node["toolUseID"] || node["toolUseId"] || node["call_id"]
-      return false if id.nil? || Event::RESULT_TYPES.include?(type)
-      return @calls.include?(id) if STARTED.match?(type)
-      return @results.include?(id) if ENDED.match?(type)
-
-      @calls.include?(id) || @results.include?(id)
+    # The call that a hook, a progress report or an execution record is about.
+    def execution_id(node, type)
+      node["toolUseID"] || node["toolUseId"] || node["call_id"] unless Event::RESULT_TYPES.include?(type)
     end
 
-    def said?(text, least)
-      text.length >= least && text != MARKER && @said.any? && (stripped = text.strip).length >= least && @said.include?(TextRemovals.digest(stripped))
+    # Its input if the call was chosen, and the rest of it if the result was.
+    def blank_execution(node)
+      id = execution_id(node, node["type"].to_s)
+      node.to_h do |key, value|
+        chosen = INPUT_FIELD.match?(key) ? @calls.include?(id) : @results.include?(id)
+        [ key, chosen && !(Event::KEPT_FIELD.match?(key) && !value.is_a?(Enumerable)) ? scrub(value, key) : value ]
+      end
+    end
+
+    def said?(text, copy)
+      return false if text == MARKER
+
+      text = text.strip
+      return false if text.empty? || (!copy && text.length < MIN_REPEATED)
+
+      (copy ? @said : @copied).include?(TextRemovals.digest(text))
     end
 
     # The same result or input, kept again beside the message.
@@ -153,11 +170,18 @@ module TextRemovals
     end
 
     # A record of a kind not known here: every string goes but those that identify it.
-    def blank_fields(value, key = nil)
+    def blank_fields(record)
+      record.to_h { |key, value| [ key, Event::KEPT_FIELD.match?(key) && !value.is_a?(Enumerable) ? value : scrub(value, key) ] }
+    end
+
+    def scrub(value, key = nil)
+      return JSON.generate("removed" => MARKER) if key == "arguments" && value.is_a?(String)
+      return { "removed" => MARKER } if FREE_FORM_FIELD.match?(key.to_s) && value.is_a?(Enumerable)
+
       case value
-      when Hash then value.to_h { |name, inner| [ name, Event::KEPT_FIELD.match?(name) && !inner.is_a?(Enumerable) ? inner : blank_fields(inner, name) ] }
-      when Array then value.map { |inner| blank_fields(inner, key) }
-      when String then key == "arguments" ? JSON.generate("removed" => MARKER) : MARKER
+      when Hash then value.to_h { |name, inner| [ name, NESTED_KEPT_FIELD.match?(name) && !inner.is_a?(Enumerable) ? inner : scrub(inner, name) ] }
+      when Array then value.map { |inner| scrub(inner, key) }
+      when String then MARKER
       else value
       end
     end

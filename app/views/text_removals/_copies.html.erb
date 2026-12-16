@@ -1,0 +1,6 @@
+<%# The hidden field is what an unticked box sends. %>
+<label class="flex items-start gap-2 text-sm text-gray-700">
+  <%= hidden_field_tag :copies, "0", id: nil %>
+  <%= check_box_tag :copies, "1", true, id: nil, class: "mt-0.5" %>
+  <span>Also remove the same text where other events, logs and prompts repeat it. Untick this if an event says something common, like "file updated".</span>
+</label>

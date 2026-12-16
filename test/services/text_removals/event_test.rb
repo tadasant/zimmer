@@ -163,13 +163,13 @@ class TextRemovals::EventTest < ActiveSupport::TestCase
     call = { type: "response_item", timestamp: "t", payload: { type: "function_call", name: "shell", arguments: "{\"cmd\":\"grep 4821\"}", call_id: "call_1" } }
     output = { type: "response_item", timestamp: "t", payload: { type: "function_call_output", call_id: "call_1", output: "pin 731" } }
     text = [ call, output ].map { |event| JSON.generate(event) + "\n" }.join
-    event = TextRemovals::Event.locate(TextRemovals::Event.references("1:0").sole, text)
-    out, lines = TextRemovals::EventBlanker.new([ event ]).lines(text)
+    event = TextRemovals::Event.locate(TextRemovals::Event.references("1:0"), text).values
+    out, lines = TextRemovals::EventBlanker.new(event).lines(text)
     assert_equal [ 0 ], lines
     assert_equal({ "removed" => "[TEXT REMOVED]" }, JSON.parse(JSON.parse(out.lines[0])["payload"]["arguments"]))
     assert_equal %w[shell call_1], JSON.parse(out.lines[0])["payload"].values_at("name", "call_id")
-    event = TextRemovals::Event.locate(TextRemovals::Event.references("1:1").sole, text)
-    assert_equal "[TEXT REMOVED]", JSON.parse(TextRemovals::EventBlanker.new([ event ]).lines(text).first.lines[1])["payload"]["output"]
+    event = TextRemovals::Event.locate(TextRemovals::Event.references("1:1"), text).values
+    assert_equal "[TEXT REMOVED]", JSON.parse(TextRemovals::EventBlanker.new(event).lines(text).first.lines[1])["payload"]["output"]
   end
 
   test "two chosen events whose copies share one record both go" do
@@ -265,7 +265,7 @@ class TextRemovals::EventTest < ActiveSupport::TestCase
       { type: "event_msg", timestamp: "3", payload: { type: "exec_command_end", call_id: "call_1", aggregated_output: "pin 731", exit_code: 0 } },
       { type: "event_msg", timestamp: "4", payload: { type: "exec_command_begin", call_id: "call_1", command: "cat x" } }
     ].map { |event| JSON.generate(event) + "\n" }.join
-    events = TextRemovals::Event.references("1:0-1").map { |reference| TextRemovals::Event.locate(reference, text) }
+    events = TextRemovals::Event.locate(TextRemovals::Event.references("1:0-1"), text).values
     out, lines = TextRemovals::EventBlanker.new(events).lines(text)
     assert_equal [ 0, 1, 2 ], lines
     assert_no_match(/731|zz/, out)
@@ -275,9 +275,83 @@ class TextRemovals::EventTest < ActiveSupport::TestCase
   test "many events over a long transcript are one pass" do
     filler = Array.new(20_000) { |index| record("user", "f#{index}-x", "line #{index} #{'of filler ' * 20}") }
     text = filler.map { |event| JSON.generate(event) + "\n" }.join
-    events = TextRemovals::Event.references("1:0-99").map { |reference| TextRemovals::Event.locate(reference, text) }
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    events = TextRemovals::Event.locate(TextRemovals::Event.references("1:0-99"), text).values
     assert_equal 100, TextRemovals::EventBlanker.new(events).lines(text).last.length
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
+  def blank(events, reference, **options)
+    text = events.map { |event| JSON.generate(event) + "\n" }.join
+    out, lines = TextRemovals::EventBlanker.new(TextRemovals::Event.locate(TextRemovals::Event.references(reference), text, **options).values).lines(text)
+    [ out.lines.map { |line| JSON.parse(line) }, lines ]
+  end
+
+  test "words that say what a thing is are not what it said" do
+    image = ->(id, data) { { type: "tool_result", tool_use_id: id, content: [ { type: "image", source: { type: "base64", media_type: "image/png", data: data } } ] } }
+    events = [
+      record("user", "u0", [ image.call("toolu_a", "AAAA") ], toolUseResult: { status: "completed", filePath: "/x/a.png" }),
+      { type: "api-request-blob", hash: "h", message: { role: "user", content: [ image.call("toolu_b", "BBBB") ] } },
+      { type: "attachment", uuid: "u2", attachment: { type: "file", filename: "/x/a.png", status: "completed" } }
+    ]
+    assert_equal [ 0 ], blank(events, "1:0").last
+  end
+
+  test "codex: only the half of an execution record that was chosen" do
+    events = [
+      { type: "response_item", timestamp: "1", payload: { type: "function_call", call_id: "c", name: "shell", arguments: "{}" } },
+      { type: "response_item", timestamp: "2", payload: { type: "function_call_output", call_id: "c", output: "ok" } },
+      { type: "event_msg", timestamp: "3", payload: { type: "mcp_tool_call_end", call_id: "c", invocation: { server: "s", arguments: { q: 4821 } }, result: { Ok: { structuredContent: { pin: 731, name: "Made Up" } } } } }
+    ]
+    call = blank(events, "1:0").first[2]["payload"]
+    assert_equal [ { "removed" => "[TEXT REMOVED]" }, 731 ], [ call["invocation"]["arguments"], call.dig("result", "Ok", "structuredContent", "pin") ]
+    result = blank(events, "1:1").first[2]["payload"]
+    assert_equal [ 4821, { "removed" => "[TEXT REMOVED]" } ], [ result["invocation"]["arguments"]["q"], result.dig("result", "Ok", "structuredContent") ]
+  end
+
+  test "codex: short reasoning and prompts in the records that repeat them" do
+    events = [
+      { type: "response_item", timestamp: "1", payload: { type: "reasoning", summary: [ { type: "summary_text", text: "pin 731" } ] } },
+      { type: "event_msg", timestamp: "2", payload: { type: "agent_reasoning", text: "pin 731" } },
+      { type: "compacted", timestamp: "3", payload: { message: "", replacement_history: [ { type: "message", role: "user", content: [ { type: "input_text", text: "pin 731" } ] } ] } },
+      { type: "item.completed", item: { id: "i", type: "reasoning", text: "pin 731" } }
+    ]
+    assert_equal [ 0, 1, 2, 3 ], blank(events, "1:0").last
+  end
+
+  test "one of two records that only their order tells apart" do
+    events = %w[one two].map { |text| { type: "response_item", timestamp: "1", payload: { type: "message", role: "user", content: [ { type: "input_text", text: text } ] } } }
+    out, lines = blank(events, "1:1")
+    assert_equal [ 1 ], lines
+    assert_includes out[0].to_json, "one"
+  end
+
+  test "bookkeeping in a chosen range is left alone" do
+    events = [ { type: "mode", mode: "normal", sessionId: "x" } ] * 3 + [ record("user", "u3", "pin 731") ]
+    assert_equal [ 3 ], blank(events, "1:0-3").last
+  end
+
+  test "without copies, the same long result of another call stays" do
+    said = "The file has been updated successfully, and that is all."
+    events = %w[a b].each_with_index.map { |id, index| record("user", "u#{index}", [ { type: "tool_result", tool_use_id: "toolu_#{id}", content: said } ]) }
+    assert_equal [ 0 ], blank(events, "1:0", copies: false).last
+  end
+
+  test "a queued prompt chosen as an attachment goes from the queue too" do
+    events = [
+      { type: "attachment", uuid: "u0", attachment: { type: "queued_command", prompt: "pin 731" } },
+      { type: "queue-operation", operation: "enqueue", timestamp: "2", content: "pin 731" }
+    ]
+    assert_equal [ 0, 1 ], blank(events, "1:0").last
+  end
+
+  test "the file a result was written to, however the runtime says so" do
+    notice = "Output too large (40KB). Full output saved to: /x/tool-results/b1.txt\n\nPreview"
+    [ record("user", "u0", [ { type: "tool_result", tool_use_id: "t", content: [ { type: "text", text: notice } ] } ]),
+      record("user", "u0", [ { type: "tool_result", tool_use_id: "t", content: "Error: result (90,000 characters) exceeds maximum allowed tokens. Output has been saved to /x/tool-results/b1.txt." } ]),
+      record("user", "u0", [ { type: "tool_result", tool_use_id: "t", content: "x" } ], toolUseResult: { persistedOutputPath: "/x/tool-results/b1.txt" }) ].each do |event|
+      located = TextRemovals::Event.locate(TextRemovals::Event.references("1:0"), JSON.generate(event) + "\n").values.sole
+      assert located.spilled_to?("b1.txt"), event.to_json
+    end
   end
 end

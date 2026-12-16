@@ -44,12 +44,13 @@ class TextRemovalsControllerTest < ActionDispatch::IntegrationTest
     post text_removals_path, params: { session_ids: @session.id, kind: "value", removal_value: "731" }
     located = TextRemoval.last
     get text_removal_path(located)
-    assert_select "input[name='events[]'][value='#{@session.id}:0']"
+    assert_select "input[name='events[]'][value='#{@session.id}:0.0']"
     assert_select "form[action='#{confirm_text_removal_path(located)}']", false
     assert_no_match(/731/, response.body.gsub(@session.id.to_s, ""))
+    assert_select "input[type=checkbox][name=copies][checked]"
     post confirm_text_removal_path(located), params: { expected_count: located.match_count }
     assert_match(/too short/, flash[:alert])
-    post text_removals_path, params: { kind: "events", events: [ "#{@session.id}:0" ] }
+    post text_removals_path, params: { kind: "events", copies: "0", events: [ "#{@session.id}:0" ] }
     assert_equal [ 1, [ @session.id ] ], TextRemoval.last.then { |removal| [ removal.match_count, removal.session_ids ] }
 
     post text_removals_path, params: { session_ids: @session.id, kind: "value", removal_value: "731", removal_after: "gate code" }

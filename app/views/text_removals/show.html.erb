@@ -58,6 +58,7 @@
         <div class="px-4 py-3 border-t border-gray-200">
           <% more = plan["sessions"].sum { |entry| entry["more_events"].to_i } %>
           <% if more.positive? %><p class="mb-2 text-amber-900"><%= number_with_delimiter(more) %> more are not listed.</p><% end %>
+          <div class="mb-3"><%= render "copies" %></div>
           <%= submit_tag "Preview only the ticked events", class: "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 cursor-pointer" %>
         </div>
       <% end %>

@@ -73,7 +73,10 @@ event, matched by tool call id, thinking signature, or being the same text from 
 
 Elsewhere in the session, the same text goes where it is a whole stored value (the session's prompt, a
 queued message), and text of 40 or more characters also where it is part of one, such as a log line.
-Over MCP, `copies: false` leaves these alone.
+That includes another event
+that said exactly the same, such as a second read of the same page. When what the event said is common
+("file updated"), untick the box that says so, or pass `copies: false` over MCP: then only the event and
+the runtime's own copies of it go. The preview lists every event that would change.
 
 A tool call and its result are two events. `101:57` removes one of them; `101:toolu_abc` removes both.
 

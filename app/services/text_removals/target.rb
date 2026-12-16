@@ -142,21 +142,21 @@ module TextRemovals
     def discover_events(session_id, document)
       return [] unless document.json == :lines
 
-      @events ||= {}
-      mine = @references.select { |reference| reference.session == session_id }
-      mine.flat_map do |reference|
-        if document.transcript? && reference.agent == document.agent
-          event = Event.locate(reference, document.text, copies: @copies) or next []
-          @located << reference
-          @events[reference] = event
-          [ event, *event.passages ]
-        elsif document.file? && (event = @events[reference])
-          known = event.passages
-          event.learn(document.text)
-          event.passages - known
-        else
-          []
-        end
+      @events ||= Hash.new { |hash, id| hash[id] = [] }
+      if document.transcript?
+        mine = @references.select { |reference| reference.session == session_id && reference.agent == document.agent }
+        return [] if mine.empty?
+
+        found = Event.locate(mine, document.text, copies: @copies)
+        @located.merge(found.keys)
+        @events[session_id].concat(found.values)
+        found.values.flat_map { |event| [ event, *event.passages ] }
+      elsif document.file? && @events[session_id].any?
+        known = @events[session_id].flat_map(&:passages)
+        Event.learn(@events[session_id], document.text)
+        @events[session_id].flat_map(&:passages) - known
+      else
+        []
       end
     end
 
