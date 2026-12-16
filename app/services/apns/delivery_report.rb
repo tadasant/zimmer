@@ -31,11 +31,10 @@ module Apns
       new(Rails.cache.read(CONFIGURATION_KEY)).report
     end
 
-    # @param config [Apns::Config] as ApnsService just resolved it. Names only are kept.
-    def self.record_configuration(config)
-      configured = config.configured?
-      Rails.cache.write(CONFIGURATION_KEY, { configured: configured, missing: configured ? [] : config.missing },
-        expires_in: CONFIGURATION_TTL)
+    # @param missing [Array<String>] the names ApnsService just found unset or unreadable;
+    #   empty when push is configured
+    def self.record_configuration(missing:)
+      Rails.cache.write(CONFIGURATION_KEY, { configured: missing.empty?, missing: missing }, expires_in: CONFIGURATION_TTL)
     end
 
     def self.describe_refusal(status, reason)
@@ -79,7 +78,7 @@ module Apns
     def message_for(state, configured, missing, live)
       case state
       when NOT_CONFIGURED
-        "Off: no push is sent to iPhones until #{missing.to_sentence} #{missing.one? ? 'is' : 'are'} set and readable."
+        "Off at the last push: #{missing.to_sentence} #{missing.one? ? 'was' : 'were'} not set or not readable, so nothing was sent to iPhones."
       when NO_PHONES
         "No iPhone is registered for push, so none is sent."
       when UNTRIED
@@ -87,7 +86,7 @@ module Apns
 
         "No push has been sent lately, so whether iPhone push is configured is not known."
       when ACCEPTED
-        "Apple accepted the most recent push, at #{live.filter_map(&:last_accepted_at).max.utc.iso8601}."
+        "Apple last accepted a push at #{live.filter_map(&:last_accepted_at).max.utc.iso8601}, and no refusal is on record since."
       else
         live.select(&:refused?).map { |row| refusal_message(row) }.join(" ")
       end
@@ -95,13 +94,15 @@ module Apns
 
     def refusal_message(row)
       answer = self.class.describe_refusal(row.last_refusal_status, row.last_refusal_reason)
-      accepted = row.last_accepted_at ? "the last accepted push at #{row.last_accepted_at.utc.iso8601}" : "pushes began; none has been accepted"
-      count = "#{row.refusals_since_accepted} #{'refusal'.pluralize(row.refusals_since_accepted)} since #{accepted}"
-      return "Apple refused the most recent #{row.environment} push (#{answer}) at #{row.last_refused_at.utc.iso8601}: #{count}." unless row.credentials_refused?
+      accepted = row.last_accepted_at ? "since the last accepted push at #{row.last_accepted_at.utc.iso8601}" : "and no accepted push on record"
+      count = "#{row.refusals_since_accepted} #{'refusal'.pluralize(row.refusals_since_accepted)} #{accepted}"
+      latest = "the latest at #{row.last_refused_at.utc.iso8601} (#{answer})"
+      return "Apple is refusing #{row.environment} pushes: #{count}, #{latest}." unless row.credentials_refused?
 
-      "Apple is refusing this deployment's push credentials for #{row.environment}, since " \
-        "#{row.credentials_refused_since.utc.iso8601} (latest answer #{answer}): #{count}. " \
-        "Every #{row.environment} push fails until the credentials are corrected."
+      # Corrected credentials can still meet another refusal before a push is accepted.
+      advice = " Every #{row.environment} push fails until the credentials are corrected." if ApnsService::CREDENTIAL_REASONS.include?(row.last_refusal_reason)
+      "Apple refused this deployment's push credentials for #{row.environment} at #{row.credentials_refused_since.utc.iso8601} " \
+        "and has accepted no push there since: #{count}, #{latest}.#{advice}"
     end
 
     def last_refusal(rows)

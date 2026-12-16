@@ -16,32 +16,34 @@ class ApnsDeliveryStatus < ApplicationRecord
 
   # Apple accepted a push: whatever it was refusing before is over.
   def self.record_acceptance!(environment, now: Time.current)
-    row(environment, now).update_all(
-      last_accepted_at: now, refusals_since_accepted: 0, credentials_refused_since: nil, updated_at: now
-    )
+    locked(environment) do |row|
+      row.update!(last_accepted_at: now, refusals_since_accepted: 0, credentials_refused_since: nil)
+    end
   end
 
   # Apple refused a push for a reason other than a dead device token.
   #
   # @param credentials [Boolean] whether Apple refused the provider token itself
-  # @return [Boolean] true when this refusal opened a credential streak. Exactly one
-  #   caller gets true per streak: the claim is one conditional UPDATE.
+  # @return [Boolean] true when this refusal opened a credential streak. The row is
+  #   locked, so exactly one caller gets true per streak.
   def self.record_refusal!(environment, status:, reason:, credentials:, now: Time.current)
-    row(environment, now).update_all([
-      "last_refused_at = :now, last_refusal_status = :status, last_refusal_reason = :reason, " \
-      "refusals_since_accepted = refusals_since_accepted + 1, updated_at = :now",
-      { now: now, status: status, reason: reason }
-    ])
-    return false unless credentials
-
-    where(environment: environment, credentials_refused_since: nil).update_all(credentials_refused_since: now) == 1
+    locked(environment) do |row|
+      opened = credentials && !row.credentials_refused?
+      row.update!(
+        last_refused_at: now, last_refusal_status: status, last_refusal_reason: reason,
+        refusals_since_accepted: row.refusals_since_accepted + 1,
+        credentials_refused_since: opened ? now : row.credentials_refused_since
+      )
+      opened
+    end
   end
 
-  def self.row(environment, now)
+  def self.locked(environment)
+    now = Time.current
     insert_all([ { environment: environment, created_at: now, updated_at: now } ], unique_by: :environment)
-    where(environment: environment)
+    transaction { yield lock.find_by!(environment: environment) }
   end
-  private_class_method :row
+  private_class_method :locked
 
   def refused? = refusals_since_accepted.positive?
   def credentials_refused? = credentials_refused_since.present?

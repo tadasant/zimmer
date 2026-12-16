@@ -899,7 +899,8 @@ quiet, are listed at `/supervisor/apns_devices`.
 **What Apple answers is recorded**, one `apns_delivery_statuses` row per APNs environment: the last
 accepted push, the last refusal with its reason, and the refusals since the last acceptance.
 
-- When Apple refuses the provider token (`InvalidProviderToken`, `ExpiredProviderToken`), the fault is
+- When Apple refuses the provider token (`InvalidProviderToken`, `ExpiredProviderToken`,
+  `BadEnvironmentKeyIdInToken`), the fault is
   this deployment's own credentials or clock and every phone in that environment fails alike. That is an
   ERROR naming what to check, so it pages. It is logged once per streak: not again, from any job or
   process, until Apple accepts a push to that environment. Correcting the credentials ends the streak only
@@ -913,7 +914,7 @@ The *iPhone Push* card on `/health`, `push_health` in `GET /api/v1/health`, and 
 neither can say whether that push is accepted. Both say how the pushes before it fared, so a caller who
 needs a person can use another route. An environment with no phone left to push to is ignored there.
 Whether push is configured is what the last push found, so that a report never waits on the secret
-store: a key placed or corrected shows from the next push, and before any push it reads *not known*.
+store: a key placed or corrected shows from the next push, and until one has recorded it, it reads *not known*.
 A push that gets no answer from Apple (a timeout, a refused connection) is only a WARN in the log.
 
 The build signs in the `aps-environment` entitlement only when the `testflight` environment's

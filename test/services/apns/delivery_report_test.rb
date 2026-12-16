@@ -18,8 +18,7 @@ class Apns::DeliveryReportTest < ActiveSupport::TestCase
   end
 
   def configure!(configured = true)
-    config = stub(configured?: configured, missing: %w[APNS_AUTH_KEY_P8 APNS_KEY_ID APNS_TEAM_ID])
-    Apns::DeliveryReport.record_configuration(config)
+    Apns::DeliveryReport.record_configuration(missing: configured ? [] : %w[APNS_AUTH_KEY_P8 APNS_KEY_ID APNS_TEAM_ID])
   end
 
   def report = Apns::DeliveryReport.report
@@ -55,7 +54,16 @@ class Apns::DeliveryReportTest < ActiveSupport::TestCase
     assert_equal "no_phones", report[:state]
     configure!(false)
     assert_equal "not_configured", report[:state]
-    assert_includes report[:message], "APNS_AUTH_KEY_P8, APNS_KEY_ID, and APNS_TEAM_ID are set"
+    assert_includes report[:message], "APNS_AUTH_KEY_P8, APNS_KEY_ID, and APNS_TEAM_ID were not set"
+  end
+
+  test "a different refusal after the credentials were refused is not blamed on the credentials" do
+    refuse!
+    refuse!(reason: "TopicDisallowed", status: 400, credentials: false)
+
+    assert_equal "credentials_refused", report[:state]
+    assert_includes report[:message], "(400 TopicDisallowed)"
+    assert_not_includes report[:message], "until the credentials are corrected"
   end
 
   test "a refusal in an environment with no phone left does not count" do
@@ -87,7 +95,7 @@ class Apns::DeliveryReportTest < ActiveSupport::TestCase
     accept!
 
     assert_equal [
-      "- **iPhone push:** Apple accepted the most recent push, at 2026-12-01T09:00:00Z.",
+      "- **iPhone push:** Apple last accepted a push at 2026-12-01T09:00:00Z, and no refusal is on record since.",
       "  - Configured: yes; registered phones: 1",
       "  - Last accepted push: 2026-12-01T09:00:00Z",
       "  - Last refusal: none"
@@ -96,7 +104,7 @@ class Apns::DeliveryReportTest < ActiveSupport::TestCase
     answer = send_push
     assert_includes answer, "## Push Notification Queued"
     assert_includes answer, "- **Status:** Queued, not yet sent."
-    assert_includes answer, "- **iPhone push so far:** Apple accepted the most recent push, at 2026-12-01T09:00:00Z."
+    assert_includes answer, "- **iPhone push so far:** Apple last accepted a push at 2026-12-01T09:00:00Z, and no refusal is on record since."
     assert_not_includes answer, "another route"
   end
 
@@ -105,8 +113,9 @@ class Apns::DeliveryReportTest < ActiveSupport::TestCase
     refuse!
     refuse!(at: REFUSED_AT + 1.day)
 
-    message = "Apple is refusing this deployment's push credentials for production, since 2026-12-02T10:30:00Z " \
-      "(latest answer 403 InvalidProviderToken): 2 refusals since the last accepted push at 2026-12-01T09:00:00Z. " \
+    message = "Apple refused this deployment's push credentials for production at 2026-12-02T10:30:00Z and has " \
+      "accepted no push there since: 2 refusals since the last accepted push at 2026-12-01T09:00:00Z, " \
+      "the latest at 2026-12-03T10:30:00Z (403 InvalidProviderToken). " \
       "Every production push fails until the credentials are corrected."
     assert_equal [
       "- **iPhone push:** #{message}",
@@ -120,7 +129,7 @@ class Apns::DeliveryReportTest < ActiveSupport::TestCase
 
     answer = send_push
     assert_includes answer, "## Push Notification Queued"
-    assert_includes answer, "⚠️ #{message} Do not count on this one reaching an iPhone."
+    assert_includes answer, "⚠️ #{message} Do not count on this one arriving there."
   end
 
   test "the push is queued once and the tool answers even when its status cannot be read" do

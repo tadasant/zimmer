@@ -51,6 +51,10 @@ class ApnsService
   DEAD_TOKEN_REASONS = %w[BadDeviceToken DeviceTokenNotForTopic Unregistered].freeze
   # Reasons that mean our provider token is the problem: mint a fresh one next time.
   PROVIDER_TOKEN_REASONS = %w[ExpiredProviderToken InvalidProviderToken].freeze
+  # Reasons that mean this deployment's credentials are at fault, which a person has to
+  # fix. A key that is not valid for the environment is one, and a fresh token would not
+  # help it: minting one per push could get the other environment throttled.
+  CREDENTIAL_REASONS = [ *PROVIDER_TOKEN_REASONS, "BadEnvironmentKeyIdInToken" ].freeze
   # What the lock screen says, by notification type. Generic on purpose: see the
   # class comment.
   ALERT_BODIES = {
@@ -85,14 +89,17 @@ class ApnsService
   @provider_tokens_mutex = Mutex.new
 
   class << self
-    # One provider token per key, shared across jobs in the process.
+    # One provider token per credential, shared across jobs in the process. Keyed by all
+    # three parts of it, so a corrected team or key is not answered with a token signed
+    # before the correction.
     def provider_token(config, now: Time.current)
       @provider_tokens_mutex.synchronize do
-        cached = @provider_tokens[config.key_id]
+        credential = [ config.key_id, config.team_id, Digest::SHA256.hexdigest(config.signing_key.public_to_der) ]
+        cached = @provider_tokens[credential]
         return cached[:token] if cached && now - cached[:issued_at] < PROVIDER_TOKEN_TTL
 
         token = JWT.encode({ iss: config.team_id, iat: now.to_i }, config.signing_key, "ES256", { kid: config.key_id })
-        @provider_tokens[config.key_id] = { token: token, issued_at: now }
+        @provider_tokens[credential] = { token: token, issued_at: now }
         token
       end
     end
@@ -110,9 +117,10 @@ class ApnsService
 
   # @return [Hash] :sent, :failed, :disabled counts, or `skipped: true` when unconfigured
   def send_to_all(title:, body:, url: nil, data: {})
-    recording { Apns::DeliveryReport.record_configuration(@config) }
-    unless @config.configured?
-      @logger.info("[apns] not configured (missing #{@config.missing.join(', ')}); no iOS push sent")
+    missing = @config.configured? ? [] : @config.missing
+    recording { Apns::DeliveryReport.record_configuration(missing: missing) }
+    if missing.any?
+      @logger.info("[apns] not configured (missing #{missing.join(', ')}); no iOS push sent")
       return { sent: 0, failed: 0, disabled: 0, skipped: true }
     end
 
@@ -156,13 +164,12 @@ class ApnsService
     else
       # Once per batch: a wrong key fails every phone, and minting a token per refusal
       # would trip Apple's TooManyProviderTokenUpdates.
-      credentials = PROVIDER_TOKEN_REASONS.include?(reason)
-      if credentials && !@provider_token_reset
+      if PROVIDER_TOKEN_REASONS.include?(reason) && !@provider_token_reset
         self.class.reset_provider_tokens!
         @provider_token_reset = true
       end
       @logger.warn("[apns] #{device.token_hint} refused: #{response.status} #{reason}")
-      record_refusal(device, response.status, reason, credentials: credentials)
+      record_refusal(device, response.status, reason)
       :failed
     end
   end
@@ -173,9 +180,10 @@ class ApnsService
     :sent
   end
 
-  def record_refusal(device, status, reason, credentials:)
+  def record_refusal(device, status, reason)
     opened = recording do
-      ApnsDeliveryStatus.record_refusal!(device.environment, status: status, reason: reason&.to_s&.truncate(200), credentials: credentials)
+      ApnsDeliveryStatus.record_refusal!(device.environment, status: status, reason: reason&.to_s&.truncate(200),
+        credentials: CREDENTIAL_REASONS.include?(reason))
     end
     @logger.error(credentials_refused_message(device.environment, status, reason)) if opened
   end
@@ -190,8 +198,11 @@ class ApnsService
   end
 
   def credentials_refused_message(environment, status, reason)
-    fix = if reason == "ExpiredProviderToken"
+    fix = case reason
+    when "ExpiredProviderToken"
       "Apple reads the token as over an hour old although Zimmer mints one every #{PROVIDER_TOKEN_TTL.inspect}: check this server's clock."
+    when "BadEnvironmentKeyIdInToken"
+      "The key in #{Apns::Config::KEY_P8} is not valid for that environment: use one enabled for both."
     else
       "#{Apns::Config::KEY_P8}, #{Apns::Config::KEY_ID} and #{Apns::Config::TEAM_ID} must be one key, its own Key ID and the team that owns it."
     end

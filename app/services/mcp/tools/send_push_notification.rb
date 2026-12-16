@@ -64,8 +64,10 @@ module Mcp
         report = Apns::DeliveryReport.report
         case report[:state]
         when *Apns::DeliveryReport::REFUSED_STATES
-          "⚠️ #{report[:message]} Do not count on this one reaching an iPhone. If you need a person, use another route as well."
-        when Apns::DeliveryReport::NOT_CONFIGURED, Apns::DeliveryReport::NO_PHONES
+          "⚠️ #{report[:message]} Do not count on this one arriving there. If you need a person, use another route as well."
+        when Apns::DeliveryReport::NOT_CONFIGURED
+          "#{report[:message]} Unless that has been corrected, only browsers subscribed to web push can receive this one."
+        when Apns::DeliveryReport::NO_PHONES
           "#{report[:message]} Only browsers subscribed to web push can receive this one."
         else
           report[:message]

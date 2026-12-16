@@ -194,11 +194,24 @@ class ApnsServiceTest < ActiveSupport::TestCase
     assert_includes errors.first, "check this server's clock"
   end
 
+  test "a key refused for one environment is an ERROR, and does not mint a token per push" do
+    @phone.destroy!
+    service = ApnsService.new(config: @config, transport: FakeTransport.new([ 403, { reason: "BadEnvironmentKeyIdInToken" }.to_json ]))
+    ApnsService.expects(:reset_provider_tokens!).never
+
+    errors = apns_lines(:error) { service.send_to_all(**@payload) }
+    assert_equal 1, errors.size
+    assert_includes errors.first, "not valid for that environment"
+  end
+
   test "an answer that cannot be recorded does not change what the push counted as" do
     @dev_build.destroy!
     ApnsDeliveryStatus.stubs(:record_acceptance!).raises(ActiveRecord::StatementInvalid)
 
     assert_equal({ sent: 1, failed: 0, disabled: 0 }, push([ 200, "" ]))
+
+    ApnsDeliveryStatus.stubs(:record_refusal!).raises(ActiveRecord::StatementInvalid)
+    assert_empty apns_lines(:error) { assert_equal 1, push(INVALID)[:failed] }
   end
 
   test "every notification type has its own generic alert" do
@@ -238,6 +251,16 @@ class ApnsServiceTest < ActiveSupport::TestCase
       .send_to_all(title: "t", body: "b", data: { session_id: 1, notification_type: "custom_message" })
 
     assert transport.requests.none? { |r| r[:headers].key?("apns-collapse-id") }
+  end
+
+  test "a corrected credential under the same key id is not answered with the old token" do
+    first = ApnsService.provider_token(@config)
+
+    @config.team_id = "TEAM654321"
+    second = ApnsService.provider_token(@config)
+    @config.signing_key = OpenSSL::PKey::EC.generate("prime256v1")
+
+    assert_equal 3, [ first, second, ApnsService.provider_token(@config) ].uniq.size
   end
 
   test "the provider token is reused inside its lifetime and replaced after" do
