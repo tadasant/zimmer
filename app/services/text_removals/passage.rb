@@ -21,9 +21,13 @@ module TextRemovals
     def label = nil
     def length = @text.length
 
+    # @param json [Boolean] whether +text+ is JSON. Unescaped, this would then match across
+    #   its syntax: a tool that printed a transcript line said that line's very bytes.
     # @return [Array<Spans::Span>]
-    def spans(text)
+    def spans(text, json:)
       forms.flat_map do |form, depth|
+        next [] if json && depth.zero? && JSON.generate(@text)[1..-2] != @text
+
         found = []
         from = 0
         while (start = text.byteindex(form, from))

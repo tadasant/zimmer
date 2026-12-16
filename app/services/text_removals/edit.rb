@@ -3,8 +3,10 @@
 module TextRemovals
   # What a removal does to one Document. The preview counts it, Apply writes it.
   class Edit
+    # +lines+ are the 0-based lines that change, of a document that is JSON lines.
     attr_reader :text, :count, :lines
 
+    # @param finders [Array<Event, Needle, Passage>]
     def initialize(document, finders)
       events, needles = finders.partition { |finder| finder.is_a?(Event) }
       @original = @text = document.text
@@ -12,9 +14,9 @@ module TextRemovals
       @lines = []
       return if @original.empty?
 
-      return replace_whole if document.file_name && events.any? { |event| event.spilled_to?(document.file_name) }
+      return replace_whole if document.spilled_name && events.any? { |event| event.spilled_to?(document.spilled_name) }
 
-      blank(events) if document.json == :lines
+      blank(EventBlanker.new(events), document)
       replace(needles, document.json)
     end
 
@@ -29,20 +31,20 @@ module TextRemovals
       @count = 1
     end
 
-    def blank(events)
-      events.each do |event|
-        @text, lines = event.blank(@text)
-        @count += (lines - @lines).length
-        @lines |= lines
+    def blank(blanker, document)
+      if document.json == :lines
+        @text, @lines = blanker.lines(@text)
+        @count = @lines.length
+      elsif document.spilled_name.nil? && !document.file?
+        @text, @count = blanker.column(@text, json: document.json)
       end
     end
 
     def replace(needles, json)
-      spans = Spans.find(@text, needles)
+      spans = Spans.find(@text, needles, json: json)
       return if spans.empty?
 
-      @lines |= Spans.lines(@text, spans) if json == :lines
-      @lines.sort!
+      @lines = (@lines | Spans.lines(@text, spans)).sort if json == :lines
       @count += spans.length
       @text = Spans.replace(@text, spans, needles, json: json)
     end

@@ -25,7 +25,10 @@ module TextRemovals
       # The stored transcript of the session, or of its subagent +agent+.
       def transcript? = main_transcript? || !agent.nil?
 
-      def file_name = (File.basename(key) if key.start_with?("file:"))
+      def file? = key.start_with?("file:")
+
+      # The name of a file a long tool result was written out to.
+      def spilled_name = key[%r{\Afile:.*/tool-results/([^/]+)\z}, 1]
     end
 
     MAIN = "transcript"

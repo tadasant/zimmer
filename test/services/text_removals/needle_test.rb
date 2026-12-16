@@ -96,4 +96,10 @@ class TextRemovals::NeedleTest < ActiveSupport::TestCase
   test "accents, composed, decomposed, escaped in either case" do
     [ "Zo\u00EB", "Zoe\u0308", 'Zo\\u00eb', 'ZO\\u00CB' ].each { |stored| assert_equal "[TEXT REMOVED]", remove(stored.sub("\\\\", "\\"), "Zo\u00EB"), stored }
   end
+
+  test "encoded data hides a short match and never a distinctive one" do
+    data = "Ab/9" * 100
+    assert_equal "#{data}/731/#{data}", remove("#{data}/731/#{data}", "731")
+    assert_equal "/#{'path/' * 60}[TEXT REMOVED]", remove("/#{'path/' * 60}made1up2token3", "made1up2token3")
+  end
 end

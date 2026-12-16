@@ -29,7 +29,7 @@ module TextRemovals
     NARROW_GAP = "(?:[\\s\"'`:=|>*]|#{ESCAPE}){0,16}".freeze
     # A line break, a percent escape or a terminal colour code, written out, ends in a
     # letter or a digit that is not part of the word after it.
-    AFTER_ESCAPE = [ '\\\\[nrt]', '\\\\u[0-9a-fA-F]{4}', "%[0-9a-fA-F]{2}", '[\[;]\dm', '[\[;]\d\dm' ]
+    AFTER_ESCAPE = [ '\\\\[nrt]', '\\\\u[0-9a-fA-F]{4}', "%[0-9a-fA-F]{2}", "[\\[;]\\d\\d\\dm", '[\[;]\dm', '[\[;]\d\dm' ]
       .map { |ending| "(?<=#{ending})" }.join("|").freeze
     NOT_IN_WORD = "(?:(?<![\\p{L}\\p{N}])|#{AFTER_ESCAPE})".freeze
     NOT_IN_NUMBER = "(?:(?<!\\d)|#{AFTER_ESCAPE})".freeze

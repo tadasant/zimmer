@@ -36,8 +36,9 @@ whole old transcripts to object storage.
 
 **Short values need a label, or a place.** `731` is in almost every transcript. With a label it is
 removed only where it directly follows that label. Without one, the preview lists the transcript events
-it is in (what each is, when, and how long), and you tick the ones to remove. Matches inside encoded
-images and files are left out: they are chance, and changing them would break the file. A value found by its label that has nine or more letters and
+it is in (what each is, when, and how long), and you tick the ones to remove. Matches of
+short text inside encoded images and files are left out: they are chance, and changing them would
+break the file. A value found by its label that has nine or more letters and
 digits is removed wherever it appears in the chosen sessions.
 
 A value that long is also removed where it touches other letters, so removing a nine-letter word
@@ -64,11 +65,15 @@ half a value an agent typed as a search pattern. Name the event instead.
 The event loses everything it said. Its place in the conversation, its ids and its time stay, so the
 session still reads and resumes.
 
-Claude Code logs the same block more than once: a tool result again as `toolUseResult`, a tool call's
-input again as `wireToolInputs`, and any block again in an `api-request-blob` record. Every one of
-those is blanked with the event, matched by tool call id or thinking signature. A `tool-results/` file
-the result was written out to is emptied too. Text of 40 or more characters that the event said is also
-removed where it was copied word for word elsewhere in the session, such as a log line.
+Claude Code logs the same block more than once: a tool result again as `toolUseResult` and `mcpMeta`, a
+tool call's input again as `wireToolInputs`, a prompt again in `last-prompt` and `queue-operation`
+records, and any block again in an `api-request-blob` record. Every one of those is blanked with the
+event, matched by tool call id, thinking signature, or being the same text from start to end. A
+`tool-results/` file the result was written out to is emptied too.
+
+Elsewhere in the session, the same text goes where it is a whole stored value (the session's prompt, a
+queued message), and text of 40 or more characters also where it is part of one, such as a log line.
+Over MCP, `copies: false` leaves these alone.
 
 A tool call and its result are two events. `101:57` removes one of them; `101:toolu_abc` removes both.
 

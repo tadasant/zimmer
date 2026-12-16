@@ -6,7 +6,7 @@
 class TextRemovalSweepJob < ApplicationJob
   include SingletonSweep
 
-  queue_as :maintenance
+  queue_as :default
 
   LOST_AFTER = 5.minutes
 

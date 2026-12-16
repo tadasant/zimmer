@@ -52,14 +52,14 @@ module TextRemovals
     end
 
     # @return [Array<Span>] every place +needle+ matches, in order
-    def of(text, needle)
-      return needle.spans(text) if needle.is_a?(Passage)
+    def of(text, needle, json: nil)
+      return needle.spans(text, json: !json.nil?) if needle.is_a?(Passage)
 
       found = []
       removed = markers(text)
       text.scan(needle.regexp) do
         start, stop = $~.byteoffset(:v)
-        next if in_marker?(removed, start, stop) || in_encoded_data?(text, start, stop)
+        next if in_marker?(removed, start, stop) || (!needle.distinctive? && in_encoded_data?(text, start, stop))
 
         found << Span.new(start: start, stop: stop, label_start: $~.byteoffset(0).first)
       end
@@ -75,7 +75,7 @@ module TextRemovals
     end
 
     # @return [Array<Span>] every place any of +needles+ matches, in order, not overlapping
-    def find(text, needles) = merge(needles.flat_map { |needle| of(text, needle) })
+    def find(text, needles, json: nil) = merge(needles.flat_map { |needle| of(text, needle, json: json) })
 
     def merge(spans)
       spans.sort_by { |span| [ span.start, -span.stop ] }.each_with_object([]) do |span, kept|
@@ -177,10 +177,17 @@ module TextRemovals
       end
     end
 
+    # A runtime can cut a character in half and log the half, which is not valid JSON here.
+    HALF_CHARACTER = /(?<!\\)((?:\\\\)*)(?:\\u[dD][89abAB]\h\h(?!\\u[dD][c-fC-F]\h\h)|(?<!\\u[dD][89abAB]\h\h)\\u[dD][c-fC-F]\h\h)/
+
     def parse(text)
       JSON.parse(text)
     rescue JSON::ParserError
-      nil
+      begin
+        JSON.parse(text.gsub(HALF_CHARACTER) { "#{$1}\\ufffd" })
+      rescue JSON::ParserError
+        nil
+      end
     end
 
     # A thinking block is signed by the model provider. With its text edited the signature

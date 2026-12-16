@@ -163,12 +163,121 @@ class TextRemovals::EventTest < ActiveSupport::TestCase
     call = { type: "response_item", timestamp: "t", payload: { type: "function_call", name: "shell", arguments: "{\"cmd\":\"grep 4821\"}", call_id: "call_1" } }
     output = { type: "response_item", timestamp: "t", payload: { type: "function_call_output", call_id: "call_1", output: "pin 731" } }
     text = [ call, output ].map { |event| JSON.generate(event) + "\n" }.join
-    event, = TextRemovals::Event.locate(TextRemovals::Event.references("1:0").sole, text)
-    out, lines = event.blank(text)
+    event = TextRemovals::Event.locate(TextRemovals::Event.references("1:0").sole, text)
+    out, lines = TextRemovals::EventBlanker.new([ event ]).lines(text)
     assert_equal [ 0 ], lines
     assert_equal({ "removed" => "[TEXT REMOVED]" }, JSON.parse(JSON.parse(out.lines[0])["payload"]["arguments"]))
     assert_equal %w[shell call_1], JSON.parse(out.lines[0])["payload"].values_at("name", "call_id")
-    event, = TextRemovals::Event.locate(TextRemovals::Event.references("1:1").sole, text)
-    assert_equal "[TEXT REMOVED]", JSON.parse(event.blank(text).first.lines[1])["payload"]["output"]
+    event = TextRemovals::Event.locate(TextRemovals::Event.references("1:1").sole, text)
+    assert_equal "[TEXT REMOVED]", JSON.parse(TextRemovals::EventBlanker.new([ event ]).lines(text).first.lines[1])["payload"]["output"]
+  end
+
+  test "two chosen events whose copies share one record both go" do
+    @events[5][:message][:content][1][:text] = "my code 4821"
+    store(@events)
+    remove!("3", "5")
+    assert_equal [ "[TEXT REMOVED]" ] * 2, changed[5][:message][:content].map { |block| block[:content] || block[:text] }
+
+    store(@events)
+    remove!("5.0", "5.1")
+    assert_not_includes @session.transcript.lines[5], "4821"
+  end
+
+  test "structured output kept beside an MCP result" do
+    @events[3][:mcpMeta] = { structuredContent: { pin: 731 } }
+    @events[3][:toolUseResult] = { pin: 731 }
+    store(@events)
+    remove!("3")
+    assert_not_includes @session.transcript.lines[3], "731"
+    assert_not changed[3].key?(:mcpMeta)
+  end
+
+  test "a short prompt goes with every copy of it, and the same words said by somebody else stay" do
+    prompt = "my pin is 731"
+    @events[0] = record("user", "u0", prompt)
+    @events[7] = record("assistant", "u7", [ { type: "text", text: "It said: #{prompt}" } ])
+    @events << { type: "last-prompt", lastPrompt: prompt, leafUuid: "u0", sessionId: "x" }
+    @events << { type: "queue-operation", operation: "enqueue", timestamp: "2026-01-01T00:00:08Z", sessionId: "x", content: prompt }
+    @events << { type: "api-request-blob", hash: "h2", message: { role: "user", content: [ { type: "text", text: prompt } ] } }
+    store(@events)
+    @session.update_columns(prompt: prompt, metadata: @session.metadata.merge("sent_message" => prompt))
+    remove!("0")
+    assert_equal [ 0, 8, 9, 10 ], changed.keys
+    assert_equal [ "[TEXT REMOVED]" ] * 2, [ @session.prompt, @session.metadata["sent_message"] ]
+    assert_equal @clone, @session.metadata["clone_path"]
+  end
+
+  test "a long prompt goes from the record that keeps only its start" do
+    prompt = "word " * 100
+    @events[0] = record("user", "u0", prompt)
+    @events << { type: "last-prompt", lastPrompt: "#{prompt.first(200)}…", leafUuid: "u0", sessionId: "x" }
+    store(@events)
+    remove!("0")
+    assert_equal [ 0, 8 ], changed.keys
+  end
+
+  test "a tool that printed a transcript line does not take that line with it" do
+    printed = JSON.generate(@events[7])
+    @events[3] = record("user", "u3", [ @result.merge(content: printed) ], toolUseResult: { stdout: "#{printed}\n" })
+    @events[5][:message][:content][0] = @result.merge(content: printed)
+    store(@events)
+    remove!("3")
+    assert_equal [ 3, 5 ], changed.keys
+  end
+
+  test "a result only another event mentions keeps its file" do
+    @result[:content] = "total 8\n/x/tool-results/b1.txt"
+    store(@events)
+    file = File.join(File.dirname(@file), @session.session_id, "tool-results", "b1.txt")
+    FileUtils.mkdir_p(File.dirname(file))
+    File.write(file, "keep\n")
+    remove!("3")
+    assert_equal "keep\n", File.read(file)
+  end
+
+  test "a stored copy with something masked still finds the event in the file" do
+    @events << { type: "queue-operation", operation: "enqueue", timestamp: "2026-01-01T00:00:09Z", content: "key [MASKED] pin 731" }
+    store(@events)
+    raw = @events.dup
+    raw[8] = raw[8].merge(content: "key abcdef pin 731")
+    raw << { type: "api-request-blob", hash: "h9", message: { role: "user", content: [ { type: "text", text: "key abcdef pin 731" } ] } }
+    File.write(@file, raw.map { |event| JSON.generate(event) + "\n" }.join)
+    removal = preview(TextRemovals::Target.events("#{@session.id}:8"))
+    removal.confirm!(by: "test", expected_count: removal.match_count)
+    TextRemovalJob.perform_now(removal.id)
+    assert_not_includes File.read(@file), "pin 731"
+    assert_not_includes @session.reload.transcript, "pin 731"
+  end
+
+  test "a line with half a character in it can be chosen" do
+    store(@events)
+    text = @session.transcript + %q({"type":"user","uuid":"u8","message":{"role":"user","content":"pin 731 \\ud83d"}}) + "\n"
+    @session.update!(transcript: text)
+    File.write(@file, text)
+    remove!("8")
+    assert_not_includes @session.transcript.lines[8], "731"
+  end
+
+  test "codex: the execution record of a result, and reasoning" do
+    text = [
+      { type: "response_item", timestamp: "1", payload: { type: "reasoning", summary: [ { type: "summary_text", text: "pin 731" } ], encrypted_content: "zz" } },
+      { type: "response_item", timestamp: "2", payload: { type: "function_call_output", call_id: "call_1", output: "pin 731" } },
+      { type: "event_msg", timestamp: "3", payload: { type: "exec_command_end", call_id: "call_1", aggregated_output: "pin 731", exit_code: 0 } },
+      { type: "event_msg", timestamp: "4", payload: { type: "exec_command_begin", call_id: "call_1", command: "cat x" } }
+    ].map { |event| JSON.generate(event) + "\n" }.join
+    events = TextRemovals::Event.references("1:0-1").map { |reference| TextRemovals::Event.locate(reference, text) }
+    out, lines = TextRemovals::EventBlanker.new(events).lines(text)
+    assert_equal [ 0, 1, 2 ], lines
+    assert_no_match(/731|zz/, out)
+    assert_equal "message", JSON.parse(out.lines[0])["payload"]["type"]
+  end
+
+  test "many events over a long transcript are one pass" do
+    filler = Array.new(20_000) { |index| record("user", "f#{index}-x", "line #{index} #{'of filler ' * 20}") }
+    text = filler.map { |event| JSON.generate(event) + "\n" }.join
+    events = TextRemovals::Event.references("1:0-99").map { |reference| TextRemovals::Event.locate(reference, text) }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal 100, TextRemovals::EventBlanker.new(events).lines(text).last.length
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
   end
 end

@@ -9,7 +9,7 @@ module TextRemovals
   class Preview
     # Values, or chosen events and the passages in them.
     MAX_VALUES = 50
-    MAX_FINDERS = 1_000
+    MAX_FINDERS = 400
     MAX_LINES = 20
     MAX_RELATED = 50
     # A second place to read each value back from, in case the first one changes.
@@ -43,7 +43,7 @@ module TextRemovals
       @target.check_located!
       raise Error, "nothing was found" if needles.empty?
       limit = @target.kind == "events" ? MAX_FINDERS : MAX_VALUES
-      raise Error, "that matches more than #{limit} different values. Narrow it down" if needles.length > limit
+      raise Error, "that matches more than #{limit} different values. Choose fewer at a time" if needles.length > limit
 
       plan = sessions.map { |session| look_in(session, needles) }
       count = plan.sum { |entry| entry["matches"] }
@@ -85,7 +85,7 @@ module TextRemovals
         next unless edit.changed?
 
         needles.each_with_index do |needle, index|
-          next if needle.is_a?(Event) || kept[index] >= LOCATORS_PER_VALUE || (span = Spans.of(text, needle).first).nil?
+          next if needle.is_a?(Event) || kept[index] >= LOCATORS_PER_VALUE || (span = Spans.of(text, needle, json: document.json).first).nil?
 
           kept[index] += 1
           @locators << locator(session, document, needle, index, text, span)

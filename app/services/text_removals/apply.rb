@@ -77,7 +77,10 @@ module TextRemovals
 
       missing = @removal.locators.any? { |locator| locator["session_id"] == id && !@values.key?(locator["value"]) }
       # Interrupted after this session was changed, so its own copies are gone.
-      return outcome if missing && outcome["removed"].positive?
+      if missing && outcome["removed"].positive?
+        return outcome.merge("unscanned" => [ "Interrupted after the text was replaced, so it was not searched a second time" ])
+      end
+
       return outcome.merge("skipped" => "it changed since the preview. Preview again") if missing
 
       ROUNDS.times do

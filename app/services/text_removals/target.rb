@@ -137,15 +137,26 @@ module TextRemovals
 
     private
 
+    # Documents come stored transcript first, so an event is located there and then learnt
+    # more about from the runtime's own files.
     def discover_events(session_id, document)
-      return [] unless document.transcript?
+      return [] unless document.json == :lines
 
-      @references.select { |reference| reference.session == session_id && reference.agent == document.agent }.flat_map do |reference|
-        event, passages = Event.locate(reference, document.text)
-        next [] if event.nil?
-
-        @located << reference
-        [ event, *(passages if @copies) ]
+      @events ||= {}
+      mine = @references.select { |reference| reference.session == session_id }
+      mine.flat_map do |reference|
+        if document.transcript? && reference.agent == document.agent
+          event = Event.locate(reference, document.text, copies: @copies) or next []
+          @located << reference
+          @events[reference] = event
+          [ event, *event.passages ]
+        elsif document.file? && (event = @events[reference])
+          known = event.passages
+          event.learn(document.text)
+          event.passages - known
+        else
+          []
+        end
       end
     end
 
