@@ -15,6 +15,9 @@ Rails.application.config.filter_parameters += [
   # A follow-up's inline attachments (base64 file contents): megabytes per line, and
   # whatever the person attached.
   :attachments,
+  # What an operator is removing from stored sessions, and the words that locate it
+  # (TextRemovalsController, and `after` on remove_session_text).
+  :removal_value, :removal_after, /\Aafter\z/,
   # A signed merge approval (MergeAttestations) on its way into
   # submit_merge_attestation: spent on arrival and five minutes long, but a
   # credential while it lives.

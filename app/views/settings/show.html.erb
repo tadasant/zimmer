@@ -185,6 +185,15 @@
         </div>
       </div>
 
+      <!-- Remove text Section -->
+      <div id="text-removal-settings" class="bg-white shadow-sm rounded-lg border border-gray-200 px-4 py-5 sm:px-6">
+        <h2 class="text-lg font-medium text-gray-900">Remove text from sessions</h2>
+        <p class="mt-1 text-sm text-gray-500">
+          Permanently take a sensitive value out of the transcripts, logs and files Zimmer keeps for sessions you choose.
+          <%= link_to "Remove text", text_removals_path, class: "text-indigo-600 hover:text-indigo-800" %>
+        </p>
+      </div>
+
       <!-- Pre-warming Section -->
       <div id="prewarming-settings" class="bg-white shadow-sm rounded-lg border border-gray-200">
         <div class="px-4 py-5 sm:px-6 border-b border-gray-200">

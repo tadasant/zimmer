@@ -25,6 +25,8 @@ module Mcp
   #                    Zimmer (MergeAttestations). OPT-IN
   #   prewarming     → read the pre-warming report and move the pool sizes in
   #                    small, spaced steps (PrewarmingKnobs). OPT-IN
+  #   text_removals  → permanently remove chosen text from stored sessions
+  #                    (TextRemovals). OPT-IN: it cannot be undone
   #   browser_page   → the page in the calling session's browser tab
   #                    (BrowserInteractive): its WebMCP tools, reading it,
   #                    acting on it. OPT-IN: what the
@@ -54,7 +56,7 @@ module Mcp
     # included — but deliberately outside the default-everything set, the way
     # COMPOSITE_GROUPS is. A group lands here when the cost of every unscoped
     # connection carrying its write tools outweighs the convenience.
-    OPT_IN_GROUPS = %w[gate_decisions work_backlog outcome_analyses settings external_apps root_data live_conversations operating_costs merge_attestations browser_page prewarming].freeze
+    OPT_IN_GROUPS = %w[gate_decisions work_backlog outcome_analyses settings external_apps root_data live_conversations operating_costs merge_attestations browser_page prewarming text_removals].freeze
 
     # A composite group is a curated cut across domain groups, never part of
     # "no groups". `live_mode` is the one a Live conversation's own `zimmer-live`
@@ -432,7 +434,13 @@ module Mcp
       # entry is safe to give an unattended session. Every call, a no-change review
       # included, leaves a PrewarmingDecision.
       Definition.new(klass: "Mcp::Tools::GetPrewarmingReport", group: "prewarming", write: false),
-      Definition.new(klass: "Mcp::Tools::SetPrewarmingKnobs", group: "prewarming", write: true)
+      Definition.new(klass: "Mcp::Tools::SetPrewarmingKnobs", group: "prewarming", write: true),
+
+      # Removing sensitive text from stored sessions (TextRemovals). OPT-IN and a group of
+      # its own, so a session can only destroy part of a record when whoever started it
+      # gave it exactly that. One tool for all three steps, since a preview is of no use
+      # to a connection that may not confirm it.
+      Definition.new(klass: "Mcp::Tools::RemoveSessionText", group: "text_removals", write: true)
     ].freeze
 
     module_function

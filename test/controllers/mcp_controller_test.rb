@@ -195,7 +195,8 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     # WorkBacklogPinsController and WorkBacklogRemovalsController.
     everything = Mcp::Registry::VALID_GROUPS.join(",")
     all_tools = rpc("tools/list", path: "/mcp?tool_groups=#{everything}")["result"]["tools"].map { |t| t["name"] }
-    assert_empty all_tools.grep(/pin|place|remove|start_now|promote/)
+    # remove_session_text edits stored transcripts and knows nothing of the backlog.
+    assert_empty all_tools.grep(/pin|place|remove|start_now|promote/) - [ "remove_session_text" ]
   end
 
   # The Live Mode assistant's surface over the wire: six tools, and the

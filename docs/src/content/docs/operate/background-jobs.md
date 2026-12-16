@@ -433,6 +433,10 @@ No section of the report reads the secret store.
 It is on `/health` (*Transcript Storage*), in `GET /api/v1/health`, in `get_system_health`, and every
 row is at `/supervisor/transcript_copies`.
 
+**Removing text from a session does not change its old copies.** The session's digest changes, so it is
+copied again and the old copy can no longer be restored, but the old object stays in the bucket until
+you delete it. [Removing text](/operate/removing-text/#what-it-cannot-reach) lists them.
+
 **Deleting a session keeps its copy.** The row has no foreign key and outlives the session.
 
 ### Purging and restoring

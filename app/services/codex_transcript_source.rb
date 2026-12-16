@@ -81,6 +81,20 @@ class CodexTranscriptSource < TranscriptSource
     fallback_transcript(transcript_directory, session)
   end
 
+  # Every rollout this session wrote: the one its current thread names, and earlier ones
+  # (Codex starts a new file when a resume fails), known by the clone they were run in.
+  #
+  # @return [Array<String>]
+  def rollouts_of(session)
+    directory = transcript_directory
+    return [] unless directory && file_system.directory?(directory)
+
+    named = session.session_id.present? ? rollout_glob(directory, session.session_id) : []
+    return named if session.working_directory.blank?
+
+    named | rollout_glob(directory, "*").select { |path| rollout_cwd(path) == session.working_directory }
+  end
+
   # @see TranscriptSource#read_raw
   #
   # Transparently decompresses `.zst` rollouts; `.jsonl` files are read as-is.

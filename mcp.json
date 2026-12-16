@@ -149,6 +149,15 @@
       "X-API-Key": "${ZIMMER_PROD_API_KEY}"
     }
   },
+  "zimmer-text-removals": {
+    "title": "Zimmer Text Removal",
+    "description": "Zimmer's native MCP server, scoped to one tool: remove_session_text previews and then permanently removes chosen sensitive text (payment card numbers, or whatever follows a label) from everything Zimmer keeps for the sessions named, without the text ever being written into a tool call. It cannot be undone. text_removals is an opt-in tool group; attach this only to a session a person asked to do a removal.",
+    "type": "streamable-http",
+    "url": "https://zimmer.example.com/mcp?tool_groups=text_removals",
+    "headers": {
+      "X-API-Key": "${ZIMMER_PROD_API_KEY}"
+    }
+  },
   "zimmer-external-apps": {
     "title": "Zimmer plugins",
     "description": "Zimmer's native MCP server, scoped to Zimmer plugins (external apps): search_external_apps lists them with their trigger allowlists and keys, and action_external_app registers, edits, enables or disables and deletes them, and mints and revokes their keys. A minted key's secret is returned once. A plugin key can only list and invoke its allowlisted triggers, on POST /mcp/external_app or /api/v1/external_app; every other route refuses it. external_apps is an opt-in tool group, so this is the only catalog entry that reaches these tools — attach it only for work that is asked to register or rotate a plugin.",

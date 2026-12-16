@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_13_230000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_16_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1619,6 +1619,24 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_230000) do
     t.datetime "updated_at", null: false
     t.index ["asc_id"], name: "index_testflight_feedbacks_on_asc_id", unique: true
     t.index ["kind", "submitted_at"], name: "index_testflight_feedbacks_on_kind_and_submitted_at"
+  end
+
+  create_table "text_removals", force: :cascade do |t|
+    t.string "status", default: "previewed", null: false
+    t.string "target", null: false
+    t.bigint "session_ids", default: [], null: false, array: true
+    t.integer "match_count", default: 0, null: false
+    t.integer "removed_count", default: 0, null: false
+    t.jsonb "plan", default: {}, null: false
+    t.jsonb "locators", default: [], null: false
+    t.jsonb "result", default: {}, null: false
+    t.string "previewed_by", null: false
+    t.string "confirmed_by"
+    t.datetime "confirmed_at"
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["finished_at"], name: "index_text_removals_on_finished_at", where: "(finished_at IS NOT NULL)"
   end
 
   create_table "token_usage_backfills", force: :cascade do |t|

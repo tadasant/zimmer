@@ -100,6 +100,8 @@ Rails.application.routes.draw do
     # The pre-warming decision ledger (PrewarmingDecision). Read-only: rows are
     # appended by the Settings page, REST and `set_prewarming_knobs`.
     resources :prewarming_decisions, only: [ :index, :show ]
+    # Read-only: who removed text from which sessions.
+    resources :text_removals, only: [ :index, :show ]
     resources :webhook_deliveries, only: [ :index, :show ]
     # Read-only: what Zimmer's MCP server publishes as MCP Events, and who hears it (SessionEvents).
     resources :session_events, only: [ :index, :show ]
@@ -676,6 +678,11 @@ Rails.application.routes.draw do
   get "inference", to: "inference#show", as: :inference
   # How often a session start took something warm, and what it saved.
   get "prewarming", to: "prewarming#show", as: :prewarming
+
+  # Remove chosen text from stored sessions: preview, then confirm (TextRemovals).
+  resources :text_removals, only: [ :index, :show, :create ] do
+    post :confirm, on: :member
+  end
   # The surface was called Quotas until it grew a Pi tab that has no quota in
   # it. The old address is kept — permanently, not as a deprecation window —
   # because it is in the wild: Slack messages, alert bodies, and the runbooks
