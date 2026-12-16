@@ -19,8 +19,8 @@ schema or behavior moves with it. Line numbers are from `main` at `ed8fd133` (20
 The request also asked for candid feedback. It is in [Feedback](#feedback), and the short version
 is here so the design can be read against it:
 
-1. **Yes to one record and one answer path.** Three approval flows have three different proofs
-   today, and the newest has none.
+1. **Yes to one record and one answer path.** Approvals are proven three different ways today,
+   and one of those ways says nothing about a person.
 2. **The protocol gives the form, not the hard parts.** MCP elicitation defines a question shape
    and three answers. It says nothing about who answered, how long an answer waits, or how a
    second party checks it. Zimmer has to own those, whatever the wire looks like.
@@ -48,11 +48,11 @@ Zimmer already stores and answers elicitations. The prose is
 - **It has a clock.** The default window is 60 minutes and no deadline may exceed 7 days
   (`elicitation.rb:35`, `:51-52`). A request with no `expires_at` is invisible to both scopes
   (`elicitation.rb:77-81`).
-- **In practice the wait is minutes.** Claude Code's idle timeout is set to the window plus five
-  minutes ([limitations](../src/content/docs/limitations.md), "Claude Code gives up on a prompt
+- **A blocked call cannot wait long.** Claude Code's idle timeout is set to the window plus five
+  minutes, about an hour by default ([limitations](../src/content/docs/limitations.md), "Claude Code gives up on a prompt
   longer than the instance window", line 5357). strad's confirmation, the one server-originated
   case outside Zimmer, sizes its request from the slug's own call timeout, which its examples
-  set to four minutes (`tadasant/strad`, `src/gateway/elicitation.ts` and
+  set to four minutes, so in practice that wait is minutes (`tadasant/strad`, `src/gateway/elicitation.ts` and
   `docs/src/content/docs/servers/confirmations.md`, read 2026-12-16).
 - **It is not MCP elicitation on the wire.** It is the elicitation payload carried over an HTTP
   side channel (`@pulsemcp/mcp-elicitation`'s fallback), because headless Claude Code advertises
@@ -89,7 +89,7 @@ Zimmer already stores and answers elicitations. The prose is
 - Both routes end in `Sessions::AuthorizeMerge`, which refuses a PR that is not open and green,
   claims `merge_authorized_prs` under a row lock, and sends the holding session a message that
   starts `[HUMAN-AUTHORIZED MERGE]` (`app/services/sessions/authorize_merge.rb:102-145`,
-  `lib/automated_prompts.rb:474`).
+  `lib/automated_prompts.rb:473`).
 - **The message is what the merging session acts on. The proof is a separate `HumanMessage`
   row.** The code says so itself: the marker "is NOT proof on its own — `action_session`'s
   `follow_up` delivers any text, marker included" (`authorize_merge.rb:23-26`). The row is
@@ -106,7 +106,8 @@ Zimmer already stores and answers elicitations. The prose is
 
 ### Text removal
 
-- `remove_session_text` previews, then confirms, then reports status, all in one tool
+- `remove_session_text` previews, confirms and reports status, all in one tool (it also lists a
+  session's events)
   (`app/services/mcp/tools/remove_session_text.rb:53-60`). The group is opt-in
   (`app/services/mcp/registry.rb:59`, `:439-443`).
 - **The merged code requires no human step.** `confirm!` checks that the preview is fresh, that
@@ -117,8 +118,8 @@ Zimmer already stores and answers elicitations. The prose is
   (`remove_session_text.rb:132-136`).
 - The docs describe this accurately: "Anyone who can open the web UI, and any MCP connection that
   names the `text_removals` group" (`docs/src/content/docs/operate/removing-text.md:182-184`).
-- The merge gate held the PR that added it (#1807) for exactly this, and the hold was released by
-  a human merging it, not by a code change. The same removal can rewrite `HumanMessage` content
+- The merge gate held the PR that added it (#1807) for exactly this. The PR merged with no code
+  change after the hold. The same removal can rewrite `HumanMessage` content
   (`app/services/text_removals/documents.rb:40`), which is the record merge approval rests on.
 - What it does well: each location is bound to the previewed bytes by a keyed digest and skipped
   if it changed (`app/services/text_removals.rb:32-35`), previews expire after an hour (`:27`),
@@ -166,10 +167,10 @@ current, and from the draft, on 2026-12-16.
 - **Three answers.** `accept`, `decline`, `cancel`. Only a form `accept` carries `content`.
 - **Secrets are out of form mode.** "Servers MUST NOT use form mode elicitation to request
   sensitive information such as passwords, API keys, access tokens, or payment credentials."
-- **Delivery changed in 2026-07-28.** A server no longer sends `elicitation/create` to the
-  client. It answers the tool call with an `InputRequiredResult` carrying the request, and the
-  client retries the call with the answer. The `elicitationId` field and the completion
-  notification that 2025-11-25 had are gone.
+- **Delivery changed in 2026-07-28.** `elicitation/create` is no longer a request the server
+  sends to the client. The server answers the tool call with an `InputRequiredResult` carrying
+  it, and the client retries the call with the answer. The `elicitationId` field and the
+  completion notification that 2025-11-25 had are gone.
 - **The long-running form is a separate extension.** `io.modelcontextprotocol/tasks` lets a
   server return a durable task handle; a task that needs a person moves to `input_required` and
   the client answers with `tasks/update`. Its overview names "human approvals" as a use.
@@ -220,9 +221,16 @@ Statuses stay the protocol's five. `withdrawn` (the raiser took it back) and `su
 subject changed: a new commit on the PR, the PR merged elsewhere) both resolve as `cancel`, with
 the reason in `resolution_reason`. A server polling sees a vocabulary it already knows.
 
-A `durable` elicitation has no clock by default. That means `expires_at` becomes nullable and the
-`active` scope (`elicitation.rb:84`) is redefined as "pending and not past a deadline, if there is
-one". A durable request ends by being answered, withdrawn or superseded, not by timing out.
+A `durable` elicitation has no clock by default. The column already allows null; what changes is
+the default every new row gets (`elicitation.rb:81`) and the scopes, which today ignore a row with
+no deadline. A durable request ends by being answered, withdrawn or superseded.
+
+A durable elicitation must not block its session. Today every create runs
+`sync_elicitation_blocking_state!`, which marks a `running` session as blocked whenever an active
+request exists (`elicitation.rb:104`, `session_state_machine.rb:1253-1261`). Raised mid-turn, a
+durable request would set that marker on a turn that is about to end, and its answer would later
+flip the session to `running` with no process. So the marker logic keeps a scope of its own,
+blocking requests only, and durable ones are counted by a separate scope that the board reads.
 
 Decisions with several items get a child table, `elicitation_items`:
 
@@ -263,7 +271,7 @@ sequenceDiagram
     participant U as Person
 
     A->>M: tool call (arguments)
-    M->>Z: POST token route, delivery: durable,<br/>subject: digest of the arguments
+    M->>Z: POST token route, delivery: durable,<br/>subject: a digest of the arguments
     Z-->>M: 201 pending, request id
     M-->>A: "waiting on approval E — call again with approval: E"
     Note over A: turn ends. Session rests in needs_input. No process.
@@ -272,12 +280,12 @@ sequenceDiagram
     Z->>A: message: "E was answered" (starts a turn)
     A->>M: tool call (same arguments, approval: E)
     M->>Z: GET token route / E
-    Z-->>M: accept, subject_digest, answered_via, human-verified
-    Note over M: recompute the digest from THIS call's arguments.<br/>Mismatch = refuse.
+    Z-->>M: accept, subject, answered_via, human-verified
+    Note over M: digest THIS call's arguments and compare<br/>with the one in subject. Mismatch = refuse.
     M-->>A: result
 ```
 
-The message in step 9 is a wake-up, not the proof. The server never trusts the agent's word that
+The message in step 7 only wakes the session. It proves nothing. The server never trusts the agent's word that
 approval was given: it reads the answer from Zimmer and checks it against the arguments it is
 about to act on. This is the same idea as the specification's retry with `requestState`, done
 over the side channel Zimmer already has.
@@ -311,11 +319,11 @@ client; see [phase 5](#7-migration-plan).
 | --- | --- | --- |
 | `needs_input`, process alive and blocked | The server's next poll reads it. Session returns to `running`. Today's path. | n/a |
 | `needs_input`, no process | n/a | Delivered as a message. The session resumes on a new process with its transcript. |
-| `waiting`, asleep on a wake | n/a | Queued, and the queue wakes it. `EnqueuedMessage` already schedules a drain for an idle session (`authorize_merge.rb:52-57`). |
+| `waiting`, asleep on a wake | n/a | Queued, and the queue wakes it. `EnqueuedMessage` already schedules a drain for an idle session (`authorize_merge.rb:52-57`). The drain declines a session that is dormant by design, such as one held in the spot queue; its answer waits with it. |
 | `running`, mid-turn | n/a | Queued to the turn boundary. Never an interrupt. |
-| `failed` | n/a | Delivered; `resume` accepts `failed`. |
+| `failed` | n/a | Needs new code. Today the message would queue and nothing would drain it, because the drain runs only for an idle session. Proposed: the answer resumes the session, which `resume` allows from `failed`. |
 | `archived` | n/a | Archiving withdraws the session's pending elicitations, with the same refusal an archive gives for queued messages unless forced. A `lineage` approval already answered stays usable by the rest of the graph. |
-| blocked, but the process died | Detected by the existing sweep. The request is marked `stranded` and its form is disabled, so nobody answers into a corpse. | n/a |
+| blocked, but the process died | Needs a new check. Today nothing looks at whether the process is alive: the request stays answerable until its deadline, and the sweep acts only once no active request remains. Proposed: the session monitor marks the request `stranded` when the process exits, and its form is disabled. | n/a |
 
 The delivery path for durable answers is the one `Sessions::AuthorizeMerge` already uses
 (`AutomatedSessionMessage`): immediate to a session at rest, queued otherwise.
@@ -329,7 +337,7 @@ told what happened. It is never the carrier of the approval.
 
 **Text removal.**
 
-- The MCP tool loses `confirm`. It keeps `preview` and `status`.
+- The MCP tool loses `confirm`. It keeps `preview`, `status` and `list_events`.
 - A preview raises a `text_removal` elicitation on the calling session, origin `zimmer`, with the
   removal id, the session ids and the match count as its subject. The elicitation's deadline is
   the preview's (`PREVIEW_TTL`).
@@ -348,6 +356,11 @@ told what happened. It is never the carrier of the approval.
   decision `hold`, which Live Mode already reads to say "the merge gate held it"
   (`live_conversations/authorize_merge.rb:208-214`). Fallback: the holding session raises it with
   `raise_elicitation`, naming only the PR.
+- **Also raised on demand.** Today's button works for any open, green PR, held or not
+  (`authorize_merge.rb:102-108`). That must survive: pressing Merge on a PR with no pending
+  request raises one and answers it in the same step.
+- **An accept re-checks the PR.** If it is no longer open and green when the answer arrives, the
+  accept is refused with the reason and the request stays pending.
 - **Subject**: repo, PR number, head SHA, and the gate's stated reasons. A new commit supersedes
   it and raises a fresh one. A merge or a close supersedes it and raises nothing.
 - **Accept** calls `Sessions::AuthorizeMerge` with `head_sha`, which that service already accepts
@@ -397,7 +410,7 @@ plus the session drawer, and [asks](#open-questions).
 | **REST** | Per-session index. | `GET /api/v1/elicitations?status=pending` across sessions. |
 | **iOS** | Prompt cards per session; a separate Merge button. | One list across sessions. Merge is an elicitation like the others. |
 | **Live Mode** | `authorize_merge` only. No way to answer an elicitation. | A general `answer_elicitation` function on `ToolBridge` only, built from `authorize_merge`'s rules: Zimmer composes the read-back, the yes must be a fresh authored turn, an agent-written conversation cannot answer. Limited to kinds marked answerable by voice. |
-| **CarPlay** | Two templates, and source guards against anything else. | No new template. Decisions reach the car only as Live Mode speech. |
+| **CarPlay** | A home grid, the call screen and a voice-settings list, with source guards against anything else. | No new template. Decisions reach the car only as Live Mode speech. |
 
 A pending elicitation also gives the CarPlay-fit mark a fact instead of a guess: a session whose
 only ask is a yes/no is `decision`, without an LLM reading its transcript.
@@ -415,7 +428,8 @@ written.** Today it is neither. Three properties make it so.
 
 - An `accept` is taken only at a boundary that establishes a person: the web UI, the iOS app on a
   grant that acts as its human, an authored Live Mode turn in an untainted conversation, a
-  verified signed approval. These are the boundaries `HumanMessageCapture` already recognizes.
+  verified signed approval. This is a subset of the boundaries `HumanMessageCapture` recognizes.
+  It also records Slack messages and messages from any OAuth client acting for the person.
 - The answer and its `HumanMessage` are written in one transaction, through
   `HumanMessageCapture`. If the record cannot be written, the accept fails. Today's merge path
   does the opposite: it acts, then records if it can.
@@ -425,7 +439,10 @@ written.** Today it is neither. Three properties make it so.
   test, because closed-loop testing of a gated server is a real need. It cannot be a per-request
   flag: the party raising the request is the party being gated.
 - An OAuth client acting for the person is not a person for this purpose. It can be steered by
-  what it reads, and the limitations page already says a gate may misread its messages.
+  what it reads, and the limitations page already says a gate may misread its messages. The
+  channel on the `HumanMessage` cannot tell the two apart: the iOS app's merge press is recorded
+  on the same `assistant` channel. The test is the grant itself, first-party app or not, which
+  `require_a_person_on_the_app` already applies. That is why `answered_via` is its own column.
 
 **The raiser cannot be the answerer.** A session token cannot reach `respond` today
 (`api/v1/elicitations_controller.rb:39-41`). The same holds for `raise_elicitation`: the tool
@@ -435,8 +452,9 @@ that raises is on a group that has no way to accept.
 
 - `subject_digest` covers the message, the schema and the subject. The answering request carries
   the digest it was shown, so a stale page cannot accept changed content. The question is frozen.
-- A relying party recomputes the digest from what it is about to do: the server from the call's
-  arguments, the merge from the PR's head commit, the executor from the item it is depositing.
+- A relying party checks the subject against what it is about to do: the server against the
+  call's arguments, the merge against the PR's head commit, the executor against the item it is
+  depositing.
 - Items are claimed atomically. A void subject supersedes the request.
 - Checking means reading Zimmer (`get_elicitation`, or the poll response), never reading a
   message. For a party outside Zimmer, the `MergeAttestations` token generalizes: a short-lived
@@ -481,8 +499,10 @@ Docs that change with each phase: `sessions/elicitation.md`, `sessions/lifecycle
 
 ### Where the idea is strong
 
-- **It names a real gap.** Three approvals, three proofs: a signed token, a row written
-  afterwards, and a count the caller repeats. Each new flow will invent a fourth.
+- **It names a real gap.** The approvals in the code have three different proofs: a signed token
+  (a merge between deployments), a row written afterwards (a local merge), and a count the
+  caller repeats (text removal). Secret provisioning has a convention and no mechanism. Each new
+  flow will invent another.
 - **The substrate is mostly here.** The record, the form renderer, the push, the token route, the
   iOS sheet and the stranded-request handling all exist. So does the proof primitive,
   `HumanMessage`. The work is joining them.
@@ -507,8 +527,8 @@ Docs that change with each phase: `sessions/elicitation.md`, `sessions/lifecycle
   protocol on the wire, and for a headless runtime it cannot be. What the protocol contributes is
   a form schema and three verbs. Durability, identity, proof and reuse are all Zimmer's to build.
 - **The specification is moving.** Elicitation was a server-to-client request in 2025-11-25 and
-  is a result-and-retry in 2026-07-28, with an id field added and removed in between. Tasks moved
-  from core to an extension. Borrow the vocabulary; do not tie the core record to the wire shape.
+  is a result-and-retry in 2026-07-28. The id field that 2025-11-25 added is gone in 2026-07-28.
+  Tasks were experimental in core and are an extension now, per the 2026-07-28 changelog. Borrow the vocabulary; do not tie the core record to the wire shape.
 - **A uniform one-tap answer invites approval fatigue.** Merging a reviewed PR and permanently
   erasing stored text should not feel the same. Every prompt also pushes, regardless of the
   session's opt-in. More kinds on one path means more pushes and faster taps. Friction should
@@ -540,7 +560,7 @@ Docs that change with each phase: `sessions/elicitation.md`, `sessions/lifecycle
 8. **Do Slack, or an OAuth client acting for the person, count as a person for answers?**
    Proposed: no.
 9. **Who raises the merge approval?** Zimmer, from the ledger, is cleaner. It depends on the gate
-   recording every hold there.
+   recording every hold there. A repository with no gate gets one only on demand.
 10. **Should strad enforce the secret approval itself**, or does the executing agent keep
     checking it?
 11. **Are signed receipts needed now**, or only when a second system first has to rely on one?
