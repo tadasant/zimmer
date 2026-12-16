@@ -20,6 +20,7 @@ module Mcp
         - Check for stuck sessions or failed jobs
         - See which of the worker's agent processes are alive, blocked in the kernel, or have written
           nothing yet, and how old that reading is
+        - Check whether iPhone push notifications are configured and whether Apple is accepting them
         - Verify CLI tools are properly installed
         - Check whether the Parameter Store namespace migration has finished before dropping the
           pre-rename read path. The "Secret Store" section names the canonical namespace, any
@@ -52,6 +53,7 @@ module Mcp
           *in_flight_lines(report),
           *agent_process_lines(report),
           *trigger_poller_lines(report),
+          *push_lines(report),
           *cron_freshness_lines(report),
           *inbound_event_lines(report),
           *transcript_storage_lines(report),
@@ -204,6 +206,21 @@ module Mcp
         # to say, including why the section could not be read.
         headline = status.status == :healthy || rows.empty? ? status.message : status.status.to_s
         [ "- **Trigger polling:** #{headline}", *rows ]
+      end
+
+      # The iPhone Push card on /health: whether pushes are getting through, then the last accepted
+      # push and the last refusal. Always present, so "not configured" is an answer.
+      def push_lines(report)
+        push = report[:push_health] || {}
+        return [] if push[:status].nil?
+
+        lines = [ "- **iPhone push:** #{push[:status].message}" ]
+        return lines if push[:state] == "unknown"
+
+        refusal = push[:last_refusal]
+        lines << "  - Configured: #{{ true => 'yes', false => 'no' }.fetch(push[:configured], 'not known until the next push')}; registered phones: #{push[:registered_phones]}"
+        lines << "  - Last accepted push: #{push[:last_accepted_at]&.utc&.iso8601 || 'never'}"
+        lines << "  - Last refusal: #{refusal ? "#{refusal[:at].utc.iso8601}, #{Apns::DeliveryReport.describe_refusal(refusal[:status], refusal[:reason])} (#{refusal[:environment]})" : 'none'}"
       end
 
       # Whether each webhook source is delivering, and whether the poller has had to fire for it —

@@ -116,6 +116,104 @@ class ApnsServiceTest < ActiveSupport::TestCase
     assert_equal 2, result[:failed]
   end
 
+  # ---- What Apple answered, recorded across services ----------------------------
+
+  INVALID = [ 403, { reason: "InvalidProviderToken" }.to_json ].freeze
+
+  # One push the way a job sends it: a service of its own, sharing nothing in memory.
+  def push(*responses)
+    ApnsService.reset_provider_tokens!
+    ApnsService.new(config: @config, transport: FakeTransport.new(*responses)).send_to_all(**@payload)
+  end
+
+  def apns_lines(level)
+    lines = []
+    Rails.logger.stubs(level).with { |line = nil, *| lines << line.to_s if line.to_s.start_with?("[apns]"); true }
+    yield
+    lines
+  ensure
+    Rails.logger.unstub(level)
+  end
+
+  test "refused credentials are one ERROR per streak, however many services and phones are refused" do
+    @dev_build.destroy!
+    second = ApnsDevice.register!(token: "c" * 64, environment: ApnsDevice::PRODUCTION, grant: nil)
+
+    errors = apns_lines(:error) { 3.times { push(INVALID, INVALID) } }
+
+    assert_equal 1, errors.size, errors.inspect
+    assert_includes errors.first, "403 InvalidProviderToken"
+    %w[APNS_AUTH_KEY_P8 APNS_KEY_ID APNS_TEAM_ID].each { |name| assert_includes errors.first, name }
+    [ @config.key_id, @config.team_id, @phone.token_hint, second.token_hint ].each { |value| assert_not_includes errors.first, value }
+    assert_equal 6, ApnsDeliveryStatus.find_by!(environment: "production").refusals_since_accepted
+  end
+
+  test "an accepted push ends the streak, so a later refusal is a new ERROR" do
+    @dev_build.destroy!
+
+    assert_equal 1, apns_lines(:error) { push(INVALID) }.size
+    assert_empty apns_lines(:error) { push([ 200, "" ]) }
+    status = ApnsDeliveryStatus.find_by!(environment: "production")
+    assert_equal [ 0, nil ], [ status.refusals_since_accepted, status.credentials_refused_since ]
+    assert_equal 1, apns_lines(:error) { push(INVALID) }.size
+    assert_empty apns_lines(:error) { push(INVALID) }
+  end
+
+  test "a key refused in one environment and accepted in the other is still one streak" do
+    answers = ->(env) { env == "sandbox" ? INVALID : [ 200, "" ] }
+    in_send_order = ApnsDevice.deliverable.order(:id).map { |device| answers.call(device.environment) }
+
+    errors = apns_lines(:error) { 3.times { push(*in_send_order) } }
+
+    assert_equal 1, errors.size
+    assert_includes errors.first, "every sandbox iOS push fails"
+  end
+
+  test "a refusal that is not about the credentials neither logs an ERROR nor ends a streak" do
+    @dev_build.destroy!
+    throttled = [ 429, { reason: "TooManyRequests" }.to_json ]
+
+    assert_empty apns_lines(:error) { push(throttled) }
+    assert_equal 1, apns_lines(:error) { push(INVALID) }.size
+    assert_empty apns_lines(:error) { push(throttled); push(INVALID) }
+  end
+
+  test "a dead device token is not a refusal of the credentials" do
+    @dev_build.destroy!
+
+    assert_empty apns_lines(:error) { push([ 410, { reason: "Unregistered" }.to_json ]) }
+    assert_empty ApnsDeliveryStatus.all
+    assert @phone.reload.disabled?
+  end
+
+  test "an expired provider token points at the clock rather than the key" do
+    @dev_build.destroy!
+    errors = apns_lines(:error) { push([ 403, { reason: "ExpiredProviderToken" }.to_json ]) }
+
+    assert_equal 1, errors.size
+    assert_includes errors.first, "check this server's clock"
+  end
+
+  test "a key refused for one environment is an ERROR, and does not mint a token per push" do
+    @phone.destroy!
+    service = ApnsService.new(config: @config, transport: FakeTransport.new([ 403, { reason: "BadEnvironmentKeyIdInToken" }.to_json ]))
+    ApnsService.expects(:reset_provider_tokens!).never
+
+    errors = apns_lines(:error) { service.send_to_all(**@payload) }
+    assert_equal 1, errors.size
+    assert_includes errors.first, "not valid for that environment"
+  end
+
+  test "an answer that cannot be recorded does not change what the push counted as" do
+    @dev_build.destroy!
+    ApnsDeliveryStatus.stubs(:record_acceptance!).raises(ActiveRecord::StatementInvalid)
+
+    assert_equal({ sent: 1, failed: 0, disabled: 0 }, push([ 200, "" ]))
+
+    ApnsDeliveryStatus.stubs(:record_refusal!).raises(ActiveRecord::StatementInvalid)
+    assert_empty apns_lines(:error) { assert_equal 1, push(INVALID)[:failed] }
+  end
+
   test "every notification type has its own generic alert" do
     assert_equal (SendPushNotificationJob::NOTIFICATION_TYPES + [ WorkBacklog::DecisionDigest::NOTIFICATION_TYPE ]).sort,
                  ApnsService::ALERT_BODIES.keys.sort
@@ -153,6 +251,16 @@ class ApnsServiceTest < ActiveSupport::TestCase
       .send_to_all(title: "t", body: "b", data: { session_id: 1, notification_type: "custom_message" })
 
     assert transport.requests.none? { |r| r[:headers].key?("apns-collapse-id") }
+  end
+
+  test "a corrected credential under the same key id is not answered with the old token" do
+    first = ApnsService.provider_token(@config)
+
+    @config.team_id = "TEAM654321"
+    second = ApnsService.provider_token(@config)
+    @config.signing_key = OpenSSL::PKey::EC.generate("prime256v1")
+
+    assert_equal 3, [ first, second, ApnsService.provider_token(@config) ].uniq.size
   end
 
   test "the provider token is reused inside its lifetime and replaced after" do

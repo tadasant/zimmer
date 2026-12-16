@@ -367,7 +367,7 @@ class HealthMonitorService
     post_deploy_task_health cron_health log_retention_health transcript_storage_health
     database_size_health inbound_event_health root_data_health operating_costs_health
     redis_password_health process_hiding_health
-    warm_clone_pool_health warm_process_pool_health slack_fast_route_health trigger_poller_health security_health
+    warm_clone_pool_health warm_process_pool_health slack_fast_route_health trigger_poller_health push_health security_health
   ].freeze
 
   # The sections `overall_status` summarizes. The others are absent on purpose, each for
@@ -700,6 +700,32 @@ class HealthMonitorService
     {
       pollers: [], github_rate_limit: [],
       status: HealthStatus.new(status: :warning, message: "Trigger poller health could not be read: #{e.message}")
+    }
+  end
+
+  # Whether iPhone pushes are getting through: configured or not, the last one Apple
+  # accepted, and its last refusal with the reason. See Apns::DeliveryReport.
+  #
+  # Not folded into `overall_status`. ApnsService logs an ERROR when Apple starts
+  # refusing the credentials, and that pages; push being off is how a deployment
+  # without an APNs key runs.
+  def push_health
+    report = Apns::DeliveryReport.report
+    level = case report[:state]
+    when *Apns::DeliveryReport::REFUSED_STATES then :warning
+    when Apns::DeliveryReport::UNTRIED then report[:configured] ? :healthy : :unknown
+    else :healthy
+    end
+    report.merge(status: HealthStatus.new(status: level, message: report[:message]))
+  rescue StandardError => e
+    raise if @raise_unreadable
+
+    @logger.warn("Push health could not be read", error: e.class.name)
+    message = "Push status could not be read: #{e.class}"
+    {
+      configured: nil, missing: [], state: "unknown", message: message, registered_phones: nil,
+      last_accepted_at: nil, last_refusal: nil, environments: [],
+      status: HealthStatus.new(status: :warning, message: message)
     }
   end
 
