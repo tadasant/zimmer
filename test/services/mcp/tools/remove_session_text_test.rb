@@ -35,6 +35,16 @@ class Mcp::Tools::RemoveSessionTextTest < ActiveSupport::TestCase
     assert_equal 1, found[:expected_count]
   end
 
+  test "events are listed without what they say, and removed by where they are" do
+    listed = call(action: "list_events", session_ids: [ @session.id ], from_event: 0, to_event: 0)
+    assert_equal [ "#{@session.id}:0.0" ], listed[:events].map { |event| event["ref"] }
+    assert_no_match(/gate/, listed.to_json)
+    assert_raises(Mcp::ToolError) { call(action: "list_events", session_ids: [ @session.id ], from_time: "yesterday") }
+    assert_raises(Mcp::ToolError) { call(action: "preview", events: [ "#{@session.id}:99" ]) }
+    assert_equal 1, call(action: "preview", events: [ "#{@session.id}:0" ])[:expected_count]
+    assert_raises(Mcp::ToolError) { call({ action: "preview", events: [ "#{@session.id}:0" ] }, allowed_agent_roots: "other") }
+  end
+
   test "it takes no literal value, and says why" do
     assert_not_includes Mcp::Tools::RemoveSessionText.input_schema.to_h.deep_symbolize_keys[:properties].keys, :value
     assert_match(/NEVER write the text/, Mcp::Tools::RemoveSessionText.description)

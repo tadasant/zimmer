@@ -22,6 +22,7 @@ class CreateTextRemovals < ActiveRecord::Migration[8.1]
       t.datetime :finished_at
       t.timestamps
     end
-    add_index :text_removals, :finished_at, where: "finished_at IS NOT NULL"
+    # What TranscriptRedactionCache asks for on every read of a long transcript.
+    add_index :text_removals, :updated_at, where: "confirmed_at IS NOT NULL"
   end
 end

@@ -27,30 +27,74 @@ whole old transcripts to object storage.
    - **Whatever comes after a label**, such as `gate code:`. You say how much to take: a run of
      digits, a number with spaces, a word, or the rest of the line. A transcript line number limits
      where the value is read from.
+   For a label, the preview says how many characters followed it. Check that: a word stops at a
+   quote or an angle bracket, so a password with one in it would be taken only in part.
+   - **Whole events**, by where they are. See [below](#removing-a-whole-event).
 3. Press **Preview**. You get a count and the places for each session, and never the text. Nothing
    has changed yet.
 4. Press **Remove**. The page shows the result when the job is done.
 
-**Short values need a label.** `731` is in almost every transcript, so it is removed only where it
-directly follows the label you give. A value found by its label that has nine or more letters and
+**Short values need a label, or a place.** `731` is in almost every transcript. With a label it is
+removed only where it directly follows that label. Without one, the preview lists the transcript events
+it is in (what each is, when, and how long), and you tick the ones to remove. Matches inside encoded
+images and files are left out: they are chance, and changing them would break the file. A value found by its label that has nine or more letters and
 digits is removed wherever it appears in the chosen sessions.
 
-The preview is good for an hour. If a session changed so much that the text is no longer where the
-preview found it, the removal stops and asks for a new preview.
+A value that long is also removed where it touches other letters, so removing a nine-letter word
+changes longer words that contain it.
+
+The preview is good for an hour. A session that changed so much that the text is no longer where the
+preview found it is skipped, and the result says to preview again.
+
+The list of events is on every preview, so you can always narrow a removal to the places you choose.
+
+## Removing a whole event
+
+Some text has no shape to search for: the last digits of a number, a date and a code in a sentence, or
+half a value an agent typed as a search pattern. Name the event instead.
+
+| Write | To remove |
+| --- | --- |
+| `101:57` | Event 57 of session 101 |
+| `101:57.0` | Only its first block |
+| `101:57-60` | Four events |
+| `101:toolu_abc` | That tool call and its result |
+| `101/a1b2:3` | Event 3 of subagent `a1b2` |
+
+The event loses everything it said. Its place in the conversation, its ids and its time stay, so the
+session still reads and resumes.
+
+Claude Code logs the same block more than once: a tool result again as `toolUseResult`, a tool call's
+input again as `wireToolInputs`, and any block again in an `api-request-blob` record. Every one of
+those is blanked with the event, matched by tool call id or thinking signature. A `tool-results/` file
+the result was written out to is emptied too. Text of 40 or more characters that the event said is also
+removed where it was copied word for word elsewhere in the session, such as a log line.
+
+A tool call and its result are two events. `101:57` removes one of them; `101:toolu_abc` removes both.
+
+**Event numbers and file lines.** An event is one line of the stored transcript, counted from 0, and is
+the number `get_session` shows. In the runtime's file on disk, event N is normally line N + 1, so
+`sed -n '58p'` prints event 57. The two can differ when Zimmer joined an earlier conversation in front
+of the file (Codex after a restart, or a Claude Code conversation that was given a new id). A removal
+does not depend on it: it finds the record in each file by its own id.
 
 ## Over MCP
 
-`remove_session_text` does the same in three calls: `preview`, `confirm`, `status`. It is in the
+`remove_session_text` does the same: `preview`, `confirm`, then `status`. It is in the
 opt-in `text_removals` tool group, which the `zimmer-text-removals` catalog entry names and no agent
 root carries by default.
 
 It does not accept the text itself. A tool argument is written into the calling session's own
-transcript, so an agent naming the value would store it again. It takes a `pattern`, or an `after`
-label with `take`, and optionally `at_session_id` and `at_line`.
+transcript, so an agent naming the value would store it again. It takes a `pattern`, an `after` label
+(with `take`, and optionally `at_session_id` and `at_line`), or `events`. `list_events` says what the
+events of a session are between two times or numbers, without what they say, so an agent can find one
+without reading the text into its own transcript.
 
 ```json
 { "action": "preview", "session_ids": [101, 102], "pattern": "payment_card" }
 { "action": "preview", "session_ids": [101, 102], "after": "gate code:", "take": "digits" }
+{ "action": "list_events", "session_ids": [101], "from_time": "2026-01-31T09:00:00Z", "to_time": "2026-01-31T09:05:00Z" }
+{ "action": "preview", "events": ["101:57", "101:toolu_abc", "101/a1b2:3"] }
 { "action": "confirm", "removal_id": 7, "expected_count": 12 }
 { "action": "status", "removal_id": 7 }
 ```
@@ -65,8 +109,9 @@ For each session you list:
 - the runtime's own transcript files, with the subagent transcripts and spilled tool results beside
   them, and every Codex rollout run in the session's clone;
 - the prompt, title, goal, notes, metadata and queued messages;
-- logs, human messages, elicitations, status summaries, session events, outcome analyses, workflow
-  inputs, Live Mode results and browser tool calls;
+- logs, human messages, elicitations, status summaries, session events, outcome analyses, cycle time
+  analyses, workflow inputs, the Live Mode result addressed to the session, and browser tabs and tool
+  calls;
 - prompts kept in finished background jobs;
 - the MCP server logs, the runtime's captured output, its state directory, the scratch directory and
   attached text files.
@@ -83,16 +128,20 @@ refuse the edited block on resume, and its signature carries the original in enc
   lists the `gs://` objects made from these sessions before the removal, for you to delete in the
   bucket.
 - **The session's git clone and home directory**, and anything it pushed, posted or sent elsewhere.
-  That includes messages to other sessions, gate decisions and root data.
-- **Binary files**: images, PDFs and databases, Codex's own included.
+  That includes messages to other sessions, gate decisions, root data, triggers, and what a
+  Live Mode conversation was told.
+- **Binary files**: images, PDFs and databases, Codex's own included. Text files that are not UTF-8
+  are left alone too, and the result says so. `.git` and `node_modules` directories are skipped.
 - **Live updates already broadcast** to open pages, which are kept for up to a day, and application
   logs and error reports.
 - **Sessions you did not list.** The preview names forks, children and parents you left out.
+- **Other mentions of a removed event.** Removing a tool result does not touch a later message that
+  repeats part of it in other words. Choose that event as well.
 - **Text in a changed form**, such as base64, or a value the agent spelled out in words.
 - The retired `category_feedback_events` table, which waits to be dropped.
 
-A file over 128 MB, or a directory with more than 4,000 files, is not read in full. The preview says
-so.
+A file over 128 MB, a directory with more than 4,000 files, or one Zimmer cannot open is not read in
+full. The preview or the result says so.
 
 The downloadable transcript archive is rebuilt from the changed sessions on its own, normally within
 the hour.
@@ -104,6 +153,10 @@ recovers a conversation. So the file on disk is rewritten in the same step as th
 paths read the cleaned file. A restore from object storage only accepts a copy that matches the
 session's current digest, which no copy from before the removal does. Each session is searched again
 after it is rewritten, and done again if anything came back.
+
+Each file is replaced whole, so an interruption cannot leave one half written. A removal that a
+deploy interrupts goes on from the session it had reached, and `TextRemovalSweepJob` restarts one
+whose job was lost.
 
 **A running session is skipped.** Its process holds the conversation in memory and is still writing
 the file. The preview shows the session as blocked. Pause it or wait for the turn to end, then

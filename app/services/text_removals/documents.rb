@@ -10,8 +10,9 @@ module TextRemovals
   # that previews a removal. Adding a table that stores what a session said means adding
   # it here.
   class Documents
+    # +json+ is how its text is JSON, if it is (Spans.replace).
     # +key+ finds the place again (a TextRemoval's locators hold it); +label+ is for people.
-    Document = Struct.new(:key, :label, :json_lines, :reader, :writer, :loaded, keyword_init: true) do
+    Document = Struct.new(:key, :label, :json, :reader, :writer, :loaded, :agent, keyword_init: true) do
       def text = @text ||= loaded || reader.call
 
       def write(text)
@@ -20,6 +21,11 @@ module TextRemovals
       end
 
       def main_transcript? = key == MAIN
+
+      # The stored transcript of the session, or of its subagent +agent+.
+      def transcript? = main_transcript? || !agent.nil?
+
+      def file_name = (File.basename(key) if key.start_with?("file:"))
     end
 
     MAIN = "transcript"
@@ -35,6 +41,7 @@ module TextRemovals
       "SessionEvent" => %w[data],
       "LiveBackgroundResult" => %w[message],
       "OutcomeAnalysis" => %w[root notes],
+      "OutcomeAnalysisBatchItem" => %w[error],
       "WorkflowRun" => %w[input resolved]
     }.freeze
 
@@ -49,9 +56,11 @@ module TextRemovals
     # Larger than any transcript seen. Read whole, so it bounds memory.
     MAX_FILE_BYTES = 128.megabytes
     MAX_FILES = 4_000
-    # Credentials, installed code, and version control, none of which is a record of
-    # what was said.
-    SKIPPED_NAMES = %w[.credentials.json .git node_modules vendor plugins skills].freeze
+    # Installed code and version control, none of which is a record of what was said.
+    SKIPPED_NAMES = %w[.credentials.json .git node_modules].freeze
+    # The same, inside the runtime's own state directory.
+    STATE = "Runtime state file"
+    STATE_SKIPPED_NAMES = (SKIPPED_NAMES + %w[plugins skills]).freeze
 
     attr_reader :unscanned
 
@@ -70,7 +79,8 @@ module TextRemovals
       subagents(&block)
       session_columns(&block)
       rows(&block)
-      browser_calls(&block)
+      browser(&block)
+      cycle_times(&block)
       jobs(&block)
       files(&block)
     end
@@ -91,16 +101,16 @@ module TextRemovals
     private
 
     def transcript
-      Document.new(key: MAIN, label: "Transcript", json_lines: true,
+      Document.new(key: MAIN, label: "Transcript", json: :lines,
         reader: -> { self.class.text(Session.normalize_transcript(Session.find(@session.id).transcript)) },
         writer: ->(text) { Session.find(@session.id).update!(transcript: text) })
     end
 
     def subagents
-      @session.subagent_transcripts.order(:id).pluck(:id).each do |id|
+      @session.subagent_transcripts.order(:id).pluck(:id, :agent_id).each do |id, agent|
         rows = SubagentTranscript.where(id: id)
         # `updated_at` is what TranscriptCopier and the archive decide "changed" by.
-        yield column(rows, "SubagentTranscript/#{id}", "transcript", "Subagent transcript", json_lines: true, touch: true)
+        yield column(rows, "SubagentTranscript/#{id}", "transcript", "Subagent transcript", json: :lines, touch: true).tap { |document| document.agent = agent }
         yield column(rows, "SubagentTranscript/#{id}", "description", "Subagent description", touch: true)
       end
     end
@@ -111,7 +121,7 @@ module TextRemovals
         yield column(rows, "Session", name, "Session #{name.humanize(capitalize: false)}", keep: name == "metadata" ? KEPT_METADATA : [])
       end
       # Built from the title, and a URL, so a marker does not belong in it.
-      yield Document.new(key: "Session.slug", label: "Session slug", json_lines: false,
+      yield Document.new(key: "Session.slug", label: "Session slug", json: nil,
         reader: -> { self.class.text(rows.pick(:slug)) },
         writer: ->(_text) { rows.update_all(slug: "session-#{@session.id}-#{SecureRandom.hex(3)}") })
     end
@@ -126,7 +136,7 @@ module TextRemovals
               next if value.blank?
 
               document = column(model.where(id: id), "#{name}/#{id}", attribute, "#{name.underscore.humanize} #{attribute.humanize(capitalize: false)}")
-              document.loaded = document.json_lines ? JSON.generate(value) : self.class.text(value)
+              document.loaded = document.json ? JSON.generate(value) : self.class.text(value)
               yield document
             end
           end
@@ -134,9 +144,22 @@ module TextRemovals
       end
     end
 
-    def browser_calls
+    def browser
+      BrowserLink.where(session_id: @session.id).order(:id).pluck(:id).each do |id|
+        %w[page_url page_title tools].each { |name| yield column(BrowserLink.where(id: id), "BrowserLink/#{id}", name, "Browser tab #{name.humanize(capitalize: false)}") }
+      end
       BrowserToolCall.where(browser_link_id: BrowserLink.where(session_id: @session.id).select(:id)).order(:id).pluck(:id).each do |id|
         %w[arguments result error].each { |name| yield column(BrowserToolCall.where(id: id), "BrowserToolCall/#{id}", name, "Browser tool call #{name}") }
+      end
+    end
+
+    # A hierarchy's analysis copies the title, or the start of the prompt, of each session
+    # in it.
+    def cycle_times
+      lane = JSON.generate([ { "session_id" => @session.id } ])
+      analyses = CycleTimeAnalysis.where(root_session_id: @session.id).or(CycleTimeAnalysis.where("lanes @> ?::jsonb", lane))
+      analyses.order(:id).pluck(:id).each do |id|
+        %w[title lanes].each { |name| yield column(CycleTimeAnalysis.where(id: id), "CycleTimeAnalysis/#{id}", name, "Cycle time #{name}") }
       end
     end
 
@@ -155,17 +178,17 @@ module TextRemovals
 
     # Written with `update_all`: several of these rows are read-only to the app, and none
     # of their callbacks should read a removal as something that happened in the session.
-    def column(rows, key, name, label, json_lines: false, touch: false, keep: [])
-      json = %i[json jsonb].include?(rows.klass.type_for_attribute(name).type)
-      Document.new(key: "#{key}.#{name}", label: label, json_lines: json || json_lines,
+    def column(rows, key, name, label, json: nil, touch: false, keep: [])
+      object = %i[json jsonb].include?(rows.klass.type_for_attribute(name).type)
+      Document.new(key: "#{key}.#{name}", label: label, json: object ? :document : json,
         reader: lambda {
           value = rows.pick(name)
-          value = value.except(*keep) if json && keep.any? && value.is_a?(Hash)
-          json ? (value.nil? ? "" : JSON.generate(value)) : self.class.text(value)
+          value = value.except(*keep) if object && keep.any? && value.is_a?(Hash)
+          object ? (value.nil? ? "" : JSON.generate(value)) : self.class.text(value)
         },
         writer: lambda { |text|
-          value = json ? JSON.parse(text) : text
-          value = value.merge((rows.pick(name) || {}).slice(*keep)) if json && keep.any?
+          value = object ? JSON.parse(text) : text
+          value = value.merge((rows.pick(name) || {}).slice(*keep)) if object && keep.any?
           changes = { name => value }
           changes["updated_at"] = Time.current if touch
           rows.update_all(changes)
@@ -210,7 +233,7 @@ module TextRemovals
         roots << [ "Runtime output file", File.join(directory, ClaudeCliAdapter::STDERR_LOG_FILENAME) ]
         roots << [ "Runtime output file", File.join(directory, PiRuntimeAdapter::STDERR_LOG_FILENAME) ]
       end
-      roots << [ "Runtime state file", ClaudeSessionConfigDirectory.path_for(@session.id) ]
+      roots << [ STATE, ClaudeSessionConfigDirectory.path_for(@session.id) ]
       roots << [ "Scratch file", SessionScratchDirectory.path_for(@session.id) ]
       roots << [ "Attached file", FileStorageService.new(session_id: @session.id).session_dir ]
       roots.reject { |_label, path| path.blank? }
@@ -218,25 +241,36 @@ module TextRemovals
 
     # The regular files under +root+. No symlink below it is followed; the root itself may
     # be one, because that is how an isolated session's transcripts are linked in.
+    #
+    # What cannot be opened is noted, never passed over: the preview runs in the web
+    # process and the removal in the worker, and they may not be able to read the same.
     def list(label, root)
-      return [] unless File.exist?(root)
-      return [ root ] if File.file?(root)
+      stat = File.stat(root)
+      return [ root ] if stat.file?
 
+      skipped = label == STATE ? STATE_SKIPPED_NAMES : SKIPPED_NAMES
       found = []
-      Find.find("#{root.chomp('/')}/") do |path|
-        name = File.basename(path)
+      Find.find("#{root.chomp('/')}/", ignore_error: false) do |path|
         stat = File.lstat(path)
         if stat.directory?
-          Find.prune if SKIPPED_NAMES.include?(name)
-        elsif stat.file? && !SKIPPED_NAMES.include?(name)
+          Find.prune if skipped.include?(File.basename(path))
+          unless File.readable?(path) && File.executable?(path)
+            @unscanned << "#{label}s: a directory could not be opened"
+            Find.prune
+          end
+        elsif stat.file? && !skipped.include?(File.basename(path))
           found << path
         end
         if found.length > MAX_FILES
           @unscanned << "#{label}s: more than #{MAX_FILES} files, only the first #{MAX_FILES} were read"
           return found.first(MAX_FILES)
         end
+      rescue Errno::ENOENT
+        next
       end
       found
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      []
     rescue SystemCallError => e
       @unscanned << "#{label}s could not be listed (#{e.class})"
       []
@@ -248,21 +282,33 @@ module TextRemovals
         @unscanned << "#{label} larger than #{MAX_FILE_BYTES / 1.megabyte} MB"
         return
       end
-      bytes = SessionUid::PathGuard.binread(path)
+      read = -> { SessionUid::PathGuard.binread(path).then { |raw| compressed ? Zstd.decompress(raw) : raw } }
+      bytes = read.call
       # An image or a database. Text inside one is not found, and it must not be rewritten.
-      return if !compressed && bytes.byteslice(0, 8192).include?("\0".b)
+      return if bytes.byteslice(0, 8192).include?("\0".b)
 
-      Document.new(key: "file:#{path}", label: label, json_lines: path.match?(/\.jsonl(\.zst)?\z/),
-        reader: lambda {
-          raw = SessionUid::PathGuard.binread(path)
-          self.class.text(compressed ? Zstd.decompress(raw) : raw)
-        },
-        writer: ->(text) { SessionUid::PathGuard.binwrite(path, compressed ? Zstd.compress(text) : text) })
+      format = format_of(path)
+      # A transcript is rewritten whatever it holds. Any other file in another encoding
+      # would be damaged by it.
+      unless format == :lines || bytes.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+        @unscanned << "#{label} that is not UTF-8 text"
+        return
+      end
+
+      Document.new(key: "file:#{path}", label: label, json: format,
+        reader: -> { self.class.text(read.call) },
+        writer: ->(text) { SessionUid::PathGuard.replace(path, compressed ? Zstd.compress(text) : text) })
     rescue Errno::ENOENT
       nil
     rescue SystemCallError => e
       @unscanned << "#{label} could not be read (#{e.class})"
       nil
+    end
+
+    def format_of(path)
+      return :lines if path.match?(/\.jsonl(\.zst)?\z/)
+
+      :document if path.end_with?(".json")
     end
 
     class << self

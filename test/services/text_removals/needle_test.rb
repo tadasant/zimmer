@@ -7,7 +7,13 @@ class TextRemovals::NeedleTest < ActiveSupport::TestCase
   CARD = "4111111111111111"
 
   def remove(text, value, label: nil)
-    TextRemovals::Spans.replace(text, TextRemovals::Spans.find(text, [ TextRemovals::Needle.new(value, label: label) ]))
+    needles = [ TextRemovals::Needle.new(value, label: label) ]
+    TextRemovals::Spans.replace(text, TextRemovals::Spans.find(text, needles), needles)
+  end
+
+  def remove_json(text, value, json: :lines)
+    needles = [ TextRemovals::Needle.new(value) ]
+    TextRemovals::Spans.replace(text, TextRemovals::Spans.find(text, needles), needles, json: json)
   end
 
   test "a number is found with spaces, dashes, neither, and escaped separators, however it was given" do
@@ -47,7 +53,7 @@ class TextRemovals::NeedleTest < ActiveSupport::TestCase
 
   test "a value stored as a JSON number leaves valid JSON behind" do
     line = %({"a":{"n":#{CARD}},"s":"#{CARD}"}\n)
-    out = TextRemovals::Spans.replace(line, TextRemovals::Spans.find(line, [ TextRemovals::Needle.new(CARD) ]), json_lines: true)
+    out = remove_json(line, CARD)
     assert_equal({ "a" => { "n" => "[TEXT REMOVED]" }, "s" => "[TEXT REMOVED]" }, JSON.parse(out))
     assert out.end_with?("\n")
   end
@@ -55,7 +61,39 @@ class TextRemovals::NeedleTest < ActiveSupport::TestCase
   test "a thinking block whose text changed is dropped whole, because its signature carries the original" do
     content = [ { type: "thinking", thinking: "use #{CARD}", signature: "sig" }, { type: "thinking", thinking: "ok", signature: "keep" }, { type: "text", text: "done" } ]
     line = JSON.generate(type: "assistant", message: { content: content }) + "\n"
-    out = JSON.parse(TextRemovals::Spans.replace(line, TextRemovals::Spans.find(line, [ TextRemovals::Needle.new(CARD) ]), json_lines: true))
+    out = JSON.parse(remove_json(line, CARD))
     assert_equal [ { "type" => "text", "text" => "[TEXT REMOVED]" }, content[1].stringify_keys, content[2].stringify_keys ], out["message"]["content"]
+  end
+
+  test "a number and the same number in an escaped copy on one line" do
+    line = %q({"structured":{"account":123456789},"content":"{\"account\":123456789}"}) + "\n"
+    out = JSON.parse(remove_json(line, "123456789"))
+    assert_equal({ "structured" => { "account" => "[TEXT REMOVED]" }, "content" => %q({"account":[TEXT REMOVED]}) }, out)
+  end
+
+  test "all of a JSON number goes, sign and fraction too" do
+    assert_equal({ "a" => "[TEXT REMOVED]", "b" => "[TEXT REMOVED]" }, JSON.parse(remove_json(%({"a":-1234567,"b":1234567.89}), "1234567", json: :document)))
+  end
+
+  test "a match that ends inside an escape still leaves valid JSON" do
+    line = JSON.generate(text: "abcdefghi\\") + "\n"
+    assert_equal({ "text" => "[TEXT REMOVED]" }, JSON.parse(remove_json(line, "abcdefghi\\")))
+  end
+
+  test "many copies on one line take time in proportion" do
+    line = JSON.generate(list: Array.new(20_000) { 123456789 })
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal 20_000, JSON.parse(remove_json(line, "123456789"))["list"].count("[TEXT REMOVED]")
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
+  test "a value touching a terminal colour code, a percent escape or a word" do
+    assert_equal "\\u001b[31m[TEXT REMOVED]", remove('\\u001b[31mhunter2', "hunter2").sub("\\\\", "\\")
+    assert_equal "t%3D[TEXT REMOVED]", remove("t%3Dhunter2", "hunter2")
+    assert_equal "KEY[TEXT REMOVED]", remove("KEYsk_made_up_123456", "sk_made_up_123456")
+  end
+
+  test "accents, composed, decomposed, escaped in either case" do
+    [ "Zo\u00EB", "Zoe\u0308", 'Zo\\u00eb', 'ZO\\u00CB' ].each { |stored| assert_equal "[TEXT REMOVED]", remove(stored.sub("\\\\", "\\"), "Zo\u00EB"), stored }
   end
 end

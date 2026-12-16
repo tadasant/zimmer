@@ -392,6 +392,13 @@ module CronSchedule
       description: "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true",
       environments: %i[production staging development]
     },
+    # Every 5 minutes: a confirmed removal whose job was lost is waiting on nothing else.
+    text_removal_sweep: {
+      cron: "3-59/5 * * * *",
+      class: "TextRemovalSweepJob",
+      description: "Restart a confirmed text removal whose job was lost, and expire previews nobody confirmed",
+      environments: %i[production staging development]
+    },
     transcript_copy: {
       cron: "5-59/10 * * * *",
       class: "TranscriptCopyJob",

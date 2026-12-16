@@ -8,11 +8,12 @@ module TextRemovals
   #   pattern   every value of a known shape
   #   after     whatever follows a label ("account number:"), optionally as it stands on
   #             one line of one transcript
+  #   events    whole events, tool calls or blocks, by where they are (Event)
   #
-  # `pattern` and `after` first have to discover the values (#discover). From then on all
-  # three are the same thing: a list of Needles.
+  # All but `value` first have to discover what to look for (#discover). From then on they
+  # are the same thing: a list of Needles, or of Events and the Passages they said.
   class Target
-    SEP = "[ \\u00a0\\u2010-\\u2015-]"
+    SEP = "[[:space:]\\p{Pd}]"
 
     PATTERNS = {
       "payment_card" => "Payment card numbers",
@@ -22,7 +23,7 @@ module TextRemovals
     PATTERN_SOURCES = {
       # Grouped as printed, or unbroken. Grouping is matched exactly so that a date or a
       # code beside the number is not read as part of it.
-      "payment_card" => "(?<![\\d])(?<!\\d\\.)(?<v>\\d{4}#{SEP}\\d{4}#{SEP}\\d{4}#{SEP}\\d{4}|\\d{4}#{SEP}\\d{6}#{SEP}\\d{4,5}|\\d{13,19})(?!\\d)",
+      "payment_card" => "(?:(?<![\\p{L}\\p{N}_])|#{Needle::AFTER_ESCAPE})(?<!\\d\\.)(?<v>\\d{4}#{SEP}\\d{4}#{SEP}\\d{4}#{SEP}\\d{4}|\\d{4}#{SEP}\\d{6}#{SEP}\\d{4,5}|\\d{13,19})(?![\\p{L}\\p{N}_])",
       "us_ssn" => "(?<![\\d-])(?<v>(?!000|666|9)\\d{3}(?<s>[ -])(?!00)\\d{2}\\k<s>(?!0000)\\d{4})(?![\\d-])"
     }.freeze
 
@@ -30,7 +31,7 @@ module TextRemovals
     TAKES = {
       "digits" => [ "One unbroken run of digits", '\d{1,32}' ],
       "number" => [ "Digits, with single spaces or dashes between them", "\\d(?:#{SEP}?\\d){0,31}" ],
-      "word" => [ "Everything up to a space, quote or comma", '[^\s"\'\\\\<>,;|]{1,128}' ],
+      "word" => [ "Everything up to a space, a quote or an angle bracket", '[^\s"\\\\<>|]{0,127}[^\s"\'\\\\<>|,;:.)\]}]' ],
       "line" => [ "The rest of the line", '[^\s"\\\\][^\n"\\\\]{0,255}' ]
     }.freeze
 
@@ -42,11 +43,8 @@ module TextRemovals
 
     def self.value(value, after: nil)
       needle = Needle.new(value, label: after)
-      if after.blank? && !needle.long_enough_alone?
-        raise Error, "that is too short to find safely on its own. Say what text comes right before it"
-      end
-
-      new(kind: "value", needles: [ needle ], describe: after.present? ? "A typed value, after a label" : "A typed value")
+      short = after.blank? && !needle.long_enough_alone?
+      new(kind: "value", needles: [ needle ], too_short: short, describe: after.present? ? "A typed value, after a label" : "A typed value")
     end
 
     def self.pattern(name)
@@ -63,19 +61,49 @@ module TextRemovals
         raise Error, "the text before it looks like it contains the value itself"
       end
 
-      source = "(?<l>#{Needle.label_source(label)})(?<v>#{TAKES.fetch(take).last})"
+      gap = %w[digits number].include?(take) ? Needle::GAP : Needle::NARROW_GAP
+      source = "(?<l>#{Needle.label_source(label, gap: gap)})(?<v>#{TAKES.fetch(take).last})"
       source += "(?!\\d)" if %w[digits number].include?(take)
       new(kind: "after", detector: Needle.compile(source), line: line,
           describe: "What follows a label (#{take})#{" on line #{line.last} of session #{line.first}" if line}")
     end
 
-    def initialize(kind:, describe:, needles: nil, detector: nil, name: nil, line: nil)
+    # @param list [Array<String>, String] see Event::Reference
+    # @param copies [Boolean] also remove the same text where it was copied outside the
+    #   event's own records: a log line, a summary, another event that repeats it
+    def self.events(list, copies: true)
+      references = Event.references(list)
+      new(kind: "events", references: references, copies: copies,
+          describe: "#{references.length} chosen #{'event'.pluralize(references.length)}: #{references.first(10).join(', ')}#{', ...' if references.length > 10}")
+    end
+
+    def initialize(kind:, describe:, needles: nil, detector: nil, name: nil, line: nil, too_short: false, references: [], copies: true)
       @kind = kind
       @describe = describe
       @needles = needles
       @detector = detector
       @name = name
       @line = line
+      @too_short = too_short
+      @copies = copies
+      @references = references.map do |reference|
+        session = Session.locate(reference.session) || raise(Error, "there is no session #{reference.session.first(40).inspect}")
+        reference.with(session: session.id)
+      end
+      @located = Set.new
+    end
+
+    # Found without a label, this would match by chance all over. It can show where it is,
+    # for somebody to choose from, and not be removed everywhere.
+    def too_short? = @too_short
+
+    # Sessions the chosen events are in.
+    def session_ids = @references.map(&:session).uniq
+
+    # @raise [Error] for a chosen event that #discover did not come across
+    def check_located!
+      missing = @references - @located.to_a
+      raise Error, "there is no event #{missing.first(5).join(', ')}" if missing.any?
     end
 
     # Goes into the audit record, so it never includes what was typed.
@@ -86,6 +114,7 @@ module TextRemovals
 
     # The distinct values this target finds in +document+, as needles.
     def discover(session_id, document)
+      return discover_events(session_id, document) if @kind == "events"
       return [] if @line && !(document.main_transcript? && @line.first == session_id)
 
       text = document.text
@@ -108,14 +137,27 @@ module TextRemovals
 
     private
 
+    def discover_events(session_id, document)
+      return [] unless document.transcript?
+
+      @references.select { |reference| reference.session == session_id && reference.agent == document.agent }.flat_map do |reference|
+        event, passages = Event.locate(reference, document.text)
+        next [] if event.nil?
+
+        @located << reference
+        [ event, *(passages if @copies) ]
+      end
+    end
+
     def each_match(text)
       found = []
-      text.scan(@detector) { found << $~ if plausible?($~[:v]) }
+      markers = Spans.markers(text)
+      text.scan(@detector) { found << $~ if plausible?($~[:v]) && !Spans.in_marker?(markers, *$~.byteoffset(:v)) }
       found
     end
 
     def plausible?(value)
-      return value.match?(/[\p{L}\p{N}]/) && value != MARKER unless @name == "payment_card"
+      return value.match?(/[\p{L}\p{N}]/) unless @name == "payment_card"
 
       digits = value.gsub(/\D/, "")
       digits.match?(CARD_SHAPE) && luhn?(digits)

@@ -6,7 +6,7 @@ class TextRemovals::TargetTest < ActiveSupport::TestCase
   Document = TextRemovals::Documents::Document
 
   def found(target, text, key: "transcript")
-    document = Document.new(key: key, label: "x", json_lines: true, loaded: text)
+    document = Document.new(key: key, label: "x", json: :lines, loaded: text)
     target.discover(1, document).map { |needle| [ needle.instance_variable_get(:@value), needle.label ] }
   end
 
@@ -16,7 +16,7 @@ class TextRemovals::TargetTest < ActiveSupport::TestCase
   end
 
   test "payment cards: not a timestamp, a failed check digit, a decimal or an id" do
-    text = "1797395724123 4111111111111112 0.4111111111111111 clones/zimmer-main-1797395724-1323 1234 5678 9012 3456"
+    text = "1797395724123 4111111111111112 0.4111111111111111 clones/zimmer-main-1797395724-1323 toolu_4111111111111111 a4111111111111111f 1234 5678 9012 3456"
     assert_empty found(TextRemovals::Target.pattern("payment_card"), text)
   end
 
@@ -38,8 +38,20 @@ class TextRemovals::TargetTest < ActiveSupport::TestCase
     assert_empty found(TextRemovals::Target.after("pin", line: [ 1, 9 ]), text)
   end
 
+  test "a word keeps its own punctuation, and stops where the sentence goes on" do
+    word = ->(text) { found(TextRemovals::Target.after("pass", take: "word"), text).map(&:first) }
+    assert_equal [ "a,b;c.d" ], word.call("pass: a,b;c.d, then")
+    assert_equal [ '#$!zz' ], word.call('pass: #$!zz')
+    assert_equal [ "zz9" ], word.call(%({"pass":"zz9"}))
+  end
+
+  test "text that was already removed is not found again" do
+    %w[word line].each { |take| assert_empty found(TextRemovals::Target.after("pass", take: take), "pass: [TEXT REMOVED]") }
+  end
+
   test "refusals" do
-    { -> { TextRemovals::Target.value("731") } => /too short/, -> { TextRemovals::Target.value(" - ") } => /nothing to remove/,
+    assert TextRemovals::Target.value("731").too_short?
+    { -> { TextRemovals::Target.events("101") } => /SESSION:EVENT/, -> { TextRemovals::Target.events("101:5-900") } => /range/, -> { TextRemovals::Target.events("0:5") } => /no session/, -> { TextRemovals::Target.value(" - ") } => /nothing to remove/,
       -> { TextRemovals::Target.after("card 4111 1111 1111 1111") } => /contains the value/, -> { TextRemovals::Target.after("::") } => /one word/,
       -> { TextRemovals::Target.pattern("x") } => /unknown pattern/ }.each do |call, message|
       assert_match message, assert_raises(TextRemovals::Error, &call).message

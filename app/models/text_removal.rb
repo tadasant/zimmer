@@ -15,9 +15,9 @@ class TextRemoval < ApplicationRecord
   STATUSES.each { |name| define_method(:"#{name}?") { status == name } }
 
   class << self
-    # Changes whenever a removal has rewritten transcript files. TranscriptRedactionCache
-    # drops what it holds when it does.
-    def epoch = where.not(finished_at: nil).maximum(:finished_at).to_f
+    # Changes with every session a removal has rewritten. TranscriptRedactionCache drops
+    # what it holds when it does.
+    def epoch = where.not(confirmed_at: nil).maximum(:updated_at).to_f
 
     # A preview nobody confirmed no longer needs to know where the text is.
     def expire_stale!
@@ -32,6 +32,7 @@ class TextRemoval < ApplicationRecord
   # @raise [TextRemovals::Error]
   def confirm!(by:, expected_count:)
     self.class.expire_stale!
+    raise TextRemovals::Error, "that text is too short to remove wherever it appears. Choose the events to remove, or say what comes right before it" if plan["locate_only"]
     raise TextRemovals::Error, "that is not the number of places the preview found (#{match_count})" unless expected_count.to_s == match_count.to_s
 
     started = self.class.where(id: id, status: "previewed")
@@ -43,8 +44,15 @@ class TextRemoval < ApplicationRecord
     TextRemovalJob.perform_later(id)
   end
 
+  # @param outcome [Hash] "removed", and "skipped" or "unscanned" where they apply.
+  #   "unfinished" while the session has been changed but not yet searched again.
   def record_result!(session_id, outcome)
-    update!(result: result.merge(session_id.to_s => outcome), removed_count: removed_count + outcome["removed"].to_i)
+    results = result.merge(session_id.to_s => outcome)
+    update!(result: results, removed_count: results.values.sum { |entry| entry["removed"].to_i })
+  end
+
+  def unfinished_session_ids
+    session_ids.select { |id| (entry = result[id.to_s]).nil? || entry["unfinished"] }
   end
 
   def finish! = update!(status: "finished", finished_at: Time.current, locators: [])

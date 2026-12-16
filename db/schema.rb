@@ -1636,7 +1636,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_120000) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["finished_at"], name: "index_text_removals_on_finished_at", where: "(finished_at IS NOT NULL)"
+    t.index ["updated_at"], name: "index_text_removals_on_updated_at", where: "(confirmed_at IS NOT NULL)"
   end
 
   create_table "token_usage_backfills", force: :cascade do |t|

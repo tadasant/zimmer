@@ -38,6 +38,7 @@ class TextRemovalsController < ApplicationController
     after = params[:removal_after].presence
     case params[:kind]
     when "pattern" then TextRemovals::Target.pattern(params[:pattern].to_s)
+    when "events" then TextRemovals::Target.events(params[:events], copies: params[:copies] != "0")
     when "after" then TextRemovals::Target.after(after.to_s, take: params[:take].to_s, line: line)
     else TextRemovals::Target.value(params[:removal_value].to_s, after: after)
     end

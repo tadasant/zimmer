@@ -7,7 +7,9 @@ module TextRemovals
   # What it stores to find the text again is a locator: a place, a byte offset, a length
   # and a keyed digest. Apply reads the text back from there.
   class Preview
+    # Values, or chosen events and the passages in them.
     MAX_VALUES = 50
+    MAX_FINDERS = 1_000
     MAX_LINES = 20
     MAX_RELATED = 50
     # A second place to read each value back from, in case the first one changes.
@@ -30,7 +32,7 @@ module TextRemovals
 
     def initialize(target, session_ids, by)
       @target = target
-      @ids = Array(session_ids).map(&:to_s).map(&:strip).reject(&:empty?).uniq
+      @ids = (Array(session_ids) + target.session_ids).map(&:to_s).map(&:strip).reject(&:empty?).uniq
       @by = by
       @locators = []
     end
@@ -38,8 +40,10 @@ module TextRemovals
     def call
       sessions = load_sessions
       needles = @target.known_needles || discover(sessions)
+      @target.check_located!
       raise Error, "nothing was found" if needles.empty?
-      raise Error, "that matches more than #{MAX_VALUES} different values. Narrow it down" if needles.length > MAX_VALUES
+      limit = @target.kind == "events" ? MAX_FINDERS : MAX_VALUES
+      raise Error, "that matches more than #{limit} different values. Narrow it down" if needles.length > limit
 
       plan = sessions.map { |session| look_in(session, needles) }
       count = plan.sum { |entry| entry["matches"] }
@@ -48,7 +52,8 @@ module TextRemovals
       TextRemoval.expire_stale!
       TextRemoval.create!(
         target: @target.to_s, session_ids: sessions.map(&:id), previewed_by: @by, match_count: count,
-        plan: { "sessions" => plan, "values" => needles.length, "related" => related(sessions) }, locators: @locators
+        plan: { "sessions" => plan, "values" => needles.length, "lengths" => lengths(needles), "related" => related(sessions),
+                "locate_only" => @target.too_short? }.compact_blank.reverse_merge("related" => []), locators: @locators
       )
     end
 
@@ -71,38 +76,53 @@ module TextRemovals
       documents = Documents.new(session)
       kept = Hash.new(0)
       places = {}
+      events = []
       documents.each do |document|
         text = document.text
         next if text.empty?
 
-        spans = needles.each_with_index.flat_map do |needle, index|
-          Spans.of(text, needle).tap do |found|
-            next if found.empty? || kept[index] >= LOCATORS_PER_VALUE
+        edit = Edit.new(document, needles)
+        next unless edit.changed?
 
-            kept[index] += 1
-            @locators << locator(session, document, needle, index, text, found.first)
-          end
+        needles.each_with_index do |needle, index|
+          next if needle.is_a?(Event) || kept[index] >= LOCATORS_PER_VALUE || (span = Spans.of(text, needle).first).nil?
+
+          kept[index] += 1
+          @locators << locator(session, document, needle, index, text, span)
         end
-        spans = Spans.merge(spans)
-        note(places, document, text, spans) if spans.any?
+        note(places, document, edit)
+        events.concat(outline(session, document, edit, needles)) if document.transcript?
       end
+      needles.each_with_index { |needle, index| @locators << { "session_id" => session.id, "value" => index, "event" => needle.identity } if needle.is_a?(Event) }
       { "session_id" => session.id, "matches" => places.values.sum { |place| place["count"] },
-        "places" => places.values, "unscanned" => documents.unscanned.uniq,
+        "places" => places.values, "events" => events.first(Outline::MAX), "more_events" => [ events.length - Outline::MAX, 0 ].max, "unscanned" => documents.unscanned.uniq,
         "blocked" => TextRemovals.blocked_reason(session) }
     end
 
-    def note(places, document, text, spans)
+    # What is at each place in a transcript, so that one can be chosen without the rest.
+    def outline(session, document, edit, needles)
+      texts = needles.reject { |needle| needle.is_a?(Event) }
+      Outline.new(document.text, session_id: session.id, agent: document.agent).at(edit.lines) do |block|
+        @target.kind == "events" || texts.any? { |needle| Spans.of(block, needle).any? }
+      end
+    end
+
+    def note(places, document, edit)
       place = places[document.label] ||= { "label" => document.label, "count" => 0, "items" => 0 }
-      place["count"] += spans.length
+      place["count"] += edit.count
       place["items"] += 1
-      place["lines"] = Spans.lines(text, spans).first(MAX_LINES) if document.main_transcript?
+      place["lines"] = edit.lines.first(MAX_LINES) if document.main_transcript?
     end
 
     def locator(session, document, needle, index, text, span)
       { "session_id" => session.id, "value" => index, "key" => document.key, "start" => span.start, "length" => span.length,
-        "label_start" => needle.label && span.label_start,
+        "label_start" => needle.label && span.label_start, "depth" => span.depth,
         "digest" => TextRemovals.digest(text.byteslice(span.start, span.length)) }
     end
+
+    # How much a label was followed by, which shows when too little or too much was taken.
+    # Nothing is said about a value the operator typed, or one whose length is its pattern's.
+    def lengths(needles) = @target.kind == "after" ? needles.map(&:length).uniq.sort : []
 
     # Sessions likely to hold copies that were not chosen.
     def related(sessions)

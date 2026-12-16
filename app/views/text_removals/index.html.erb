@@ -16,7 +16,7 @@
       <div>
         <label for="session_ids" class="block text-sm font-medium text-gray-900">Sessions</label>
         <p class="text-sm text-gray-500">Numbers, separated by commas or spaces. Up to <%= TextRemovals::MAX_SESSIONS %>.</p>
-        <%= text_field_tag :session_ids, @session_ids, required: true, class: field %>
+        <%= text_field_tag :session_ids, @session_ids, class: field %>
       </div>
 
       <fieldset class="space-y-4">
@@ -24,7 +24,7 @@
 
         <div>
           <label class="flex items-start gap-2 text-sm text-gray-900"><%= radio_button_tag :kind, "value", true, class: "mt-0.5" %> This text</label>
-          <p class="ml-6 text-sm text-gray-500">Found with or without spaces and dashes, in any case. It is not stored or logged.</p>
+          <p class="ml-6 text-sm text-gray-500">Found with or without spaces and dashes, in any case. It is not stored or logged. Short text shows you where it is, and you choose the events to remove.</p>
           <div class="ml-6"><%= password_field_tag :removal_value, nil, autocomplete: "new-password", "aria-label": "Text to remove", class: field %></div>
         </div>
 
@@ -40,12 +40,22 @@
             <%= number_field_tag :line, nil, min: 0, placeholder: "Transcript line (optional)", "aria-label": "Only as it stands on this transcript line", class: field %>
           </div>
         </div>
+
+        <div>
+          <label class="flex items-start gap-2 text-sm text-gray-900"><%= radio_button_tag :kind, "events", false, class: "mt-0.5" %> Whole events</label>
+          <p class="ml-6 text-sm text-gray-500">
+            As <code class="font-mono">session:event</code>, for example <code class="font-mono">101:57</code>,
+            <code class="font-mono">101:57.0</code> for one block of it, <code class="font-mono">101:57-60</code>,
+            <code class="font-mono">101:toolu_…</code> for a tool call and its result, or <code class="font-mono">101/agent:3</code> in a subagent.
+          </p>
+          <div class="ml-6"><%= text_field_tag :events, nil, "aria-label": "Events to remove", autocomplete: "off", class: field %></div>
+        </div>
       </fieldset>
 
       <div>
         <label for="removal_after" class="block text-sm font-medium text-gray-900">The label right before it</label>
         <p class="text-sm text-gray-500">
-          For example <span class="italic">gate code:</span>. Needed for short text, which is then removed only where it follows these words.
+          For example <span class="italic">gate code:</span>. With it, short text is removed only where it follows these words.
         </p>
         <%= text_field_tag :removal_after, nil, autocomplete: "off", class: field %>
       </div>

@@ -221,8 +221,9 @@ class TextRemovals::RemovalTest < ActiveSupport::TestCase
     @session.update!(transcript: %({"text":"replaced"}\n) + grown)
     removal.confirm!(by: "x", expected_count: removal.match_count)
     TextRemovalJob.perform_now(removal.id)
-    assert removal.reload.failed?
-    assert_match(/Preview again/, removal.plan["failure"])
+    assert_match(/Preview again/, removal.reload.skipped.sole.last)
+    assert_equal 0, removal.removed_count
+    assert_includes @session.reload.transcript, BARE
   end
 
   test "an interrupted removal goes on with the sessions it had not done" do
@@ -237,6 +238,74 @@ class TextRemovals::RemovalTest < ActiveSupport::TestCase
       job = TextRemovalJob.new(removal.id)
       job.rescue_with_handler(GoodJob::InterruptError.new("x"))
     end
+  end
+
+  test "interrupted after a session was changed and before it was searched again" do
+    other = create_session(File.join(@home, "other"))
+    other.update!(transcript: %({"text":"no number here"}\n{"text":"#{CARD}"}\n))
+    removal = preview(sessions: [ @session, other ])
+    removal.confirm!(by: "x", expected_count: removal.match_count)
+    apply = TextRemovals::Apply.new(removal)
+    passes = 0
+    apply.define_singleton_method(:pass) { |*args| (passes += 1) == 2 ? raise(Interrupt) : super(*args) }
+    assert_raises(Interrupt) { apply.call }
+    assert_equal({ "removed" => removal.plan["sessions"].first["matches"], "unfinished" => true }, removal.reload.result[@session.id.to_s])
+
+    TextRemovalJob.perform_now(removal.id)
+    assert removal.reload.finished?
+    assert_empty removal.skipped
+    assert_equal removal.match_count, removal.removed_count
+    assert_empty copies_of(CARD)
+  end
+
+  test "a failure leaves the database as it was, and the other sessions are still done" do
+    other = create_session(File.join(@home, "other"))
+    other.update!(transcript: @lines.join)
+    SessionUid::PathGuard.stubs(:replace).raises(Errno::EACCES)
+    removal = remove!(sessions: [ @session, other ])
+    assert_match(/EACCES/, removal.skipped.sole.last)
+    assert_includes @session.reload.transcript, CARD
+    assert_includes File.read(@file), CARD
+    assert_not_includes other.reload.transcript, CARD
+    assert_equal 2, removal.removed_count
+  end
+
+  test "files it must not rewrite, or cannot read, are left alone and named" do
+    scratch = SessionScratchDirectory.path_for(@session.id)
+    latin = write(File.join(scratch, "old.csv"), "caf\xE9 #{CARD}".b)
+    image = write(File.join(scratch, "x.png"), "\x89PNG\0 #{CARD}".b)
+    config = write(File.join(scratch, "a.json"), %({\n  "n": #{BARE}\n}\n))
+    File.chmod(0o640, config)
+    FileUtils.mkdir_p(File.join(scratch, "closed"))
+    File.chmod(0, File.join(scratch, "closed"))
+    removal = remove!
+    assert_equal "caf\xE9 #{CARD}".b, File.binread(latin)
+    assert_includes File.binread(image), CARD
+    assert_equal %({\n  "n": "[TEXT REMOVED]"\n}\n), File.read(config)
+    assert_equal 0o640, File.stat(config).mode & 0o777
+    assert_empty Dir.glob("#{scratch}/**/*.tmp")
+    noted = removal.result[@session.id.to_s]["unscanned"]
+    assert_includes noted, "Scratch file that is not UTF-8 text"
+    assert_includes noted, "Scratch files: a directory could not be opened" unless Process.uid.zero?
+  ensure
+    File.chmod(0o700, File.join(scratch, "closed"))
+  end
+
+  test "a title copied into the analysis of the hierarchy above it" do
+    root = create_session(File.join(@home, "root"))
+    analysis = CycleTimeAnalysis.create!(root_session_id: root.id, title: "root", started_at: 1.hour.ago, finished_at: Time.current,
+      computed_at: Time.current, algorithm_version: 1, lanes: [ { "session_id" => @session.id, "title" => "Pay #{CARD}" } ])
+    remove!
+    assert_equal "Pay [TEXT REMOVED]", analysis.reload.lanes.sole["title"]
+  end
+
+  test "the sweep restarts a removal whose job was lost, and only then" do
+    removal = preview
+    removal.update_columns(status: "running", updated_at: 10.minutes.ago)
+    GoodJob::Job.delete_all
+    assert_enqueued_with(job: TextRemovalJob, args: [ removal.id ]) { TextRemovalSweepJob.perform_now }
+    GoodJob::Job.create!(job_class: "TextRemovalJob", queue_name: "default", serialized_params: { "arguments" => [ removal.id ] })
+    assert_no_enqueued_jobs(only: TextRemovalJob) { TextRemovalSweepJob.perform_now }
   end
 
   test "an unexpected error is reported by class, not by message" do

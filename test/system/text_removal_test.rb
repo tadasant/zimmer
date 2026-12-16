@@ -19,6 +19,7 @@ class TextRemovalTest < ApplicationSystemTestCase
 
     visit text_removals_path(session_ids: session.id)
     fill_in "removal_value", with: "4111111111111111"
+    assert_field "removal_value", with: "4111111111111111"
     shot "1-form"
     click_button "Preview"
 
@@ -39,6 +40,35 @@ class TextRemovalTest < ApplicationSystemTestCase
     assert_text "The form lists card [TEXT REMOVED], and a delivery window of 9 to 12."
     assert_no_text "4111"
     shot "4-transcript"
+  end
+
+  test "an operator finds a short value and removes one event that holds it, not the other" do
+    result = { type: "tool_result", tool_use_id: "toolu_a", content: "gate pin 731" }
+    session = Session.create!(title: "Pins", prompt: "x", git_root: "https://github.com/test/repo.git", branch: "main", status: :needs_input)
+    session.update!(transcript: [
+      { type: "assistant", uuid: "u1", timestamp: "2026-01-01T09:00:00Z", message: { role: "assistant", content: [ { type: "tool_use", id: "toolu_a", name: "Read", input: { file_path: "/x/notes.txt" } } ] } },
+      { type: "user", uuid: "u2", timestamp: "2026-01-01T09:00:01Z", message: { role: "user", content: [ result ] }, toolUseResult: { file: "gate pin 731" } },
+      { type: "api-request-blob", hash: "h", message: { role: "user", content: [ result ] } },
+      { type: "assistant", uuid: "u3", timestamp: "2026-01-01T09:00:02Z", message: { role: "assistant", content: [ { type: "text", text: "There are 731 lines." } ] } }
+    ].map { |event| JSON.generate(event) + "\n" }.join)
+    page.driver.browser.manage.window.resize_to(390, 1400)
+
+    visit text_removals_path(session_ids: session.id)
+    fill_in "removal_value", with: "731"
+    assert_field "removal_value", with: "731"
+    click_button "Preview"
+    assert_text "too short to remove wherever it appears"
+    assert_no_button "Remove from"
+    assert_operator page.evaluate_script("document.documentElement.scrollWidth"), :<=, page.evaluate_script("window.innerWidth")
+    shot "5-choose"
+    find("input[value='#{session.id}:1.0']").check
+    click_button "Preview only the ticked events"
+    accept_confirm { click_button "Remove from 2 places" }
+    assert_text "Reload"
+    perform_enqueued_jobs(only: TextRemovalJob)
+    assert_equal [ 1, 2 ], session.reload.transcript.lines.each_index.select { |index| session.transcript.lines[index].include?("[TEXT REMOVED]") }
+    assert_not_includes session.transcript, "gate pin"
+    assert_includes session.transcript, "There are 731 lines."
   end
 
   private

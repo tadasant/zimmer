@@ -13,19 +13,24 @@ module TextRemovals
   class Needle
     REGEXP_TIMEOUT = 30.0
 
-    # At or above this many letters and digits, a value found by its label is distinctive
-    # enough to be removed wherever it appears.
+    # At or above this many letters and digits a value is distinctive: found by its label
+    # it is removed wherever it appears, and it is removed even when it touches a word.
     DISTINCTIVE = 9
     # The least a value given without a label may have.
     MIN_CODE = 6
     MIN_TEXT = 4
 
     SPACE = '(?:[[:space:]]|\\\\+[nrt]|\\\\+u00a0)'
-    SEPARATOR = '(?:[[:space:]._\/‐-―-]|\\\\+[nrt]|\\\\+u(?:00a0|201[0-5])|\\\\+\/)'
+    SEPARATOR = '(?:[[:space:]._\/\p{Pd}]|\\\\+[nrt]|\\\\+u(?:00a0|201[0-5])|\\\\+\/)'
+    ESCAPE = '\\\\++(?:[nrt]|u[0-9a-fA-F]{4})?'
     # What may stand between a label and its value: punctuation, quoting, a line break.
-    GAP = '(?:[^\p{L}\p{N}\\\\]|\\\\++(?:[nrt]|u[0-9a-fA-F]{4})?){0,16}'
-    # A `\n` or ` ` written out ends in a letter or a digit that is not part of a word.
-    AFTER_ESCAPE = '(?<=\\\\[nrt])|(?<=\\\\u[0-9a-fA-F]{4})'
+    GAP = "(?:[^\\p{L}\\p{N}\\\\]|#{ESCAPE}){0,16}".freeze
+    # The same before a value that can itself begin with punctuation.
+    NARROW_GAP = "(?:[\\s\"'`:=|>*]|#{ESCAPE}){0,16}".freeze
+    # A line break, a percent escape or a terminal colour code, written out, ends in a
+    # letter or a digit that is not part of the word after it.
+    AFTER_ESCAPE = [ '\\\\[nrt]', '\\\\u[0-9a-fA-F]{4}', "%[0-9a-fA-F]{2}", '[\[;]\dm', '[\[;]\d\dm' ]
+      .map { |ending| "(?<=#{ending})" }.join("|").freeze
     NOT_IN_WORD = "(?:(?<![\\p{L}\\p{N}])|#{AFTER_ESCAPE})".freeze
     NOT_IN_NUMBER = "(?:(?<!\\d)|#{AFTER_ESCAPE})".freeze
 
@@ -44,15 +49,21 @@ module TextRemovals
       end
 
       # The words of a label, in order, with anything between them.
-      def label_source(label)
+      def label_source(label, gap: GAP)
         words = unescape(label).scan(/[\p{L}\p{N}]+/)
         raise Error, "the text before it needs at least one word" if words.empty?
 
-        "#{NOT_IN_WORD}#{words.map { |word| letters(word) }.join(GAP)}#{GAP}"
+        "#{NOT_IN_WORD}#{words.map { |word| letters(word) }.join(GAP)}#{gap}"
       end
 
       def letters(text)
-        text.each_char.map { |char| char.ascii_only? ? Regexp.escape(char) : "(?:#{Regexp.escape(char)}|\\\\+u#{format('%04x', char.ord)})" }.join
+        text.each_char.map { |char|
+          next Regexp.escape(char) if char.ascii_only?
+
+          # In either case, written out as an escape, or with its accent as a separate character.
+          forms = [ char, char.swapcase ].uniq.select { |form| form.length == 1 }
+          "(?:#{forms.flat_map { |form| [ form, "\\\\+u#{format('%04x', form.ord)}", form.unicode_normalize(:nfd) ] }.uniq.join('|')})"
+        }.join
       end
     end
 
@@ -66,16 +77,18 @@ module TextRemovals
 
     # A number or a code (4111-1111, AB12 CD34), where separators are optional.
     def code?
-      @value.match?(/\d/) && @value.match?(%r{\A[A-Za-z0-9\s._/‐-―-]+\z})
+      @value.match?(/\d/) && @value.match?(%r{\A[A-Za-z0-9\s._/\p{Pd}]+\z})
     end
 
     def distinctive? = core.length >= DISTINCTIVE
 
     def long_enough_alone? = core.length >= (code? ? MIN_CODE : MIN_TEXT)
 
+    def length = @value.length
+
     # Two needles with the same identity find the same text.
     def identity
-      [ core.downcase, label && self.class.unescape(label).scan(/[\p{L}\p{N}]+/).join(" ").downcase ]
+      [ code? ? core.downcase : @value.downcase, label && self.class.unescape(label).scan(/[\p{L}\p{N}]+/).join(" ").downcase ]
     end
 
     # The named group `v` is what gets replaced; the label stays readable.
@@ -88,24 +101,20 @@ module TextRemovals
     # The letters and digits, which are what survive every reformatting.
     def core = @core ||= @value.gsub(/[^\p{L}\p{N}]/, "")
 
+    # A long value is removed even when it runs into a word. A short one could be part of
+    # an identifier. A number is never cut out of a longer number.
     def value_source
-      if code?
-        body = core.each_char.map { |char| Regexp.escape(char) }.join("#{SEPARATOR}{0,2}")
-        # A long number is removed even when it runs into a word; a short one, or one with
-        # letters in it, could be part of an identifier.
-        return "#{NOT_IN_NUMBER}#{body}(?!\\d)" if distinctive? && core.match?(/\A\d+\z/)
+      body = code? ? core.each_char.map { |char| Regexp.escape(char) }.join("#{SEPARATOR}{0,2}") : @value.scan(/\s|[\p{L}\p{N}]+|./).map { |part| part_source(part) }.join
+      return "#{NOT_IN_NUMBER}#{body}(?!\\d)" if distinctive? && core.match?(/\A\d+\z/)
+      return body if distinctive?
 
-        return "#{NOT_IN_WORD}#{body}(?![\\p{L}\\p{N}])"
-      end
-
-      body = @value.scan(/\s+|[\p{L}\p{N}]+|./).map { |part| part_source(part) }.join
       before = NOT_IN_WORD if @value.match?(/\A[\p{L}\p{N}]/)
       after = "(?![\\p{L}\\p{N}])" if @value.match?(/[\p{L}\p{N}]\z/)
       "#{before}#{body}#{after}"
     end
 
     def part_source(part)
-      return "#{SPACE}+" if part.match?(/\A\s/)
+      return "#{SPACE}+" if part == " "
       return self.class.letters(part) if part.match?(/\A[\p{L}\p{N}]/)
 
       "(?:\\\\*#{Regexp.escape(part)}|\\\\+u#{format('%04x', part.ord)})"

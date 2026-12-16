@@ -7,13 +7,15 @@ module TextRemovals
   # place each session's text is kept and replaces them: on disk and in the database
   # alike, so that nothing a poll, an unarchive or a fork reads next still has them.
   #
-  # One session is one transaction holding that session's row, which keeps a turn from
-  # starting under it. A session that cannot be changed is reported and left as it was;
-  # the others are still done. Safe to run again after an interruption: sessions with a
-  # result are skipped.
+  # One session at a time, holding its row, which keeps a turn from starting under it. The
+  # database half is a transaction; the files are written last, each replaced whole. A
+  # session that cannot be changed is reported, and the others are still done.
+  #
+  # Safe to run again after an interruption: what was done is recorded in the transaction
+  # that did it.
   class Apply
     # A web request that read a transcript file just before it was rewritten can save what
-    # it read just after. So each session is looked through again, and redone if need be.
+    # it read just after. So each session is searched again, and redone if need be.
     ROUNDS = 3
 
     def self.call(removal) = new(removal).call
@@ -23,27 +25,21 @@ module TextRemovals
     end
 
     def call
-      needles = read_back
-      remaining.each do |id|
-        outcome = remove_from(id, needles)
-        @removal.record_result!(id, outcome)
-      end
+      @values = read_back
+      @removal.unfinished_session_ids.each { |id| @removal.record_result!(id, remove_from(id)) }
       @removal.finish!
-    rescue Error => e
-      @removal.fail!(e.message)
     rescue StandardError => e
-      Rails.logger.error("[TextRemovals] removal #{@removal.id} failed: #{e.class} at #{Rails.backtrace_cleaner.clean(e.backtrace || []).first}")
-      @removal.fail!("it stopped on an unexpected error (#{e.class})")
+      report(e, "removal #{@removal.id}")
+      @removal.reload.fail!("it stopped on an unexpected error (#{e.class})")
     end
 
     private
 
-    def remaining = @removal.session_ids - @removal.result.keys.map(&:to_i)
-
+    # The preview's values, by its index for them, read from wherever one still is.
     def read_back
-      wanted = @removal.locators.select { |locator| remaining.include?(locator["session_id"]) }
-      found = {}
-      wanted.group_by { |locator| locator["session_id"] }.each do |id, locators|
+      events, texts = wanted.partition { |locator| locator["event"] }
+      found = events.to_h { |locator| [ locator["value"], Event.new(locator["event"]) ] }
+      texts.group_by { |locator| locator["session_id"] }.each do |id, locators|
         session = Session.find_by(id: id) or next
         keys = locators.group_by { |locator| locator["key"] }
         Documents.new(session).each do |document|
@@ -52,65 +48,84 @@ module TextRemovals
           keys.delete(document.key)&.each { |locator| found[locator["value"]] ||= needle_at(document.text, locator) }
         end
       end
-      if wanted.any? { |locator| found[locator["value"]].nil? }
-        raise Error, "the sessions changed since the preview. Preview again"
-      end
+      found.compact
+    end
 
-      found.values
+    def wanted
+      ids = @removal.unfinished_session_ids
+      @removal.locators.select { |locator| ids.include?(locator["session_id"]) }
     end
 
     def needle_at(text, locator)
       value = text.byteslice(locator["start"], locator["length"])
       return if value.nil? || TextRemovals.digest(value) != locator["digest"]
 
+      if locator["depth"]
+        passage = Passage.decode(value, locator["depth"])
+        return passage && Passage.new(passage)
+      end
+
       label = text.byteslice(locator["label_start"]...locator["start"]) if locator["label_start"]
       Needle.new(value, label: label)
     end
 
-    def remove_from(id, needles)
+    # @return [Hash] the session's outcome, for TextRemoval#record_result!
+    def remove_from(id)
+      outcome = (@removal.result[id.to_s] || { "removed" => 0 }).except("unfinished")
       session = Session.find_by(id: id)
-      return { "skipped" => "it no longer exists" } if session.nil?
-      return { "removed" => 0 } if needles.empty?
+      return outcome.merge("skipped" => "it no longer exists") if session.nil?
 
-      removed = 0
-      ROUNDS.times do |round|
-        count, reason, unscanned = pass(session, needles)
-        return { "removed" => removed, "skipped" => reason } if reason
+      missing = @removal.locators.any? { |locator| locator["session_id"] == id && !@values.key?(locator["value"]) }
+      # Interrupted after this session was changed, so its own copies are gone.
+      return outcome if missing && outcome["removed"].positive?
+      return outcome.merge("skipped" => "it changed since the preview. Preview again") if missing
 
-        removed += count
-        return { "removed" => removed, "unscanned" => unscanned }.compact_blank.reverse_merge("removed" => 0) if count.zero?
-        note_on_timeline(session, removed) if round.zero?
+      ROUNDS.times do
+        count, reason, unscanned = pass(session, outcome)
+        return outcome.merge("skipped" => reason) if reason
+
+        outcome = outcome.merge("unscanned" => unscanned) if unscanned.any?
+        return outcome if count.zero?
+
+        outcome = outcome.merge("removed" => outcome["removed"] + count)
       end
-      { "removed" => removed, "skipped" => "text kept coming back while it was being removed. Preview again" }
-    rescue Error => e
-      { "removed" => 0, "skipped" => e.message }
+      outcome.merge("skipped" => "text kept coming back while it was being removed. Preview again")
     rescue StandardError => e
-      Rails.logger.error("[TextRemovals] removal #{@removal.id}, session #{id}: #{e.class} at #{Rails.backtrace_cleaner.clean(e.backtrace || []).first}")
-      { "removed" => 0, "skipped" => "it failed on an unexpected error (#{e.class}). Preview again" }
+      report(e, "removal #{@removal.id}, session #{id}")
+      # A rolled-back transaction leaves what it wrote in memory.
+      @removal.reload
+      outcome.merge("skipped" => "it failed on an unexpected error (#{e.class}). Preview again")
     end
 
     # @return [Array(Integer, String, Array)] how many were replaced, why none were, what was not read
-    def pass(session, needles)
+    def pass(session, outcome)
       session.with_lock do
         reason = TextRemovals.blocked_reason(session)
-        next [ 0, reason, nil ] if reason
+        next [ 0, reason, [] ] if reason
 
+        needles = @values.values
         documents = Documents.new(session)
         count = documents.each.sum do |document|
-          text = document.text
-          spans = text.empty? ? [] : Spans.find(text, needles)
-          document.write(Spans.replace(text, spans, json_lines: document.json_lines)) if spans.any?
-          spans.length
+          edit = Edit.new(document, needles)
+          document.write(edit.text) if edit.changed?
+          edit.count
         end
         documents.drop_legacy_transcript!
-        # Moves `updated_at`, which is what re-exports it into the transcript archive.
-        session.touch if count.positive?
+        record(session, outcome, count) if count.positive?
         [ count, nil, documents.unscanned.uniq ]
       end
     end
 
-    def note_on_timeline(session, count)
+    def record(session, outcome, count)
+      @removal.record_result!(session.id, outcome.merge("removed" => outcome["removed"] + count, "unfinished" => true))
       session.logs.create!(level: "info", content: "Text was removed from this session by request (text removal #{@removal.id}, #{count} #{'place'.pluralize(count)}). Each place reads #{MARKER}.")
+      # Moves `updated_at`, which is what re-exports it into the transcript archive.
+      session.touch
+    end
+
+    # Never the message, which can quote what the failing call was given.
+    def report(error, what)
+      Rails.logger.error("[TextRemovals] #{what}: #{error.class} at #{Rails.backtrace_cleaner.clean(error.backtrace || []).first}")
     end
   end
 end

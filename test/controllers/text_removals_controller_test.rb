@@ -33,17 +33,25 @@ class TextRemovalsControllerTest < ActionDispatch::IntegrationTest
     assert_select "[data-testid=text-removal-status]", /Removed from 1 place/
     assert_equal %({"text":"gate code: 731"}\n{"text":"[TEXT REMOVED]"}\n), @session.reload.transcript
     assert_equal [ "web", "web" ], [ removal.reload.previewed_by, removal.confirmed_by ]
-    assert_no_match(/4111/, io.string)
+    # The whole number: four digits alone turn up in a digest by chance.
+    assert_no_match(/4111.?1111/, io.string)
     assert_match(/removal_value/, io.string)
   ensure
     Rails.logger.stop_broadcasting_to(logger) if logger
   end
 
-  test "a short value needs its label, and the refusal does not repeat it" do
+  test "a short value is located, for somebody to choose from, or removed after its label" do
     post text_removals_path, params: { session_ids: @session.id, kind: "value", removal_value: "731" }
-    assert_redirected_to text_removals_path(session_ids: @session.id)
+    located = TextRemoval.last
+    get text_removal_path(located)
+    assert_select "input[name='events[]'][value='#{@session.id}:0']"
+    assert_select "form[action='#{confirm_text_removal_path(located)}']", false
+    assert_no_match(/731/, response.body.gsub(@session.id.to_s, ""))
+    post confirm_text_removal_path(located), params: { expected_count: located.match_count }
     assert_match(/too short/, flash[:alert])
-    assert_no_match(/731/, flash[:alert])
+    post text_removals_path, params: { kind: "events", events: [ "#{@session.id}:0" ] }
+    assert_equal [ 1, [ @session.id ] ], TextRemoval.last.then { |removal| [ removal.match_count, removal.session_ids ] }
+
     post text_removals_path, params: { session_ids: @session.id, kind: "value", removal_value: "731", removal_after: "gate code" }
     assert_equal 1, TextRemoval.last.match_count
   end
