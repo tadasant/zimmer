@@ -354,4 +354,58 @@ class TextRemovals::EventTest < ActiveSupport::TestCase
       assert located.spilled_to?("b1.txt"), event.to_json
     end
   end
+
+  test "codex: searching again after one reasoning item went does not take the next" do
+    events = Array.new(4) { |index| { type: "response_item", timestamp: "1", payload: { type: "reasoning", id: "rs_#{index}", summary: [], encrypted_content: "e#{index}" } } }
+    text = events.map { |event| JSON.generate(event) + "\n" }.join
+    blanker = TextRemovals::EventBlanker.new(TextRemovals::Event.locate(TextRemovals::Event.references("1:0"), text).values)
+    out, lines = blanker.lines(text)
+    assert_equal [ 0 ], lines
+    assert_equal [ out, [] ], blanker.lines(out)
+  end
+
+  test "codex: reasoning kept by a compaction goes whole, summary or not" do
+    reasoning = { type: "reasoning", summary: [], encrypted_content: "zz" }
+    events = [ { type: "response_item", timestamp: "1", payload: reasoning }, { type: "compacted", timestamp: "2", payload: { replacement_history: [ reasoning, { type: "reasoning", summary: [], encrypted_content: "yy" } ] } } ]
+    out, = blank(events, "1:0")
+    assert_no_match(/zz/, out.to_json)
+    assert_includes out[1].to_json, "yy"
+  end
+
+  test "another call's result in a request record is not a copy, however short" do
+    ok = ->(id) { { type: "tool_result", tool_use_id: id, content: "ok" } }
+    events = [ record("user", "u0", [ ok.call("a") ]), { type: "api-request-blob", hash: "h", message: { role: "user", content: [ ok.call("a"), ok.call("b") ] } } ]
+    [ true, false ].each do |copies|
+      out, = blank(events, "1:0", copies: copies)
+      assert_equal [ "[TEXT REMOVED]", "ok" ], out[1]["message"]["content"].map { |block| block["content"] }
+    end
+  end
+
+  test "a pasted image and its copies" do
+    image = { type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } }
+    events = [ record("user", "u0", [ image ]), { type: "api-request-blob", hash: "h", message: { role: "user", content: [ image, image.deep_merge(source: { data: "REVG" }) ] } } ]
+    out, = blank(events, "1:0")
+    assert_equal %w[text image], out[1]["message"]["content"].map { |block| block["type"] }
+
+    events = [
+      { type: "response_item", timestamp: "1", payload: { type: "message", role: "user", content: [ { type: "input_image", image_url: "data:QUJD" } ] } },
+      { type: "event_msg", timestamp: "2", payload: { type: "user_message", message: "", images: [ "data:QUJD" ] } }
+    ]
+    assert_no_match(/QUJD/, blank(events, "1:0").first.to_json)
+  end
+
+  test "a title record can be chosen" do
+    assert_equal [ 0 ], blank([ { type: "ai-title", aiTitle: "Pin 731", sessionId: "x" }, record("user", "u1", "hi") ], "1:0").last
+  end
+
+  test "codex: the bare output of a result that was wrapped for the model, from either side" do
+    events = [
+      { type: "response_item", timestamp: "1", payload: { type: "function_call_output", call_id: "c", output: "Wall time 1s Output: pin 731" } },
+      { type: "event_msg", timestamp: "2", payload: { type: "exec_command_end", call_id: "c", command: [ "cat", "x" ], aggregated_output: "pin 731" } },
+      { type: "item.completed", item: { id: "i", type: "command_execution", command: "cat x", aggregated_output: "pin 731" } }
+    ]
+    assert_equal [ 0, 1, 2 ], blank(events, "1:0").last
+    assert_equal [ 0, 1, 2 ], blank(events, "1:1").last
+    assert_equal "cat x", blank(events, "1:0").first[2]["item"]["command"]
+  end
 end

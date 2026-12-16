@@ -145,6 +145,9 @@ refuse the edited block on resume, and its signature carries the original in enc
 - **Sessions you did not list.** The preview names forks, children and parents you left out.
 - **Other mentions of a removed event.** Removing a tool result does not touch a later message that
   repeats part of it in other words. Choose that event as well.
+- **The message a queued copy came from.** Choose the message itself, not its `queue-operation` or
+  `last-prompt` record: choosing the message removes those, and not the other way round. A short value's
+  preview lists both.
 - **The command of a Codex tool call** in `codex_events.jsonl`, the log of its output. That log does not say
   which call a command belongs to. Remove the value itself if it can be named.
 - **Text in a changed form**, such as base64, or a value the agent spelled out in words.

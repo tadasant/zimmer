@@ -97,6 +97,9 @@ module TextRemovals
     # for somebody to choose from, and not be removed everywhere.
     def too_short? = @too_short
 
+    # Whether what a chosen event said stays where others say it too.
+    def only_events? = @kind == "events" && !@copies
+
     # Sessions the chosen events are in.
     def session_ids = @references.map(&:session).uniq
 

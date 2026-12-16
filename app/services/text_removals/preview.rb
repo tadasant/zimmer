@@ -53,7 +53,7 @@ module TextRemovals
       TextRemoval.create!(
         target: @target.to_s, session_ids: sessions.map(&:id), previewed_by: @by, match_count: count,
         plan: { "sessions" => plan, "values" => needles.length, "lengths" => lengths(needles), "related" => related(sessions),
-                "locate_only" => @target.too_short? }.compact_blank.reverse_merge("related" => []), locators: @locators
+                "locate_only" => @target.too_short?, "only_events" => @target.only_events? }.compact_blank.reverse_merge("related" => []), locators: @locators
       )
     end
 

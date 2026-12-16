@@ -35,11 +35,17 @@ module TextRemovals
     # What tells one record with no uuid from another.
     DISTINGUISHING_FIELD = /\A(?:timestamp|hash|id|\w*(?:Uuid|UUID|call_id))\z/
     # Fields that hold what was said, as against what kind of thing said it.
-    TEXT_FIELD = /\A(?:text|content|thinking|message|prompt|lastPrompt|stdout|stderr|(?:aggregated_|formatted_)?output|summary|last_agent_message|user_instructions)\z/
+    TEXT_FIELD = /\A(?:text|content|thinking|message|prompt|lastPrompt|stdout|stderr|(?:aggregated_|formatted_)?output|summary|last_agent_message|user_instructions|fullOutput|aiTitle|customTitle|data|image_url|images)\z/
+    # In a record of a tool's execution: what it was asked.
+    INPUT_FIELD = /\A(?:command|parsed_cmd|invocation|arguments|input|action|query)\z/
+    # Records of the runtime's own state, which say nothing. A range can hold hundreds.
+    BOOKKEEPING = %w[mode permission-mode api-request api-request-route api-request-shape atis-latch data-flow-records tools-used file-history-snapshot].freeze
     # Kept beside a message: its tool result once more.
     RESULT_COPIES = %w[toolUseResult mcpMeta].freeze
     # A last-prompt record keeps this much of a prompt.
     PROMPT_CUT = 200
+    # In place of a Codex reasoning item, whose text is encrypted and cannot be edited.
+    REASONING_STAND_IN = { "type" => "message", "role" => "assistant", "content" => [ { "type" => "output_text", "text" => MARKER } ] }.freeze
     # A copy of a block's text outside any transcript record: a log line, a summary.
     MIN_PASSAGE = 40
     MAX_PASSAGES = 50
@@ -126,13 +132,21 @@ module TextRemovals
       # A digest of who a record with no uuid is, that does not depend on what it said: the
       # file on disk may say it with a credential the stored copy has masked.
       def envelope(record)
-        fields = kept(record).merge(kept(record["payload"]).transform_keys { |key| "payload.#{key}" })
+        fields = kept(record).merge(kept(payload_for_envelope(record["payload"])).transform_keys { |key| "payload.#{key}" })
         return unless fields.keys.any? { |key| DISTINGUISHING_FIELD.match?(key.delete_prefix("payload.")) }
 
         TextRemovals.digest(JSON.generate(fields.sort))
       end
 
       private
+
+      # A blanked reasoning item has to stay the same one of its kind, or the next would be
+      # taken for it when the session is searched again.
+      def payload_for_envelope(payload)
+        return payload unless payload.is_a?(Hash)
+
+        payload["type"] == "reasoning" || payload == REASONING_STAND_IN ? { "type" => "reasoning" } : payload
+      end
 
       def kept(record) = record.is_a?(Hash) ? record.select { |key, value| KEPT_FIELD.match?(key) && !value.is_a?(Enumerable) } : {}
 
@@ -158,14 +172,23 @@ module TextRemovals
         {
           "uuid" => uuid, "envelope" => record.envelope, "nth" => record.nth, "block" => block,
           # Nothing in it tells it from others like it, so it is known by being this line.
-          # Nor is there anything in most of them to remove.
-          "line" => (TextRemovals.digest(record.line.chomp) if uuid.nil? && record.envelope.nil? && spoken(record.fields).any?),
+          "line" => (TextRemovals.digest(record.line.chomp) if uuid.nil? && record.envelope.nil? && !BOOKKEEPING.include?(record.fields["type"])),
           "calls" => chosen.select { |item| CALL_TYPES.include?(item["type"]) }.filter_map { |item| tool_id(item) },
-          "results" => chosen.select { |item| RESULT_TYPES.include?(item["type"]) }.filter_map { |item| tool_id(item) }
+          "results" => chosen.select { |item| RESULT_TYPES.include?(item["type"]) || execution?(item) }.filter_map { |item| tool_id(item) }
         }
       end
 
       public
+
+      # The encrypted form of a thinking block's text, which every copy of it carries.
+      def sealed(block)
+        return block["encrypted_content"].presence if block["type"] == "reasoning"
+
+        block["signature"].presence || block["data"].presence || block["thinking"].presence if THINKING_TYPES.include?(block["type"])
+      end
+
+      # Whether +block+ is a record of a tool call being carried out, beside the call itself.
+      def execution?(block) = block["call_id"].is_a?(String) && !CALL_TYPES.include?(block["type"]) && !RESULT_TYPES.include?(block["type"])
 
       # The strings in +value+ that are what somebody or something said.
       def spoken(value, key = nil)
@@ -217,7 +240,7 @@ module TextRemovals
       outputs = chosen.select { |item| RESULT_TYPES.include?(item["type"]) }
       # A tool call is known by its id, and its inputs (a path, a flag) are other events' too.
       @words.concat((chosen.reject { |item| CALL_TYPES.include?(item["type"]) } + beside).flat_map { |item| self.class.spoken(item) })
-      @words.concat(chosen.filter_map { |item| item["signature"].presence || item["data"].presence if THINKING_TYPES.include?(item["type"]) })
+      @words.concat(chosen.filter_map { |item| self.class.sealed(item) })
       @long.concat(strings(chosen + beside).select { |text| text.length >= MIN_PASSAGE && text.match?(/\s/) }) if copies?
       @files.concat(outputs.flat_map { |item| strings(item) }.filter_map { |text| text[SPILL_NOTICE, 1] })
       @files.concat(beside.grep(Hash).filter_map { |item| item["persistedOutputPath"].to_s[SPILLED_PATH, 1] })
@@ -247,9 +270,11 @@ module TextRemovals
       blocks = self.class.blocks(record.fields)
       return block ? [ blocks[block] ].compact : blocks if record?(record)
 
-      blocks.select do |item|
+      blocks.filter_map do |item|
+        next (item.reject { |key, _| INPUT_FIELD.match?(key) } if results.include?(item["call_id"])) if self.class.execution?(item)
+
         ids = CALL_TYPES.include?(item["type"]) ? calls : (results if RESULT_TYPES.include?(item["type"]))
-        ids&.include?(self.class.tool_id(item))
+        item if ids&.include?(self.class.tool_id(item))
       end
     end
 

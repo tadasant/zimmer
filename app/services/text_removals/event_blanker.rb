@@ -12,12 +12,11 @@ module TextRemovals
     # Records that repeat what another one said. In these a whole string that a chosen
     # event said is a copy of it, however short.
     COPY_RECORDS = %w[api-request-blob last-prompt queue-operation attachment progress event_msg compacted item.started item.updated item.completed].freeze
+    WHOLE_BLOCKS = %w[reasoning image document input_image].freeze
     # Anywhere else a short string repeats by chance.
     MIN_REPEATED = 40
     # In a stored column other than a transcript.
     MIN_REPEATED_VALUE = 8
-    # In a record of a tool's execution: what it was asked.
-    INPUT_FIELD = /\A(?:command|parsed_cmd|invocation|arguments|input|action|query)\z/
     # Nested in a record, what still says what a thing is and never what it says.
     NESTED_KEPT_FIELD = /\A(?:type|id|uuid|parentUuid|toolUseID|toolUseId|tool_use_id|call_id)\z/
     # Fields whose shape is the tool's own, so nothing in them is safe to keep.
@@ -111,12 +110,16 @@ module TextRemovals
       return blank_block(node) if Event::RESULT_TYPES.include?(type) && @results.include?(Event.tool_id(node))
       return node if Event::CALL_TYPES.include?(type)
       return blank_execution(node) if (id = execution_id(node, type)) && (@calls.include?(id) || @results.include?(id))
-      if Event::THINKING_TYPES.include?(type)
-        signature = node["signature"].presence || node["data"].presence || node["thinking"]
-        return signature.present? && @said.include?(TextRemovals.digest(signature)) ? blank_block(node) : node
+      if (sealed = Event.sealed(node))
+        return blank_block(node) if @said.include?(TextRemovals.digest(sealed))
+        return node if Event::THINKING_TYPES.include?(type)
       end
 
-      node.to_h { |key, inner| [ key, visit(inner, copy, key) ] }
+      # Another call's result is not a copy of this one because both say "ok".
+      copy &&= !Event::RESULT_TYPES.include?(type)
+      visited = node.to_h { |key, inner| [ key, visit(inner, copy, key) ] }
+      # Half an image, or reasoning whose encrypted form still says it, is no use to keep.
+      visited != node && WHOLE_BLOCKS.include?(type) ? blank_block(node) : visited
     end
 
     # The call that a hook, a progress report or an execution record is about.
@@ -128,7 +131,7 @@ module TextRemovals
     def blank_execution(node)
       id = execution_id(node, node["type"].to_s)
       node.to_h do |key, value|
-        chosen = INPUT_FIELD.match?(key) ? @calls.include?(id) : @results.include?(id)
+        chosen = Event::INPUT_FIELD.match?(key) ? @calls.include?(id) : @results.include?(id)
         [ key, chosen && !(Event::KEPT_FIELD.match?(key) && !value.is_a?(Enumerable)) ? scrub(value, key) : value ]
       end
     end
@@ -163,8 +166,8 @@ module TextRemovals
       when "tool_use", "server_tool_use" then block.merge("input" => { "removed" => MARKER })
       when "tool_result" then block.merge("content" => MARKER)
       when "text", "image", "document", *Event::THINKING_TYPES then { "type" => "text", "text" => MARKER }
-      # Its text is encrypted and cannot be edited, so a plain message stands in for it.
-      when "reasoning" then { "type" => "message", "role" => "assistant", "content" => [ { "type" => "output_text", "text" => MARKER } ] }
+      when "input_image" then { "type" => "input_text", "text" => MARKER }
+      when "reasoning" then Event::REASONING_STAND_IN
       else blank_fields(block)
       end
     end

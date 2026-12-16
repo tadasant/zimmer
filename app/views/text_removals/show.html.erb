@@ -12,6 +12,9 @@
       <% case @removal.status %>
       <% when "previewed" %>
         <p class="text-gray-900"><span class="font-semibold"><%= pluralize(@removal.match_count, "place") %></span> found, holding <%= pluralize(plan["values"], "distinct value") %>. Nothing has been changed.</p>
+        <% if plan["only_events"] %>
+          <p class="mt-1 text-gray-700">Only the chosen events and the runtime's own copies of them. The same text in other events, logs and prompts stays.</p>
+        <% end %>
         <% if plan["lengths"].present? %>
           <p class="mt-1 text-gray-700">What followed the label is <%= plan["lengths"].to_sentence(two_words_connector: " or ", last_word_connector: " or ") %> characters long. If that is not the length you expect, go back and take a different amount.</p>
         <% end %>
@@ -58,7 +61,7 @@
         <div class="px-4 py-3 border-t border-gray-200">
           <% more = plan["sessions"].sum { |entry| entry["more_events"].to_i } %>
           <% if more.positive? %><p class="mb-2 text-amber-900"><%= number_with_delimiter(more) %> more are not listed.</p><% end %>
-          <div class="mb-3"><%= render "copies" %></div>
+          <div class="mb-3"><%= render "copies", checked: !plan["only_events"] %></div>
           <%= submit_tag "Preview only the ticked events", class: "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 cursor-pointer" %>
         </div>
       <% end %>
