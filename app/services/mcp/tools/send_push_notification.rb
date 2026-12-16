@@ -18,6 +18,10 @@ module Mcp
         - **session_id**: The numeric ID or slug of the session the notification relates to
         - **message**: A clear, actionable message describing what the user needs to do
 
+        **What the answer means:** the notification is *queued*. Nothing has been sent when this returns,
+        and it does not say whether the push was accepted or seen. It does say how recent iPhone pushes
+        fared: when Apple has been refusing them, or iPhone push is off, reach the person another way too.
+
         **Note:** Use this sparingly - only for situations that truly require human attention.
       DESC
 
@@ -43,12 +47,32 @@ module Mcp
         SendPushNotificationJob.perform_later(session.id, :custom_message, message)
 
         <<~TEXT.strip
-          ## Push Notification Sent
+          ## Push Notification Queued
 
           - **Session ID:** #{session.id}
           - **Notification:** #{message}
-          - **Status:** Push notification queued
+          - **Status:** Queued, not yet sent. This answer cannot say whether it is accepted.
+          - **iPhone push so far:** #{iphone_push_line}
         TEXT
+      end
+
+      private
+
+      # The job is already queued, so a report that cannot be read must not fail the
+      # call: a caller that retried would queue a second push.
+      def iphone_push_line
+        report = Apns::DeliveryReport.report
+        case report[:state]
+        when *Apns::DeliveryReport::REFUSED_STATES
+          "⚠️ #{report[:message]} Do not count on this one reaching an iPhone. If you need a person, use another route as well."
+        when Apns::DeliveryReport::NOT_CONFIGURED, Apns::DeliveryReport::NO_PHONES
+          "#{report[:message]} Only browsers subscribed to web push can receive this one."
+        else
+          report[:message]
+        end
+      rescue StandardError => e
+        Rails.logger.warn("[SendPushNotification] iPhone push status could not be read: #{e.class}")
+        "Could not be read, so whether recent pushes were accepted is unknown."
       end
     end
   end

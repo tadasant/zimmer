@@ -241,6 +241,24 @@ class Api::V1::NotificationsControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, json["success"]
     assert_equal "Push notification queued", json["message"]
     assert_equal @session.id, json["session_id"]
+    assert_equal "no_phones", json.dig("iphone_push", "state")
+  end
+
+  test "push says when Apple has been refusing pushes, and still queues when that cannot be read" do
+    ApnsDevice.register!(token: "a" * 64, environment: "production", grant: nil)
+    ApnsDeliveryStatus.record_refusal!("production", status: 403, reason: "InvalidProviderToken", credentials: true)
+
+    post api_v1_notifications_push_path, params: { session_id: @session.id, message: "Hi" }, headers: @headers
+    push = JSON.parse(response.body)["iphone_push"]
+    assert_equal "credentials_refused", push["state"]
+    assert_equal "InvalidProviderToken", push.dig("last_refusal", "reason")
+
+    Apns::DeliveryReport.stubs(:report).raises(ActiveRecord::StatementInvalid)
+    assert_enqueued_with(job: SendPushNotificationJob) do
+      post api_v1_notifications_push_path, params: { session_id: @session.id, message: "Hi" }, headers: @headers
+    end
+    assert_response :success
+    assert_nil JSON.parse(response.body)["iphone_push"]
   end
 
   test "should work with any session status" do

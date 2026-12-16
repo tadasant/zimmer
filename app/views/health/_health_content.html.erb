@@ -675,6 +675,8 @@
 
 <%= render "health/trigger_pollers", health_report: health_report %>
 
+<%= render "health/push", health_report: health_report %>
+
 <%= render "health/cron_freshness", health_report: health_report %>
 
 <%= render "health/log_retention", health_report: health_report %>

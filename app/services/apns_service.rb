@@ -34,6 +34,12 @@
 # deployment is in until a human creates the APNs key. Every failure after that
 # is best-effort: a push that cannot be sent is logged and counted, never raised
 # into the job that asked for it.
+#
+# **What Apple answered is recorded** in ApnsDeliveryStatus, so the health report and
+# the caller of the next push can see it. A refused provider token is this
+# deployment's own misconfiguration and fails every phone alike, so it is an ERROR,
+# which pages: once when the streak opens, and not again until Apple has accepted a
+# push. Each refused phone still gets its WARN.
 class ApnsService
   HOSTS = {
     ApnsDevice::PRODUCTION => "https://api.push.apple.com",
@@ -104,6 +110,7 @@ class ApnsService
 
   # @return [Hash] :sent, :failed, :disabled counts, or `skipped: true` when unconfigured
   def send_to_all(title:, body:, url: nil, data: {})
+    recording { Apns::DeliveryReport.record_configuration(@config) }
     unless @config.configured?
       @logger.info("[apns] not configured (missing #{@config.missing.join(', ')}); no iOS push sent")
       return { sent: 0, failed: 0, disabled: 0, skipped: true }
@@ -149,18 +156,48 @@ class ApnsService
     else
       # Once per batch: a wrong key fails every phone, and minting a token per refusal
       # would trip Apple's TooManyProviderTokenUpdates.
-      if PROVIDER_TOKEN_REASONS.include?(reason) && !@provider_token_reset
+      credentials = PROVIDER_TOKEN_REASONS.include?(reason)
+      if credentials && !@provider_token_reset
         self.class.reset_provider_tokens!
         @provider_token_reset = true
       end
       @logger.warn("[apns] #{device.token_hint} refused: #{response.status} #{reason}")
+      record_refusal(device, response.status, reason, credentials: credentials)
       :failed
     end
   end
 
   def mark_delivered(device)
     device.update_column(:last_delivered_at, Time.current)
+    recording { ApnsDeliveryStatus.record_acceptance!(device.environment) }
     :sent
+  end
+
+  def record_refusal(device, status, reason, credentials:)
+    opened = recording do
+      ApnsDeliveryStatus.record_refusal!(device.environment, status: status, reason: reason&.to_s&.truncate(200), credentials: credentials)
+    end
+    @logger.error(credentials_refused_message(device.environment, status, reason)) if opened
+  end
+
+  # What is recorded is for the reports. Failing to record it must not stop a push, or
+  # change what one Apple has already answered counted as.
+  def recording
+    yield
+  rescue StandardError => e
+    @logger.warn("[apns] push status could not be recorded: #{e.class}")
+    nil
+  end
+
+  def credentials_refused_message(environment, status, reason)
+    fix = if reason == "ExpiredProviderToken"
+      "Apple reads the token as over an hour old although Zimmer mints one every #{PROVIDER_TOKEN_TTL.inspect}: check this server's clock."
+    else
+      "#{Apns::Config::KEY_P8}, #{Apns::Config::KEY_ID} and #{Apns::Config::TEAM_ID} must be one key, its own Key ID and the team that owns it."
+    end
+    "[apns] push credentials misconfigured: Apple refused this deployment's provider token " \
+      "(#{Apns::DeliveryReport.describe_refusal(status, reason)}), so every #{environment} iOS push fails. #{fix} " \
+      "Logged once until Apple accepts a push."
   end
 
   # The app opens the session the push is about; `thread-id` groups a session's
