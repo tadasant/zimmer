@@ -188,6 +188,8 @@ entry that reaches the opt-in `external_apps` group, which registers [Zimmer plu
 and mints their keys. `zimmer-prewarming` is the only entry that reaches the opt-in `prewarming`
 group: the pre-warming report and the bounded write that [tunes the warm pool
 sizes](/sessions/spawning/#tuning-the-pool-sizes), one step a day at most, for a scheduled session.
+`zimmer-text-removals` is the only entry that reaches the opt-in `text_removals` group, which
+permanently [removes sensitive text from stored sessions](/operate/removing-text/).
 
 → [Zimmer's MCP server](/extend/mcp-server/) for the tool surface, the scoped variants, and auth.
 

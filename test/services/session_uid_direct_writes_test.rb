@@ -48,7 +48,7 @@ class SessionUidDirectWritesTest < ActiveSupport::TestCase
     "app/services/session_secrets_directory.rb" => [ 7, "the secrets directory, which no session's uid is given" ],
     "app/services/session_uid/clone_copy.rb" => [ 1, "the fork's new root, before its session has it" ],
     "app/services/session_uid/lockdown.rb" => [ 2, "modes of the app's own directories" ],
-    "app/services/session_uid/path_guard.rb" => [ 9, "the guard itself" ],
+    "app/services/session_uid/path_guard.rb" => [ 11, "the guard itself" ],
     "app/services/session_uid/prepare_stage.rb" => [ 10, "the stage, and AIR's manifest, both the app's" ],
     "app/services/session_uid/sandbox.rb" => [ 11, "the app's links to a session's logs, and per-session roots still the app's" ],
     "app/services/token_usage_backfill_service.rb" => [ 1, "links in a temporary directory of the app's" ],

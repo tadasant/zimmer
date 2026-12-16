@@ -94,6 +94,7 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=sessions_readonly,outcome_analyses` | [Outcome analysis](/sessions/outcomes/#over-mcp): start, batch and stop analyses, plus the session reads |
 | `/mcp?tool_groups=settings` | The Settings page's global defaults: read and change the base runtime and model and the Experimental toggles |
 | `/mcp?tool_groups=prewarming` | The pre-warming report, and the bounded write that moves the warm pool sizes one step at a time |
+| `/mcp?tool_groups=text_removals` | [Removing text](/operate/removing-text/): preview, then permanently remove a sensitive value from stored sessions |
 | `/mcp?tool_groups=external_apps` | [Zimmer plugins](/extend/zimmer-plugins/): register one, set the triggers it may invoke, mint and revoke its keys |
 | `/mcp?tool_groups=root_data` | [Root data](/sessions/root-data/): the calling session's agent root's persistent records |
 | `/mcp?tool_groups=live_conversations` | [Live Mode](/sessions/live/): read conversations, start one, go back to one, type into it, turn voice on or off, end it; read and change the Live settings and guidance |
@@ -105,7 +106,7 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=self_session&session_id=42` | Names the calling session, so self-management tools can default to it |
 
 The base groups are `sessions`, `notifications`, `triggers` and `health`; `gate_decisions`,
-`work_backlog`, `outcome_analyses`, `settings`, `prewarming`, `external_apps`, `root_data`, `live_conversations`, `operating_costs`, `merge_attestations` and `browser_page` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
+`work_backlog`, `outcome_analyses`, `settings`, `prewarming`, `external_apps`, `root_data`, `live_conversations`, `operating_costs`, `merge_attestations`, `text_removals` and `browser_page` are **opt-in** groups, and `self_session` and `live_mode` are composites. Each domain group, opt-in included, has a
 `_readonly` variant. Omitting `tool_groups` enables the four base groups and nothing else — an
 opt-in group is valid and addressable but never handed out by default, so `/mcp` on its own does
 not carry `record_gate_decision`. An unknown group is dropped with a warning rather than failing
@@ -244,6 +245,7 @@ production.
 | `outcome_analyses` (opt-in) | `action_outcome_analysis` (its read, `get_outcome_analysis`, is in `sessions`) |
 | `settings` (opt-in) | `get_app_settings`, `action_app_settings` |
 | `prewarming` (opt-in) | `get_prewarming_report`, `set_prewarming_knobs` — the [pre-warming sizes](/sessions/spawning/#tuning-the-pool-sizes), changed in bounded steps |
+| `text_removals` (opt-in) | `remove_session_text` — [removing a sensitive value](/operate/removing-text/) from stored sessions; it never takes the value itself |
 | `external_apps` (opt-in) | `search_external_apps`, `action_external_app` — register [Zimmer plugins](/extend/zimmer-plugins/) and mint their keys |
 | `root_data` (opt-in) | `list_root_collections`, `search_root_records`, `get_root_record`, `put_root_record`, `append_root_record`, `delete_root_record` — the calling root's [persistent data](/sessions/root-data/) |
 | `live_conversations` (opt-in) | `get_live_conversations`, `action_live_conversation`, `get_live_settings`, `action_live_settings`, `get_live_costs` — [Live Mode](/sessions/live/) |

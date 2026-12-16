@@ -2030,6 +2030,18 @@ Redaction is also irreversible and applies only from the moment it shipped. Tran
 that still hold whatever the agent printed until `bin/rails open_transcripts:redact_stored` is run
 against them.
 
+### Removing text does not reach every copy
+
+🟡 [Removing text from sessions](/operate/removing-text/) rewrites what Zimmer holds in its database and
+on disk. It does not reach database backups, the model provider's records, transcripts already copied
+to object storage (Zimmer's key may not delete there), the session's git clone, binary files, or
+anything the session sent elsewhere. The [full list](/operate/removing-text/#what-it-cannot-reach) is
+on its page, and the result of each removal lists the stored objects to delete by hand.
+
+A web request that read a transcript file just before it was rewritten can save what it read just
+after. Each session is searched again for that, up to three times, and the removal says so if text
+keeps coming back. A request slower than that last search could still win.
+
 ### The redaction cache buys speed with memory, and can be out of date by one poll
 
 🟡 `TranscriptRedactionCache` keeps the already-redacted prefix of each hot transcript so a poll costs

@@ -334,7 +334,8 @@ class Mcp::Tools::WorkBacklogToolsTest < ActiveSupport::TestCase
 
   test "no tool anywhere pins, hand-places, removes by judgement, or promotes to priority" do
     names = Mcp::Registry::ALL_TOOLS.map { |d| d.klass.constantize.tool_name }
-    assert_empty names.grep(/pin|place|remove|start_now|promote/), "a human-only backlog operation is registered as a tool"
+    # remove_session_text edits stored transcripts and knows nothing of the backlog.
+    assert_empty names.grep(/pin|place|remove|start_now|promote/) - [ "remove_session_text" ], "a human-only backlog operation is registered as a tool"
 
     Mcp::Registry::ALL_TOOLS.select(&:write?).map { |d| d.klass.constantize }.each do |klass|
       properties = klass.input_schema.to_h.deep_stringify_keys.fetch("properties", {}).keys

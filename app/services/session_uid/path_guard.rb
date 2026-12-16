@@ -174,6 +174,24 @@ module SessionUid
       end
     end
 
+    # Replace what a file holds, all or nothing: a process killed part-way leaves the file
+    # as it was. Its permission bits are kept.
+    def replace(path, content)
+      temporary = "#{path}.zimmer-#{SecureRandom.hex(4)}.tmp"
+      mode = File.stat(path).mode & 0o7777
+      binwrite(temporary, content)
+      chmod(mode, temporary)
+      located = unguarded?(path) ? nil : locate(path)
+      if located.nil? || agent_owner(located.first).nil?
+        File.rename(temporary, path)
+      else
+        in_parent(located) { |parent, name| File.rename("#{parent}/#{File.basename(temporary)}", "#{parent}/#{name}") }
+      end
+    rescue StandardError
+      delete(temporary) if File.exist?(temporary)
+      raise
+    end
+
     def mkdir_p(path)
       located = unguarded?(path) ? nil : locate(path)
       uid = located && agent_owner(located.first)

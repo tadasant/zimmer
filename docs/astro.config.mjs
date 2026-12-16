@@ -154,6 +154,7 @@ export default defineConfig({
             { label: "Nested Docker for sessions", slug: "operate/nested-docker" },
             { label: "The private companion repo", slug: "operate/companion-repo" },
             { label: "Background jobs", slug: "operate/background-jobs" },
+            { label: "Removing text from sessions", slug: "operate/removing-text" },
             { label: "Observability", slug: "operate/observability" },
             { label: "Token spend", slug: "operate/costs" },
             { label: "Operating costs", slug: "operate/operating-costs" },

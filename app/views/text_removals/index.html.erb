@@ -1,0 +1,83 @@
+<% content_for :title, "Remove text" %>
+<% field = "mt-1 w-full rounded-md border px-3 py-2 border-gray-300 shadow-sm text-sm focus:border-indigo-500 focus:ring-indigo-500" %>
+<div class="min-h-screen bg-gray-50">
+  <div class="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+    <div>
+      <%= render "header", title: "Remove text from sessions", back: settings_path %>
+      <p class="text-sm text-gray-600">
+        Takes a value out of everything Zimmer keeps for the sessions you list, and leaves
+        <code class="font-mono"><%= TextRemovals::MARKER %></code> where it was. You see how many places it is in before
+        anything changes. Once confirmed it cannot be undone.
+      </p>
+    </div>
+
+    <%= form_with url: text_removals_path, method: :post, data: { turbo: false }, html: { autocomplete: "off" },
+          class: "bg-white shadow-sm rounded-lg border border-gray-200 px-4 py-5 sm:px-6 space-y-5" do %>
+      <div>
+        <label for="session_ids" class="block text-sm font-medium text-gray-900">Sessions</label>
+        <p class="text-sm text-gray-500">Numbers, separated by commas or spaces. Up to <%= TextRemovals::MAX_SESSIONS %>.</p>
+        <%= text_field_tag :session_ids, @session_ids, class: field %>
+      </div>
+
+      <fieldset class="space-y-4">
+        <legend class="text-sm font-medium text-gray-900">What to remove</legend>
+
+        <div>
+          <label class="flex items-start gap-2 text-sm text-gray-900"><%= radio_button_tag :kind, "value", true, class: "mt-0.5" %> This text</label>
+          <p class="ml-6 text-sm text-gray-500">Found with or without spaces and dashes, in any case. It is not stored or logged. Short text shows you where it is, and you choose the events to remove.</p>
+          <div class="ml-6"><%= password_field_tag :removal_value, nil, autocomplete: "new-password", "aria-label": "Text to remove", class: field %></div>
+        </div>
+
+        <div>
+          <label class="flex items-start gap-2 text-sm text-gray-900"><%= radio_button_tag :kind, "pattern", false, class: "mt-0.5" %> Every value of a kind</label>
+          <div class="ml-6"><%= select_tag :pattern, options_for_select(TextRemovals::Target::PATTERNS.invert), "aria-label": "Kind of value", class: field %></div>
+        </div>
+
+        <div>
+          <label class="flex items-start gap-2 text-sm text-gray-900"><%= radio_button_tag :kind, "after", false, class: "mt-0.5" %> Whatever comes after a label</label>
+          <div class="ml-6 grid sm:grid-cols-2 gap-3">
+            <%= select_tag :take, options_for_select(TextRemovals::Target::TAKES.map { |name, (text, _)| [ text, name ] }), "aria-label": "How much to take after the label", class: field %>
+            <%= number_field_tag :line, nil, min: 0, placeholder: "Transcript line (optional)", "aria-label": "Only as it stands on this transcript line", class: field %>
+          </div>
+        </div>
+
+        <div>
+          <label class="flex items-start gap-2 text-sm text-gray-900"><%= radio_button_tag :kind, "events", false, class: "mt-0.5" %> Whole events</label>
+          <p class="ml-6 text-sm text-gray-500">
+            As <code class="font-mono">session:event</code>, for example <code class="font-mono">101:57</code>,
+            <code class="font-mono">101:57.0</code> for one block of it, <code class="font-mono">101:57-60</code>,
+            <code class="font-mono">101:toolu_…</code> for a tool call and its result, or <code class="font-mono">101/agent:3</code> in a subagent.
+          </p>
+          <div class="ml-6"><%= text_field_tag :events, nil, "aria-label": "Events to remove", autocomplete: "off", class: field %></div>
+          <div class="ml-6 mt-2"><%= render "copies" %></div>
+        </div>
+      </fieldset>
+
+      <div>
+        <label for="removal_after" class="block text-sm font-medium text-gray-900">The label right before it</label>
+        <p class="text-sm text-gray-500">
+          For example <span class="italic">gate code:</span>. With it, short text is removed only where it follows these words.
+        </p>
+        <%= text_field_tag :removal_after, nil, autocomplete: "off", class: field %>
+      </div>
+
+      <%= submit_tag "Preview", class: "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer" %>
+    <% end %>
+
+    <%= render "not_covered" %>
+
+    <% if @removals.any? %>
+      <div class="bg-white shadow-sm rounded-lg border border-gray-200">
+        <h2 class="px-4 py-3 text-sm font-semibold text-gray-900 border-b border-gray-200">Recent</h2>
+        <ul class="divide-y divide-gray-100 text-sm">
+          <% @removals.each do |removal| %>
+            <li class="px-4 py-3">
+              <%= link_to "##{removal.id} #{removal.target}", text_removal_path(removal), class: "text-indigo-600 hover:text-indigo-800" %>
+              <p class="text-gray-500"><%= removal.status.capitalize %>, <%= pluralize(removal.session_ids.length, "session") %>, <%= removal.previewed_by %>, <%= removal.created_at.to_fs(:short) %></p>
+            </li>
+          <% end %>
+        </ul>
+      </div>
+    <% end %>
+  </div>
+</div>

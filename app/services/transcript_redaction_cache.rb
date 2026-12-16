@@ -184,7 +184,11 @@ class TranscriptRedactionCache
       # the set rebuilds in the microseconds between, the stamp is the older one
       # and the next poll re-scans in full — an unnecessary re-scan, never a
       # missed one.
-      secrets = TranscriptRedactor.known_secrets_fingerprint
+      #
+      # A text removal rewrites the middle of a transcript on disk, which the sampled
+      # fingerprints can miss, and the reused prefix would then bring the text back. So
+      # the stamp also says which removals had finished.
+      secrets = [ TranscriptRedactor.known_secrets_fingerprint, TextRemoval.epoch ]
 
       entry = checkout(path)
       return redact_fully(path, content, secrets) unless entry && reusable?(entry, content, secrets)
