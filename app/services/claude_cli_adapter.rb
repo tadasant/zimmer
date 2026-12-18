@@ -46,11 +46,23 @@ class ClaudeCliAdapter
   # (see anthropics/claude-code#20946). The --disallowedTools CLI flag is
   # the one enforcement mechanism that still applies in bypass mode.
   #
-  # Monitor / ScheduleWakeup / Bash(sleep *) are Claude Code's in-process
-  # async-wait primitives. They don't fit the Zimmer execution model — Zimmer
+  # Monitor / ScheduleWakeup are Claude Code's in-process async-wait
+  # primitives. They don't fit the Zimmer execution model — Zimmer
   # sessions should use the Zimmer-native wake_me_up_later /
   # wake_me_up_when_session_changes_state MCP tools for scheduled
   # resumption instead.
+  #
+  # Every entry must name a whole tool, never a Bash command pattern. Claude
+  # Code checks a Bash deny rule against each subcommand of a compound
+  # command and refuses the entire call when any one matches, and the
+  # refusal ("Permission to use Bash with command … has been denied") does
+  # not say which part matched. A `Bash(sleep *)` entry therefore refused
+  # `gh workflow run deploy.yml && sleep 8 && gh run list` outright, and the
+  # agents that hit it concluded they had no permission to dispatch workflows.
+  # A foreground sleep is bounded by the Bash tool's own timeout, like any
+  # other long-running command; the waits that don't survive Zimmer are the
+  # backgrounded ones, which the runtime prompt contributions steer to
+  # wake_me_up_later.
   #
   # Skill(schedule) blocks the `/schedule` skill that ships with the Claude
   # Code CLI. That skill creates scheduled remote agents and is geared
@@ -71,7 +83,7 @@ class ClaudeCliAdapter
   # (set in the spawn env). Listing it here too is
   # belt-and-suspenders — if the env var is ever dropped, the CLI flag still
   # blocks the tool.
-  DISALLOWED_TOOLS = [ "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion" ].freeze
+  DISALLOWED_TOOLS = [ "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion" ].freeze
 
   # Default auto-compact window in tokens. A large window lets a big transcript
   # load fully before Claude Code compacts, avoiding compaction thrashing on

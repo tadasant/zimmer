@@ -159,14 +159,12 @@ but **never** as `sleep 30 && gh pr checks …`:
    gh pr checks --watch --interval 60 --fail-fast
    ```
 
-2. **If you want a real pause first, use your harness's own wait**, never an in-process sleep. In
-   Zimmer that is `wake_me_up_later`; in a Zimmer Claude Code session `Bash(sleep *)` is denied on
-   purpose, in *any* position, so a chained `sleep` would take the retry down with it. That pause **is** a wake, so
-   use the bounded shape above and charge it against the same six. Note that `wake_me_up_later`
-   ends the turn and suspends the whole session — appropriate for a multi-minute wait, overkill
-   for 30 seconds, and not something to call from inside a subagent, where it would suspend the
-   parent. In a harness with no native wait, run `sleep 30` as its own standalone `Bash` call, then
-   the check in a fresh one.
+2. **If you want a real pause first, use your harness's own wait** for anything longer than a
+   few seconds. In Zimmer that is `wake_me_up_later`. That pause **is** a wake, so use the bounded
+   shape above and charge it against the same six. Note that `wake_me_up_later` ends the turn and
+   suspends the whole session — appropriate for a multi-minute wait, overkill for 30 seconds, and
+   not something to call from inside a subagent, where it would suspend the parent. For a short
+   pause, run `sleep 30` as its own standalone `Bash` call, then the check in a fresh one.
 
 Keeping the wait and the check in separate calls is the point: a denied or interrupted wait must
 not cost you the check. And if any `Bash` call here is denied, report the exact command and the

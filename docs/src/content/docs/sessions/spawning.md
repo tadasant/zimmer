@@ -298,7 +298,7 @@ and spawns a new session instead.
 
 ```bash
 claude -p --dangerously-skip-permissions \
-  --disallowedTools Monitor ScheduleWakeup "Bash(sleep *)" "Skill(schedule)" AskUserQuestion \
+  --disallowedTools Monitor ScheduleWakeup "Skill(schedule)" AskUserQuestion \
   [--model MODEL] [--effort LEVEL] [--append-system-prompt-file <config dir>/zimmer-system-prompt.md] \
   [--mcp-config PATH] (--session-id UUID | --resume UUID)   # prompt on stdin
 ```
@@ -421,10 +421,19 @@ the key; nothing consults it.
 `disallowed_tools` is empty for Codex and for Pi: both run with their full built-in tool set
 inside an already-isolated container, and the tools named below are Claude Code's.
 
-`Monitor`, `ScheduleWakeup`, `Bash(sleep *)`, and `Skill(schedule)` are all blocked because they
-are *Claude Code's own* ways of waiting, and they don't survive Zimmer. A background sleep loop
-dies when the container is recreated on deploy; a `ScheduleWakeup` doesn't create a Zimmer trigger
-that Zimmer can track. Agents are pointed at Zimmer's own MCP wake tools instead.
+`Monitor`, `ScheduleWakeup`, and `Skill(schedule)` are all blocked because they are *Claude
+Code's own* ways of waiting, and they don't survive Zimmer: a `ScheduleWakeup` doesn't create a
+Zimmer trigger that Zimmer can track, and a background wait dies when the container is recreated on
+deploy. Agents are pointed at Zimmer's own MCP wake tools instead.
+
+The list names whole tools and never a Bash command pattern. Claude Code checks a `Bash(...)`
+deny rule against every subcommand of a compound command and refuses the whole call when one
+matches, without saying which part did. An earlier `Bash(sleep *)` entry refused
+`gh workflow run deploy.yml && sleep 8 && gh run list` outright, and the agents that hit it
+reported that they could not dispatch deploy workflows. A foreground `sleep` is bounded by the Bash
+tool's own timeout like any other command, so it is allowed; the prompt steers longer waits to
+`wake_me_up_later`. `test/services/claude_cli_adapter_test.rb` fails if a `Bash(...)` entry comes
+back.
 `AskUserQuestion` is blocked because an interactive prompt would stall an autonomous session
 forever.
 

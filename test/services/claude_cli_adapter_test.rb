@@ -95,7 +95,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     expected = [
       "claude", "-p",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--session-id", "test-session-123"
     ]
@@ -192,7 +192,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     expected = [
       "claude", "-p",
       "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--session-id",
@@ -390,7 +390,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     expected = [
       "claude",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--resume", "resume-session-123"
     ]
     assert_equal expected, command
@@ -442,7 +442,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     expected = [
       "claude",
       "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--resume",
       "resume-abc"
@@ -462,7 +462,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     expected = [
       "claude",
       "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--resume",
       "retry-session-123"
@@ -520,7 +520,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
   # ===== DISALLOWED TOOLS TESTS =====
   # Zimmer sessions must never invoke Claude Code's in-process async-wait
-  # primitives (Monitor, ScheduleWakeup, Bash(sleep *)), the bundled
+  # primitives (Monitor, ScheduleWakeup), the bundled
   # `/schedule` skill (Skill(schedule)), or AskUserQuestion (interactive
   # prompts stall autonomous sessions) — see DISALLOWED_TOOLS.
   # --disallowedTools is the one enforcement knob that still applies under
@@ -529,13 +529,50 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   def assert_disallowed_tools_flag(command)
     idx = command.index("--disallowedTools")
     assert idx, "--disallowedTools flag must be present in command: #{command.inspect}"
-    expected_tools = [ "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion" ]
+    expected_tools = [ "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion" ]
     assert_equal expected_tools, command[(idx + 1)..(idx + expected_tools.length)],
-      "--disallowedTools must be followed by Monitor, ScheduleWakeup, Bash(sleep *), Skill(schedule), AskUserQuestion in order"
+      "--disallowedTools must be followed by Monitor, ScheduleWakeup, Skill(schedule), AskUserQuestion in order"
+  end
+
+  # Claude Code matches a `Bash(<pattern>)` deny rule against every subcommand
+  # of a compound command and refuses the whole call if any one matches. This
+  # mirrors that check closely enough to catch a rule that would take down a
+  # workflow dispatch. Sessions 34354 and 34364 were refused
+  # `gh workflow run … && sleep 8 && gh run list` by a `Bash(sleep *)` entry.
+  def denied_by_disallowed_tools?(command, rules = ClaudeCliAdapter::DISALLOWED_TOOLS)
+    bash_patterns = rules.filter_map { |rule| rule[/\ABash\((.*)\)\z/, 1] }
+    subcommands = command.split(/&&|\|\||;|\||\n/).map(&:strip).reject(&:empty?)
+    bash_patterns.any? do |pattern|
+      matcher = /\A#{Regexp.escape(pattern).gsub('\*', '.*')}\z/m
+      subcommands.any? { |sub| sub.match?(matcher) }
+    end
+  end
+
+  test "denied_by_disallowed_tools? matches a Bash rule against any subcommand" do
+    rules = [ "Bash(sleep *)" ]
+    assert denied_by_disallowed_tools?("gh workflow run deploy.yml --ref main && sleep 8 && gh run list", rules)
+    refute denied_by_disallowed_tools?("gh workflow run deploy.yml --ref main", rules)
+  end
+
+  test "no disallowed rule refuses a gh workflow dispatch, alone or chained with a short wait" do
+    [
+      "gh workflow run strad-deploy-prod.yml --repo tadasant/tadasant-internal --ref main",
+      "gh workflow run strad-deploy-prod.yml --repo tadasant/tadasant-internal --ref main && sleep 8 && " \
+        "gh run list --repo tadasant/tadasant-internal --workflow strad-deploy-prod.yml --limit 2",
+      "gh workflow run strad-deploy-prod.yml --repo tadasant/tadasant-internal --ref main 2>&1; sleep 8; " \
+        "gh run list --repo tadasant/tadasant-internal --workflow strad-deploy-prod.yml --limit 2"
+    ].each do |command|
+      refute denied_by_disallowed_tools?(command), "--disallowedTools would refuse: #{command}"
+    end
+  end
+
+  test "DISALLOWED_TOOLS names whole tools, never a Bash command pattern" do
+    assert_empty ClaudeCliAdapter::DISALLOWED_TOOLS.grep(/\ABash\(/),
+      "a Bash(...) deny rule refuses every compound command containing a match — see DISALLOWED_TOOLS"
   end
 
   test "DISALLOWED_TOOLS constant lists the async-wait tools, /schedule skill, and AskUserQuestion" do
-    assert_equal [ "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion" ], ClaudeCliAdapter::DISALLOWED_TOOLS
+    assert_equal [ "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion" ], ClaudeCliAdapter::DISALLOWED_TOOLS
   end
 
   test "DISALLOWED_TOOLS includes AskUserQuestion to prevent interactive prompts" do
@@ -1072,7 +1109,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     expected = [
       "claude", "-p",
       "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--mcp-config",
       "/etc/claude/mcp.json",
@@ -1099,7 +1136,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     expected = [
       "claude", "-p",
       "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--resume",
       "resume-xyz-456"
@@ -1123,7 +1160,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     expected = [
       "claude",
       "--dangerously-skip-permissions",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--debug",
       "--resume",
       "retry-session-123"
@@ -1148,7 +1185,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     expected = [
       "claude",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--resume",
       "retry-nil-prompt"
     ]
@@ -1170,7 +1207,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
 
     expected = [
       "claude",
-      "--disallowedTools", "Monitor", "ScheduleWakeup", "Bash(sleep *)", "Skill(schedule)", "AskUserQuestion",
+      "--disallowedTools", "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion",
       "--resume",
       "retry-empty-prompt"
     ]
