@@ -426,14 +426,16 @@ Code's own* ways of waiting, and they don't survive Zimmer: a `ScheduleWakeup` d
 Zimmer trigger that Zimmer can track, and a background wait dies when the container is recreated on
 deploy. Agents are pointed at Zimmer's own MCP wake tools instead.
 
-The list names whole tools and never a Bash command pattern. Claude Code checks a `Bash(...)`
-deny rule against every subcommand of a compound command and refuses the whole call when one
-matches, without saying which part did. An earlier `Bash(sleep *)` entry refused
-`gh workflow run deploy.yml && sleep 8 && gh run list` outright, and the agents that hit it
-reported that they could not dispatch deploy workflows. A foreground `sleep` is bounded by the Bash
-tool's own timeout like any other command, so it is allowed; the prompt steers longer waits to
-`wake_me_up_later`. `test/services/claude_cli_adapter_test.rb` fails if a `Bash(...)` entry comes
-back.
+`sleep` is not on the list. Claude Code checks a `Bash(...)` deny rule against every subcommand
+of a compound command and refuses the whole call when one matches, without saying which part did.
+A `Bash(sleep *)` rule refuses `gh workflow run deploy.yml && sleep 8 && gh run list` outright,
+and the refusal reads like a missing permission to dispatch workflows. A foreground `sleep` is
+capped by the Bash tool's own timeout like any other command; the prompt steers longer waits to
+`wake_me_up_later`. Nothing enforces that, which
+[Known limitations](/limitations/#nothing-enforces-dont-wait-in-process-in-a-claude-code-session)
+records. `test/services/claude_cli_adapter_test.rb` fails if the list would refuse a chained
+workflow dispatch.
+
 `AskUserQuestion` is blocked because an interactive prompt would stall an autonomous session
 forever.
 

@@ -52,17 +52,16 @@ class ClaudeCliAdapter
   # wake_me_up_when_session_changes_state MCP tools for scheduled
   # resumption instead.
   #
-  # Every entry must name a whole tool, never a Bash command pattern. Claude
-  # Code checks a Bash deny rule against each subcommand of a compound
-  # command and refuses the entire call when any one matches, and the
-  # refusal ("Permission to use Bash with command … has been denied") does
-  # not say which part matched. A `Bash(sleep *)` entry therefore refused
-  # `gh workflow run deploy.yml && sleep 8 && gh run list` outright, and the
-  # agents that hit it concluded they had no permission to dispatch workflows.
-  # A foreground sleep is bounded by the Bash tool's own timeout, like any
-  # other long-running command; the waits that don't survive Zimmer are the
-  # backgrounded ones, which the runtime prompt contributions steer to
-  # wake_me_up_later.
+  # `sleep` is deliberately absent. Claude Code checks a `Bash(...)` deny rule
+  # against each subcommand of a compound command and refuses the entire call
+  # when any one matches, and the refusal ("Permission to use Bash with
+  # command … has been denied") does not say which part matched. A
+  # `Bash(sleep *)` rule refuses `gh workflow run deploy.yml && sleep 8 &&
+  # gh run list` outright, and the refusal reads like a missing permission to
+  # dispatch workflows. A foreground sleep is capped by the Bash tool's own
+  # timeout like any other command; the runtime prompt contributions steer
+  # longer and backgrounded waits to wake_me_up_later. Weigh any Bash(...)
+  # pattern here against every compound command it would take down.
   #
   # Skill(schedule) blocks the `/schedule` skill that ships with the Claude
   # Code CLI. That skill creates scheduled remote agents and is geared

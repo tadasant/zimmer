@@ -566,11 +566,6 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     end
   end
 
-  test "DISALLOWED_TOOLS names whole tools, never a Bash command pattern" do
-    assert_empty ClaudeCliAdapter::DISALLOWED_TOOLS.grep(/\ABash\(/),
-      "a Bash(...) deny rule refuses every compound command containing a match — see DISALLOWED_TOOLS"
-  end
-
   test "DISALLOWED_TOOLS constant lists the async-wait tools, /schedule skill, and AskUserQuestion" do
     assert_equal [ "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion" ], ClaudeCliAdapter::DISALLOWED_TOOLS
   end
