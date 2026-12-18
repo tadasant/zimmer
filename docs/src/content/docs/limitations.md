@@ -2595,6 +2595,20 @@ after the servers have already been wired for that run.
 
 ## Agent harness
 
+### Nothing enforces "don't wait in-process" in a Claude Code session
+
+🟡 `ClaudeCliAdapter::DISALLOWED_TOOLS` denies Claude Code's wait tools, `Monitor` and
+`ScheduleWakeup`, but no `sleep`. A `Bash(sleep *)` rule would refuse every compound command with
+a `sleep` in it, including the command chained before it: Claude Code matches deny rules per
+subcommand and says only that the whole call was denied. That is how `gh workflow run … && sleep 8
+&& gh run list` read to agents as "you may not deploy". So a foreground `sleep` runs, capped at
+the Bash tool's timeout (10 minutes at most). So does a `sleep` or an `until …; do sleep …; done`
+loop started with the Bash tool's `run_in_background`, which dies with the session when a deploy
+recreates the worker. Steering agents off those waits is left to the runtime prompt
+(`ClaudeRuntimePromptContribution`) and the `wake_me_up_later` tool description, which point them
+at `wake_me_up_later`. That is a design choice, not a bug: a deny rule here costs more than the
+wait it stops.
+
 ### An AIR hook body on Pi has one line of defence: the `@tadasant/pi-hooks` version floor
 
 🟡 AIR is vendor-neutral and a `HOOK.json` really is portable, but AIR specifies no schema
