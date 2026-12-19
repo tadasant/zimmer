@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # need full history to count commits since VERSION changed
 
@@ -106,7 +106,7 @@ jobs:
       # name its own builder explicitly so it can never be inferred wrong.
       - name: Set up Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Resolve the base from the CONTENT it declares, not from whether the one
       # push currently being handled changed Dockerfile.base. The old diff-only
@@ -161,7 +161,7 @@ jobs:
 
       - name: Build & push base image
         if: steps.base.outputs.need_base == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
@@ -202,7 +202,7 @@ jobs:
       - name: Build and push
         id: build
         continue-on-error: true
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
@@ -243,7 +243,7 @@ jobs:
         id: retry
         continue-on-error: true
         if: steps.build.outcome == 'failure'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
@@ -266,7 +266,7 @@ jobs:
 
       - name: Build and push (final attempt)
         if: steps.build.outcome == 'failure' && steps.retry.outcome == 'failure'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
