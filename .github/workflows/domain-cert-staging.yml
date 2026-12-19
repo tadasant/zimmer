@@ -60,9 +60,9 @@ jobs:
       proceed: ${{ steps.decide.outputs.proceed }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.10.5"
           # The guard READS terraform's stdout to find the droplet, so it takes the raw
@@ -105,7 +105,7 @@ jobs:
       ACME_EMAIL: ${{ secrets.ACME_EMAIL }}
       FORCE_ISSUE: ${{ inputs.force_issue && 'true' || 'false' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Require the Cloudflare token
         # Pass the secret via env, never interpolated into the script body: inlining
@@ -134,7 +134,7 @@ jobs:
         run: bash .github/scripts/tailnet-authkey.sh "$RUNNER_TEMP/tailnet-authkey"
 
       - name: Tailscale
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@v4
         with:
           authkey: file:${{ runner.temp }}/tailnet-authkey
 
