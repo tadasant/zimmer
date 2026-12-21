@@ -1507,6 +1507,10 @@ relationship (#108). It remains a real throughput cost on a bursty transcript.
 
 Three output channels:
 
+- **Transcript → timeline.** The loop polls the transcript twice a second. A pass reads and parses the
+  whole file, which takes 0.37 s of CPU at 5 MB, so `TranscriptPollGate` skips it while the transcript,
+  the subagents' transcripts, the MCP logs and the session's metadata are the ones the last pass saw.
+  A pass still runs every ten seconds. Codex and Pi sessions poll on every pass.
 - **stderr → session logs.** A thread tails the stderr file by byte offset every 0.5 s into a
   `LogBuffer`, flushed every `LOG_FLUSH_EVERY_ITERATIONS` (5) iterations and once more on the way out.
 - **transcript → UI.** `TranscriptPollerService` reads the JSONL, normalizes it, and pushes Turbo

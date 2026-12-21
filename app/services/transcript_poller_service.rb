@@ -156,7 +156,7 @@ class TranscriptPollerService
     # Poll and store subagent transcripts (agent-*.jsonl files)
     # Then update metadata from the main transcript
     poll_subagent_transcripts
-    update_subagent_metadata_from_transcript(live_content)
+    update_subagent_metadata(live_events)
 
     # Poll MCP server logs and update connection status.
     # Claude Code reads its CLI cache log files; Codex derives status from the
@@ -828,12 +828,9 @@ class TranscriptPollerService
     []
   end
 
-  # Update subagent metadata by parsing the main transcript for Task tool calls
+  # Update subagent metadata from the main transcript's Task tool calls
   # This extracts tool_use_id, subagent_type, description, and completion stats
-  def update_subagent_metadata_from_transcript(transcript_content)
-    return unless transcript_content.present?
-
-    messages = parse_transcript_lines(transcript_content)
+  def update_subagent_metadata(messages)
     return if messages.empty?
 
     # Build a map of tool_use_id -> Task tool info from assistant messages

@@ -2095,6 +2095,7 @@ class AgentSessionJob < ApplicationJob
       loop_iteration = 0
       last_flush_time = Time.current
       transcript_poll_failures = 0
+      poll_gate = TranscriptPollGate.new
       # Tracks whether we've already logged entry into an elicitation-blocked wait,
       # so we log it once per block rather than on every 0.5s loop iteration.
       waiting_on_elicitation = false
@@ -2602,7 +2603,9 @@ class AgentSessionJob < ApplicationJob
         #   - true: successfully polled and processed transcript
         #   - false: error occurred (exception or missing working_directory)
         #   - nil: waiting state (transcript directory or files not yet created)
-        poll_result = poll_and_broadcast_transcript(session)
+        #   - :unchanged: nothing the poll reads has changed since the last one (TranscriptPollGate)
+        with_db_retry { session.reload }
+        poll_result = poll_gate.poll(session) { poll_and_broadcast_transcript(session) }
         if poll_result == false
           transcript_poll_failures += 1
           if transcript_poll_failures >= MAX_TRANSCRIPT_POLL_FAILURES
@@ -2638,7 +2641,8 @@ class AgentSessionJob < ApplicationJob
         # 4c. Check if Claude CLI is hung after emitting "Prompt is too long" as a regular
         # assistant message. The process stays alive but idle in this case. Terminate it
         # and let handle_exit route to compact recovery on the next loop iteration.
-        if check_and_handle_prompt_too_long_hang(session, process_pid, log_buffer)
+        # Read from the transcript, so the answer stands until that changes; so is 6.
+        if poll_result != :unchanged && check_and_handle_prompt_too_long_hang(session, process_pid, log_buffer)
           next
         end
 
@@ -2663,7 +2667,7 @@ class AgentSessionJob < ApplicationJob
         # 6. Check for fallback: end_turn + dead process
         # This should rarely trigger now that we're in the same job,
         # but keep it as a safety mechanism
-        check_and_update_status_if_turn_completed(session, process_pid, log_buffer)
+        check_and_update_status_if_turn_completed(session, process_pid, log_buffer) unless poll_result == :unchanged
 
         # 6a. Report anything the session's own memory bound has done to it. Self-
         # throttling to every 10 seconds, and a no-op where per-session cgroups are
