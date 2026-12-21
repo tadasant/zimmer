@@ -2268,7 +2268,7 @@ class AgentSessionJob < ApplicationJob
             # elicitation-wait window isn't a monitoring/logging black hole. A human
             # is answering a prompt here, so poll on a relaxed cadence rather than the
             # sub-second interval used for active monitoring.
-            poll_and_broadcast_transcript(session)
+            poll_gate.poll(session) { poll_and_broadcast_transcript(session) }
             if (Time.current - last_flush_time) >= 10
               log_buffer.flush
               last_flush_time = Time.current
@@ -2641,7 +2641,8 @@ class AgentSessionJob < ApplicationJob
         # 4c. Check if Claude CLI is hung after emitting "Prompt is too long" as a regular
         # assistant message. The process stays alive but idle in this case. Terminate it
         # and let handle_exit route to compact recovery on the next loop iteration.
-        # Read from the transcript, so the answer stands until that changes; so is 6.
+        # Read from the transcript, so the answer stands until that changes. 6 is too, but
+        # for whether the process is alive, which 2 and 3 above check on every pass.
         if poll_result != :unchanged && check_and_handle_prompt_too_long_hang(session, process_pid, log_buffer)
           next
         end

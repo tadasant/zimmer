@@ -64,6 +64,16 @@ class TranscriptPollGateTest < ActiveSupport::TestCase
     assert_equal true, poll
   end
 
+  test "what the pass itself writes to the metadata does not cost a second pass" do
+    assert_equal true, poll { @session.merge_metadata!("broadcast_message_count" => 1) }
+    assert_equal :unchanged, poll
+  end
+
+  test "a reading that raises runs the poll" do
+    TranscriptFileLocator.stubs(:find_main_transcript).raises(ActiveRecord::ConnectionTimeoutError)
+    2.times { assert_equal true, poll }
+  end
+
   test "a full pass runs once the last one is ten seconds old" do
     poll
     TranscriptPollGate.stubs(:now).returns(@clock + TranscriptPollGate::FULL_PASS_EVERY - 0.1)

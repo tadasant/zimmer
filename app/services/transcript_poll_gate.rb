@@ -11,9 +11,11 @@
 #
 # So a pass is skipped while each file it would read is the same file, with the same size
 # and modification time, as when the last completed pass began, and the session's metadata
-# is the same too. The reading is taken BEFORE the pass, so something written during it
-# makes the next reading differ. A pass still runs every FULL_PASS_EVERY seconds whatever
-# the reading says, for anything it reacts to that is not in it.
+# is the same too. The files are read BEFORE the pass, so something written during it makes
+# the next reading differ. The metadata is read after it, because the pass writes there
+# itself. A pass still runs every FULL_PASS_EVERY seconds whatever the reading says. That is
+# also the longest a step the poller rescues on its own (a subagent's transcript, the MCP
+# logs) waits to be tried again.
 #
 # Claude Code only. Codex and Pi sessions are discovered through files this does not
 # list, so they poll on every pass.
@@ -32,20 +34,22 @@ class TranscriptPollGate
   #
   # @return [Object, Symbol] the block's result, or :unchanged when it was skipped
   def poll(session)
-    reading = read_inputs(session)
-    return :unchanged if reading && reading == @seen && self.class.now - @seen_at < FULL_PASS_EVERY
+    files = read_files(session)
+    return :unchanged if files && [ files, state(session) ] == @seen && self.class.now - @seen_at < FULL_PASS_EVERY
 
     started_at = self.class.now
     result = yield
-    @seen = (reading if result == true)
+    @seen = ([ files, state(session) ] if files && result == true)
     @seen_at = started_at
     result
   end
 
   private
 
-  # @return [Array, nil] nil when the inputs cannot be established, which never skips
-  def read_inputs(session)
+  def state(session) = [ session.session_id, session.metadata.to_json ]
+
+  # @return [Array, nil] nil when the files cannot be established, which never skips
+  def read_files(session)
     return unless session.agent_runtime == ClaudeAuthProvider::RUNTIME
 
     directory = session.working_directory
@@ -57,8 +61,8 @@ class TranscriptPollGate
       Dir.glob("mcp-logs-*/*.jsonl", base: base).map { |name| File.join(base, name) }
     end
     files = [ main, *source.discover_subagent_files(working_directory: directory, session_id: session.session_id), *logs ]
-    [ session.session_id, session.metadata.to_json, files.sort.map { |path| identity(path) } ]
-  rescue SystemCallError
+    files.sort.map { |path| identity(path) }
+  rescue StandardError # A poll that cannot be skipped is always safe to run.
     nil
   end
 
