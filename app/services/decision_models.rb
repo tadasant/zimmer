@@ -65,6 +65,19 @@ module DecisionModels
       # The read timeout, after up to 2 seconds to connect. On the router's critical path in deliver
       # mode: a slower answer is worth less than the time the router takes anyway.
       deadline_seconds: 6
+    },
+    "mcp_server_prediction" => {
+      title: "MCP server prediction",
+      description: "Predicts which MCP servers a session another session starts will need, to measure whether a missing one could be caught up front. Changes nothing (Settings → Experimental switches it on).",
+      default: -> { { provider: "openai", model: Providers::Openai.default_model } },
+      default_floor: 0.5,
+      # Its input is a session's whole prompt, which is more than the operator approved sending to
+      # TypeSafe (Slack text and session summaries). Adding it here is that approval's next step.
+      providers: %w[openai],
+      # Where its challenger runs. See McpServerPredictionJob.
+      queue: :maintenance,
+      # Asks about every attachable server at once, in a job nobody waits on.
+      deadline_seconds: 60
     }
   }.freeze
 
@@ -75,6 +88,9 @@ module DecisionModels
   end
 
   def provider(name) = providers[name.to_s]
+
+  # The providers +feature+ may use: all of them, unless it names fewer.
+  def providers_for(feature) = providers.slice(*(FEATURES.dig(feature.to_s, :providers) || providers.keys))
 
   def feature!(feature)
     FEATURES.fetch(feature.to_s) { raise ArgumentError, "unknown decision-model feature #{feature.inspect}" }
@@ -107,7 +123,7 @@ module DecisionModels
 
   # On its own rescue: a comparison that could not be queued must not cost the feature its answer.
   def queue_challenger(record)
-    DecisionModelChallengerJob.perform_later(record.id)
+    DecisionModelChallengerJob.set(queue: FEATURES.dig(record.feature, :queue) || :inference).perform_later(record.id)
   rescue StandardError => e
     Rails.logger.warn("[DecisionModels] could not queue the #{record.feature} challenger: #{e.class}: #{e.message}")
   end

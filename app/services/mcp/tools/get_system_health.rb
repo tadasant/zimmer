@@ -63,6 +63,7 @@ module Mcp
           *warm_clone_pool_lines(report),
           *warm_process_pool_lines(report),
           *slack_fast_route_lines(report),
+          *mcp_server_prediction_lines(report),
           "",
           "### Health Details",
           "```json",
@@ -395,6 +396,18 @@ module Mcp
           *passive,
           *models
         ]
+      end
+
+      def mcp_server_prediction_lines(report)
+        summary = report[:mcp_server_prediction_health]
+        return [] if summary.nil? || (!summary[:enabled] && summary[:sessions].zero?)
+
+        models = summary[:models].map do |row|
+          "  - #{row[:role]} `#{row[:model]}`: named #{row[:caught]} of #{row[:added]} servers added later, " \
+            "#{row[:extras_per_session] || 'no'} extra per session, #{row[:errors]} errors in #{row[:calls]} calls"
+        end
+        [ "- **MCP server prediction:** #{summary[:enabled] ? 'On' : 'Off'}; #{summary[:sessions_changed]} of #{summary[:sessions]} " \
+          "sessions had a server added after they started, in #{summary[:window_days]} days.", *models ]
       end
 
       def inbound_source_line(source)

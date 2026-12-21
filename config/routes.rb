@@ -100,6 +100,7 @@ Rails.application.routes.draw do
     resources :slack_fast_route_decisions, only: [ :index, :show, :edit, :update ]
     resources :decision_model_settings, only: [ :index, :show ]
     resources :decision_model_calls, only: [ :index, :show ]
+    resources :mcp_server_predictions, only: [ :index, :show ]
     # The pre-warming decision ledger (PrewarmingDecision). Read-only: rows are
     # appended by the Settings page, REST and `set_prewarming_knobs`.
     resources :prewarming_decisions, only: [ :index, :show ]

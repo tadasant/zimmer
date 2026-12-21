@@ -488,7 +488,7 @@ class NativeAppAccessTest < ActionDispatch::IntegrationTest
     headers = { "X-API-Key" => API_KEY }
     get "/api/v1/app_settings", headers: headers
     features = JSON.parse(response.body).dig("app_settings", "decision_models", "features")
-    assert_equal [ "slack_fast_route", "openai", false ], features.sole.values_at("feature", "provider", "overridden")
+    assert_equal [ "slack_fast_route", "openai", false ], features.find { |f| f["feature"] == "slack_fast_route" }.values_at("feature", "provider", "overridden")
 
     DecisionModels::Providers::Typesafe.stubs(:api_key).returns(nil)
     change = { feature: "slack_fast_route", provider: "typesafe", model: "jev-1.16.0", floor: 0.9 }
@@ -502,7 +502,7 @@ class NativeAppAccessTest < ActionDispatch::IntegrationTest
     DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
     patch "/api/v1/app_settings", params: { app_settings: { decision_model: change } }, headers: headers, as: :json
     assert_response :success
-    row = JSON.parse(response.body).dig("app_settings", "decision_models", "features").sole
+    row = JSON.parse(response.body).dig("app_settings", "decision_models", "features").find { |f| f["feature"] == "slack_fast_route" }
     assert_equal [ "typesafe", "jev-1.16.0", 0.9, "api:/app_settings" ], row.values_at("provider", "model", "floor", "updated_by")
   end
 

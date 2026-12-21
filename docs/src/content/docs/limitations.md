@@ -10505,6 +10505,9 @@ has run. Other edges:
 - **Their cost is not in the cost views.** `decision_model_calls` holds the input tokens of each call, but
   Token Spend and the operating-cost pages do not read it.
 - **Ledger rows are not pruned.** They hold ids and numbers, no message text.
+- **MCP server prediction sees only what was added.** A session that went without a server it needed, or was
+  replaced by a new one with different servers, does not count as a miss. A server added for
+  a later, unrelated request does. Nor can it tell that a server the router attached went unused.
 - **The comparison needs shadow.** Delivered messages are not scored for a challenger, because the router
   was told the first model's pick before judging it.
 

@@ -266,6 +266,8 @@ On a connection restricted to specific agent roots this parameter is rejected ou
         # the record when it checks its provenance.
         context.capture_assistant_message(session, session.prompt, "oauth.start_session") if session.prompt.present?
 
+        McpServerPrediction.record!(session)
+
         if session.prompt.present?
           job = AgentSessionJob.enqueue_new_session(session.id)
           session.update(job_id: job.job_id)

@@ -10,9 +10,10 @@ class DecisionModelSetting < ApplicationRecord
   EDITABLE = %w[provider model challenger_provider challenger_model floors].freeze
 
   validates :feature, inclusion: { in: ->(_) { DecisionModels::FEATURES.keys } }, uniqueness: true
-  validates :provider, inclusion: { in: ->(_) { DecisionModels.providers.keys } }
+  validates :provider, inclusion: { in: ->(setting) { DecisionModels.providers_for(setting.feature).keys }, message: "%{value} cannot be used for this feature" }
   validates :model, presence: true, format: { with: /\A[\w.:\/-]{1,100}\z/ }
-  validates :challenger_provider, inclusion: { in: ->(_) { DecisionModels.providers.keys } }, allow_nil: true
+  validates :challenger_provider, allow_nil: true,
+    inclusion: { in: ->(setting) { DecisionModels.providers_for(setting.feature).keys }, message: "%{value} cannot be used for this feature" }
   validates :challenger_model, format: { with: /\A[\w.:\/-]{1,100}\z/ }, allow_nil: true
   validate :challenger_complete
   validate :floors_are_probabilities
