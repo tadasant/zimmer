@@ -38,7 +38,7 @@ the fast route has only that power:
   sessions in it, so it goes to the router.
 - **Only a message addressed to Zimmer**: an @mention or a DM. A passive listener's fire is somebody
   talking in a thread Zimmer is in, and whether to answer it at all is the router's silence test, which
-  a delivery would skip.
+  a delivery would skip. [Shadow scores those replies](#passive-replies) and never delivers them.
 - **Only into a session already in that thread**, still live (`running`, `waiting` or `needs_input`),
   with a Slack server attached so it can answer in the thread itself.
 - **Only as a queued message**, the way a burst is folded into a session. It drains at the session's
@@ -120,6 +120,17 @@ that skims its prompt.
 
 The chosen session gets the message with a note of its own: it came by the fast route, router session
 N is checking, and it should drop the message if told to.
+
+## Passive replies
+
+With shadow on, a thread reply a passive listener heard is scored too: the model picks a session, or none
+when people are talking to each other. It is never delivered, whichever switches are on, and the router
+decides as it always has. Deliver on its own leaves these replies alone.
+
+The point is the measurement. Passive fires are often the largest group of Slack replies, and most reach a
+session that already exists, so a model that can tell them from chatter would save the most routing. The
+health card counts them apart from @mentions and DMs. When the router stayed silent, a model that picked
+a session is counted wrong: it would have interrupted people.
 
 ## The guarantees that stay
 

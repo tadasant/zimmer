@@ -44,7 +44,7 @@ after the first has answered. Nothing acts on its answer. `DecisionModelChalleng
 `inference` queue, so it adds no time to the path a person is waiting on.
 
 Both models are then judged against the same outcome. For the fast route that is where the router
-really sent the message, and the **Slack Fast Route** card on `/health` shows, for each model, how often it
+really sent the message, and the **Slack Fast Route** card on `/health` shows, for each model and kind of reply, how often it
 would have been right, its errors and its median answer time. `get_system_health` prints the same rows.
 
 Right and wrong count only shadow decisions, and only messages both models answered, so neither is scored

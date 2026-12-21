@@ -20,7 +20,8 @@
 # What the fast route may do on its own is deliberately small:
 #
 # - Only a reply in a thread (never a top-level message or a DM's first line), and only one addressed
-#   to Zimmer: an @mention or a DM, never a passive listener's fire.
+#   to Zimmer: an @mention or a DM. A passive listener's thread reply is scored in shadow and never
+#   delivered, whichever switches are on.
 # - Only into a session that is already working in that thread, still live (`accepts_follow_up?`),
 #   and has a Slack server, so it can answer in the thread itself (Candidates).
 # - Only as a queued message, the way a burst is folded into a session (EnqueuedMessage drains it at
@@ -48,10 +49,13 @@ module SlackFastRoute
   # the `slack_fast_route` decision-model feature; Settings → Decision models can set a floor per model.
   CONFIDENCE_FLOOR = 0.8
 
-  # The kinds of Slack fire the fast route takes: a message addressed to Zimmer. A passive
-  # listener's fire is somebody talking in a thread Zimmer is in, and whether to answer it at all is
-  # the router's silence test, which a delivery would skip.
+  # The kinds of Slack fire the fast route may deliver: a message addressed to Zimmer.
   ADDRESSED_EVENT_TYPES = %w[bot_mention dm_message].freeze
+
+  # Somebody talking in a thread Zimmer is in. Whether to answer it at all is the router's silence
+  # test, which a delivery would skip, so this kind is only ever decided in shadow: it measures
+  # whether a model can tell the replies meant for an agent from people talking to each other.
+  PASSIVE_EVENT_TYPE = "passive_listen_thread"
 
   # One Slack message, as either Slack path read it. `event_type` is what a native Slack condition
   # would call the fire (SlackOutageMarker::EVENT_TYPE_KEY).
@@ -59,6 +63,7 @@ module SlackFastRoute
     def thread_reply? = thread_ts.present? && thread_ts != ts
 
     def addressed? = ADDRESSED_EVENT_TYPES.include?(event_type.to_s)
+    def passive? = event_type.to_s == PASSIVE_EVENT_TYPE
   end
 
   # What #prepare settled before the fire's transaction.
@@ -78,11 +83,23 @@ module SlackFastRoute
     nil
   end
 
+  # The mode for this message. Only the shadow switch reaches a passive reply, so turning deliver on
+  # never changes what happens to one.
+  def mode_for(message)
+    return mode unless message&.passive?
+
+    "shadow" if AppSetting.current(context: "SlackFastRoute").slack_fast_route_shadow_enabled?
+  rescue StandardError => e
+    Rails.logger.warn "[SlackFastRoute] Could not read the switches, leaving the route off: #{e.class}: #{e.message}"
+    nil
+  end
+
   # Whether a fire of +trigger+ on +message+ is one the fast route may touch: a thread reply addressed
-  # to Zimmer, fired by a trigger that starts a fresh router session for every message. A trigger that
-  # reuses a session or runs a workflow has its own idea of where a message goes.
+  # to Zimmer (or, in shadow, one a passive listener heard), fired by a trigger that starts a fresh
+  # router session for every message. A trigger that reuses a session or runs a workflow has its own
+  # idea of where a message goes.
   def applies?(trigger, message)
-    message.present? && message.thread_reply? && message.addressed? &&
+    message.present? && message.thread_reply? && (message.addressed? || message.passive?) &&
       !trigger.reuse_session && !trigger.workflow_backed? &&
       router_root?(trigger.agent_root_name)
   end
@@ -99,7 +116,7 @@ module SlackFastRoute
   # has started, so the route adds no time to the router's start. Returns nil when the route is off
   # or does not apply, and never raises: the fire must not depend on it.
   def prepare(trigger:, message:)
-    current = mode
+    current = mode_for(message)
     return nil if current.nil? || !applies?(trigger, message)
     return Prepared.new(mode: "shadow", trigger: trigger, message: message, decision: nil) if current == "shadow"
 
@@ -126,7 +143,13 @@ module SlackFastRoute
 
   def fire_shadow(prepared)
     session = yield(nil)
-    if real_fire?(prepared.trigger, session)
+    record_shadow(prepared, session) if real_fire?(prepared.trigger, session)
+    session
+  end
+
+  # In a savepoint, so a measurement that cannot be written does not undo the fire it is about.
+  def record_shadow(prepared, session)
+    SlackFastRouteDecision.transaction(requires_new: true) do
       decision = SlackFastRouteDecision.create!(
         attributes_for(prepared).merge(mode: "shadow", outcome: "pending", router_session: session)
       )
@@ -134,7 +157,8 @@ module SlackFastRoute
       # before the router and this row exist.
       SlackFastRouteDecisionJob.perform_later(decision.id)
     end
-    session
+  rescue StandardError => e
+    Rails.logger.warn "[SlackFastRoute] Could not record a shadow decision for #{prepared.message.channel_id}/#{prepared.message.ts}: #{e.class}: #{e.message}"
   end
 
   def fire_deliver(prepared)
@@ -203,7 +227,8 @@ module SlackFastRoute
       trigger: prepared.trigger,
       channel_id: message.channel_id,
       message_ts: message.ts,
-      thread_ts: message.thread_ts
+      thread_ts: message.thread_ts,
+      event_type: message.event_type
     }
   end
 

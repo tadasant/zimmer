@@ -17,6 +17,10 @@ module SlackFastRoute
     QUESTION = "route"
     NONE = "none"
 
+    NONE_ADDRESSED = "No listed session fits, or you cannot tell."
+    # Nobody addressed a passive reply to an agent, so it may be for nobody here at all.
+    NONE_PASSIVE = "The message is people talking to each other and asks nothing of an agent, no listed session fits, or you cannot tell."
+
     MESSAGE_EXCERPT = 2_000
 
     INSTRUCTIONS = <<~PROMPT.squish
@@ -46,7 +50,7 @@ module SlackFastRoute
       # Both models are asked about the same input, so this holds when either one is restricted.
       candidates = candidates.map(&:slack_text_only) if setting.slack_text_only?
 
-      response = DecisionModels.ask(feature: FEATURE, state: input(message, candidates), questions: [ question(candidates) ],
+      response = DecisionModels.ask(feature: FEATURE, state: input(message, candidates), questions: [ question(candidates, message) ],
         subject: subject, setting: setting)
       model = "#{response.provider}/#{response.model}"
       unless response.ok?
@@ -62,11 +66,11 @@ module SlackFastRoute
 
     private
 
-    def question(candidates)
+    def question(candidates, message)
       options = candidates.to_h do |candidate|
         [ "s_#{candidate.id}", "#{candidate.role} session #{candidate.id}: #{candidate.session.title.to_s.squish.truncate(120).presence || '(untitled)'}" ]
       end
-      DecisionModels::Question.choice(QUESTION, INSTRUCTIONS, options.merge(NONE => "No listed session fits, or you cannot tell."))
+      DecisionModels::Question.choice(QUESTION, INSTRUCTIONS, options.merge(NONE => message.passive? ? NONE_PASSIVE : NONE_ADDRESSED))
     end
 
     def interpret(response, ids, model)

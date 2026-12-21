@@ -54,6 +54,7 @@
           <thead>
             <tr class="text-left text-gray-500">
               <th class="pr-4 py-1 font-medium">Model</th>
+              <th class="pr-4 py-1 font-medium">Replies</th>
               <th class="pr-4 py-1 font-medium">Calls</th>
               <th class="pr-4 py-1 font-medium">Right</th>
               <th class="pr-4 py-1 font-medium">Errors</th>
@@ -64,6 +65,7 @@
             <% route[:models].each do |row| %>
               <tr class="text-gray-700">
                 <td class="pr-4 py-1"><code class="font-mono text-xs"><%= row[:model] %></code> <span class="text-gray-500"><%= row[:role] %></span></td>
+                <td class="pr-4 py-1"><%= row[:passive] ? "passive" : "addressed" %></td>
                 <td class="pr-4 py-1"><%= row[:calls] %></td>
                 <td class="pr-4 py-1"><%= row[:right_pct] ? "#{row[:right_pct]}% of #{row[:judged]}" : "—" %></td>
                 <td class="pr-4 py-1"><%= row[:errors] %></td>
@@ -75,7 +77,14 @@
       </div>
     <% end %>
 
-    <% [ [ "Outcomes", outcomes ], [ "Verdicts", verdicts ] ].each do |label, counts| %>
+    <% passive = route[:passive] || {} %>
+    <% if passive[:total].to_i.positive? %>
+      <p class="text-sm text-gray-600 mb-4 break-words">
+        Counted apart: <%= pluralize(passive[:total], "passive reply", plural: "passive replies") %>, scored in shadow and never delivered.
+      </p>
+    <% end %>
+
+    <% [ [ "Outcomes", outcomes ], [ "Verdicts", verdicts ], [ "Passive outcomes", passive[:outcomes] || {} ], [ "Passive verdicts", passive[:verdicts] || {} ] ].each do |label, counts| %>
       <% next if counts.empty? %>
       <p class="text-sm text-gray-600 mb-2 break-words">
         <%= label %>:
