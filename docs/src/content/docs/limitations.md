@@ -3662,7 +3662,13 @@ And it repairs the tree it finds on the way *in*, so a package that installs bro
 is repaired on the launch after it — the retry `AgentSessionJob#schedule_mcp_retry` already schedules.
 A session recovers by itself; it does not connect on the first attempt.
 
-### A cold clone pays the npm download for every npx MCP server
+### An npx MCP server with no ready install pays the npm download in every new clone
+
+`NpxInstallPool` keeps finished installs of the catalog's npx packages and gives a starting session
+its own copy ([Ready npx installs](/sessions/spawning/#ready-npx-installs)). What follows applies when
+it has nothing to give: a package with an install script (`ssh-agent-mcp-server` today), a session
+that runs under its own uid, a third session in the minute before a refill, a server a session names
+outside the catalog, and Pi's own resolver, which does not read the entry's cache setting.
 
 `RuntimeConfigPostProcessor` points each npx MCP server's `NPM_CONFIG_CACHE` at the session's clone.
 `NPM_CONFIG_CACHE` moves the *whole* npm cache, not just the `_npx` install root — `_cacache`, the
@@ -3702,8 +3708,8 @@ what [#595](https://github.com/tadasant/zimmer/issues/595) was. Seeding the clon
 `_cacache` is the obvious alternative and is worse than it looks: hardlinking a 173MB
 content-addressed store into every live clone shares inodes that all of them would then be writing
 through, so one bad write corrupts the store every session depends on, and copying it outright
-roughly doubles what the clones directory holds. Warming the clone at prepare time, by running the
-npx installs during `air prepare` rather than at the first MCP handshake, remains open.
+roughly doubles what the clones directory holds. `NpxInstallPool` copies only the package a session is
+about to launch, and makes the copy before the session exists.
 
 ### Extensions ship, but nothing proves one *works* in a built image
 

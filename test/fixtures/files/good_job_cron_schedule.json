@@ -258,6 +258,11 @@
       "class": "WarmClonePoolReplenishJob",
       "description": "Keep ready clones of the router root's repository (or every active root's, per WarmPoolPolicy) so a starting session skips the git clone"
     },
+    "npx_install_pool_replenish": {
+      "cron": "* * * * *",
+      "class": "NpxInstallPoolReplenishJob",
+      "description": "Keep ready installs of the catalog's npx MCP servers so a session's first turn does not wait for npm"
+    },
     "warm_process_pool_replenish": {
       "cron": "* * * * *",
       "class": "WarmProcessPoolReplenishJob",
@@ -657,6 +662,11 @@
       "cron": "* * * * *",
       "class": "WarmClonePoolReplenishJob",
       "description": "Keep ready clones of the router root's repository (or every active root's, per WarmPoolPolicy) so a starting session skips the git clone"
+    },
+    "npx_install_pool_replenish": {
+      "cron": "* * * * *",
+      "class": "NpxInstallPoolReplenishJob",
+      "description": "Keep ready installs of the catalog's npx MCP servers so a session's first turn does not wait for npm"
     },
     "warm_process_pool_replenish": {
       "cron": "* * * * *",

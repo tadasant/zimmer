@@ -1131,9 +1131,13 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
       "1password-pulsemcp-rw" => { "command" => "npx", "args" => [ "-y", "onepassword-mcp-server@latest" ] }
     )
 
-    build_processor.post_process!
+    processor = build_processor
+    processor.post_process!
 
     servers = read_config["mcpServers"]
+    assert_equal [ "onepassword-mcp-server@latest" ] * 2, processor.npx_installs.map(&:last)
+    assert_equal servers.values_at("1password-tadas-rw", "1password-pulsemcp-rw").map { |s| s.dig("env", "NPM_CONFIG_CACHE") },
+      processor.npx_installs.map(&:first)
     tadas_cache = servers.dig("1password-tadas-rw", "env", "NPM_CONFIG_CACHE")
     pulsemcp_cache = servers.dig("1password-pulsemcp-rw", "env", "NPM_CONFIG_CACHE")
 
