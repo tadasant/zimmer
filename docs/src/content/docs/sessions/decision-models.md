@@ -43,10 +43,16 @@ Both models are then judged against the same outcome. For the fast route that is
 really sent the message, and the **Slack Fast Route** card on `/health` shows, for each model, how often it
 would have been right, its errors and its median answer time. `get_system_health` prints the same rows.
 
+Right and wrong count only shadow decisions, and only messages both models answered, so neither is scored
+on an easier set. In deliver mode the router already knows the first model's pick, which would favour it.
+
 ## Floors
 
 A feature acts only on an answer at or above its **floor**. Floors are kept per model, because OpenAI's
 0.8 and Jev's 0.8 are different claims. Choosing a new model starts it at the feature's default floor.
+
+A feature with no model of its own follows its default, even with a challenger or floor set. Choosing the
+default model by name goes back to following it.
 
 ## What a model can and cannot do
 
@@ -59,11 +65,11 @@ A feature acts only on an answer at or above its **floor**. Floors are kept per 
 ## The ledger
 
 Every call writes a `decision_model_calls` row: the feature, the model named in the setting and the version
-that answered, whether it was the `primary` or a `challenger`, the menu, the answer, the latency and the
+that answered, whether it was the `primary` or a `challenger`, the option ids it was offered, the answer, the latency and the
 input tokens. Browse them at `/supervisor/decision_model_calls`.
 
-When a feature has a challenger, the primary's row also holds the input until the challenger has
-answered, then drops it. If the challenger never runs, the input is dropped after a day.
+The row holds no message text or session titles. The exception is a feature with a challenger: the
+primary's row also holds the input until the challenger has answered, then drops it. If the challenger never runs, the input is dropped after a day.
 
 ## Changing it without the page
 

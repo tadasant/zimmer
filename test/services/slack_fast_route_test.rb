@@ -144,7 +144,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal [ "primary", "slack_fast_route" ], DecisionModelCall.sole.values_at(:role, :feature)
   end
 
-  test "an answer below the floor, naming no candidate, or unreadable is an abstention" do
+  test "an answer below the floor or of none is an abstention, and one naming no candidate is no answer" do
     worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
     candidates = SlackFastRoute::Candidates.for(reply)
 
@@ -154,7 +154,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal worker.id, low.session_id, "a named candidate below the floor is still recorded"
 
     stub_fast_model(answer: { session_id: 999_999_999, confidence: 0.99 })
-    assert_equal "abstained", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
+    assert_equal "model_unavailable", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
 
     stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
     assert_equal "abstained", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
@@ -297,16 +297,26 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     nowhere.update!(verdict: "abstain_ok")
     ledger(nowhere, "s_#{picked.id}", confidence: 0.4, primary: ledger(nowhere, "none"), **jev)
 
-    # Nobody judged this one, and a call that failed is an error rather than a wrong answer.
-    decision(outcome: "chosen", chosen: picked, router: router).then { |row| ledger(row, "s_#{picked.id}") }
+    # A failed call is an error, not a wrong answer. A failed primary is counted though its decision
+    # is never judged, and a message only one model answered is scored for neither.
+    ledger(decision(outcome: "model_unavailable", chosen: nil, router: router), nil, error: "OpenAI did not answer in time")
     failed = decision(outcome: "chosen", chosen: picked, router: router)
     failed.update!(verdict: "right")
     ledger(failed, nil, primary: ledger(failed, "s_#{picked.id}"), error: "TypeSafe answered 529", **jev)
 
     primary, challenger = SlackFastRoute::ModelComparison.summary
-    assert_equal [ "primary", "openai/gpt-6-luna", 4, 3, 1, 0 ], primary.values_at(:role, :model, :calls, :right, :wrong, :errors)
+    assert_equal [ "primary", "openai/gpt-6-luna", 5, 2, 1, 1 ], primary.values_at(:role, :model, :calls, :right, :wrong, :errors)
     assert_equal [ "challenger", "typesafe/jev-1.16.0", 4, 3, 0, 1 ], challenger.values_at(:role, :model, :calls, :right, :wrong, :errors)
-    assert_equal [ 75.0, 100.0 ], [ primary[:right_pct], challenger[:right_pct] ]
+    assert_equal [ 66.7, 100.0 ], [ primary[:right_pct], challenger[:right_pct] ]
+  end
+
+  test "a delivered choice is not compared, since the router was told the primary's pick" do
+    picked, other = sessions(:needs_input), sessions(:running)
+    row = decision(outcome: "delivered", mode: "deliver", chosen: picked, router: router_at_rest)
+    row.update!(verdict: "right")
+    ledger(row, "s_#{other.id}", primary: ledger(row, "s_#{picked.id}"), provider: "typesafe", model: "jev-1.16.0")
+
+    assert_equal [ [ 1, 0 ], [ 1, 0 ] ], SlackFastRoute::ModelComparison.summary.map { |r| r.values_at(:calls, :judged) }
   end
 
   test "the summary counts the week's outcomes and verdicts" do

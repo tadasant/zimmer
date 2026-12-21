@@ -70,9 +70,9 @@ module SlackFastRoute
       answer = response.answer(QUESTION)
       chosen = answer&.choice.to_s.delete_prefix("s_").then { |id| Integer(id, exception: false) }
       chosen = nil unless ids.include?(chosen)
-      confidence = answer&.confidence&.round(3)
+      confidence = answer&.confidence
       floor = setting.floor_for(response.provider, response.model)
-      fields = { candidate_ids: ids, confidence: confidence, model: model, latency_ms: response.latency_ms, call: response.call }
+      fields = { candidate_ids: ids, confidence: confidence&.round(3), model: model, latency_ms: response.latency_ms, call: response.call }
 
       if chosen && confidence && confidence >= floor
         result("chosen", session_id: chosen, **fields)

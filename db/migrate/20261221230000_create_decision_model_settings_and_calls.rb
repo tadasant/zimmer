@@ -13,8 +13,9 @@ class CreateDecisionModelSettingsAndCalls < ActiveRecord::Migration[8.1]
   def change
     create_table :decision_model_settings do |t|
       t.string :feature, null: false
-      t.string :provider, null: false
-      t.string :model, null: false
+      # Both null while the feature follows its default model, which can move (Live Mode's setting).
+      t.string :provider
+      t.string :model
       t.string :challenger_provider
       t.string :challenger_model
       # Confidence floors keyed "provider/model", since one model's 0.8 is not another's.
@@ -38,10 +39,11 @@ class CreateDecisionModelSettingsAndCalls < ActiveRecord::Migration[8.1]
       t.integer :latency_ms
       t.integer :input_tokens
       t.text :error
+      # Each question's type and the option keys it offered. No text a person or a session wrote.
       t.jsonb :questions, null: false, default: {}
       t.jsonb :answers, null: false, default: {}
-      # What a challenger needs to ask the same question: the state the primary saw. Emptied once
-      # every challenger has answered, so message text is kept no longer than the comparison needs.
+      # What a challenger needs to ask the same question: the state and the worded questions. Emptied
+      # once it has answered, so message text is kept no longer than the comparison needs.
       t.jsonb :replay
       t.timestamps
     end

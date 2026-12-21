@@ -130,7 +130,11 @@ module DecisionModels
       end
 
       def error_message(parsed, response)
-        detail = parsed["error"].is_a?(Hash) ? parsed.dig("error", "message") : parsed["error"] || parsed["detail"]
+        detail = parsed["detail"]
+        # A 422 lists its problems with a preview of the rejected `input`, which is message text and is
+        # not kept: only where the problem is and what it was.
+        detail = detail.grep(Hash).map { |item| "#{Array(item['loc']).join('.')}: #{item['type']}" }.join("; ") if detail.is_a?(Array)
+        detail = detail["code"] || detail["type"] || "bad request" if detail.is_a?(Hash)
         (detail.to_s.presence || response.message.to_s).truncate(500)
       end
 

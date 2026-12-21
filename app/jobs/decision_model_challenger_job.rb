@@ -5,7 +5,7 @@
 # comparison, scored later against whatever the feature's outcome turned out to be.
 #
 # After the fire, on `inference`, so a challenger adds nothing to the path a person is waiting on.
-# Idempotent: a primary call that already has a challenger answer is left alone. The replayed state
+# Idempotent: a primary call that already has a challenger answer is left alone. The replayed input
 # is dropped from the primary row once the challenger has answered, so message text is kept no longer
 # than the comparison needs.
 class DecisionModelChallengerJob < ApplicationJob
@@ -22,7 +22,7 @@ class DecisionModelChallengerJob < ApplicationJob
     end
 
     config = DecisionModels.feature!(primary.feature)
-    questions = primary.question_objects
+    questions = primary.replay["questions"].map { |question| DecisionModels::Question.from_h(question) }
     response = DecisionModels.call_provider(setting.challenger_provider, setting.challenger_model,
       state: primary.replay["state"], questions: questions, timeout: config[:deadline_seconds])
     DecisionModelCall.transaction do

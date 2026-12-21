@@ -10488,7 +10488,7 @@ Other edges, known and left:
 - **Top-level messages and a DM's opening line never take the fast route**, because they have no
   thread with sessions in it. Neither do passive-listener replies, which keep the router's silence test.
 - **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model
-  changes the fast route's too, unless `SLACK_FAST_ROUTE_MODEL` pins one.
+  changes the fast route's too, unless `SLACK_FAST_ROUTE_MODEL` or [Decision models](/sessions/decision-models/) picks another.
 
 ## Decision models have not been measured on real traffic
 
@@ -10498,9 +10498,9 @@ has run. Other edges:
 
 - **Their cost is not in the cost views.** `decision_model_calls` holds the input tokens of each call, but
   Token Spend and the operating-cost pages do not read it.
-- **Ledger rows are not pruned.** They hold the menu each model was offered, including session titles.
-- **A few comparisons favour neither model.** When the router corrected a pick without naming the right
-  session, a challenger that picked something else is left unjudged.
+- **Ledger rows are not pruned.** They hold ids and numbers, no message text.
+- **The comparison needs shadow.** Delivered messages are not scored for a challenger, because the router
+  was told the first model's pick before judging it.
 
 ## The Prewarming page's latency is observational
 

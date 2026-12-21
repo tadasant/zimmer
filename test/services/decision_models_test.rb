@@ -68,16 +68,16 @@ class DecisionModelsTest < ActiveSupport::TestCase
 
     response = DecisionModels.call_provider("typesafe", "jev-latest", state: "s", questions: QUESTIONS, timeout: 5)
 
-    assert response.ok?
+    assert_equal "the model gave no usable answer", response.error
     assert_empty response.answers
   end
 
   test "Jev: an error status is an error response, never a raise, and a 529 is retried once" do
-    stub_http([ [ 422, { "error" => { "message" => "bad question" } } ] ])
+    stub_http([ [ 422, { "detail" => [ { "loc" => %w[body state], "msg" => "bad", "type" => "too_long", "input" => "words someone wrote" } ] } ] ])
     response = DecisionModels.call_provider("typesafe", "jev-latest", state: "s", questions: QUESTIONS, timeout: 5)
-    assert_match(/TypeSafe answered 422: bad question/, response.error)
+    assert_equal "TypeSafe answered 422: body.state: too_long", response.error, "the rejected input is message text, and is not kept"
 
-    requests = stub_http([ [ 529, { "error" => "overloaded" } ], [ 200, { "answers" => { "needs_slack" => { "noul" => 0.7 } } } ] ])
+    requests = stub_http([ [ 529, { "detail" => "overloaded" } ], [ 200, { "answers" => { "needs_slack" => { "noul" => 0.7 } } } ] ])
     DecisionModels::Providers::Typesafe.any_instance.stubs(:sleep)
     response = DecisionModels.call_provider("typesafe", "jev-latest", state: "s", questions: QUESTIONS, timeout: 5)
     assert response.ok?, response.error
@@ -124,7 +124,8 @@ class DecisionModelsTest < ActiveSupport::TestCase
     end
     primary = response.call
     assert_equal [ "primary", "openai", "gpt-6-luna" ], primary.values_at(:role, :provider, :model)
-    assert_equal({ "state" => "the thread" }, primary.replay)
+    assert_equal "the thread", primary.replay["state"]
+    assert_equal({ "type" => "choice", "options" => %w[s_1 s_2 none] }, primary.questions["route"], "option wording, which can hold a session title, is only in the replay")
 
     stub_http([ [ 200, { "model" => "jev-1.14.0", "answers" => { "route" => { "choice" => "s_2", "confidence" => 0.8 } } } ] ])
     DecisionModelChallengerJob.perform_now(primary.id)
@@ -136,6 +137,16 @@ class DecisionModelsTest < ActiveSupport::TestCase
 
     DecisionModelChallengerJob.perform_now(primary.id)
     assert_equal 1, primary.challenger_calls.count, "idempotent"
+  end
+
+  test "a challenger that cannot be queued does not cost the feature its answer" do
+    DecisionModelSetting.create!(feature: "slack_fast_route", challenger_provider: "typesafe", challenger_model: "jev-1.16.0")
+    OpenaiClient.any_instance.stubs(:chat_completion).returns(
+      "choices" => [ { "message" => { "content" => JSON.generate(route: "s_1", route_confidence: 0.9, needs_slack: 0.1) } } ]
+    )
+    DecisionModelChallengerJob.stubs(:perform_later).raises(ActiveRecord::ConnectionNotEstablished)
+
+    assert_equal "s_1", DecisionModels.ask(feature: "slack_fast_route", state: "t", questions: QUESTIONS).answer(:route).choice
   end
 
   test "with no challenger nothing is queued and no state is kept" do
@@ -169,6 +180,15 @@ class DecisionModelsTest < ActiveSupport::TestCase
 
     _, changes = DecisionModelSetting.apply!(feature: "slack_fast_route", updated_by: "test", challenger_provider: "", challenger_model: "")
     assert_empty changes
+  end
+
+  test "settings: a challenger or a floor alone leaves the model following its default" do
+    DecisionModelSetting.apply!(feature: "slack_fast_route", updated_by: "test", challenger_provider: "typesafe", challenger_model: "jev-1.16.0", floor: 0.7)
+    LiveSetting.any_instance.stubs(:effective).with(:text_model).returns("gpt-6-sol")
+
+    setting = DecisionModelSetting.for("slack_fast_route")
+    assert setting.persisted?
+    assert_equal "openai/gpt-6-sol", setting.label
   end
 
   test "settings: saving the default unchanged does not write a row that pins it" do

@@ -18,14 +18,20 @@ class DecisionModelSetting < ApplicationRecord
   validate :floors_are_probabilities
   validate :providers_configured, if: :require_configured_providers
 
+  # Null columns mean "follow the feature's default", which moves with Live Mode's model. So setting only
+  # a challenger or a floor does not freeze the model.
+  def provider = self[:provider] || default_choice[:provider]
+  def model = self[:model] || default_choice[:model]
+  def follows_default? = self[:provider].nil? && self[:model].nil?
+
   # The setting for +feature+: its row, or an unsaved one holding the registered default.
   def self.for(feature)
     find_by(feature: feature.to_s) || default_for(feature)
   end
 
   def self.default_for(feature)
-    default = DecisionModels.feature!(feature)[:default].call
-    new(feature: feature.to_s, provider: default[:provider], model: default[:model])
+    DecisionModels.feature!(feature)
+    new(feature: feature.to_s)
   end
 
   # Change one feature's models, from the Settings page or `action_app_settings`. Each argument left
@@ -37,6 +43,7 @@ class DecisionModelSetting < ApplicationRecord
     before = setting.slice(*EDITABLE)
     setting.provider = provider.to_s.strip unless provider.nil?
     setting.model = model.to_s.strip unless model.nil?
+    setting.follow_default_if_same!
     setting.challenger_provider = challenger_provider.to_s.strip.presence unless challenger_provider.nil?
     setting.challenger_model = challenger_model.to_s.strip.presence unless challenger_model.nil?
     unless floor.nil? || floor.to_s.strip.empty?
@@ -46,7 +53,7 @@ class DecisionModelSetting < ApplicationRecord
     setting.require_configured_providers = true
     # Against what the feature runs on now, row or default, so saving the default unchanged does not
     # write a row that pins it.
-    changes = EDITABLE.reject { |key| setting[key] == before[key] }.index_with { |key| [ before[key], setting[key] ] }
+    changes = EDITABLE.reject { |key| setting.public_send(key) == before[key] }.index_with { |key| [ before[key], setting.public_send(key) ] }
     return [ setting, changes ] if changes.empty?
 
     setting.save!
@@ -55,6 +62,11 @@ class DecisionModelSetting < ApplicationRecord
   end
 
   attr_accessor :require_configured_providers
+
+  # Choosing the default model, by name, is choosing to follow it.
+  def follow_default_if_same!
+    self.provider = self.model = nil if default_choice == { provider: provider, model: model }
+  end
 
   def challenger? = challenger_provider.present? && challenger_model.present?
 
@@ -71,6 +83,10 @@ class DecisionModelSetting < ApplicationRecord
   def challenger_label = ("#{challenger_provider}/#{challenger_model}" if challenger?)
 
   private
+
+  def default_choice
+    @default_choice ||= DecisionModels::FEATURES.key?(feature) ? DecisionModels.feature!(feature)[:default].call : {}
+  end
 
   def challenger_complete
     return if challenger_provider.blank? == challenger_model.blank?

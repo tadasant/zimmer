@@ -7,8 +7,7 @@
 #         challenger  the same questions about the same state, asked afterwards of the setting's
 #                     challenger model and never acted on (DecisionModelChallengerJob)
 #
-# `subject` is what the decision was about — a SlackFastRouteDecision, a McpServerPrediction — so
-# a challenger's answer can be scored against the same outcome as the primary's.
+# `subject` is what the decision was about, a SlackFastRouteDecision say, so a challenger's answer can be scored against the same outcome as the primary's.
 class DecisionModelCall < ApplicationRecord
   ROLES = %w[primary challenger].freeze
 
@@ -27,8 +26,6 @@ class DecisionModelCall < ApplicationRecord
   def answer(key) = answers.to_h[key.to_s]
 
   def choice(key) = answer(key)&.dig("choice")
-
-  def question_objects = questions.to_h.values.map { |h| DecisionModels::Question.from_h(h) }
 
   # A challenger waits minutes at most. State still held after this belongs to one that never ran.
   REPLAY_RETENTION = 1.day

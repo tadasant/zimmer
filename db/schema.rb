@@ -386,8 +386,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_230000) do
 
   create_table "decision_model_settings", force: :cascade do |t|
     t.string "feature", null: false
-    t.string "provider", null: false
-    t.string "model", null: false
+    t.string "provider"
+    t.string "model"
     t.string "challenger_provider"
     t.string "challenger_model"
     t.jsonb "floors", default: {}, null: false

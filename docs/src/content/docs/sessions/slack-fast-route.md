@@ -170,7 +170,7 @@ wrong, and the model's median answer time. `get_system_health` and `GET /api/v1/
 section (`slack_fast_route_health`).
 
 With a [challenger](/sessions/decision-models/#challengers) set, the card also scores each model on the same
-judged messages. A pick counts as right when it is the session the message belonged in, or another session
+shadow messages. A pick counts as right when it is the session the message belonged in, or another session
 the router sent it to. When the router sent the message to nobody in the thread, picking nobody is right.
 
 ## Where it runs

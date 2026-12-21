@@ -89,12 +89,19 @@ module DecisionModels
     setting ||= DecisionModelSetting.for(feature)
     response = call_provider(setting.provider, setting.model, state: state, questions: questions, timeout: config[:deadline_seconds])
     record = record_call(feature: feature, role: "primary", response: response, questions: questions, subject: subject,
-      replay: (setting.challenger? ? { "state" => state } : nil))
-    DecisionModelChallengerJob.perform_later(record.id) if record && setting.challenger?
+      replay: (setting.challenger? ? { "state" => state, "questions" => questions.map(&:to_h) } : nil))
+    queue_challenger(record) if record && setting.challenger?
     response.with(call: record)
   rescue StandardError => e
     Rails.logger.warn("[DecisionModels] #{feature} could not ask: #{e.class}: #{e.message}")
     failed(setting&.provider, setting&.model, "#{e.class}: #{e.message}")
+  end
+
+  # On its own rescue: a comparison that could not be queued must not cost the feature its answer.
+  def queue_challenger(record)
+    DecisionModelChallengerJob.perform_later(record.id)
+  rescue StandardError => e
+    Rails.logger.warn("[DecisionModels] could not queue the #{record.feature} challenger: #{e.class}: #{e.message}")
   end
 
   # One provider call, timed, with every answer checked against the questions. Never raises.
@@ -105,8 +112,11 @@ module DecisionModels
 
     started = monotonic_ms
     raw = adapter.new(timeout: timeout).ask(state: state, questions: questions, model: model)
-    Response.new(provider: provider_name, model: model, resolved_model: raw[:model].presence, answers: validate(raw[:answers], questions),
-      latency_ms: monotonic_ms - started, input_tokens: raw[:input_tokens], error: nil, call: nil)
+    answers = validate(raw[:answers], questions)
+    # An error rather than an abstention: a model that says nothing usable has not declined to choose.
+    unusable = "the model gave no usable answer" if answers.empty?
+    Response.new(provider: provider_name, model: model, resolved_model: raw[:model].presence, answers: answers,
+      latency_ms: monotonic_ms - started, input_tokens: raw[:input_tokens], error: unusable, call: nil)
   rescue Error => e
     failed(provider_name, model, e.message, latency_ms: started && (monotonic_ms - started))
   rescue StandardError => e
@@ -149,7 +159,7 @@ module DecisionModels
     DecisionModelCall.create!(
       feature: feature, role: role, provider: response.provider.to_s, model: response.model.to_s, resolved_model: response.resolved_model,
       primary_call: primary_call, subject: subject, latency_ms: response.latency_ms, input_tokens: response.input_tokens,
-      error: response.error, questions: questions.to_h { |q| [ q.key, q.to_h ] },
+      error: response.error, questions: questions.to_h { |q| [ q.key, { "type" => q.type, "options" => q.options&.keys }.compact ] },
       answers: response.answers.transform_values(&:to_h), replay: replay
     )
   rescue StandardError => e
