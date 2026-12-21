@@ -484,6 +484,28 @@ class NativeAppAccessTest < ActionDispatch::IntegrationTest
     assert_equal false, JSON.parse(response.body).dig("app_settings", "session_defaults", "model_overridden")
   end
 
+  test "a decision model is read and changed over REST, and a refused change is a 422 that saves nothing" do
+    headers = { "X-API-Key" => API_KEY }
+    get "/api/v1/app_settings", headers: headers
+    features = JSON.parse(response.body).dig("app_settings", "decision_models", "features")
+    assert_equal [ "slack_fast_route", "openai", false ], features.sole.values_at("feature", "provider", "overridden")
+
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns(nil)
+    change = { feature: "slack_fast_route", provider: "typesafe", model: "jev-1.16.0", floor: 0.9 }
+    patch "/api/v1/app_settings", params: { app_settings: { decision_model: change } }, headers: headers, as: :json
+    assert_response :unprocessable_entity
+    assert_empty DecisionModelSetting.all
+
+    patch "/api/v1/app_settings", params: { app_settings: { decision_model: { feature: "nope" } } }, headers: headers, as: :json
+    assert_response :unprocessable_entity
+
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
+    patch "/api/v1/app_settings", params: { app_settings: { decision_model: change } }, headers: headers, as: :json
+    assert_response :success
+    row = JSON.parse(response.body).dig("app_settings", "decision_models", "features").sole
+    assert_equal [ "typesafe", "jev-1.16.0", 0.9, "api:/app_settings" ], row.values_at("provider", "model", "floor", "updated_by")
+  end
+
   test "a bad runtime and model pair, or an unknown experimental key, is a 422 and changes nothing" do
     headers = bearer(token)
     patch "/api/v1/app_settings", params: { app_settings: { default_runtime: "claude_code", default_model: "not-a-model" } },

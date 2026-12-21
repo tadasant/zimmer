@@ -54,6 +54,8 @@ module Mcp
           "",
           *experimental_lines,
           "",
+          *decision_model_lines,
+          "",
           "Change these with `action_app_settings`. The spot/priority policy on the same row is read " \
           "with `get_spot_policy`, and the pre-warming pool sizes with `get_prewarming_report`."
         ].join("\n")
@@ -94,6 +96,21 @@ module Mcp
                    "#{experimental.description}"
         end
 
+        lines
+      end
+
+      def decision_model_lines
+        lines = [ "### Decision models", "",
+                  "The model behind each feature that asks a typed question and acts on the answer. " \
+                  "Change one with `action_app_settings` `set_decision_model`.", "" ]
+        DecisionModels::FEATURES.each do |key, feature|
+          setting = DecisionModelSetting.for(key)
+          challenger = setting.challenger? ? "challenger `#{setting.challenger_label}`" : "no challenger"
+          lines << "- **#{feature[:title]}** (`#{key}`): `#{setting.label}`, floor #{setting.floor_for}, #{challenger} — " \
+                   "#{setting.persisted? ? "set by #{setting.updated_by.presence || 'unknown'}" : 'shipped default'}. #{feature[:description]}"
+        end
+        providers = DecisionModels.providers.map { |name, adapter| "`#{name}` (#{adapter.configured? ? 'key set' : "#{adapter::API_KEY_VARIABLE} not set"}; models: #{adapter.models.join(', ')})" }
+        lines << "- **Providers:** #{providers.join('; ')}"
         lines
       end
 

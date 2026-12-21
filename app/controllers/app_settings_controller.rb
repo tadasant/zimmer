@@ -16,6 +16,7 @@ class AppSettingsController < ApplicationController
 
   def update
     return update_prewarming if params.key?(:prewarming)
+    return update_decision_model if params.key?(:decision_model)
 
     setting = AppSetting.editable
     setting.policy_change_source = CHANGE_SOURCE
@@ -97,6 +98,24 @@ class AppSettingsController < ApplicationController
     redirect_to settings_path(anchor: "prewarming-settings"), notice: notice
   rescue PrewarmingKnobs::Refused => e
     redirect_to settings_path(anchor: "prewarming-settings"), alert: "Pre-warming not saved: #{e.message}"
+  end
+
+  # One Decision models card: a feature's primary model, its challenger, and the primary's floor.
+  # Blank challenger fields clear the challenger; a blank floor leaves the floor alone.
+  def update_decision_model
+    submitted = params.require(:decision_model)
+    setting, changes = DecisionModelSetting.apply!(
+      feature: submitted[:feature], updated_by: prewarming_actor,
+      provider: submitted[:provider], model: submitted[:model],
+      challenger_provider: submitted[:challenger_provider].to_s, challenger_model: submitted[:challenger_model].to_s,
+      floor: (submitted[:floor].presence if submitted[:floor].to_s != submitted[:floor_was].to_s)
+    )
+    notice = changes.empty? ? "#{setting.feature} unchanged." : "#{setting.feature} now runs on #{setting.label}#{" with #{setting.challenger_label} as challenger" if setting.challenger?}."
+    redirect_to settings_path(anchor: "decision-models-settings"), notice: notice
+  rescue ActiveRecord::RecordInvalid => e
+    redirect_to settings_path(anchor: "decision-models-settings"), alert: "Decision model not saved: #{e.record.errors.full_messages.join(', ')}"
+  rescue ArgumentError, ActionController::ParameterMissing => e
+    redirect_to settings_path(anchor: "decision-models-settings"), alert: "Decision model not saved: #{e.message}"
   end
 
   # The ledger's `actor`: this page, and who was signed in when there is a sign-in.

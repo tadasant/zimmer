@@ -98,6 +98,8 @@ Rails.application.routes.draw do
     # The Slack fast route's decisions (SlackFastRoute). Read-only apart from the verdict, which a
     # person may record or correct here as a router does with `fast_route_verdict`.
     resources :slack_fast_route_decisions, only: [ :index, :show, :edit, :update ]
+    resources :decision_model_settings, only: [ :index, :show ]
+    resources :decision_model_calls, only: [ :index, :show ]
     # The pre-warming decision ledger (PrewarmingDecision). Read-only: rows are
     # appended by the Settings page, REST and `set_prewarming_knobs`.
     resources :prewarming_decisions, only: [ :index, :show ]

@@ -44,8 +44,8 @@ the fast route has only that power:
 - **Only as a queued message**, the way a burst is folded into a session. It drains at the session's
   next turn boundary, or at once if the session is idle. The fast route never starts, reopens,
   interrupts or archives a session, and never posts in Slack.
-- **Only when the model is confident**: it must name one of those sessions with confidence of at least
-  0.8 (`SlackFastRoute::CONFIDENCE_FLOOR`).
+- **Only when the model is confident**: it must name one of those sessions at or above its
+  [floor](/sessions/decision-models/#floors), 0.8 unless you set another for that model.
 - **Only for a trigger that starts a fresh router per message**: one on the router root, with
   `reuse_session` off and no workflow. One message at a time, too: a coalesced burst goes to the router.
 
@@ -75,14 +75,15 @@ Every reply in a thread starts a router stamped with the thread, so a busy threa
 routers at once. Only the thread's owner is offered: the router its root message started, or failing
 that the oldest. The others are passing through.
 
-The model is the OpenAI chat model Live Mode already uses, through `OpenaiClient` and the same
-`LIVE_OPENAI_API_KEY`. `SLACK_FAST_ROUTE_MODEL` names another model if you want one; unset, it is Live
-Mode's text model. The call gets 2 seconds to connect and 6 to answer, and no tools: a model talked into
-a wrong answer can only pick a wrong session from the list, never act.
+The model is a setting: the `slack_fast_route` feature of [Decision models](/sessions/decision-models/).
+Unset, it is the OpenAI chat model Live Mode uses, with the same `LIVE_OPENAI_API_KEY`, or the one
+`SLACK_FAST_ROUTE_MODEL` names. TypeSafe's Jev is the alternative, and either can be the challenger to the
+other. The call gets 2 seconds to connect and 6 to answer, and no tools: a model talked into a wrong answer
+can only pick a wrong session from the list, never act.
 
 ## When the model is not sure, or nothing fits
 
-The model may answer `null`, and an answer below the confidence floor counts as no answer. Either way
+The model may answer `none`, and an answer below the confidence floor counts as no answer. Either way
 the fast route abstains and the router handles the message as it does with the fast route off. It does not start
 a new session in that case, because starting work is the router's job, along with the duplicate checks
 that go with it.
@@ -131,7 +132,7 @@ N is checking, and it should drop the message if told to.
 ## Measuring misroutes
 
 Every fire the fast route sees writes a `SlackFastRouteDecision` row: the candidates, the pick, the
-confidence, the model's one-line reason, how long the model took, and the outcome.
+confidence, how long the model took, and the outcome.
 
 | Outcome | Meaning |
 | --- | --- |
@@ -167,6 +168,10 @@ Then each pick gets a verdict:
 `/health` has a **Slack Fast Route** card with the week's counts, the share of judged picks that were
 wrong, and the model's median answer time. `get_system_health` and `GET /api/v1/health` carry the same
 section (`slack_fast_route_health`).
+
+With a [challenger](/sessions/decision-models/#challengers) set, the card also scores each model on the same
+judged messages. A pick counts as right when it is the session the message belonged in, or another session
+the router sent it to. When the router sent the message to nobody in the thread, picking nobody is right.
 
 ## Where it runs
 

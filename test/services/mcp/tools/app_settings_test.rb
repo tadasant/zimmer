@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 # MCP parity for the Settings page: the Session Defaults and Experimental forms
 # AppSettingsController writes, reachable by an agent through get_app_settings /
@@ -40,6 +41,32 @@ class Mcp::Tools::AppSettingsTest < ActiveSupport::TestCase
 
   def action(context: @context, **args)
     Mcp::Tools::ActionAppSettings.new(context: context).call(args.stringify_keys)
+  end
+
+  # --- decision models --------------------------------------------------------
+
+  test "set_decision_model gives a feature a challenger, get_app_settings shows it, and an empty string clears it" do
+    OpenaiClient.stubs(:api_key).returns("sk-test")
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
+
+    out = action(action: "set_decision_model", feature: "slack_fast_route", challenger_provider: "typesafe", challenger_model: "jev-1.16.0")
+    assert_match(/challenger `typesafe\/jev-1\.16\.0` \(was .*no challenger\)/, out)
+    assert_match(/challenger `typesafe\/jev-1\.16\.0`/, get_settings)
+    assert_match(/set_decision_model/, DecisionModelSetting.sole.updated_by)
+
+    assert_match(/nothing changed/, action(action: "set_decision_model", feature: "slack_fast_route", challenger_model: "jev-1.16.0"))
+    action(action: "set_decision_model", feature: "slack_fast_route", challenger_provider: "", challenger_model: "")
+    assert_not DecisionModelSetting.sole.challenger?
+  end
+
+  test "set_decision_model refuses an unknown feature and a provider with no key" do
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns(nil)
+
+    assert_raises(Mcp::ToolError) { action(action: "set_decision_model", feature: "nope") }
+    error = assert_raises(Mcp::ToolError) do
+      action(action: "set_decision_model", feature: "slack_fast_route", challenger_provider: "typesafe", challenger_model: "jev-1.16.0")
+    end
+    assert_match(/TYPESAFE_API_KEY is not set/, error.message)
   end
 
   # --- registry ---------------------------------------------------------------

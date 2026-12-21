@@ -892,7 +892,8 @@ Some values in this store are for Zimmer's own use, not for an MCP server:
 `OPENROUTER_API_KEY`, the provider key every Pi session runs on;
 `OPENROUTER_MANAGEMENT_KEY`, the OpenRouter management key that mints [short-lived keys for
 Pi](#short-lived-keys-for-pi) (store-only: Zimmer ignores a copy anywhere else);
-`LIVE_OPENAI_API_KEY`, the OpenAI key behind [`/live`](/sessions/live/#the-openai-key); and
+`LIVE_OPENAI_API_KEY`, the OpenAI key behind [`/live`](/sessions/live/#the-openai-key);
+`TYPESAFE_API_KEY`, the TypeSafe key behind Jev as a [decision model](/sessions/decision-models/#providers); and
 `TESTFLIGHT_ASC_ISSUER_ID`, `TESTFLIGHT_ASC_KEY_ID` and `TESTFLIGHT_ASC_KEY_P8`, the App Store
 Connect API key that [TestFlight crash collection](/operate/observability/#testflight-crash-reports)
 reads with. Keep that one store-only: a name in `mcp_secrets` is in every session's environment.

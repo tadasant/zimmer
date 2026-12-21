@@ -30,6 +30,10 @@ class SettingsController < ApplicationController
     # there.
     @experimental_settings = ExperimentalSettingsRegistry.all
 
+    # One card per decision-model feature (DecisionModels::FEATURES): its saved row, or the default
+    # it runs on without one.
+    @decision_model_settings = DecisionModels::FEATURES.keys.map { |feature| DecisionModelSetting.for(feature) }
+
     # The MCP Apps allowlist is a per-server opt-in, so the form has to offer the
     # servers that COULD be opted in — the remote ones in the catalog. See
     # McpApps::Policy for why a stdio server is not among them.

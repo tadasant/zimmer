@@ -10490,6 +10490,18 @@ Other edges, known and left:
 - **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model
   changes the fast route's too, unless `SLACK_FAST_ROUTE_MODEL` pins one.
 
+## Decision models have not been measured on real traffic
+
+[Decision models](/sessions/decision-models/) can run on OpenAI or on TypeSafe's Jev. The adapters are
+tested against stubbed answers, so accuracy and latency on real messages are unknown until a challenger
+has run. Other edges:
+
+- **Their cost is not in the cost views.** `decision_model_calls` holds the input tokens of each call, but
+  Token Spend and the operating-cost pages do not read it.
+- **Ledger rows are not pruned.** They hold the menu each model was offered, including session titles.
+- **A few comparisons favour neither model.** When the router corrected a pick without naming the right
+  session, a challenger that picked something else is left unjudged.
+
 ## The Prewarming page's latency is observational
 
 `/prewarming` compares time to first response for sessions that hit a warm pool with ones that

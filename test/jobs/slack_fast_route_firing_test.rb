@@ -81,7 +81,7 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     SlackFastRoute::Decider.any_instance.stubs(:decide).returns(
       SlackFastRoute::Decider::Result.new(
         outcome: "chosen", session_id: @worker.id, confidence: 0.95, reason: nil, model: "test-model",
-        latency_ms: 5, candidate_ids: [ @worker.id ], error: nil
+        latency_ms: 5, candidate_ids: [ @worker.id ], error: nil, call: nil
       )
     )
     @worker.update_columns(status: Session.statuses[:archived])

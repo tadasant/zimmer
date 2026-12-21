@@ -19,6 +19,8 @@
 #   `set_prewarming_knobs` MCP tool is — ±1, one change per knob per 20 hours,
 #   never to or from 0 — because an agent holds the same key. The iOS app's sign-in acting
 #   as you may set any value in bounds, as the Settings page may.
+# - Decision models (DecisionModelSetting): anyone the API trusts, as `action_app_settings`
+#   `set_decision_model` already lets an agent change them.
 #
 # Not here: the spot gate, the backlog top-up and the genesis classes, which
 # share the row but are the fleet's quota posture (`get_spot_policy`).
@@ -48,6 +50,10 @@ class Api::V1::AppSettingsController < Api::BaseController
   #     `prewarming.knobs[].key`. Applied first and on its own: a refused change
   #     is a 422 and nothing else in the request is saved.
   #
+  #   - decision_model: { feature, provider, model, challenger_provider, challenger_model, floor } —
+  #     one feature of `decision_models.features[]`, by its `feature`; an omitted key is left alone and
+  #     empty challenger strings clear it. Applied on its own, before the rest, like `prewarming`.
+  #
   # Answers with the same shape as GET, after the save. An unusable runtime +
   # model pair, or an unknown experimental key, is a 422 and nothing changes.
   def update
@@ -55,6 +61,11 @@ class Api::V1::AppSettingsController < Api::BaseController
     if attrs.key?("prewarming")
       refusal = apply_prewarming(attrs.delete("prewarming"))
       return render_api_error("Pre-warming not saved", refusal, status: :unprocessable_entity) if refusal
+    end
+
+    if attrs.key?("decision_model")
+      refusal = apply_decision_model(attrs.delete("decision_model"))
+      return render_api_error("Decision model not saved", refusal, status: :unprocessable_entity) if refusal
     end
 
     setting = AppSetting.editable
@@ -119,6 +130,22 @@ class Api::V1::AppSettingsController < Api::BaseController
     e.message
   end
 
+  # @return [String, nil] why the change was refused, or nil when it was applied
+  def apply_decision_model(submitted)
+    return "decision_model must be an object naming a feature" unless submitted.respond_to?(:each_pair)
+
+    submitted = submitted.to_h.stringify_keys
+    DecisionModelSetting.apply!(
+      feature: submitted["feature"], updated_by: change_source,
+      **submitted.slice("provider", "model", "challenger_provider", "challenger_model", "floor").symbolize_keys
+    )
+    nil
+  rescue ActiveRecord::RecordInvalid => e
+    e.record.errors.full_messages.join(", ")
+  rescue ArgumentError => e
+    e.message
+  end
+
   # The MCP Apps pair is a person's to change: the app's sign-in acting as you.
   # Checked before anything is read, so the refusal names the rule and nothing else.
   def require_a_person_for_mcp_apps
@@ -172,6 +199,18 @@ class Api::V1::AppSettingsController < Api::BaseController
         enabled: setting.mcp_apps_enabled?,
         allowed_servers: Array(setting.mcp_apps_allowed_servers).map(&:to_s),
         eligible_servers: McpApps::Policy.eligible_servers.map { |server| { name: server.name, title: server.title } }
+      },
+      decision_models: {
+        providers: DecisionModels.providers.map do |name, adapter|
+          { name: name, configured: adapter.configured?, key_variable: adapter::API_KEY_VARIABLE, models: adapter.models }
+        end,
+        features: DecisionModels::FEATURES.map do |key, feature|
+          choice = DecisionModelSetting.for(key)
+          { feature: key, title: feature[:title], description: feature[:description],
+            provider: choice.provider, model: choice.model, floor: choice.floor_for,
+            challenger_provider: choice.challenger_provider, challenger_model: choice.challenger_model,
+            overridden: choice.persisted?, updated_by: choice.updated_by }
+        end
       },
       prewarming: {
         knobs: PrewarmingKnobs.resolve_all(setting: setting).map do |knob|

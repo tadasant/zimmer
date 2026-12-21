@@ -1,0 +1,61 @@
+<%# Settings → Decision models: which model answers each decision-shaped feature
+    (DecisionModels::FEATURES), and which, if any, is asked the same questions afterwards as a
+    challenger. One form per feature; DecisionModelSetting.apply! is the write, shared with
+    `action_app_settings`. %>
+<% providers = DecisionModels.providers %>
+<div id="decision-models-settings" class="bg-white shadow-sm rounded-lg border border-gray-200">
+  <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
+    <h2 class="text-lg font-medium text-gray-900">Decision models</h2>
+    <p class="mt-1 text-sm text-gray-500">
+      The model behind each feature that asks a typed question and acts on the answer. A challenger is
+      asked the same question afterwards and never acted on, so two models can be compared on real
+      traffic: the comparison is on <%= link_to "/health", health_dashboard_path(anchor: "slack-fast-route"), class: "text-indigo-600 hover:text-indigo-800" %>.
+      The floor is the confidence the primary model's answer must reach before the feature acts on it.
+    </p>
+  </div>
+  <div class="divide-y divide-gray-200">
+    <% settings.each do |setting| %>
+      <% feature = DecisionModels::FEATURES.fetch(setting.feature) %>
+      <div class="px-4 py-5 sm:px-6">
+        <h3 class="text-sm font-medium text-gray-900"><%= feature[:title] %></h3>
+        <p class="mt-1 text-sm text-gray-500 break-words"><%= feature[:description] %></p>
+        <p class="mt-1 text-xs text-gray-500 break-words">
+          Now: <code class="font-mono"><%= setting.label %></code>, floor <%= setting.floor_for %><% if setting.challenger? %>, challenger <code class="font-mono"><%= setting.challenger_label %></code><% end %>
+          <%= setting.persisted? ? "— set by #{setting.updated_by.presence || 'unknown'}" : "— the shipped default" %>
+        </p>
+        <%= form_with url: app_settings_path, method: :patch, scope: :decision_model, data: { turbo: false }, class: "mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2" do |f| %>
+          <%= f.hidden_field :feature, value: setting.feature %>
+          <%# A floor belongs to one model: an unchanged floor is not carried over to a newly chosen model. %>
+          <%= f.hidden_field :floor_was, value: setting.floor_for %>
+          <% [ [ :provider, :model, "Model", setting.provider, setting.model ],
+               [ :challenger_provider, :challenger_model, "Challenger (optional)", setting.challenger_provider, setting.challenger_model ] ].each do |provider_field, model_field, label, provider_value, model_value| %>
+            <fieldset class="min-w-0">
+              <legend class="text-sm font-medium text-gray-700"><%= label %></legend>
+              <div class="mt-1 flex flex-col gap-2 sm:flex-row">
+                <%= f.select provider_field,
+                      providers.map { |name, adapter| [ "#{name}#{' (no key)' unless adapter.configured?}", name ] },
+                      { include_blank: provider_field == :challenger_provider ? "none" : false, selected: provider_value },
+                      class: "block w-full sm:w-40 rounded-md border border-gray-300 px-3 py-2 text-sm" %>
+                <%= f.text_field model_field, value: model_value, list: "decision-model-options-#{setting.feature}",
+                      placeholder: "model id", class: "block w-full min-w-0 rounded-md border border-gray-300 px-3 py-2 text-sm font-mono" %>
+              </div>
+            </fieldset>
+          <% end %>
+          <datalist id="decision-model-options-<%= setting.feature %>">
+            <% providers.values.flat_map(&:models).uniq.each do |id| %>
+              <option value="<%= id %>"></option>
+            <% end %>
+          </datalist>
+          <div>
+            <%= f.label :floor, "Floor for #{setting.label}", class: "block text-sm font-medium text-gray-700" %>
+            <%= f.number_field :floor, value: setting.floor_for, min: 0, max: 1, step: 0.01, class: "mt-1 block w-full sm:w-32 rounded-md border border-gray-300 px-3 py-2 text-sm" %>
+          </div>
+          <div class="flex items-end">
+            <%= f.submit "Save #{feature[:title].downcase}",
+                  class: "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer" %>
+          </div>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</div>

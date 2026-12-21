@@ -379,9 +379,16 @@ module Mcp
 
         counts = ->(hash) { (hash || {}).sort_by { |key, count| [ -count, key ] }.map { |key, count| "#{key} #{count}" }.join(", ").presence || "none" }
         latency = route[:median_latency_ms] ? "; median model time #{route[:median_latency_ms]}ms" : ""
+        models = Array(route[:models]).map do |row|
+          right = row[:right_pct] ? "#{row[:right_pct]}% right of #{row[:judged]} judged" : "none judged yet"
+          "  - #{row[:role]} `#{row[:model]}`: #{row[:calls]} calls, #{right}, #{row[:errors]} errors" \
+            "#{"; median #{row[:median_latency_ms]}ms" if row[:median_latency_ms]}"
+        end
+        model = route[:model] ? " Model: `#{route[:model]}`#{", challenger `#{route[:challenger]}`" if route[:challenger]}." : ""
         [
-          "- **Slack fast route:** #{route[:status].message} Outcomes: #{counts.call(route[:outcomes])}. " \
-          "Verdicts: #{counts.call(route[:verdicts])}#{latency}."
+          "- **Slack fast route:** #{route[:status].message}#{model} Outcomes: #{counts.call(route[:outcomes])}. " \
+          "Verdicts: #{counts.call(route[:verdicts])}#{latency}.",
+          *models
         ]
       end
 

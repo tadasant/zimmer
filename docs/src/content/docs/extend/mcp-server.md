@@ -490,7 +490,9 @@ operator override. `action_app_settings` changes them: `set_session_defaults`
 takes a `runtime` and/or `model` (an empty string clears one, as the form's blank input does) and
 saves through the same model validation the form uses, so a pair the page refuses is refused here
 with the same message; `set_experimental_setting` takes a key from `ExperimentalSettingsRegistry`,
-the list the page renders, so an unregistered extension has no key and cannot be written. Those
+the list the page renders, so an unregistered extension has no key and cannot be written; and
+`set_decision_model` picks the model, challenger and floor behind one
+[decision-model](/sessions/decision-models/) feature. Those
 values are what every *later* session is created under, so a session holding the write can change
 the harness its successors run in. That is why the group is not in `health` beside the spot
 policy that shares its row, not in the base set, and never in `self_session`: a connection has to
