@@ -39,6 +39,7 @@ class SessionUidDirectWritesTest < ActiveSupport::TestCase
     "app/services/github_tokens.rb" => [ 1, "a gh directory under the app's tmp" ],
     "app/services/live_conversations/claude_client.rb" => [ 2, "a temporary directory of the call's own" ],
     "app/services/native_claude_print_runner.rb" => [ 2, "a temporary directory of the call's own" ],
+    "app/services/npx_install_pool.rb" => [ 14, "the install pool, and the npm cache of a session that runs as the app's own user" ],
     "app/services/operator_ssh_key_provisioner.rb" => [ 6, "the app's own ~/.ssh" ],
     "app/services/pi_runtime_adapter.rb" => [ 1, "/dev/null" ],
     "app/services/real_file_system_adapter.rb" => [ 3, "cp_r, which a fork does not use under per-session uids (SessionUid::CloneCopy)" ],

@@ -23,6 +23,7 @@ class MovePendingMaintenanceJobsToLane < ActiveRecord::Migration[8.1]
     EmptyTrashJob
     LogRetentionJob
     McpPackageReinstallJob
+    NpxInstallPoolReplenishJob
     OperatingCostsCollectionJob
     OrphanCloneFilesystemCleanupJob
     OrphanTranscriptDirectoryCleanupJob
