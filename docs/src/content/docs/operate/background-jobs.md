@@ -2005,8 +2005,9 @@ that makes round trips to a socket that answers at once:
 
 A starting session makes hundreds of those trips, so three sessions starting together could take 25
 seconds on a host that was mostly idle. `bin/docker-entrypoint` sets `RUBY_THREAD_TIMESLICE=10` for the
-web and worker containers. The cost is more switching: about 10% on work that is all CPU. Set the
-variable in the container's environment to override it.
+web and worker containers, and agent sessions inherit it. The cost is more switching. On four threads
+of pure JSON parsing it added 2% CPU time and 19% wall time (three runs on a shared host, so the wall
+figure is noisy). Set the variable in the container's environment to override it.
 
 A burst of `[DatabaseSlow]` lines for trivial queries (`SELECT 1`) all taking about a second is this
 lock or a saturated host, not the database.

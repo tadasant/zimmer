@@ -56,7 +56,7 @@ class SessionStartupStages
     if total >= SLOW_AFTER_SECONDS
       Rails.logger.warn(line)
     else
-      # Rails logs at WARN when deployed, so an info line would never reach the store.
+      # OtelLogAppender ships WARN and above, so a logger.info would never reach the store.
       OtelLogsExporter.instance&.enqueue(
         timestamp: Time.now.to_f, severity: "INFO", scope: OtelLogsExporter::LOGGER_SCOPE, body: line, attributes: {}
       )

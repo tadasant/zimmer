@@ -551,8 +551,8 @@ fi
 # How long one Ruby thread may hold the interpreter lock while others wait, in
 # milliseconds (Ruby's default is 100). The worker runs about 45 threads in one process,
 # and a starting session does hundreds of short waits: queries, file reads, subprocesses.
-# Each one that ends while N threads are busy waits up to N slices for the lock, so at the
-# default a one-millisecond query takes over a second when six threads are busy.
+# Each one that ends while N threads are busy waits up to N slices for the lock, usually
+# twice a trip: at the default a one-millisecond query takes 1.2s with six threads busy.
 export RUBY_THREAD_TIMESLICE="${RUBY_THREAD_TIMESLICE:-10}"
 
 # git's GitHub credential helper is baked into the image (Dockerfile.base:

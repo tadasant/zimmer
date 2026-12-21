@@ -49,7 +49,8 @@ requests, so that is what the log exporter is shaped around. It ships two kinds 
   `queue`, `job_id`, `exception_class`, and `exception_message`. This is the primary signal.
   Only *terminal* failures are emitted: an intermediate `retry_on` attempt that later succeeds
   is not a failure, and does not page anyone.
-- **`rails.logger`** — every WARN/ERROR/FATAL line, broadcast off `Rails.logger`. The
+- **`rails.logger`** — every WARN/ERROR/FATAL line, broadcast off `Rails.logger`, plus one INFO record per
+  agent turn ([start-up time](#how-long-each-turn-took-to-start)). The
   catch-all, so a plain `Rails.logger.error` from anywhere in the app still lands.
 
 ### Slow MCP requests
