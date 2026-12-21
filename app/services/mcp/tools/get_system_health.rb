@@ -384,10 +384,15 @@ module Mcp
           "  - #{row[:passive] ? 'passive replies' : 'mentions and DMs'}, #{row[:role]} `#{row[:model]}`: #{row[:calls]} calls, #{right}, #{row[:errors]} errors" \
             "#{"; median #{row[:median_latency_ms]}ms" if row[:median_latency_ms]}"
         end
+        passive = if route.dig(:passive, :total).to_i.positive?
+          [ "  - passive replies, never delivered: #{route[:passive][:total]}. Outcomes: #{counts.call(route[:passive][:outcomes])}. " \
+            "Verdicts: #{counts.call(route[:passive][:verdicts])}." ]
+        end
         model = route[:model] ? " Model: `#{route[:model]}`#{", challenger `#{route[:challenger]}`" if route[:challenger]}." : ""
         [
           "- **Slack fast route:** #{route[:status].message}#{model} Outcomes: #{counts.call(route[:outcomes])}. " \
           "Verdicts: #{counts.call(route[:verdicts])}#{latency}.",
+          *passive,
           *models
         ]
       end

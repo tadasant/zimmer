@@ -360,6 +360,39 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal [ [ 1, 0 ], [ 1, 0 ] ], SlackFastRoute::ModelComparison.summary.map { |r| r.values_at(:calls, :judged) }
   end
 
+  test "firing on a passive reply with both switches on records a shadow row and queues nothing" do
+    trigger = triggers(:enabled_slack_trigger)
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    router = router_at_rest
+    trigger.stubs(:last_fire_created_session).returns(router)
+    AppSetting.editable.update!(slack_fast_route_shadow_enabled: true, slack_fast_route_deliver_enabled: true)
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.99 })
+    passive = reply(event_type: "passive_listen_thread")
+    note = :unset
+
+    SlackFastRoute.fire(SlackFastRoute.prepare(trigger: trigger, message: passive), trigger: trigger) { |given| note = given; router }
+
+    assert_nil note, "the router is told nothing"
+    row = SlackFastRouteDecision.sole
+    assert_equal %w[shadow pending passive_listen_thread], row.values_at(:mode, :outcome, :event_type)
+    assert_empty requests, "the model is asked in the job, after the router has started"
+    SlackFastRoute::Decider.new.decide(passive, SlackFastRoute::Candidates.for(passive))
+    assert_includes requests.sole[:messages].last[:content], "people talking to each other"
+    assert_empty worker.enqueued_messages
+  end
+
+  test "a shadow row that cannot be written leaves the fire alone" do
+    trigger = triggers(:enabled_slack_trigger)
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    router = router_at_rest
+    trigger.stubs(:last_fire_created_session).returns(router)
+    fast_route("shadow")
+    SlackFastRouteDecision.stubs(:create!).raises(ActiveRecord::StatementInvalid)
+
+    assert_equal router, SlackFastRoute.fire(SlackFastRoute.prepare(trigger: trigger, message: reply), trigger: trigger) { router }
+  end
+
   test "passive replies are compared on their own row, where interrupting people is wrong" do
     picked = sessions(:needs_input)
     chatter = decision(outcome: "chosen", chosen: picked, router: router_at_rest)
@@ -372,7 +405,9 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     rows = SlackFastRoute::ModelComparison.summary
     assert_equal [ [ false, "primary", 1, 0 ], [ false, "challenger", 1, 0 ], [ true, "primary", 0, 1 ], [ true, "challenger", 1, 0 ] ],
       rows.map { |row| row.values_at(:passive, :role, :right, :wrong) }
-    assert_equal 1, SlackFastRouteDecision.summary[:passive]
+    summary = SlackFastRouteDecision.summary
+    assert_equal [ 1, { "right" => 1 } ], summary.values_at(:total, :verdicts), "the headline is what deliver could act on"
+    assert_equal [ 1, { "no_route" => 1 } ], summary[:passive].values_at(:total, :verdicts)
   end
 
   test "the summary counts the week's outcomes and verdicts" do

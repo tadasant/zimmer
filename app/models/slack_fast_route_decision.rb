@@ -53,22 +53,26 @@ class SlackFastRouteDecision < ApplicationRecord
   # Replies a passive listener heard, scored and never delivered. Rows from before the column was
   # added are all addressed ones.
   scope :passive, -> { where(event_type: SlackFastRoute::PASSIVE_EVENT_TYPE) }
+  scope :addressed, -> { where.not(event_type: SlackFastRoute::PASSIVE_EVENT_TYPE).or(where(event_type: nil)) }
 
   # The decision a router session was started to check, if any.
   def self.for_router(session)
     where(router_session_id: session.id).order(:id).last
   end
 
-  # Counts by outcome and by verdict over the last +window+, for /health and get_system_health.
+  # Counts by outcome and by verdict over the last +window+, for /health and get_system_health. They are
+  # the replies deliver could act on; `passive` holds the same counts for the ones it never does.
   def self.summary(window: 7.days)
     recent = where(created_at: window.ago..)
+    { window_days: (window / 1.day).round, **counts(recent.addressed), passive: counts(recent.passive) }
+  end
+
+  def self.counts(recent)
     latencies = recent.where.not(latency_ms: nil).pluck(:latency_ms).sort
     {
-      window_days: (window / 1.day).round,
       total: recent.count,
       outcomes: recent.group(:outcome).count,
       verdicts: recent.where.not(verdict: nil).group(:verdict).count,
-      passive: recent.passive.count,
       median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2]
     }
   end

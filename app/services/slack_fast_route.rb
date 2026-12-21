@@ -143,7 +143,13 @@ module SlackFastRoute
 
   def fire_shadow(prepared)
     session = yield(nil)
-    if real_fire?(prepared.trigger, session)
+    record_shadow(prepared, session) if real_fire?(prepared.trigger, session)
+    session
+  end
+
+  # In a savepoint, so a measurement that cannot be written does not undo the fire it is about.
+  def record_shadow(prepared, session)
+    SlackFastRouteDecision.transaction(requires_new: true) do
       decision = SlackFastRouteDecision.create!(
         attributes_for(prepared).merge(mode: "shadow", outcome: "pending", router_session: session)
       )
@@ -151,7 +157,8 @@ module SlackFastRoute
       # before the router and this row exist.
       SlackFastRouteDecisionJob.perform_later(decision.id)
     end
-    session
+  rescue StandardError => e
+    Rails.logger.warn "[SlackFastRoute] Could not record a shadow decision for #{prepared.message.channel_id}/#{prepared.message.ts}: #{e.class}: #{e.message}"
   end
 
   def fire_deliver(prepared)
