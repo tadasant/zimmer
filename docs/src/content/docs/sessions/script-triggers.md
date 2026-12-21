@@ -42,7 +42,9 @@ A script is JSON stored on the trigger, in `triggers.script`:
   invoker left out renders as an empty string. Numbers, booleans and nested objects in `arguments`
   are sent as written.
 - **`{{name|slack}}`** escapes `&`, `<` and `>`. Slack reads those as entity, mention and link
-  syntax, so a value written this way cannot post `<!channel>`, mention a user or hide a link.
+  syntax, so a value written this way cannot form `<!channel>`, `<@U…>` or a `<url|label>` link.
+  Plain text such as `@channel` stays plain text, and whether Slack resolves it is up to the tool
+  that posts.
 
 The whole script is at most 20,000 bytes, and arguments nest at most six levels.
 
@@ -69,7 +71,7 @@ trigger is saved:
   start a process on the box.
 
 What a tool *does* with a value is still the tool's business. A value posted to Slack is a value a
-reader of that channel sees, and `|slack` only stops it from being read as markup.
+reader of that channel sees, and `|slack` only stops it from forming `<…>` markup.
 
 ## What a script trigger gives up
 
@@ -86,12 +88,16 @@ trigger also has:
   names the server it calls.
 
 It keeps `agent_root_name`, which no longer means "where the agent runs" but "who owns this". A
-connection restricted with `allowed_agent_roots` can see, edit and invoke only the script triggers
-of its roots, the same as any other trigger. It keeps `max_sessions_per_minute` too, read as "runs
-per minute".
+connection restricted with `allowed_agent_roots` can see and invoke only the script triggers of its
+roots, the same as any other trigger. It **cannot write a script at all**, on create or update. A
+script names the servers it calls and runs them with Zimmer's own credentials, and the owning root
+decides nothing about that, so a restricted connection would otherwise reach every remote server in
+the catalog. `catalog_plugins` is refused there for the same reason. It keeps
+`max_sessions_per_minute` too, read as "runs per minute", with a default (below).
 
 A trigger stays the kind it was created as. You can edit a script trigger's script, but you cannot
-turn a session trigger into a script trigger, or back.
+turn a session trigger into a script trigger, or back: the model refuses the change on every
+surface.
 
 ## Invoking one
 
@@ -110,10 +116,15 @@ instead of spawning. That checks the variables, applies the cap and writes a `qu
 enqueues `ScriptRunJob`. The invoke returns before any MCP server is contacted, so a slow server
 never holds a web request.
 
-**The cap.** With `max_sessions_per_minute` set, an invoke that finds that many runs in the last
-minute is refused as `burst_suppressed` (`429` over REST), and nothing is written. There is no
-burst-notice session. Set a cap on any trigger a plugin can invoke: it is the only rate limit a
-leaked key has.
+**The cap.** An invoke that finds `max_sessions_per_minute` runs in the last minute is refused as
+`burst_suppressed` (`429` over REST), and nothing is written. There is no burst-notice session. A
+script trigger with no cap set gets 30 a minute (`ScriptRuns::Start::DEFAULT_RUNS_PER_MINUTE`),
+because a script makes real side effects and the cap is the only rate limit a leaked plugin key has.
+The cap is counted under the transaction-scoped form of the trigger's spawn lock, which waits until
+it is granted rather than giving up, so two racing invokes always count each other.
+
+A trigger whose stored script no longer validates (written past the model) runs nothing: the invoke
+answers `error` (`422` over REST), and the detail goes to the WARN log rather than to the invoker.
 
 `status` does not gate an invoke, for a script trigger as for any other.
 
@@ -132,6 +143,11 @@ nothing. Then it makes each step's call with a 5-second connect timeout and a 30
 
 **Runs are never retried.** A tool call is a side effect, and posting the same Slack message twice
 is worse than reporting that it failed once. Invoke again if you want another attempt.
+
+**A run a worker drops is ended, not re-run.** A deploy's SIGKILL can stop a run mid-step, and a
+lost job can leave one `queued`. Every hour, `SweepStrandedScriptRunsJob` marks a run that has sat
+`queued` or `running` for 30 minutes as `failed` with *outcome unknown*, and reports it. The steps it
+recorded stay, so the page says how far it got.
 
 **A failed run is reported** the way a recurring trigger's failed fire is: an ERROR to the error
 reporter (and so to `#alerts`), titled *Script trigger run failed*, with the trigger, the run and the
@@ -163,6 +179,7 @@ sits behind.
 - **MCP:** `action_trigger` `create` with `name`, `agent_root_name` and `script`. It refuses, by
   name, every argument that only shapes a session: `prompt_template`, `trigger_type`, `conditions`,
   `reuse_session`, `mcp_servers`, `goal` and the rest. `update` with `script` replaces the script.
+  A connection restricted with `allowed_agent_roots` cannot send `script` at all.
 
 A trigger row is production configuration, so the usual rule holds: an agent writes one with
 `action_trigger` only after a human has confirmed the exact payload.

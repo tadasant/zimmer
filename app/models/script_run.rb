@@ -6,7 +6,7 @@
 # anything is called, so an invoker can be handed its id; ScriptRunJob moves it
 # to `running`, then `succeeded` or `failed`, filling `steps` as it goes:
 #
-#   [{ "server" => "slack-zimmer", "tool" => "slack_post_message",
+#   [{ "server" => "slack-zimmer", "tool" => "slack-zimmer__slack_post_message",
 #      "status" => "succeeded", "arguments" => {...}, "result" => "…",
 #      "duration_ms" => 412 }]
 #

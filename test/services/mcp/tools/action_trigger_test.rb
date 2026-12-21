@@ -1864,4 +1864,15 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     assert_includes output, "step 1 zimmer → post: failed: channel_not_found"
     assert_not_includes output, "### Prompt Template"
   end
+  test "a restricted connection cannot write a script, even under its own root" do
+    error = assert_raises(Mcp::ToolError) do
+      restricted_tool("zimmer").call("action" => "create", "name" => "x", "agent_root_name" => "zimmer", "script" => SCRIPT)
+    end
+    assert_match(/cannot be set when this connection is restricted/, error.message)
+
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+    assert_raises(Mcp::ToolError) do
+      restricted_tool("zimmer").call("action" => "update", "id" => trigger.id, "script" => SCRIPT)
+    end
+  end
 end

@@ -523,6 +523,7 @@ module Mcp
         end
 
         enforce_allowed_root!(args["agent_root_name"])
+        reject_restricted_script!
 
         trigger = Trigger.new(
           name: args["name"],
@@ -539,10 +540,22 @@ module Mcp
           - **ID:** #{trigger.id}
           - **Name:** #{trigger.name}
           - **Agent Root:** #{trigger.agent_root_name}
-          - **Max Runs/Minute:** #{trigger.max_sessions_per_minute || '(no limit)'}
+          - **Max Runs/Minute:** #{ScriptRuns::Start.effective_cap(trigger)}#{' (the default)' unless trigger.max_sessions_per_minute}
           #{agent_root_warning_line(trigger)}
           #{script_detail(trigger)}
         TEXT
+      end
+
+      # A script names the MCP servers it calls, and runs them with Zimmer's own
+      # credentials. The owning root decides nothing about that, so a connection
+      # locked to some roots' default servers would otherwise reach every remote
+      # server in the catalog. Refused outright, the way catalog_plugins is.
+      def reject_restricted_script!
+        return unless context.restricted?
+
+        raise ToolError, "\"script\" cannot be set when this connection is restricted to specific agent roots. " \
+                         "A script calls MCP servers with Zimmer's credentials, and this connection's servers are " \
+                         "locked to the defaults configured for each allowed agent root."
       end
 
       SCRIPT_TRIGGER_REFUSED_ARGS = %w[
@@ -618,6 +631,7 @@ module Mcp
                              "the kind it was created as. Create a new trigger instead."
           end
 
+          reject_restricted_script!
           attributes[:script] = args["script"]
         end
         attributes[:status] = args["status"] if args["status"].present?

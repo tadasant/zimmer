@@ -15,11 +15,22 @@ module ScriptRuns
     #   :script_queued     the run was written and its job enqueued; `script_run` is it
     #   :invalid_variables a variable the script does not declare, a missing
     #                      required one, or a value that is too long
-    #   :burst_suppressed  the trigger has had `max_sessions_per_minute` runs in
-    #                      the last minute; nothing was written
+    #   :burst_suppressed  the trigger has had its cap of runs in the last minute;
+    #                      nothing was written
+    #   :error             the stored script does not parse — written past the
+    #                      model. Nothing runs; the detail goes to the log
     Result = Data.define(:outcome, :message, :script_run)
 
     BURST_WINDOW = 1.minute
+
+    # The cap a script trigger gets when it names none. A script makes real side
+    # effects for an invoker who may be outside the circle of trust, so "no cap"
+    # means this, not unlimited.
+    DEFAULT_RUNS_PER_MINUTE = 30
+
+    def self.effective_cap(trigger)
+      trigger.max_sessions_per_minute || DEFAULT_RUNS_PER_MINUTE
+    end
 
     def self.call(trigger:, genesis:, variables: {}, external_app: nil)
       new(trigger: trigger, genesis: genesis, variables: variables, external_app: external_app).call
@@ -35,21 +46,26 @@ module ScriptRuns
     def call
       script = @trigger.trigger_script
       # A stored script that no longer parses was written past the model (the
-      # check constraint cannot read JSON). Refuse rather than run half of it.
-      raise ArgumentError, "Trigger '#{@trigger.name}' (ID: #{@trigger.id}) has an invalid script: #{script.errors.join('; ')}" unless script.valid?
+      # check constraint cannot read JSON). Refuse rather than run half of it, and
+      # keep the detail out of the answer: a plugin may be the one asking.
+      unless script.valid?
+        Rails.logger.warn("[ScriptRuns::Start] trigger #{@trigger.id} has an invalid stored script: #{script.errors.join('; ').truncate(300)}")
+        return Result.new(outcome: :error, script_run: nil,
+                          message: "Trigger \"#{@trigger.name}\" has a script that no longer validates, so nothing ran. Its page says why.")
+      end
 
       variables, problem = script.check_variables(@variables)
       return Result.new(outcome: :invalid_variables, message: problem, script_run: nil) if problem
 
       run = nil
-      # The spawn lock every session fire of this trigger takes, so two invokes
-      # racing the cap count each other.
-      Trigger.with_spawn_lock(@trigger.id) do
-        if over_cap?
-          return Result.new(outcome: :burst_suppressed, script_run: nil,
-                            message: "Trigger \"#{@trigger.name}\" has run its cap of #{@trigger.max_sessions_per_minute} " \
-                                     "script run(s) in the last minute, so this one was not queued.")
-        end
+      # The cap is the only rate limit an untrusted invoker has, so it is counted
+      # under a lock that cannot be skipped: the transaction-scoped form of the
+      # trigger's spawn lock (same key as every session fire's), which blocks
+      # until granted and works whether or not a caller already holds a
+      # transaction. Two racing invokes count each other.
+      suppressed = Trigger.transaction do
+        Trigger.lock_spawn_for_transaction!(@trigger.id)
+        next true if over_cap?
 
         run = ScriptRun.create!(
           trigger: @trigger,
@@ -62,6 +78,12 @@ module ScriptRuns
           variables: variables
         )
         @trigger.update_columns(last_triggered_at: Time.current)
+        false
+      end
+      if suppressed
+        return Result.new(outcome: :burst_suppressed, script_run: nil,
+                          message: "Trigger \"#{@trigger.name}\" has run its cap of #{self.class.effective_cap(@trigger)} " \
+                                   "script run(s) in the last minute, so this one was not queued.")
       end
 
       ScriptRunJob.perform_later(run.id)
@@ -73,9 +95,7 @@ module ScriptRuns
     private
 
     def over_cap?
-      cap = @trigger.max_sessions_per_minute
-      return false if cap.nil?
-
+      cap = self.class.effective_cap(@trigger)
       ScriptRun.where(trigger_id: @trigger.id).where(created_at: BURST_WINDOW.ago..).count >= cap
     end
   end

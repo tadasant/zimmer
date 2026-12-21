@@ -152,4 +152,53 @@ class TriggerScriptTriggerTest < ActiveSupport::TestCase
     assert_nil run.trigger_id
     assert_equal "RSVP", run.trigger_name
   end
+  test "a trigger cannot change kind on update, on any surface" do
+    trigger = script_trigger
+    trigger.save!
+    assert_not trigger.update(script: nil, prompt_template: "Hi",
+                              trigger_conditions_attributes: [ { condition_type: "schedule", configuration: { "interval" => 1, "unit" => "days", "time" => "09:00", "timezone" => "UTC" } } ])
+    assert_match(/cannot be added to or removed/, trigger.errors[:script].join)
+
+    session_trigger = triggers(:enabled_slack_trigger)
+    assert_not session_trigger.update(script: SCRIPT)
+    assert_match(/cannot be added to or removed/, session_trigger.errors[:script].join)
+  end
+
+  test "JSON text reading null, or an empty object, is a validation error, not a silent kind change" do
+    assert_not script_trigger(script: "null").tap(&:valid?).errors[:script].empty?
+    assert_match(/at least one step/, script_trigger(script: {}).tap(&:valid?).errors[:script].join)
+  end
+
+  test "with no cap set, the default cap applies" do
+    trigger = script_trigger
+    trigger.save!
+    stub_const = ScriptRuns::Start::DEFAULT_RUNS_PER_MINUTE
+    stub_const.times do |i|
+      ScriptRun.create!(trigger: trigger, trigger_name: trigger.name, genesis: "api", status: "succeeded", created_at: i.seconds.ago)
+    end
+
+    result = Triggers::ManualFire.call(trigger: trigger, genesis: SessionGenesis::API, variables: { "guest_name" => "Guest1" })
+    assert_equal :burst_suppressed, result.outcome
+  end
+
+  test "the cap is counted under the transaction-scoped spawn lock, which cannot be skipped" do
+    trigger = script_trigger
+    trigger.save!
+    Trigger.expects(:lock_spawn_for_transaction!).with(trigger.id).once
+
+    Triggers::ManualFire.call(trigger: trigger, genesis: SessionGenesis::API, variables: { "guest_name" => "Guest1" })
+  end
+
+  test "a stored script that no longer validates runs nothing and says so without the detail" do
+    trigger = script_trigger
+    trigger.save!
+    trigger.update_column(:script, { "steps" => [ { "server" => "{{x}}", "tool" => "t" } ] })
+
+    result = nil
+    assert_no_difference("ScriptRun.count") do
+      result = Triggers::ManualFire.call(trigger: trigger.reload, genesis: SessionGenesis::API, variables: {})
+    end
+    assert_equal :error, result.outcome
+    assert_no_match(/\{\{x\}\}/, result.message)
+  end
 end

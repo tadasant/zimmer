@@ -343,6 +343,11 @@
       "class": "OrphanTranscriptDirectoryCleanupJob",
       "description": "Remove runtime transcript directories whose working directory no longer exists"
     },
+    "sweep_stranded_script_runs": {
+      "cron": "25 * * * *",
+      "class": "SweepStrandedScriptRunsJob",
+      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown. Never re-runs one"
+    },
     "cleanup_stale_triggers": {
       "cron": "15 * * * *",
       "class": "CleanupStaleTriggersJob",
@@ -743,6 +748,11 @@
       "class": "OrphanTranscriptDirectoryCleanupJob",
       "description": "Remove runtime transcript directories whose working directory no longer exists"
     },
+    "sweep_stranded_script_runs": {
+      "cron": "25 * * * *",
+      "class": "SweepStrandedScriptRunsJob",
+      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown. Never re-runs one"
+    },
     "cleanup_stale_triggers": {
       "cron": "15 * * * *",
       "class": "CleanupStaleTriggersJob",
@@ -997,6 +1007,11 @@
       "cron": "*/5 * * * *",
       "class": "RefreshRuntimeAuthTokensJob",
       "description": "Proactively refresh runtime login-credential tokens before they expire (fans out per runtime)"
+    },
+    "sweep_stranded_script_runs": {
+      "cron": "25 * * * *",
+      "class": "SweepStrandedScriptRunsJob",
+      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown. Never re-runs one"
     },
     "cleanup_stale_triggers": {
       "cron": "15 * * * *",

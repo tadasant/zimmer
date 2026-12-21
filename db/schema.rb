@@ -1386,7 +1386,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_230000) do
     t.index ["external_app_id"], name: "index_script_runs_on_external_app_id"
     t.index ["status"], name: "index_script_runs_on_status"
     t.index ["trigger_id", "created_at"], name: "index_script_runs_on_trigger_id_and_created_at"
-    t.check_constraint "status::text = ANY (ARRAY['queued'::character varying, 'running'::character varying, 'succeeded'::character varying, 'failed'::character varying]::text[])", name: "script_runs_status_known"
   end
 
   create_table "session_conversation_texts", force: :cascade do |t|

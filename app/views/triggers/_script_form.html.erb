@@ -59,8 +59,8 @@
     <%= f.number_field :max_sessions_per_minute, min: 1, step: 1, placeholder: "No limit",
         class: "mt-1 shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-32 sm:text-sm border-gray-300 rounded-md" %>
     <p class="mt-1 text-sm text-gray-500">
-      Invokes past this many in one minute are refused and nothing runs. Leave blank for no limit. Set one on any trigger a
-      Zimmer plugin can invoke: it is the only rate limit a leaked plugin key has.
+      Invokes past this many in one minute are refused and nothing runs. Left blank, the cap is <%= ScriptRuns::Start::DEFAULT_RUNS_PER_MINUTE %>:
+      it is the only rate limit a leaked plugin key has.
     </p>
   </div>
 
@@ -73,7 +73,7 @@
     <div class="mt-2 text-sm text-gray-500 space-y-1">
       <p><code class="bg-gray-100 px-1 rounded">params</code> are the variables an invoker may send, each <code class="bg-gray-100 px-1 rounded">{"name": …, "required": true|false}</code>. Anything else they send is refused.</p>
       <p><code class="bg-gray-100 px-1 rounded">steps</code> are up to 10 tool calls: <code class="bg-gray-100 px-1 rounded">server</code> (a remote catalog MCP server), <code class="bg-gray-100 px-1 rounded">tool</code> (as that server names it) and <code class="bg-gray-100 px-1 rounded">arguments</code>.</p>
-      <p>Write <code class="bg-gray-100 px-1 rounded">{{name}}</code> inside an argument's string value to fill in a param. Servers, tools and argument keys cannot be templated, so an invoker supplies data and nothing else. <code class="bg-gray-100 px-1 rounded">{{name|slack}}</code> escapes <code class="bg-gray-100 px-1 rounded">&amp; &lt; &gt;</code> so the value cannot mention <code class="bg-gray-100 px-1 rounded">@channel</code> or post a link in Slack.</p>
+      <p>Write <code class="bg-gray-100 px-1 rounded">{{name}}</code> inside an argument's string value to fill in a param. Servers, tools and argument keys cannot be templated, so an invoker supplies data and nothing else. <code class="bg-gray-100 px-1 rounded">{{name|slack}}</code> escapes <code class="bg-gray-100 px-1 rounded">&amp; &lt; &gt;</code> so the value cannot form Slack markup such as <code class="bg-gray-100 px-1 rounded">&lt;!channel&gt;</code> or a link.</p>
       <p>A run stops at the first step that fails. See <a href="https://docs.zimmer.tadasant.com/sessions/script-triggers/" class="text-indigo-600 hover:text-indigo-800 underline">Script triggers</a>.</p>
     </div>
   </div>

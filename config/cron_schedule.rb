@@ -584,6 +584,12 @@ module CronSchedule
       description: "Remove runtime transcript directories whose working directory no longer exists",
       environments: %i[production staging]
     },
+    sweep_stranded_script_runs: {
+      cron: "25 * * * *", # Every hour at minute 25 (offset from other hourly jobs)
+      class: "SweepStrandedScriptRunsJob",
+      description: "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown. Never re-runs one",
+      environments: %i[production staging development]
+    },
     cleanup_stale_triggers: {
       cron: "15 * * * *", # Every hour at minute 15 (offset from other hourly jobs)
       class: "CleanupStaleTriggersJob",

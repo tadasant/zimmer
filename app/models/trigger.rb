@@ -218,6 +218,7 @@ class Trigger < ApplicationRecord
   validates :prompt_template, absence: { message: "must be blank when the trigger runs a script" }, if: :script_backed?
   validate :validate_workflow, if: :workflow_backed?
   validate :validate_script, if: :script_backed?
+  validate :validate_kind_unchanged, on: :update
   validates :trigger_conditions, presence: { message: "must have at least one condition" }, unless: :script_backed?
   validates :max_sessions_per_minute,
     numericality: { only_integer: true, greater_than: 0 },
@@ -651,15 +652,22 @@ class Trigger < ApplicationRecord
   # `script` takes a Hash, a JSON string (the web form's textarea) or blank for
   # none. Text that is not JSON is stored as given, so validation can say why
   # rather than the assignment raising.
+  #
+  # Only nil and blank text mean "no script". Anything else that is not a usable
+  # script — `{}`, JSON text reading `null` — is kept, so #validate_script names
+  # the problem instead of the trigger silently becoming a session trigger.
   def script=(value)
     value = value.to_unsafe_h if value.respond_to?(:to_unsafe_h)
-    value = nil if value.respond_to?(:empty?) && value.empty?
-    value = nil if value.is_a?(String) && value.strip.empty?
     if value.is_a?(String)
-      begin
-        value = JSON.parse(value)
-      rescue JSON::ParserError
-        value # left as text; #validate_script reports it
+      if value.strip.empty?
+        value = nil
+      else
+        begin
+          parsed = JSON.parse(value)
+          value = parsed unless parsed.nil?
+        rescue JSON::ParserError
+          value # left as text; #validate_script reports it
+        end
       end
     end
     super(value)
@@ -2932,6 +2940,16 @@ class Trigger < ApplicationRecord
 
     parsed = TriggerScript.parse(script)
     self.script = parsed.to_h if parsed.valid?
+  end
+
+  # A trigger stays the kind it was created as. Every surface's docs promise it,
+  # and a trigger that changed kind mid-life would carry run history and session
+  # history that describe two different things.
+  def validate_kind_unchanged
+    return unless will_save_change_to_script?
+    return if script_in_database.nil? == script.nil?
+
+    errors.add(:script, "cannot be added to or removed from an existing trigger — create a new trigger instead")
   end
 
   # What a script trigger gives up, and what its script must satisfy.

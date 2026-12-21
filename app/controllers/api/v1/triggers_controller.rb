@@ -237,6 +237,10 @@ class Api::V1::TriggersController < Api::BaseController
     when :invalid_variables
       render_api_error("Invalid variables", result.message, status: :unprocessable_entity,
                        trigger: trigger_json(@trigger))
+    when :error
+      # A script trigger whose stored script no longer validates: nothing ran.
+      render_api_error("Script invalid", result.message, status: :unprocessable_entity,
+                       trigger: trigger_json(@trigger))
     when :burst_suppressed
       render_api_error("Burst suppressed", result.message, status: :too_many_requests,
                        trigger: trigger_json(@trigger.reload))

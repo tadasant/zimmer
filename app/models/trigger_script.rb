@@ -37,9 +37,11 @@
 #   box.
 #
 # The one filter, `|slack`, escapes `&`, `<` and `>` the way Slack's mrkdwn
-# expects, so a value cannot render as `<!channel>`, a user mention or a link.
-# What the tool does with a value is still the tool's business: data reaching a
-# Slack message is data a reader of that channel sees.
+# expects, so a value cannot form `<…>` markup: `<!channel>`, `<@U…>` or a
+# `<url|label>` link. Plain text such as `@channel` is still text, and whether
+# Slack resolves it is the posting tool's choice. What the tool does with a value
+# is the tool's business: data reaching a Slack message is data a reader of that
+# channel sees.
 class TriggerScript
   class Invalid < StandardError; end
 

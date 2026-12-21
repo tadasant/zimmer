@@ -60,7 +60,7 @@
           <p class="mt-2 text-sm text-gray-600">
             <% if @trigger.script_backed? %>
               Script trigger &middot; runs only when invoked &middot; owned by <%= @trigger.agent_root_name %>
-              &middot; <%= @trigger.max_sessions_per_minute ? "at most #{@trigger.max_sessions_per_minute} runs a minute" : "no rate limit" %>
+              &middot; at most <%= ScriptRuns::Start.effective_cap(@trigger) %> runs a minute<%= " (the default)" unless @trigger.max_sessions_per_minute %>
             <% else %>
               <%= @trigger.trigger_conditions.size %> condition<%= @trigger.trigger_conditions.size == 1 ? "" : "s" %>:
               <%= @trigger.conditions_summary %>

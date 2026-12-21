@@ -10903,13 +10903,14 @@ the oldest archived sessions, whose rows predate `archived_at`.
 
 Unarchiving a purged session restores its transcript inline, on the web or API request. `GcsClient` tries each call three times when the connection fails before anything was sent. Against a store whose connects time out, one call therefore takes about 3 × 10 s plus up to 2.25 s of backoff, about 32 s, where it used to take 10 s, and a restore makes several calls. A refused connection fails in milliseconds, so this only applies to a store that stops answering the TCP handshake. Restores use the same retry budget as the background jobs.
 
-## A script run is never retried, and one cut off mid-run stays `running`
+## A script run is never retried, and an interrupted one ends with its outcome unknown
 
 A [script trigger](/sessions/script-triggers/)'s run makes real side effects, such as a Slack post,
 so `ScriptRunJob` never retries one. A failed step fails the run and reports it, and another attempt
 is another invoke. If the worker is killed while a run is in flight (a deploy's SIGKILL, an OOM), the
-run's row stays `running` forever: nothing sweeps it, because whether the in-flight call landed
-cannot be known. The run's last recorded step says how far it got.
+run sits `running` until `SweepStrandedScriptRunsJob` (hourly, after 30 minutes) marks it `failed`,
+*outcome unknown*. Whether the in-flight call landed cannot be known from Zimmer's side, so the run
+is not re-run; its last recorded step says how far it got.
 
 ## A script trigger sends only strings, and keeps every run
 

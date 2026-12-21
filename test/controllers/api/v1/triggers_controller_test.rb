@@ -1183,4 +1183,18 @@ class Api::V1::TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_match(/must be blank when the trigger runs a script/, response.body)
   end
+  test "REST cannot turn a script trigger into a session trigger, and an invalid stored script is a 422, not a 500" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+
+    patch api_v1_trigger_path(trigger), params: { script: nil, prompt_template: "Hi" }.to_json,
+          headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+    assert trigger.reload.script_backed?
+
+    trigger.update_column(:script, { "steps" => [] })
+    post invoke_api_v1_trigger_path(trigger), params: { variables: {} }.to_json,
+         headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+    assert_equal "Script invalid", JSON.parse(response.body)["error"]
+  end
 end

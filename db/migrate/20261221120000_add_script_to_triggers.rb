@@ -50,7 +50,5 @@ class AddScriptToTriggers < ActiveRecord::Migration[8.0]
 
     add_index :script_runs, [ :trigger_id, :created_at ]
     add_index :script_runs, :status
-    add_check_constraint :script_runs, "status IN ('queued', 'running', 'succeeded', 'failed')",
-      name: "script_runs_status_known"
   end
 end
