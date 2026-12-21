@@ -167,7 +167,12 @@ module Mcp
         lines << missed if missed
         lines << "- **Sessions Created:** #{trigger.sessions_created_count}"
         lines << "- **Last Triggered:** #{trigger.last_triggered_at.iso8601}" if trigger.last_triggered_at
-        lines.push("", "### Prompt Template", "```", trigger.prompt_template, "```")
+        if trigger.script_backed?
+          lines.push("", "### Script (runs only when invoked — no session)", "```json", JSON.pretty_generate(trigger.script), "```")
+          lines.concat(script_run_lines(trigger))
+        else
+          lines.push("", "### Prompt Template", "```", trigger.prompt_template, "```")
+        end
 
         conditions = trigger.trigger_conditions.to_a
         if conditions.any?
@@ -260,6 +265,27 @@ module Mcp
         return [] unless triggers.any? { |trigger| trigger.trigger_conditions.any?(&:github_condition?) }
 
         GithubRateLimitReport.spent.map { |reading| "- ⚠️ **GitHub rate limit:** #{reading.message}" }
+      end
+
+      # The run history a script trigger keeps in place of sessions: each run's
+      # status, its variables, and each step's result or error.
+      def script_run_lines(trigger)
+        runs = trigger.script_runs.limit(10).to_a
+        return [ "", "### Recent Script Runs", "(none yet)" ] if runs.empty?
+
+        lines = [ "", "### Recent Script Runs" ]
+        runs.each do |run|
+          who = run.external_app_name ? "plugin #{run.external_app_name}" : run.genesis
+          lines << "- **##{run.id}** #{run.status} — #{run.created_at.iso8601} via #{who}" \
+                   "#{" — #{run.error.truncate(300)}" if run.error.present?}"
+          lines << "  - variables: `#{run.variables.to_json.truncate(500)}`" if run.variables.present?
+          run.steps.each_with_index do |step, index|
+            outcome = step["error"].presence || step["result"].presence
+            lines << "  - step #{index + 1} #{step['server']} → #{step['tool']}: #{step['status']}" \
+                     "#{": #{outcome.to_s.truncate(500)}" if outcome}"
+          end
+        end
+        lines
       end
 
       def find_trigger(id)
@@ -381,6 +407,8 @@ module Mcp
       end
 
       def condition_types_summary(trigger)
+        return "script (runs only when invoked)" if trigger.script_backed?
+
         types = trigger.trigger_conditions.map(&:condition_type).uniq
         types.any? ? types.join(", ") : "(none)"
       end

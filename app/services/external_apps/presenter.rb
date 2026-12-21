@@ -25,7 +25,11 @@ module ExternalApps
       {
         id: trigger.id,
         name: trigger.name,
+        # `session` or `script`. A script trigger's variables are its declared
+        # params, and `required_variables` the ones an invoke must send.
+        runs: trigger.script_backed? ? "script" : "session",
         variables: trigger.prompt_variables,
+        required_variables: trigger.script_backed? ? trigger.trigger_script.required_param_names : [],
         max_sessions_per_minute: trigger.max_sessions_per_minute
       }
     end
@@ -42,11 +46,19 @@ module ExternalApps
     def invocation_json(result, base_url:)
       {
         outcome: result.outcome.to_s,
-        fired: result.fired?,
+        fired: result.accepted?,
         message: result.message,
         trigger: result.trigger && { id: result.trigger.id, name: result.trigger.name },
-        session: result.session && session_json(result.session, base_url: base_url)
+        session: result.session && session_json(result.session, base_url: base_url),
+        script_run: result.script_run && script_run_json(result.script_run)
       }
+    end
+
+    # Only the id and status. The steps, their arguments and the tools' answers
+    # are the trigger's configuration and the deployment's data, which a plugin
+    # does not see — the same line the prompt template sits behind.
+    def script_run_json(script_run)
+      { id: script_run.id, status: script_run.status }
     end
 
     def session_json(session, base_url:)

@@ -208,10 +208,17 @@ class Trigger < ApplicationRecord
   # constraint holds the database to as well. Every trigger that predates
   # workflows has a template and no workflow, so it validates exactly as it always
   # did. #validate_workflow says what else a workflow trigger gives up.
-  validates :prompt_template, presence: true, unless: :workflow_backed?
+  #
+  # A third kind, the script trigger, carries neither: it runs a TriggerScript —
+  # MCP tool calls Zimmer makes itself, no session — and only when it is invoked.
+  # The check constraint is `num_nonnulls(prompt_template, workflow_id, script) = 1`.
+  # #validate_script says what a script trigger gives up.
+  validates :prompt_template, presence: true, unless: -> { workflow_backed? || script_backed? }
   validates :prompt_template, absence: { message: "must be blank when the trigger runs a workflow" }, if: :workflow_backed?
+  validates :prompt_template, absence: { message: "must be blank when the trigger runs a script" }, if: :script_backed?
   validate :validate_workflow, if: :workflow_backed?
-  validates :trigger_conditions, presence: { message: "must have at least one condition" }
+  validate :validate_script, if: :script_backed?
+  validates :trigger_conditions, presence: { message: "must have at least one condition" }, unless: :script_backed?
   validates :max_sessions_per_minute,
     numericality: { only_integer: true, greater_than: 0 },
     allow_nil: true
@@ -256,6 +263,7 @@ class Trigger < ApplicationRecord
   # And on a workflow trigger, "" is no template: every edit form submits the
   # template field, and anything but NULL would trip the check constraint.
   before_validation :clear_blank_template_on_workflow_trigger
+  before_validation :normalize_script
 
   # A form's "Use the default" option submits "", which means "derive it", not a
   # class named empty string or a precedence of zero.
@@ -621,6 +629,48 @@ class Trigger < ApplicationRecord
     workflow_id.present?
   end
 
+  # Whether this trigger runs a script (TriggerScript) instead of starting a
+  # session. A script trigger has no conditions and fires only when invoked —
+  # Triggers::ManualFire hands it to ScriptRuns::Start — so no poller ever reaches
+  # it; #interpolate_prompt and #create_session! refuse it anyway.
+  def script_backed?
+    !script.nil?
+  end
+
+  # The parsed script, re-parsed whenever the stored value changes.
+  #
+  # @return [TriggerScript, nil]
+  def trigger_script
+    return nil unless script_backed?
+    return @trigger_script if @trigger_script_source == script
+
+    @trigger_script_source = script
+    @trigger_script = TriggerScript.parse(script)
+  end
+
+  # `script` takes a Hash, a JSON string (the web form's textarea) or blank for
+  # none. Text that is not JSON is stored as given, so validation can say why
+  # rather than the assignment raising.
+  def script=(value)
+    value = value.to_unsafe_h if value.respond_to?(:to_unsafe_h)
+    value = nil if value.respond_to?(:empty?) && value.empty?
+    value = nil if value.is_a?(String) && value.strip.empty?
+    if value.is_a?(String)
+      begin
+        value = JSON.parse(value)
+      rescue JSON::ParserError
+        value # left as text; #validate_script reports it
+      end
+    end
+    super(value)
+  end
+
+  # The script's run history, newest first. Not an association with `dependent:`:
+  # the foreign key nullifies, so a run outlives its trigger.
+  def script_runs
+    ScriptRun.where(trigger_id: id).recent_first
+  end
+
   # @raise [WorkflowRegistry::UnknownWorkflowError] when the trigger names no
   #   registered workflow — including when it names none at all
   def workflow
@@ -686,6 +736,8 @@ class Trigger < ApplicationRecord
   # Returns the user-input variable names used in this trigger's prompt template
   # (A workflow trigger has no template, and so names no variables.)
   def prompt_variables
+    return trigger_script.param_names if script_backed?
+
     named = template_placeholder_names
     USER_INPUT_VARIABLES.select { |var| named.include?(var) }
   end
@@ -724,6 +776,7 @@ class Trigger < ApplicationRecord
                          channel_id: nil, message_ts: nil, thread_ts: nil, author_id: nil,
                          event_id: nil, event_data: nil)
     raise ArgumentError, workflow_fire_mismatch_message if workflow_backed?
+    raise ArgumentError, script_fire_mismatch_message if script_backed?
 
     now = Time.current
     values = {
@@ -947,6 +1000,8 @@ class Trigger < ApplicationRecord
 
     # After the resets, so a caller reading them after this raise does not read
     # an earlier fire's outcome.
+    raise ArgumentError, script_fire_mismatch_message if script_backed?
+
     if workflow_backed? == workflow_run.nil?
       raise ArgumentError, workflow_backed? ? workflow_fire_mismatch_message : "Trigger '#{name}' (ID: #{id}) runs no workflow, so its fire carries no workflow run"
     end
@@ -2867,7 +2922,49 @@ class Trigger < ApplicationRecord
   end
 
   def clear_blank_template_on_workflow_trigger
-    self.prompt_template = nil if workflow_backed? && prompt_template.blank?
+    self.prompt_template = nil if (workflow_backed? || script_backed?) && prompt_template.blank?
+  end
+
+  # Stores the normalised form (param shorthand written out), so what is read
+  # back is exactly what runs.
+  def normalize_script
+    return unless script_backed? && will_save_change_to_script?
+
+    parsed = TriggerScript.parse(script)
+    self.script = parsed.to_h if parsed.valid?
+  end
+
+  # What a script trigger gives up, and what its script must satisfy.
+  def validate_script
+    parsed = trigger_script
+    parsed.errors.each { |message| errors.add(:script, message) }
+
+    errors.add(:workflow_id, "must be blank when the trigger runs a script") if workflow_id.present?
+    errors.add(:reuse_session, "cannot be used by a trigger that runs a script — there is no session") if reuse_session
+    if trigger_conditions.reject(&:marked_for_destruction?).any?
+      errors.add(:trigger_conditions, "must be empty when the trigger runs a script — a script trigger runs only when invoked")
+    end
+    %i[mcp_servers catalog_skills catalog_hooks catalog_plugins].each do |attribute|
+      next if Array(public_send(attribute)).compact_blank.empty?
+
+      errors.add(attribute, "must be empty when the trigger runs a script — each step names the server it calls")
+    end
+    errors.add(:goal, "must be blank when the trigger runs a script") if goal.present?
+    return unless parsed.valid? && will_save_change_to_script?
+
+    parsed.server_names.each do |name|
+      server = ServersConfig.find(name)
+      if server.nil?
+        errors.add(:script, "names the MCP server #{name.inspect}, which is not in the catalog")
+      elsif !server.remote?
+        errors.add(:script, "names the MCP server #{name.inspect}, a #{server.type} server — a script can call only remote servers")
+      end
+    end
+  end
+
+  def script_fire_mismatch_message
+    "Trigger '#{name}' (ID: #{id}) runs a script and has no prompt template — " \
+    "it runs only when invoked, through ScriptRuns::Start, never by spawning a session"
   end
 
   def workflow_fire_mismatch_message

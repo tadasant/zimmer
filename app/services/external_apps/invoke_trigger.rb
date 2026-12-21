@@ -50,8 +50,15 @@ module ExternalApps
     #                      after the session row was committed
     #                      (Trigger#last_fire_created_session) — it exists, so
     #                      the caller must not retry as if nothing happened
-    Result = Data.define(:outcome, :message, :trigger, :session) do
+    #   :script_queued     a script trigger accepted the invoke; `script_run` is
+    #                      the queued run, and no session exists. Its variables
+    #                      are checked against the script's own params
+    #                      (TriggerScript#check_variables) rather than VARIABLES
+    Result = Data.define(:outcome, :message, :trigger, :session, :script_run) do
       def fired? = outcome == :fired
+
+      # Whether the invoke was taken: a session fired, or a script run queued.
+      def accepted? = fired? || outcome == :script_queued
     end
 
     def self.call(external_app:, trigger_id:, variables: {})
@@ -77,27 +84,36 @@ module ExternalApps
         return refusal(:not_invokable, "Trigger #{trigger.id} (#{trigger.name}) runs a workflow and cannot be invoked with variables.", trigger)
       end
 
-      variables, problem = checked_variables
-      return refusal(:invalid_variables, problem, trigger) if problem
+      if trigger.script_backed?
+        # The script checks its own params; ManualFire reports a bad one as
+        # :invalid_variables, which is passed through as it is.
+        variables = @variables
+      else
+        variables, problem = checked_variables
+        return refusal(:invalid_variables, problem, trigger) if problem
+      end
 
       begin
         fire = Triggers::ManualFire.call(
           trigger: trigger,
           genesis: SessionGenesis::API,
           variables: variables,
-          session_metadata: @external_app.session_metadata
+          session_metadata: @external_app.session_metadata,
+          external_app: @external_app
         )
       rescue AgentRootsConfig::AgentRootNotFoundError, ActiveRecord::ActiveRecordError, ArgumentError => e
         created = trigger.last_fire_created_session
         log(:warn, "invoking trigger #{trigger.id} raised #{e.class}: #{e.message.truncate(300)}" \
                    "#{" after creating session #{created.id}" if created}")
-        return Result.new(outcome: :error, message: ERROR_MESSAGE, trigger: trigger, session: created)
+        return Result.new(outcome: :error, message: ERROR_MESSAGE, trigger: trigger, session: created, script_run: nil)
       end
-      @external_app.record_invocation!
+      @external_app.record_invocation! unless fire.outcome == :invalid_variables
 
-      log(fire.fired? ? :info : :warn, "invoked trigger #{trigger.id} (#{trigger.name.inspect}): #{fire.outcome}" \
-                                       "#{" → session #{fire.session.id}" if fire.session}")
-      Result.new(outcome: fire.outcome, message: fire.message, trigger: trigger, session: fire.session)
+      accepted = fire.fired? || fire.outcome == :script_queued
+      log(accepted ? :info : :warn, "invoked trigger #{trigger.id} (#{trigger.name.inspect}): #{fire.outcome}" \
+                                    "#{" → session #{fire.session.id}" if fire.session}" \
+                                    "#{" → script run #{fire.script_run.id}" if fire.script_run}")
+      Result.new(outcome: fire.outcome, message: fire.message, trigger: trigger, session: fire.session, script_run: fire.script_run)
     end
 
     private
@@ -139,7 +155,7 @@ module ExternalApps
     end
 
     def refusal(outcome, message, trigger = nil)
-      Result.new(outcome: outcome, message: message, trigger: trigger, session: nil)
+      Result.new(outcome: outcome, message: message, trigger: trigger, session: nil, script_run: nil)
     end
 
     # WARN ships to obs: a refusal is a plugin misconfigured or a key being tried

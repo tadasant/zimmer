@@ -1202,10 +1202,10 @@ A [Zimmer plugin](/extend/zimmer-plugins/)'s key opens two routes and nothing el
 route on this page answers it `401`, and these two answer every other key `401`:
 
 - `GET /api/v1/external_app/triggers` — the triggers this key may invoke:
-  `{ "external_app": {id, name, description}, "triggers": [{id, name, variables, max_sessions_per_minute}] }`.
+  `{ "external_app": {id, name, description}, "triggers": [{id, name, runs, variables, required_variables, max_sessions_per_minute}] }`.
 - `POST /api/v1/external_app/triggers/:id/invoke` with `{ "variables": { "text": "…" } }` —
-  `{ outcome, fired, message, trigger: {id, name}, session: {id, status, url} | null }`. `201` when it
-  fired; `429` for `burst_notice` / `burst_suppressed`, `409` for `pending_session`, `404` for a
+  `{ outcome, fired, message, trigger: {id, name}, session: {id, status, url} | null, script_run: {id, status} | null }`.
+  `201` when it fired; `202` when a [script trigger](/sessions/script-triggers/) queued its run; `429` for `burst_notice` / `burst_suppressed`, `409` for `pending_session`, `404` for a
   trigger not on the allowlist, `422` for bad variables and the rest. A disabled plugin gets `403`.
   The session `url` is built on the configured base URL (`ZIMMER_PROD_BASE_URL`) when one is set,
   and on the host the request came in on otherwise. So is a work-backlog pull's session `url`.
@@ -1223,6 +1223,11 @@ limit 10) · `POST` · `PATCH` · `DELETE` · `POST /triggers/:id/toggle` ·
 `GET /triggers/mcp_event_sources` (the catalog servers that publish
 events and their event types, as of the last six-hourly sweep; with `?server=<name>`, that one server
 asked now, 503 when it cannot be asked. For an [`mcp_event` condition](/sessions/triggers/#mcp_event)).
+
+A trigger payload carries **`runs`** (`session` or `script`) and **`script`**. Send `script` (an
+object, `{"params": [...], "steps": [...]}`) to create a [script trigger](/sessions/script-triggers/),
+which takes no `prompt_template`, no conditions, no `reuse_session` and no equipment: each of those
+beside it is a 422. On `PATCH`, `script` replaces a script trigger's script.
 
 Conditions are nested via `trigger_conditions_attributes`. A trigger's `conditions[]` in a response
 carries `id`, `condition_type`, `configuration`, `description`, `last_triggered_at` and
@@ -1304,6 +1309,14 @@ A one-time reuse trigger whose target session is gone or is no longer reusable r
 (`error: "No session created"`), with `session` carrying that target when the row still exists and
 `null` when it does not. An agent root that cannot be resolved returns 422
 (`error: "Invalid agent_root"`).
+
+A [script trigger](/sessions/script-triggers/) answers differently. Its `variables` must be the
+script's declared params, passed through whole: an unknown name or a missing required one is a 422
+(`error: "Invalid variables"`). A run that was queued is **202 Accepted** with
+`{trigger, session: null, script_run, message}`. `script_run` is the full run: `id`, `status`,
+`variables`, `steps`, `error`, its timestamps and a `url` to it on the trigger page. Over the cap is
+the same 429. `GET /api/v1/triggers/:id` adds `recent_script_runs`, newest first, for a script
+trigger.
 
 The MCP equivalent is `action_trigger` with `action: "invoke"`.
 

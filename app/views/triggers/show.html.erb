@@ -58,8 +58,13 @@
             <% end %>
           </div>
           <p class="mt-2 text-sm text-gray-600">
-            <%= @trigger.trigger_conditions.size %> condition<%= @trigger.trigger_conditions.size == 1 ? "" : "s" %>:
-            <%= @trigger.conditions_summary %>
+            <% if @trigger.script_backed? %>
+              Script trigger &middot; runs only when invoked &middot; owned by <%= @trigger.agent_root_name %>
+              &middot; <%= @trigger.max_sessions_per_minute ? "at most #{@trigger.max_sessions_per_minute} runs a minute" : "no rate limit" %>
+            <% else %>
+              <%= @trigger.trigger_conditions.size %> condition<%= @trigger.trigger_conditions.size == 1 ? "" : "s" %>:
+              <%= @trigger.conditions_summary %>
+            <% end %>
           </p>
         </div>
 
@@ -142,12 +147,32 @@
               </svg>
             </button>
           </div>
-          <p class="mt-1 text-sm text-indigo-700">Fire this trigger immediately, creating a new session with the prompt template.</p>
+          <p class="mt-1 text-sm text-indigo-700">
+            <%= @trigger.script_backed? ? "Run this script now. Zimmer makes its tool calls itself; no session is created." : "Fire this trigger immediately, creating a new session with the prompt template." %>
+          </p>
         </div>
         <div class="px-6 py-4">
           <%= form_with url: invoke_trigger_path(@trigger), method: :post, class: "space-y-4" do %>
             <% variables = @trigger.prompt_variables %>
-            <% if variables.any? %>
+            <% if @trigger.script_backed? %>
+              <% script = @trigger.trigger_script %>
+              <% if script.params.any? %>
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <% script.params.each do |param| %>
+                    <div>
+                      <label for="script_var_<%= param.name %>" class="block text-sm font-medium text-gray-700">
+                        <%= param.name %><%= " *" if param.required %>
+                      </label>
+                      <input type="text" name="script_var_<%= param.name %>" id="script_var_<%= param.name %>"
+                             class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm px-3 py-2"
+                             placeholder="<%= param.description %>">
+                    </div>
+                  <% end %>
+                </div>
+              <% else %>
+                <p class="text-sm text-indigo-800">This script takes no variables.</p>
+              <% end %>
+            <% elsif variables.any? %>
               <p class="text-sm text-indigo-800 font-medium">
                 This prompt template uses variables that are normally filled from external events.
                 You can optionally provide values below, or leave them blank.
@@ -184,6 +209,12 @@
         </div>
       </div>
     </div>
+
+    <%# A script trigger has no conditions, template, equipment or sessions, so
+        everything below the panel is a session trigger's. %>
+    <% if @trigger.script_backed? %>
+      <%= render "triggers/script_panel", trigger: @trigger, script_runs: @script_runs %>
+    <% else %>
 
     <!-- Details Card -->
     <div class="bg-white shadow rounded-lg mb-6">
@@ -518,5 +549,6 @@
         </ul>
       <% end %>
     </div>
+    <% end %>
   </div>
 </div>

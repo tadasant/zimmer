@@ -55,7 +55,9 @@ class Api::V1::TriggersController < Api::BaseController
 
     render json: {
       trigger: trigger_json(@trigger),
-      recent_sessions: recent_sessions.map { |s| session_summary_json(s) }
+      recent_sessions: recent_sessions.map { |s| session_summary_json(s) },
+      # A script trigger's run history, newest first; null for a session trigger.
+      recent_script_runs: (@trigger.script_runs.limit(10).map { |run| run.as_summary_json(base_url: AppUrl.link_base_url(request.base_url)) } if @trigger.script_backed?)
     }
   end
 
@@ -65,7 +67,13 @@ class Api::V1::TriggersController < Api::BaseController
   # Request body:
   #   - name: Trigger name (required)
   #   - agent_root_name: Agent root to use (required)
-  #   - prompt_template: Template with variable interpolation (required)
+  #   - prompt_template: Template with variable interpolation (required, unless
+  #     `script` is sent)
+  #   - script: Optional object, {"params": [...], "steps": [...]} (TriggerScript).
+  #     Makes this a script trigger: invoking it runs those MCP tool calls from
+  #     Zimmer's backend instead of starting a session. A script trigger takes no
+  #     prompt_template, no trigger_conditions_attributes, no reuse_session and no
+  #     mcp_servers / catalog lists / goal — each of those is a 422 beside it.
   #   - status: "enabled" or "disabled" (default: "enabled")
   #   - goal: Optional goal
   #   - reuse_session: Boolean (default: false)
@@ -218,6 +226,17 @@ class Api::V1::TriggersController < Api::BaseController
     result = Triggers::ManualFire.call(trigger: @trigger, genesis: SessionGenesis::API, variables: variables)
 
     case result.outcome
+    when :script_queued
+      # 202: the run is queued; its tool calls happen after this returns.
+      render json: {
+        trigger: trigger_json(@trigger.reload),
+        session: nil,
+        script_run: result.script_run.as_summary_json(base_url: AppUrl.link_base_url(request.base_url)),
+        message: result.message
+      }, status: :accepted
+    when :invalid_variables
+      render_api_error("Invalid variables", result.message, status: :unprocessable_entity,
+                       trigger: trigger_json(@trigger))
     when :burst_suppressed
       render_api_error("Burst suppressed", result.message, status: :too_many_requests,
                        trigger: trigger_json(@trigger.reload))
@@ -321,6 +340,13 @@ class Api::V1::TriggersController < Api::BaseController
       ]
     )
     permitted[:mcp_servers] ||= []
+    # The script is free-form JSON (TriggerScript validates it), so it is read raw
+    # rather than through `permit`, which cannot express "any nested object".
+    # Omitted means untouched; null means "not a script trigger".
+    if params.key?(:script)
+      raw = params[:script]
+      permitted[:script] = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
+    end
     # Unlike mcp_servers, an omitted catalog list is left untouched rather than
     # defaulted to []: a PATCH that says nothing about a trigger's skills must not
     # rewrite them. Blanks are dropped from the ones that ARE sent, so a caller
@@ -361,6 +387,9 @@ class Api::V1::TriggersController < Api::BaseController
       # nothing is known about any name. See zimmer#448.
       agent_root_missing_from_catalog: trigger.agent_root_missing_from_catalog?(catalog_root_names),
       prompt_template: trigger.prompt_template,
+      # `session` or `script`. A script trigger carries `script` and no template.
+      runs: trigger.script_backed? ? "script" : "session",
+      script: trigger.script,
       goal: trigger.goal,
       reuse_session: trigger.reuse_session,
       enqueue_messages: trigger.enqueue_messages,
@@ -418,9 +447,14 @@ class Api::V1::TriggersController < Api::BaseController
   # unknown key is dropped at the boundary rather than carried inward. `labels`
   # is the one that may arrive as an array, which Trigger#interpolate_prompt
   # joins with commas.
+  #
+  # A script trigger's variables are passed through whole: they are checked
+  # against the script's declared params, and an unknown one is a 422 rather
+  # than a silent drop.
   def invoke_variables
     raw = params[:variables]
     return {} unless raw.is_a?(ActionController::Parameters)
+    return raw.to_unsafe_h if @trigger.script_backed?
 
     raw.permit(*Trigger::USER_INPUT_VARIABLES.map(&:to_sym), labels: []).to_h
   end

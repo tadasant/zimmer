@@ -1,0 +1,87 @@
+<%# The form for a script trigger (Trigger#script_backed?). Separate from _form
+    because almost nothing on that one applies: a script trigger has no
+    conditions, no prompt template and no session equipment. It runs only when
+    invoked. See TriggerScript. %>
+<%= form_with model: trigger, class: "space-y-6 p-4 sm:p-6", data: { turbo_frame: "_top" } do |f| %>
+  <%= hidden_field_tag "trigger[runs]", "script" %>
+
+  <% if trigger.errors.any? %>
+    <div class="rounded-md bg-red-50 p-4">
+      <h3 class="text-sm font-medium text-red-800"><%= pluralize(trigger.errors.count, "error") %> prohibited this trigger from being saved:</h3>
+      <ul class="mt-2 list-disc list-inside text-sm text-red-700 break-words">
+        <% trigger.errors.full_messages.each do |message| %>
+          <li><%= message %></li>
+        <% end %>
+      </ul>
+    </div>
+  <% end %>
+
+  <div class="rounded-md bg-indigo-50 border border-indigo-200 p-4 text-sm text-indigo-900">
+    <p class="font-medium">A script trigger runs no agent.</p>
+    <p class="mt-1">
+      When it is invoked &mdash; the Run button, the API, <code class="bg-indigo-100 px-1 rounded">action_trigger</code>,
+      or a Zimmer plugin &mdash; Zimmer makes the tool calls below itself, in order, with the invoker's variables filled in.
+      There is no session and no transcript; each run is recorded on this trigger's page. It has no conditions, so it never
+      fires on its own.
+    </p>
+  </div>
+
+  <div>
+    <%= f.label :name, class: "block text-sm font-medium text-gray-700 mb-2" do %>
+      Trigger Name <span class="text-red-500">*</span>
+    <% end %>
+    <%= f.text_field :name, placeholder: "e.g., Post an RSVP to Slack",
+        class: "shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2" %>
+  </div>
+
+  <div>
+    <%= f.label :agent_root_name, class: "block text-sm font-medium text-gray-700 mb-2" do %>
+      Owning Agent Root <span class="text-red-500">*</span>
+    <% end %>
+    <%
+      agent_root_options = @agent_roots.map { |ar| [ ar.display_name, ar.name ] }
+      stored_agent_root = trigger.agent_root_name.presence
+      if stored_agent_root && agent_root_options.none? { |_label, name| name == stored_agent_root }
+        agent_root_options << [ stored_agent_root, stored_agent_root ]
+      end
+    %>
+    <%= f.select :agent_root_name, agent_root_options, { prompt: "Select an agent root..." },
+        class: "shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2 pr-8" %>
+    <p class="mt-2 text-sm text-gray-500">
+      Nothing runs in it. It says which root the trigger belongs to, so a connection restricted to other roots cannot see or invoke it.
+    </p>
+  </div>
+
+  <div>
+    <%= f.label :max_sessions_per_minute, class: "block text-sm font-medium text-gray-700" do %>
+      Max runs per minute
+    <% end %>
+    <%= f.number_field :max_sessions_per_minute, min: 1, step: 1, placeholder: "No limit",
+        class: "mt-1 shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-32 sm:text-sm border-gray-300 rounded-md" %>
+    <p class="mt-1 text-sm text-gray-500">
+      Invokes past this many in one minute are refused and nothing runs. Leave blank for no limit. Set one on any trigger a
+      Zimmer plugin can invoke: it is the only rate limit a leaked plugin key has.
+    </p>
+  </div>
+
+  <div>
+    <%= label_tag "trigger_script", class: "block text-sm font-medium text-gray-700 mb-2" do %>
+      Script (JSON) <span class="text-red-500">*</span>
+    <% end %>
+    <%= text_area_tag "trigger[script]", @script_text, id: "trigger_script", rows: 18, spellcheck: false,
+        class: "shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full text-xs sm:text-sm border-gray-300 rounded-md font-mono" %>
+    <div class="mt-2 text-sm text-gray-500 space-y-1">
+      <p><code class="bg-gray-100 px-1 rounded">params</code> are the variables an invoker may send, each <code class="bg-gray-100 px-1 rounded">{"name": …, "required": true|false}</code>. Anything else they send is refused.</p>
+      <p><code class="bg-gray-100 px-1 rounded">steps</code> are up to 10 tool calls: <code class="bg-gray-100 px-1 rounded">server</code> (a remote catalog MCP server), <code class="bg-gray-100 px-1 rounded">tool</code> (as that server names it) and <code class="bg-gray-100 px-1 rounded">arguments</code>.</p>
+      <p>Write <code class="bg-gray-100 px-1 rounded">{{name}}</code> inside an argument's string value to fill in a param. Servers, tools and argument keys cannot be templated, so an invoker supplies data and nothing else. <code class="bg-gray-100 px-1 rounded">{{name|slack}}</code> escapes <code class="bg-gray-100 px-1 rounded">&amp; &lt; &gt;</code> so the value cannot mention <code class="bg-gray-100 px-1 rounded">@channel</code> or post a link in Slack.</p>
+      <p>A run stops at the first step that fails. See <a href="https://docs.zimmer.tadasant.com/sessions/script-triggers/" class="text-indigo-600 hover:text-indigo-800 underline">Script triggers</a>.</p>
+    </div>
+  </div>
+
+  <div class="flex items-center justify-between pt-6 border-t border-gray-200">
+    <%= link_to "Cancel", trigger.persisted? ? trigger_path(trigger) : triggers_path,
+        class: "inline-flex justify-center py-2 px-4 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50" %>
+    <%= f.submit trigger.persisted? ? "Update Trigger" : "Create Trigger",
+        class: "inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer" %>
+  </div>
+<% end %>
