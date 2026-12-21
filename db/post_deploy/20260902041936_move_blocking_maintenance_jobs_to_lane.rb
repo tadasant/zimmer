@@ -12,6 +12,7 @@ class MoveBlockingMaintenanceJobsToLane < PostDeployTask
     EmptyTrashJob
     LogRetentionJob
     McpPackageReinstallJob
+    NpxInstallPoolReplenishJob
     OperatingCostsCollectionJob
     OrphanCloneFilesystemCleanupJob
     OrphanTranscriptDirectoryCleanupJob
