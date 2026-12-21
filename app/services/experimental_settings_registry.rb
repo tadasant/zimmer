@@ -123,8 +123,8 @@ class ExperimentalSettingsRegistry
       key: "slack_fast_route_shadow",
       title: "Slack fast route: shadow",
       description: "For each reply in a Slack thread that live sessions are working in, ask a fast model " \
-                   "(Live Mode's OpenAI key and text model) which of them the reply is for, and record the " \
-                   "answer. Delivers nothing and tells the router nothing; the router's own route is what " \
+                   "(Settings → Decision models) which of them the reply is for, and record the answer. " \
+                   "Includes replies a passive listener heard. Delivers nothing and tells the router nothing; the router's own route is what " \
                    "the answer is scored against. See /health → Slack fast route.",
       attribute: :slack_fast_route_shadow_enabled,
       default_on: -> { AppSetting::DEFAULT_SLACK_FAST_ROUTE_SHADOW_ENABLED }
@@ -135,7 +135,8 @@ class ExperimentalSettingsRegistry
       description: "When the fast model is confident, queue the thread reply straight into the session it " \
                    "chose, before the router has read it. The router still starts, is told the choice, and " \
                    "checks it, moving the message if it was wrong. Only ever delivers to a live session " \
-                   "already in that thread with a Slack server; never starts or reopens one. Overrides shadow.",
+                   "already in that thread with a Slack server; never starts or reopens one. Overrides shadow, except " \
+                   "for passive replies, which are never delivered.",
       attribute: :slack_fast_route_deliver_enabled,
       default_on: -> { AppSetting::DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED }
     )

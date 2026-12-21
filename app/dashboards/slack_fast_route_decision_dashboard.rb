@@ -14,6 +14,7 @@ class SlackFastRouteDecisionDashboard < Administrate::BaseDashboard
     channel_id: Field::String,
     message_ts: Field::String,
     thread_ts: Field::String,
+    event_type: Field::String,
     mode: Field::String,
     outcome: Field::String,
     candidate_ids: Field::String.with_options(searchable: false),
@@ -50,6 +51,7 @@ class SlackFastRouteDecisionDashboard < Administrate::BaseDashboard
     channel_id
     message_ts
     thread_ts
+    event_type
     mode
     outcome
     candidate_ids

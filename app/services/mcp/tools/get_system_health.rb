@@ -381,7 +381,7 @@ module Mcp
         latency = route[:median_latency_ms] ? "; median model time #{route[:median_latency_ms]}ms" : ""
         models = Array(route[:models]).map do |row|
           right = row[:right_pct] ? "#{row[:right_pct]}% right of #{row[:judged]} judged" : "none judged yet"
-          "  - #{row[:role]} `#{row[:model]}`: #{row[:calls]} calls, #{right}, #{row[:errors]} errors" \
+          "  - #{row[:passive] ? 'passive replies' : 'mentions and DMs'}, #{row[:role]} `#{row[:model]}`: #{row[:calls]} calls, #{right}, #{row[:errors]} errors" \
             "#{"; median #{row[:median_latency_ms]}ms" if row[:median_latency_ms]}"
         end
         model = route[:model] ? " Model: `#{route[:model]}`#{", challenger `#{route[:challenger]}`" if route[:challenger]}." : ""

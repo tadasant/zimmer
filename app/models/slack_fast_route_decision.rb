@@ -50,6 +50,10 @@ class SlackFastRouteDecision < ApplicationRecord
   # Rows whose choice can still be judged: a session was chosen, or the model abstained.
   scope :awaiting_verdict, -> { where(verdict: nil, outcome: %w[delivered chosen abstained]) }
 
+  # Replies a passive listener heard, scored and never delivered. Rows from before the column was
+  # added are all addressed ones.
+  scope :passive, -> { where(event_type: SlackFastRoute::PASSIVE_EVENT_TYPE) }
+
   # The decision a router session was started to check, if any.
   def self.for_router(session)
     where(router_session_id: session.id).order(:id).last
@@ -64,6 +68,7 @@ class SlackFastRouteDecision < ApplicationRecord
       total: recent.count,
       outcomes: recent.group(:outcome).count,
       verdicts: recent.where.not(verdict: nil).group(:verdict).count,
+      passive: recent.passive.count,
       median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2]
     }
   end

@@ -54,6 +54,7 @@
           <thead>
             <tr class="text-left text-gray-500">
               <th class="pr-4 py-1 font-medium">Model</th>
+              <th class="pr-4 py-1 font-medium">Replies</th>
               <th class="pr-4 py-1 font-medium">Calls</th>
               <th class="pr-4 py-1 font-medium">Right</th>
               <th class="pr-4 py-1 font-medium">Errors</th>
@@ -64,6 +65,7 @@
             <% route[:models].each do |row| %>
               <tr class="text-gray-700">
                 <td class="pr-4 py-1"><code class="font-mono text-xs"><%= row[:model] %></code> <span class="text-gray-500"><%= row[:role] %></span></td>
+                <td class="pr-4 py-1"><%= row[:passive] ? "passive" : "addressed" %></td>
                 <td class="pr-4 py-1"><%= row[:calls] %></td>
                 <td class="pr-4 py-1"><%= row[:right_pct] ? "#{row[:right_pct]}% of #{row[:judged]}" : "—" %></td>
                 <td class="pr-4 py-1"><%= row[:errors] %></td>

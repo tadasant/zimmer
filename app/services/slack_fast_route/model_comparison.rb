@@ -29,7 +29,7 @@ module SlackFastRoute
       @window = window
     end
 
-    # @return [Array<Hash>] one row per role and model
+    # @return [Array<Hash>] one row per role, model and kind of reply (addressed or passive)
     def rows
       @decisions = SlackFastRouteDecision.where(created_at: @window.ago..).index_by(&:id)
       @setting = DecisionModelSetting.for(Decider::FEATURE)
@@ -39,9 +39,11 @@ module SlackFastRoute
       challengers = DecisionModelCall.challenger.where(primary_call_id: primaries.map(&:id)).includes(:primary_call).to_a
 
       results = judge(primaries, challengers)
-      (primaries + challengers).group_by { |call| [ call.role, call.label ] }
-        .map { |(role, label), calls| row(role, label, calls, results) }
-        .sort_by { |row| [ row[:role] == "primary" ? 0 : 1, row[:model] ] }
+      # Passive replies on their own row: many are for nobody, so mixing them in would flatter a model
+      # that abstains a lot on the @mentions it could be trusted to deliver.
+      (primaries + challengers).group_by { |call| [ call.role, call.label, decision_for(call)&.event_type == PASSIVE_EVENT_TYPE ] }
+        .map { |(role, label, passive), calls| row(role, label, calls, results).merge(passive: passive) }
+        .sort_by { |row| [ row[:passive] ? 1 : 0, row[:role] == "primary" ? 0 : 1, row[:model] ] }
     end
 
     private
@@ -67,8 +69,10 @@ module SlackFastRoute
       each.slice(*paired.flat_map { |call| [ call.id, call.primary_call_id ] })
     end
 
+    def decision_for(call) = @decisions[(call.primary_call || call).subject_id]
+
     def result_of(call)
-      decision = @decisions[(call.primary_call || call).subject_id]
+      decision = decision_for(call)
       return nil if call.error.present? || decision.nil? || decision.mode != "shadow" || decision.verdict.nil?
 
       right = right?(decision, pick_of(call))

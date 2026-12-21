@@ -10486,7 +10486,7 @@ Other edges, known and left:
   router it handed to, within 15 minutes) followed up or started the chosen session. A forward through
   an uncle link that already existed leaves no new record, and such a pick stays unjudged.
 - **Top-level messages and a DM's opening line never take the fast route**, because they have no
-  thread with sessions in it. Neither do passive-listener replies, which keep the router's silence test.
+  thread with sessions in it. Passive-listener replies are scored in shadow and never delivered.
 - **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model
   changes the fast route's too, unless `SLACK_FAST_ROUTE_MODEL` or [Decision models](/sessions/decision-models/) picks another.
 

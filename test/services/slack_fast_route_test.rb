@@ -39,8 +39,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_not SlackFastRoute.applies?(trigger, reply(thread_ts: nil)), "a top-level message"
     assert_not SlackFastRoute.applies?(trigger, reply(thread_ts: REPLY)), "a thread's own root"
     assert SlackFastRoute.applies?(trigger, reply(event_type: "dm_message")), "a DM thread reply"
-    assert_not SlackFastRoute.applies?(trigger, reply(event_type: "passive_listen_thread")),
-      "a passive listener's fire keeps the router's silence test"
+    assert_not SlackFastRoute.applies?(trigger, reply(event_type: "passive_listen_channel")), "a top-level passive fire"
     assert_not SlackFastRoute.applies?(trigger, reply(event_type: "new_message")), "a message nobody addressed to Zimmer"
 
     trigger.reuse_session = true
@@ -111,6 +110,24 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert SlackFastRoute.router_root?("zimmer-router")
     assert SlackFastRoute.router_root?("@local/zimmer-orchestrator")
     assert_not SlackFastRoute.router_root?("zimmer")
+  end
+
+  test "a passive reply is only ever shadowed, whichever switches are on" do
+    trigger = triggers(:enabled_slack_trigger)
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    passive = reply(event_type: "passive_listen_thread")
+    model_calls = stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
+
+    assert SlackFastRoute.applies?(trigger, passive)
+    fast_route("deliver")
+    AppSetting.editable.update!(slack_fast_route_shadow_enabled: false)
+    assert_nil SlackFastRoute.prepare(trigger: trigger, message: passive), "deliver alone leaves a passive reply to the router"
+
+    AppSetting.editable.update!(slack_fast_route_shadow_enabled: true)
+    assert_equal "shadow", SlackFastRoute.prepare(trigger: trigger, message: passive).mode
+    assert_equal "deliver", SlackFastRoute.prepare(trigger: trigger, message: reply).mode
+    assert_equal 0, model_calls.count { |call| call[:messages].last[:content].include?("people talking to each other") },
+      "a passive reply's model call waits for the router to start"
   end
 
   test "a top-level message has no candidates" do
@@ -341,6 +358,21 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     ledger(row, "s_#{other.id}", primary: ledger(row, "s_#{picked.id}"), provider: "typesafe", model: "jev-1.16.0")
 
     assert_equal [ [ 1, 0 ], [ 1, 0 ] ], SlackFastRoute::ModelComparison.summary.map { |r| r.values_at(:calls, :judged) }
+  end
+
+  test "passive replies are compared on their own row, where interrupting people is wrong" do
+    picked = sessions(:needs_input)
+    chatter = decision(outcome: "chosen", chosen: picked, router: router_at_rest)
+    chatter.update!(verdict: "no_route", event_type: "passive_listen_thread")
+    ledger(chatter, "none", primary: ledger(chatter, "s_#{picked.id}"), provider: "typesafe", model: "jev-1.16.0")
+    mention = decision(outcome: "chosen", chosen: picked, router: router_at_rest)
+    mention.update!(verdict: "right", event_type: "bot_mention")
+    ledger(mention, "s_#{picked.id}", primary: ledger(mention, "s_#{picked.id}"), provider: "typesafe", model: "jev-1.16.0")
+
+    rows = SlackFastRoute::ModelComparison.summary
+    assert_equal [ [ false, "primary", 1, 0 ], [ false, "challenger", 1, 0 ], [ true, "primary", 0, 1 ], [ true, "challenger", 1, 0 ] ],
+      rows.map { |row| row.values_at(:passive, :role, :right, :wrong) }
+    assert_equal 1, SlackFastRouteDecision.summary[:passive]
   end
 
   test "the summary counts the week's outcomes and verdicts" do
