@@ -60,7 +60,7 @@ when it names none), and only when the token's grant belongs to the built-in cli
 | `GET /api/v1/sessions/:id/elicitations`, `PATCH /api/v1/elicitations/:id/respond` | list a session's open prompts; answer one only on a grant that acts as you (403 otherwise) — not create or poll |
 | `GET /api/v1/configs`, `/mcp_servers`, `/skills`, `/hooks`, `/plugins`, `/model_catalog_entries` | read the catalogs |
 | `GET /api/v1/me`, `/api/v1/oauth_grants`, `/api/v1/api_keys`, `POST /api/v1/sign_out_everywhere` | read who it is and both lists on any grant; revoke or re-level a connection, mint, revoke or restore a key, and sign out everywhere only on a grant that acts as you — an API key is refused every write ([the auth boundary](#the-auth-boundary-who-you-are-connections-and-keys)) |
-| `/api/v1/app_settings` | read, and write the session defaults, the experimental toggles and the pre-warming sizes (bounded unless the grant acts as you); the MCP Apps switch and its allowlist only on a grant that acts as you (403 otherwise) |
+| `/api/v1/app_settings` | read, and write the session defaults, the experimental toggles, the decision models and the pre-warming sizes (bounded unless the grant acts as you); the MCP Apps switch and its allowlist only on a grant that acts as you (403 otherwise) |
 
 A token issued to any other OAuth client, the app's token on an action its controller does not name,
 or on any other controller, gets the same 401 as a bad key. The
@@ -1923,7 +1923,7 @@ row but are the fleet's quota posture, read with `get_spot_policy`.
 
 | Endpoint | |
 | --- | --- |
-| `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps, prewarming}}` |
+| `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps, decision_models, prewarming}}` |
 | `PATCH /app_settings` | Change any subset; only the keys sent are touched. Answers as `GET` does, after the save |
 
 `session_defaults` is `{runtime, model, runtime_overridden, model_overridden, built_in: {runtime,
@@ -1937,7 +1937,7 @@ value, source, stored, env, env_value, default, min, max}` per knob (`source` is
 `default`), and the five newest rows of the pre-warming decision ledger.
 
 The `PATCH` body is `{app_settings: {default_runtime, default_model, experimental: {"<key>": bool},
-mcp_apps_enabled, mcp_apps_allowed_servers: [names]}}`, every key optional. An empty
+mcp_apps_enabled, mcp_apps_allowed_servers: [names], decision_model: {...}}}`, every key optional. An empty
 `default_runtime` or `default_model` clears that override; a `null` leaves it alone. A runtime +
 model pair the catalog does not allow is a 422 (`error: "Settings not saved"`), as is an
 `experimental` that is not an object, or an experimental key the registry does not list
@@ -1957,6 +1957,11 @@ clears a Settings value back to ENV or the default. Under an API key it is held 
 off, no clearing), because every agent holds that key. The iOS app's token on a grant that acts as
 you may set any value in bounds. A refusal is a 422 (`error: "Pre-warming not saved"`) and nothing
 in the request is saved.
+
+`decision_model: {feature, provider, model, challenger_provider, challenger_model, floor}` changes one
+[decision model](/sessions/decision-models/). An omitted key is left alone, and empty challenger strings
+clear the challenger. It is applied on its own, before the rest. An unknown feature, or a provider whose
+key is not set, is a 422 (`error: "Decision model not saved"`).
 
 ```bash
 curl -X PATCH "$BASE_URL/app_settings" \

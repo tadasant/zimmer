@@ -130,7 +130,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal "chosen", result.outcome
     assert_equal worker.id, result.session_id
     assert_in_delta 0.93, result.confidence
-    assert_equal "It asked which draft.", result.reason
+    assert_nil result.reason, "a decision model answers with an option and a confidence, never free text"
     assert_equal [ worker.id ], result.candidate_ids
     assert_not_nil result.latency_ms
 
@@ -138,10 +138,37 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_includes input, "Session #{worker.id} (worker"
     assert_includes input, "Title: Draft the emails"
     assert_match(/\[begin (\h+)\]\nuse the second draft\n\[end \1\]/, input)
-    assert_equal({ type: "json_object" }, requests.sole[:response_format])
+    schema = requests.sole[:response_format].dig(:json_schema, :schema)
+    assert_equal [ "s_#{worker.id}", "none" ], schema.dig(:properties, "route", :enum), "the model may name only a candidate, or none"
+    assert_equal "s_#{worker.id}", DecisionModelCall.sole.answers.dig("route", "choice")
+    assert_equal [ "primary", "slack_fast_route" ], DecisionModelCall.sole.values_at(:role, :feature)
   end
 
-  test "an answer below the floor, naming no candidate, or unreadable is an abstention" do
+  test "TypeSafe, as either model, sees Slack text and summaries and no prompt" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    worker.update_columns(prompt: "TRIGGER INSTRUCTIONS")
+    human = ->(channel, text) { HumanMessage.create!(session: worker, content: text, author: "tadasant", channel: channel, occurred_at: Time.current) }
+    human.call(HumanMessage::SLACK, "said in Slack")
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.9 })
+    seen = lambda do
+      SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply))
+      requests.last[:messages].last[:content]
+    end
+
+    assert_includes seen.call, "TRIGGER INSTRUCTIONS", "OpenAI alone sees what it always has"
+
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
+    DecisionModelSetting.apply!(feature: "slack_fast_route", updated_by: "test", challenger_provider: "typesafe", challenger_model: "jev-1.16.0")
+    input = seen.call
+    assert_not_includes input, "TRIGGER INSTRUCTIONS"
+    assert_includes input, "said in Slack"
+    assert_not_includes DecisionModelCall.last.replay.to_json, "TRIGGER INSTRUCTIONS"
+
+    human.call(HumanMessage::WEB_UI, "typed in Zimmer")
+    assert_not_includes seen.call, "typed in Zimmer"
+  end
+
+  test "an answer below the floor or of none is an abstention, and one naming no candidate is no answer" do
     worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
     candidates = SlackFastRoute::Candidates.for(reply)
 
@@ -151,7 +178,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal worker.id, low.session_id, "a named candidate below the floor is still recorded"
 
     stub_fast_model(answer: { session_id: 999_999_999, confidence: 0.99 })
-    assert_equal "abstained", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
+    assert_equal "model_unavailable", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
 
     stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
     assert_equal "abstained", SlackFastRoute::Decider.new.decide(reply, candidates).outcome
@@ -262,6 +289,58 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal 0, SlackFastRoute::Scorer.run
     assert_nil waiting_on.reload.verdict
     assert_equal "router", judged.reload.verdict_source
+  end
+
+  # --- the comparison -------------------------------------------------------------------------
+
+  def ledger(row, choice, confidence: 0.95, primary: nil, provider: "openai", model: "gpt-6-luna", error: nil)
+    DecisionModelCall.create!(
+      feature: "slack_fast_route", role: primary ? "challenger" : "primary", primary_call: primary, subject: (row unless primary),
+      provider: provider, model: model, latency_ms: 200, error: error,
+      answers: { "route" => { "type" => "choice", "choice" => choice, "confidence" => confidence } }
+    )
+  end
+
+  test "both models are scored against the same verdicts, each at its own floor" do
+    picked, other, elsewhere = sessions(:needs_input), sessions(:running), sessions(:waiting)
+    router = router_at_rest
+    jev = { provider: "typesafe", model: "jev-1.16.0" }
+
+    # The router reached both, so either pick is right.
+    both = decision(outcome: "chosen", chosen: picked, router: router)
+    both.update!(verdict: "right", router_target_ids: [ picked.id, other.id ])
+    ledger(both, "s_#{other.id}", primary: ledger(both, "s_#{picked.id}"), **jev)
+
+    # The primary was corrected; the challenger had it.
+    corrected = decision(outcome: "chosen", chosen: picked, router: router)
+    corrected.update!(verdict: "wrong", corrected_session: elsewhere, router_target_ids: [ elsewhere.id ])
+    ledger(corrected, "s_#{elsewhere.id}", primary: ledger(corrected, "s_#{picked.id}"), **jev)
+
+    # The router sent it nowhere: abstaining is right, and so is a pick below the floor.
+    nowhere = decision(outcome: "abstained", chosen: nil, router: router, candidates: [ picked.id ])
+    nowhere.update!(verdict: "abstain_ok")
+    ledger(nowhere, "s_#{picked.id}", confidence: 0.4, primary: ledger(nowhere, "none"), **jev)
+
+    # A failed call is an error, not a wrong answer. A failed primary is counted though its decision
+    # is never judged, and a message only one model answered is scored for neither.
+    ledger(decision(outcome: "model_unavailable", chosen: nil, router: router), nil, error: "OpenAI did not answer in time")
+    failed = decision(outcome: "chosen", chosen: picked, router: router)
+    failed.update!(verdict: "right")
+    ledger(failed, nil, primary: ledger(failed, "s_#{picked.id}"), error: "TypeSafe answered 529", **jev)
+
+    primary, challenger = SlackFastRoute::ModelComparison.summary
+    assert_equal [ "primary", "openai/gpt-6-luna", 5, 2, 1, 1 ], primary.values_at(:role, :model, :calls, :right, :wrong, :errors)
+    assert_equal [ "challenger", "typesafe/jev-1.16.0", 4, 3, 0, 1 ], challenger.values_at(:role, :model, :calls, :right, :wrong, :errors)
+    assert_equal [ 66.7, 100.0 ], [ primary[:right_pct], challenger[:right_pct] ]
+  end
+
+  test "a delivered choice is not compared, since the router was told the primary's pick" do
+    picked, other = sessions(:needs_input), sessions(:running)
+    row = decision(outcome: "delivered", mode: "deliver", chosen: picked, router: router_at_rest)
+    row.update!(verdict: "right")
+    ledger(row, "s_#{other.id}", primary: ledger(row, "s_#{picked.id}"), provider: "typesafe", model: "jev-1.16.0")
+
+    assert_equal [ [ 1, 0 ], [ 1, 0 ] ], SlackFastRoute::ModelComparison.summary.map { |r| r.values_at(:calls, :judged) }
   end
 
   test "the summary counts the week's outcomes and verdicts" do

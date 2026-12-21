@@ -44,7 +44,8 @@
 # router judged it (the router's own `fast_route_verdict`, or SlackFastRoute::Scorer reading where
 # the router actually sent the message).
 module SlackFastRoute
-  # Below this the model's answer is recorded and nothing is delivered.
+  # Below this the model's answer is recorded and nothing is delivered. The registered default for
+  # the `slack_fast_route` decision-model feature; Settings → Decision models can set a floor per model.
   CONFIDENCE_FLOOR = 0.8
 
   # The kinds of Slack fire the fast route takes: a message addressed to Zimmer. A passive
@@ -160,13 +161,21 @@ module SlackFastRoute
     if reserved
       Delivery.enqueue!(target, prepared.message, router: session)
       reserved.update!(router_session: session)
+      link_call(choice, reserved)
     else
       outcome = choice.outcome == "chosen" ? "target_unavailable" : choice.outcome
-      SlackFastRouteDecision.create!(
+      row = SlackFastRouteDecision.create!(
         attributes_for(prepared).merge(decision_attributes(choice)).merge(mode: "deliver", outcome: outcome, router_session: session)
       )
+      link_call(choice, row)
     end
     session
+  end
+
+  # In deliver mode the model is asked before the decision row exists, so its ledger row (and any
+  # challenger's, which copies the subject when it runs) is pointed at the row once it does.
+  def link_call(choice, decision)
+    choice.call&.update_columns(subject_type: decision.class.name, subject_id: decision.id)
   end
 
   # The `delivered` row, written before the router starts so that the unique index can refuse a

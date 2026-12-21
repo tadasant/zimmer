@@ -785,13 +785,18 @@ class HealthMonitorService
   def slack_fast_route_health
     mode = SlackFastRoute.mode
     summary = SlackFastRouteDecision.summary
-    summary.merge(mode: mode || "off", status: slack_fast_route_status(mode, summary))
+    setting = DecisionModelSetting.for(SlackFastRoute::Decider::FEATURE)
+    summary.merge(
+      mode: mode || "off", status: slack_fast_route_status(mode, summary),
+      model: setting.label, challenger: setting.challenger_label,
+      models: SlackFastRoute::ModelComparison.summary
+    )
   rescue StandardError => e
     raise if @raise_unreadable
 
     @logger.warn("Slack fast route health could not be read", error: e.message)
     {
-      mode: "unknown", window_days: 0, total: 0, outcomes: {}, verdicts: {}, median_latency_ms: nil,
+      mode: "unknown", window_days: 0, total: 0, outcomes: {}, verdicts: {}, median_latency_ms: nil, models: [],
       status: HealthStatus.new(status: :warning, message: "Slack fast route status could not be read: #{e.message}")
     }
   end
@@ -810,7 +815,8 @@ class HealthMonitorService
     message = "#{mode.capitalize}: #{summary[:total]} thread #{'reply'.pluralize(summary[:total])} in #{summary[:window_days]} days; " \
               "#{wrong} of #{judged} judged #{'choice'.pluralize(judged)} wrong."
     if unavailable.positive? && unavailable == summary[:total]
-      return HealthStatus.new(status: :warning, message: "#{message} The model never answered — check LIVE_OPENAI_API_KEY on the Live page.")
+      key = DecisionModels.provider(DecisionModelSetting.for(SlackFastRoute::Decider::FEATURE).provider)::API_KEY_VARIABLE
+      return HealthStatus.new(status: :warning, message: "#{message} The model never answered — check #{key}, or the errors at /supervisor/decision_model_calls.")
     end
 
     HealthStatus.new(status: :healthy, message: message)

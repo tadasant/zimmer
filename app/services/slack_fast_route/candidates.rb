@@ -23,8 +23,14 @@ module SlackFastRoute
     PROMPT_EXCERPT = 600
     HUMAN_EXCERPT = 300
 
-    Candidate = Data.define(:session, :role, :summary, :last_prompt, :last_human_message) do
+    Candidate = Data.define(:session, :role, :summary, :last_prompt, :last_human_message, :last_human_channel) do
       def id = session.id
+
+      # What may go to a provider approved for Slack text and session summaries only. A prompt can
+      # carry a trigger's instructions, and a message typed elsewhere is not Slack text.
+      def slack_text_only
+        with(last_prompt: nil, last_human_message: (last_human_message if last_human_channel == HumanMessage::SLACK))
+      end
     end
 
     # @param message [SlackFastRoute::Message]
@@ -52,7 +58,8 @@ module SlackFastRoute
           role: router?(session) ? "router" : "worker",
           summary: session.status_summary&.summary.to_s.squish.truncate(SUMMARY_EXCERPT),
           last_prompt: session.prompt.to_s.squish.truncate(PROMPT_EXCERPT),
-          last_human_message: humans[session.id].to_s.squish.truncate(HUMAN_EXCERPT)
+          last_human_message: humans[session.id]&.content.to_s.squish.truncate(HUMAN_EXCERPT),
+          last_human_channel: humans[session.id]&.channel
         )
       end
     end
@@ -115,9 +122,8 @@ module SlackFastRoute
     def latest_human_messages(session_ids)
       HumanMessage.where(session_id: session_ids)
         .order(:session_id, occurred_at: :desc, id: :desc)
-        .select("DISTINCT ON (session_id) session_id, content")
-        .map { |row| [ row.session_id, row.content ] }
-        .to_h
+        .select("DISTINCT ON (session_id) session_id, content, channel")
+        .index_by(&:session_id)
     end
   end
 end

@@ -151,6 +151,8 @@ refuse the edited block on resume, and its signature carries the original in enc
 - **The command of a Codex tool call** in `codex_events.jsonl`, the log of its output. That log does not say
   which call a command belongs to. Remove the value itself if it can be named.
 - **Text in a changed form**, such as base64, or a value the agent spelled out in words.
+- The input of a [decision-model call](/sessions/decision-models/#the-ledger) still waiting for its challenger.
+  It is dropped once the challenger answers, and after a day at most.
 - The retired `category_feedback_events` table, which waits to be dropped.
 
 A file over 128 MB, a directory with more than 4,000 files, or one Zimmer cannot open is not read in

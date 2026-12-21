@@ -16,6 +16,7 @@ module Mcp
       ACTIONS = %w[
         set_session_defaults
         set_experimental_setting
+        set_decision_model
       ].freeze
 
       # Named on the audit line AppSetting writes for every settings change, so a
@@ -49,6 +50,13 @@ module Mcp
           session is tagged with each toggle's value as it runs, and the Token Spend page compares those
           cohorts — so switching a setting back and forth is how its cohorts come to interleave in
           time rather than split at one date.
+
+        - **set_decision_model**: Choose the model behind one decision-shaped feature (Settings →
+          Decision models; requires `feature`). Pass any of `provider` (`openai` or `typesafe`),
+          `decision_model`, `challenger_provider` + `challenger_model` (a model asked the same
+          question afterwards and never acted on — empty strings clear it), and `floor` (0–1, the
+          confidence the primary model's answer must reach, stored for that model only). A provider
+          whose key does not resolve is refused. `get_app_settings` lists the features and their models.
 
         Every change is echoed back as before → after, and recorded on an `[AppSettings]` audit log
         line naming this tool, the action and the calling session. A call that sets a value to what
@@ -86,6 +94,32 @@ module Mcp
           enabled: {
             type: "boolean",
             description: "set_experimental_setting: whether the toggle is on."
+          },
+          feature: {
+            type: "string",
+            enum: DecisionModels::FEATURES.keys,
+            description: "set_decision_model: the feature, as `get_app_settings` lists it."
+          },
+          provider: {
+            type: "string",
+            enum: DecisionModels.providers.keys,
+            description: "set_decision_model: the provider that answers for the feature."
+          },
+          decision_model: {
+            type: "string",
+            description: "set_decision_model: the model id (e.g. `gpt-6-luna`, `jev-latest`)."
+          },
+          challenger_provider: {
+            type: "string",
+            description: "set_decision_model: the challenger's provider; empty string clears the challenger."
+          },
+          challenger_model: {
+            type: "string",
+            description: "set_decision_model: the challenger's model id; empty string clears the challenger."
+          },
+          floor: {
+            type: "number",
+            description: "set_decision_model: the confidence floor for the feature's (new) primary model, 0 to 1."
           }
         },
         required: [ "action" ]
@@ -98,6 +132,7 @@ module Mcp
         case action
         when "set_session_defaults" then set_session_defaults(args)
         when "set_experimental_setting" then set_experimental_setting(args)
+        when "set_decision_model" then set_decision_model(args)
         end
       end
 
@@ -186,6 +221,31 @@ module Mcp
         end
 
         "Valid models for `#{runtime}`: #{ModelCatalog.model_ids_for(runtime).join(', ')}."
+      end
+
+      def set_decision_model(args)
+        feature = require_arg(args, :feature)
+        unless DecisionModels::FEATURES.key?(feature)
+          raise ToolError, "Unknown decision-model feature: #{feature}. Valid: #{DecisionModels::FEATURES.keys.join(', ')}"
+        end
+
+        before = DecisionModelSetting.for(feature)
+        before_label = describe_decision_model(before)
+        setting, changes = DecisionModelSetting.apply!(
+          feature: feature, updated_by: change_source("set_decision_model"),
+          provider: args["provider"], model: args["decision_model"],
+          challenger_provider: args["challenger_provider"], challenger_model: args["challenger_model"], floor: args["floor"]
+        )
+        return "`#{feature}` is already #{before_label} — nothing changed." if changes.empty?
+
+        "`#{feature}` is now #{describe_decision_model(setting)} (was #{before_label})."
+      rescue ActiveRecord::RecordInvalid => e
+        raise ToolError, "Not saved: #{e.record.errors.full_messages.join(', ')}"
+      end
+
+      def describe_decision_model(setting)
+        challenger = setting.challenger? ? ", challenger `#{setting.challenger_label}`" : ", no challenger"
+        "`#{setting.label}` (floor #{setting.floor_for})#{challenger}"
       end
 
       def change_source(action)

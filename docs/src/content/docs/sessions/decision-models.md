@@ -1,0 +1,83 @@
+---
+title: Decision models
+description: The models behind Zimmer's typed decisions, how to choose one per feature, and how to compare Jev with OpenAI on real traffic.
+sidebar:
+  order: 7
+---
+
+Some of Zimmer's features need a quick judgement rather than a conversation: which of these sessions is
+this message for? A **decision model** answers a typed question like that from a fixed menu, in well under
+the time an agent takes to start.
+
+You choose the model per feature under **Settings → Decision models**. One feature uses this today:
+
+| Feature | What it asks | Default |
+| --- | --- | --- |
+| `slack_fast_route` | Which live session in a Slack thread is this reply for? See [The Slack fast route](/sessions/slack-fast-route/). | OpenAI, on Live Mode's text model |
+
+## Providers
+
+| Provider | Key | What its confidence means |
+| --- | --- | --- |
+| `openai` | `LIVE_OPENAI_API_KEY`, shared with Live Mode | The model's own estimate, written into its answer. Not calibrated. |
+| `typesafe` | `TYPESAFE_API_KEY` | The probability Jev gives the option it chose. |
+
+[Jev](https://docs.typesafe.ai/models.md) is TypeSafe AI's decision model. It returns an option and a
+probability for each one, and no text. Pin a version such as `jev-1.16.0` for a comparison: `jev-latest`
+moves to each new release, which would mix versions in one set of numbers.
+
+Both keys resolve through the [secrets chain](/operate/secrets-parameter-store/). A provider whose key is
+not set cannot be selected. `TYPESAFE_BASE_URL` points the adapter somewhere else, for a local stand-in.
+
+Choosing `typesafe`, as a feature's model or as its challenger, sends that feature's input to TypeSafe.
+For the Slack fast route that is the new message, plus the title, status summary and last Slack message
+of each candidate session.
+
+It never includes a session's prompt, because a prompt can carry a trigger's instructions, or a message
+typed somewhere other than Slack. When TypeSafe is either of a feature's two models, both get this narrower
+input, so the comparison stays fair. OpenAI on its own also sees each candidate's last prompt.
+
+## Challengers
+
+A feature can also have a **challenger**: a second model asked the same question about the same input,
+after the first has answered. Nothing acts on its answer. `DecisionModelChallengerJob` runs on the
+`inference` queue, so it adds no time to the path a person is waiting on.
+
+Both models are then judged against the same outcome. For the fast route that is where the router
+really sent the message, and the **Slack Fast Route** card on `/health` shows, for each model, how often it
+would have been right, its errors and its median answer time. `get_system_health` prints the same rows.
+
+Right and wrong count only shadow decisions, and only messages both models answered, so neither is scored
+on an easier set. In deliver mode the router already knows the first model's pick, which would favour it.
+
+## Floors
+
+A feature acts only on an answer at or above its **floor**. Floors are kept per model, because OpenAI's
+0.8 and Jev's 0.8 are different claims. Choosing a new model starts it at the feature's default floor.
+
+A feature with no model of its own follows its default, even with a challenger or floor set. Choosing the
+default model by name goes back to following it.
+
+## What a model can and cannot do
+
+- **It can only pick from the menu.** Zimmer builds the options for each call and checks the answer
+  against them. Anything else counts as no answer.
+- **It returns no text**, so nothing a model writes can reach a prompt, a session or Slack.
+- **It never fails a feature.** With no key, a timeout or an error, the feature does what it would do
+  without a model. For the fast route, the router handles the message.
+
+## The ledger
+
+Every call writes a `decision_model_calls` row: the feature, the model named in the setting and the version
+that answered, whether it was the `primary` or a `challenger`, the option ids it was offered, the answer, the latency and the
+input tokens. Browse them at `/supervisor/decision_model_calls`.
+
+The row holds no message text or session titles. The exception is a feature with a challenger: the
+primary's row also holds the input until the challenger has answered, then drops it. If the challenger never runs, the input is dropped after a day.
+
+## Changing it without the page
+
+- **MCP:** `action_app_settings` with `set_decision_model`; `get_app_settings` lists the current choices.
+- **REST:** `PATCH /api/v1/app_settings` with a `decision_model` object. See [the REST API](/extend/rest-api/).
+
+Each change records who made it.

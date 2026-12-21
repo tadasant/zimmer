@@ -35,8 +35,19 @@ module SlackFastRouteTestHelpers
     if error
       stub.raises(error)
     else
-      stub.returns({ "choices" => [ { "message" => { "content" => JSON.generate(answer) } } ] })
+      stub.returns({ "choices" => [ { "message" => { "content" => JSON.generate(route_answer(answer)) } } ] })
     end
     requests
+  end
+
+  # The model's answer as the decision-model schema asks for it ({route, route_confidence}), from the
+  # shorthand the tests write ({session_id, confidence}). A session id that is not a candidate is
+  # passed through as an option the schema did not offer, which DecisionModels discards.
+  def route_answer(answer)
+    answer = answer.to_h.transform_keys(&:to_s)
+    return answer if answer.key?("route")
+
+    id = answer["session_id"]
+    { "route" => id.nil? ? "none" : "s_#{id}", "route_confidence" => answer["confidence"] }
   end
 end

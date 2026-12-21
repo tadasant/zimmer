@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_16_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_230000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -360,6 +360,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_140000) do
     t.datetime "updated_at", null: false
     t.index ["eligible", "finished_at"], name: "index_cycle_time_analyses_on_eligible_and_finished_at"
     t.index ["root_session_id"], name: "index_cycle_time_analyses_on_root_session_id", unique: true
+  end
+
+  create_table "decision_model_calls", force: :cascade do |t|
+    t.string "feature", null: false
+    t.string "role", null: false
+    t.string "provider", null: false
+    t.string "model", null: false
+    t.string "resolved_model"
+    t.bigint "primary_call_id"
+    t.string "subject_type"
+    t.bigint "subject_id"
+    t.integer "latency_ms"
+    t.integer "input_tokens"
+    t.text "error"
+    t.jsonb "questions", default: {}, null: false
+    t.jsonb "answers", default: {}, null: false
+    t.jsonb "replay"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["feature", "created_at"], name: "index_decision_model_calls_on_feature_and_created_at"
+    t.index ["primary_call_id"], name: "index_decision_model_calls_on_primary_call_id"
+    t.index ["subject_type", "subject_id"], name: "index_decision_model_calls_on_subject_type_and_subject_id"
+  end
+
+  create_table "decision_model_settings", force: :cascade do |t|
+    t.string "feature", null: false
+    t.string "provider"
+    t.string "model"
+    t.string "challenger_provider"
+    t.string "challenger_model"
+    t.jsonb "floors", default: {}, null: false
+    t.string "updated_by"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["feature"], name: "index_decision_model_settings_on_feature", unique: true
   end
 
   create_table "elicitations", force: :cascade do |t|
@@ -1961,6 +1996,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_16_140000) do
   add_foreign_key "category_feedback_events", "sessions", on_delete: :nullify
   add_foreign_key "claude_account_quota_snapshots", "claude_accounts", on_delete: :nullify
   add_foreign_key "cycle_time_analyses", "sessions", column: "root_session_id", on_delete: :cascade
+  add_foreign_key "decision_model_calls", "decision_model_calls", column: "primary_call_id", on_delete: :cascade
   add_foreign_key "elicitations", "sessions", on_delete: :cascade
   add_foreign_key "enqueued_messages", "sessions", on_delete: :cascade
   add_foreign_key "external_app_triggers", "external_apps", on_delete: :cascade

@@ -91,6 +91,7 @@ export default defineConfig({
             { label: "Outcome analysis", slug: "sessions/outcomes" },
             { label: "Triggers and schedules", slug: "sessions/triggers" },
             { label: "The Slack fast route", slug: "sessions/slack-fast-route" },
+            { label: "Decision models", slug: "sessions/decision-models" },
             { label: "MCP Events spec pin", slug: "sessions/mcp-events-spec-pin" },
             { label: "Workflows", slug: "sessions/workflows" },
             { label: "Root data", slug: "sessions/root-data" },

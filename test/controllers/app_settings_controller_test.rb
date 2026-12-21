@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class AppSettingsControllerTest < ActionDispatch::IntegrationTest
   # The extensions param is handled generically off the registry, and no extension's
@@ -30,6 +31,27 @@ class AppSettingsControllerTest < ActionDispatch::IntegrationTest
     setting = AppSetting.current
     assert_equal "codex", setting.default_runtime
     assert_equal "sol", setting.default_model
+  end
+
+  test "a Decision models card sets a feature's challenger, and refuses a provider with no key" do
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns(nil)
+    card = { feature: "slack_fast_route", provider: "openai", model: "gpt-6-sol", challenger_provider: "typesafe",
+             challenger_model: "jev-1.16.0", floor: "0.8", floor_was: "0.8" }
+    OpenaiClient.stubs(:api_key).returns("sk-test")
+
+    patch app_settings_path, params: { decision_model: card }
+    assert_match(/TYPESAFE_API_KEY is not set/, flash[:alert])
+    assert_empty DecisionModelSetting.all
+
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
+    patch app_settings_path, params: { decision_model: card }
+    setting = DecisionModelSetting.sole
+    assert_equal [ "openai/gpt-6-sol", "typesafe/jev-1.16.0" ], [ setting.label, setting.challenger_label ]
+    assert_empty setting.floors, "a floor nobody changed is not stored against the new model"
+
+    get settings_path
+    assert_response :success
+    assert_select "#decision-models-settings", /typesafe\/jev-1\.16\.0/
   end
 
   test "persists the MCP Apps master switch and its per-server allowlist" do
