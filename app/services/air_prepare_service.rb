@@ -564,6 +564,7 @@ class AirPrepareService
       end
       artifact_bridge.write!
     end
+    place_ready_npx_installs!
     write_system_prompt_file!
   end
 
@@ -583,6 +584,7 @@ class AirPrepareService
       post_processor.settle_secret_placement!
       artifact_bridge.write!
     end
+    place_ready_npx_installs!
     write_system_prompt_file!
   end
 
@@ -599,7 +601,17 @@ class AirPrepareService
     post_processor.brokered_token_result
   end
 
+  # npx servers of this prepare that start from a ready install (NpxInstallPool).
+  attr_reader :ready_npx_installs
+
   private
+
+  # Not into a clone an isolated session owns: the copies belong to the app's user.
+  def place_ready_npx_installs!
+    return if SessionUid::PrepareStage.needed?(working_directory)
+
+    @ready_npx_installs = NpxInstallPool.place!(post_processor.npx_installs)
+  end
 
   # Run the generating steps against a stage and install the result, when the clone
   # belongs to an isolated session. Anywhere else, just run them: the clone is the target.

@@ -1563,7 +1563,8 @@ class AgentSessionJob < ApplicationJob
               return
             end
             log_buffer.add(
-              "AIR prepare completed: MCP config and catalog skills generated",
+              "AIR prepare completed: MCP config and catalog skills generated" \
+              "#{"; #{air_service.ready_npx_installs} npx server(s) start from a ready install" if air_service.ready_npx_installs.to_i.positive?}",
               level: "info"
             )
             report_brokered_tokens(session, air_service, log_buffer)

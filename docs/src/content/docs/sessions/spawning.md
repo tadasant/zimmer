@@ -624,6 +624,28 @@ not part of `overall_status`: an empty pool costs a `git clone`, which is how ev
 before the pool existed. The last refill pass is kept in the Rails cache, because the report is served
 by the web container and the refill runs on the worker.
 
+## Ready npx installs
+
+Claude Code does not send its first request until every MCP server has connected. A server launched
+with `npx` installs itself into the clone's own npm cache the first time, so a new session used to
+wait for that download: about 15 seconds for the Playwright server, against 3 with the install in
+place. `NpxInstallPool` keeps two finished installs of each npx package the catalog names, in
+`<clones base>/.npx-installs/`, and the prepare renames one into the session's cache just before the
+runtime starts. Each session gets a copy of its own, because an agent can write to its npm cache and
+must not be able to change what another session runs.
+
+`NpxInstallPoolReplenishJob` refills it every minute, with at most one `npm` install per pass. It
+rebuilds a floating spec (`@latest`) every six hours. npx still checks the registry on each launch and
+reinstalls when the copy is behind, so an old copy costs time and never holds a version back.
+
+npm runs there without package scripts and without Zimmer's environment. A package that needs an
+install script is left out, and so is one npm cannot install. Those servers install in the clone, as
+every server does when no copy is ready. Sessions that run under their own uid also install their own.
+
+`NPX_INSTALL_POOL_SIZE` sets the copies kept per package (0–5): `2` in production and staging, `0`
+elsewhere, and `0` empties the pool. A session that took one says so on the "AIR prepare completed"
+line of its log.
+
 ## The warm router process
 
 After the warm clone pool, a Quick Router request still took about 7 seconds from the session row

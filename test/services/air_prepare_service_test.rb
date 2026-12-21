@@ -60,12 +60,30 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     InjectedFilesGitGuard.expects(:apply!).with(session: @session, working_directory: @working_dir)
       .returns([]).in_sequence(order)
     service.expects(:write_env_file!).in_sequence(order)
-    service.stubs(:post_processor).returns(stub(post_process!: nil, ensure_baseline!: nil, settle_secret_placement!: nil))
+    service.stubs(:post_processor).returns(stub(post_process!: nil, ensure_baseline!: nil, settle_secret_placement!: nil, npx_installs: []))
     service.stubs(:artifact_bridge).returns(stub(write!: nil))
     service.stubs(:write_system_prompt_file!)
 
     service.prepare!
     service.ensure_baseline_mcp_config!
+  end
+
+  test "prepare hands each npx server a ready install once its cache is known, except in an isolated session's clone" do
+    installs = [ [ File.join(@working_dir, ".npm-cache"), "some-server@latest" ] ]
+    service = AirPrepareService.new(session: @session, working_directory: @working_dir)
+    service.stubs(:write_env_file!)
+    service.stubs(:run_air_prepare!)
+    service.stubs(:write_system_prompt_file!)
+    service.stubs(:post_processor).returns(stub(post_process!: nil, npx_installs: installs))
+    service.stubs(:artifact_bridge).returns(stub(write!: nil))
+
+    NpxInstallPool.expects(:place!).with(installs).returns(1)
+    service.prepare!
+    assert_equal 1, service.ready_npx_installs
+
+    SessionUid::PrepareStage.stubs(:needed?).returns(true)
+    NpxInstallPool.expects(:place!).never
+    service.send(:place_ready_npx_installs!)
   end
 
   test "a guard that cannot be written fails the prepare" do

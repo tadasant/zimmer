@@ -463,6 +463,12 @@ module CronSchedule
       description: "Keep ready clones of the router root's repository (or every active root's, per WarmPoolPolicy) so a starting session skips the git clone",
       environments: %i[production staging]
     },
+    npx_install_pool_replenish: {
+      cron: "* * * * *", # Every minute; a pass over a full pool only lists directories
+      class: "NpxInstallPoolReplenishJob",
+      description: "Keep ready installs of the catalog's npx MCP servers so a session's first turn does not wait for npm",
+      environments: %i[production staging]
+    },
     warm_process_pool_replenish: {
       cron: "* * * * *", # Every minute — a deploy or worker restart ends the process; this boots the next
       class: "WarmProcessPoolReplenishJob",

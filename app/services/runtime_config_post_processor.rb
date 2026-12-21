@@ -81,6 +81,12 @@ class RuntimeConfigPostProcessor
   # after the broker was turned off.
   BROKERED_ENTRIES_KEY = "brokered_config_entries"
 
+  # The npm cache each npx server was pointed at, with the packages it installs there:
+  # [cache directory, NpxCacheIsolator.cache_key] pairs, for NpxInstallPool.
+  def npx_installs
+    @npx_installs ||= []
+  end
+
   # @return [TokenBroker::MintResult] what the broker step did on the last run
   def brokered_token_result
     @brokered_token_result || TokenBroker::MintResult.empty
@@ -909,6 +915,7 @@ class RuntimeConfigPostProcessor
       next if env[NpxCacheIsolator::NPM_CACHE_VAR].present?
 
       env[NpxCacheIsolator::NPM_CACHE_VAR] = cache_dir
+      npx_installs << [ cache_dir, NpxCacheIsolator.cache_key(entry) ] if NpxCacheIsolator.cache_key(entry)
       # Codex would otherwise have two sources for one variable (see
       # #inject_elicitation_env!); the literal we just wrote is the one Zimmer means.
       drop_forwarded_env_var!(entry, NpxCacheIsolator::NPM_CACHE_VAR)
