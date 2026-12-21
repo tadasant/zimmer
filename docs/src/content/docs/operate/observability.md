@@ -49,7 +49,8 @@ requests, so that is what the log exporter is shaped around. It ships two kinds 
   `queue`, `job_id`, `exception_class`, and `exception_message`. This is the primary signal.
   Only *terminal* failures are emitted: an intermediate `retry_on` attempt that later succeeds
   is not a failure, and does not page anyone.
-- **`rails.logger`** — every WARN/ERROR/FATAL line, broadcast off `Rails.logger`. The
+- **`rails.logger`** — every WARN/ERROR/FATAL line, broadcast off `Rails.logger`, plus one INFO record per
+  agent turn ([start-up time](#how-long-each-turn-took-to-start)). The
   catch-all, so a plain `Rails.logger.error` from anywhere in the app still lands.
 
 ### Slow MCP requests
@@ -65,6 +66,23 @@ wait.
 ```logsql
 {service.name="zimmer"} "[SlowMcpRequest]" _time:1d
 ```
+
+### How long each turn took to start
+
+Every agent turn logs one `[SessionStartup]` line once its process is running: the total, then the time
+in each stage (`queued`, `clone`, `prepare`, `context`, `spawn`), the CPU time the job's thread used,
+and the agent root. A start of five seconds or more is a WARN. A faster one is an INFO record enqueued
+directly, because a WARN-only stream holds only the slow starts and a median taken from it is several
+times too high.
+
+```text
+deployment.environment:production "[SessionStartup]" "clone="
+  | extract "total=<total>ms" | extract "prepare=<prepare>ms"
+  | stats count() n, quantile(0.5, total) p50, quantile(0.9, total) p90, quantile(0.5, prepare) prepare_p50
+```
+
+Only a first turn has `clone=`. A slow start with little `cpu` was waiting. See
+[Threads share one interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
 
 ### The iOS app's call log
 

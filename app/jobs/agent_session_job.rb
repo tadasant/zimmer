@@ -1991,7 +1991,8 @@ class AgentSessionJob < ApplicationJob
         first_output.start!(process_pid)
         @startup_stages.mark(:spawn)
         @startup_stages.report(log_buffer, warm_process: session.metadata&.dig("warm_process"),
-                                           warm_clone: session.metadata&.dig("warm_clone"))
+                                           warm_clone: session.metadata&.dig("warm_clone"),
+                                           root: session.metadata&.dig("agent_root_key"))
 
         # Log a concise, runtime-correct summary of the spawned command (for
         # debugging). The adapter owns this string so it names the real binary and

@@ -18,10 +18,10 @@ class SessionStartupStagesTest < ActiveSupport::TestCase
     log = Lines.new
 
     %i[clone prepare context spawn].each { |stage| stages.mark(stage) }
-    stages.report(log, warm_process: "claimed")
+    stages.report(log, warm_process: "claimed", root: "zimmer")
 
     line = log.lines.sole.last
-    assert_match(/\A\[SessionStartup\] session=7 total=\d+ms queued=\d+ms clone=400ms prepare=1500ms context=100ms spawn=2500ms warm_process=claimed\z/, line)
+    assert_match(/\A\[SessionStartup\] session=7 total=\d+ms queued=\d+ms clone=400ms prepare=1500ms context=100ms spawn=2500ms cpu=\d+ms root=zimmer warm_process=claimed\z/, line)
     assert_in_delta 7.5, stages.total, 0.1
   end
 
@@ -33,7 +33,7 @@ class SessionStartupStagesTest < ActiveSupport::TestCase
     stages.mark(:spawn)
     stages.report(log)
 
-    assert_equal "[SessionStartup] session=7 total=200ms spawn=200ms", log.lines.sole.last
+    assert_match(/\A\[SessionStartup\] session=7 total=200ms spawn=200ms cpu=\d+ms\z/, log.lines.sole.last)
   end
 
   test "a slow start is also a WARN, a fast one is not, and a second report adds nothing" do
@@ -52,6 +52,28 @@ class SessionStartupStagesTest < ActiveSupport::TestCase
 
     assert_equal 1, warnings.size
     assert_match(/session=1 total=6000ms/, warnings.first)
+  end
+
+  test "a fast start reaches the log store as INFO, and a slow one is not sent twice" do
+    records = []
+    exporter = Object.new
+    exporter.define_singleton_method(:enqueue) { |record| records << record }
+    OtelLogsExporter.stubs(:instance).returns(exporter)
+    Rails.logger.stubs(:warn)
+
+    { 1 => 1.0, 2 => 6.0 }.each do |id, seconds|
+      SessionStartupStages.stubs(:now).returns(0.0, seconds)
+      stages = SessionStartupStages.new(session_id: id)
+      stages.mark(:spawn)
+      stages.report(Lines.new)
+    end
+
+    assert_equal [ "INFO" ], records.pluck(:severity)
+    assert_match(/session=1 total=1000ms/, records.sole[:body])
+
+    exported = OtelLogsExporter.new(endpoint: "https://logs.example/v1/logs", token: "t").send(:log_record, records.sole)
+    assert_in_delta Time.now.to_f, exported[:timeUnixNano].to_i / 1e9, 60
+    assert_equal "INFO", exported[:severityText]
   end
 
   test "a turn is due at the later of its enqueue and its scheduled time" do

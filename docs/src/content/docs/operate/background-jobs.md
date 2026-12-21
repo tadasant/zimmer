@@ -1988,6 +1988,30 @@ only take one of the lane's two threads to find the work done. On 2026-09-02, wi
 were on drained ~800 jobs an hour while ~45 such sessions had 100 title jobs and 90 summary jobs ready
 at once — more than four of each per session. Forced Regenerate runs bypass the check.
 
+## Threads share one interpreter lock
+
+The worker is one Ruby process with about 45 threads, and only one of them runs Ruby at a time. A
+thread that has finished waiting for a query, a file or a subprocess waits again for the lock. While
+others are busy, each of them may hold it for a full timeslice first.
+
+Ruby's default timeslice is 100 ms. Measured on the production host with threads that parse JSON and one
+that makes round trips to a socket that answers at once:
+
+| Busy threads | Round trip at 100 ms | Round trip at 10 ms |
+| --- | --- | --- |
+| 1 | 205 ms | 20 ms |
+| 3 | 626 ms | 64 ms |
+| 6 | 1,247 ms | 130 ms |
+
+A starting session makes hundreds of those trips, so three sessions starting together could take 25
+seconds on a host that was mostly idle. `bin/docker-entrypoint` sets `RUBY_THREAD_TIMESLICE=10` for the
+web and worker containers, and agent sessions inherit it. The cost is more switching. On four threads
+of pure JSON parsing it added 2% CPU time and 19% wall time (three runs on a shared host, so the wall
+figure is noisy). Set the variable in the container's environment to override it.
+
+A burst of `[DatabaseSlow]` lines for trivial queries (`SELECT 1`) all taking about a second is this
+lock or a saturated host, not the database.
+
 ## Queue recovery mode
 
 The escape hatch for a queue that has run away from you. `QueueRecoveryMode` halts job **execution**
