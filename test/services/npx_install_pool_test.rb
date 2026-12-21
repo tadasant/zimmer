@@ -19,6 +19,7 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
     @npm_calls = []
     @npm = { success: true, packages: {} }
     @real_run = BoundedSubprocess.method(:run)
+    CloneDiskGuard.stubs(:volume_stats).returns(nil)
     stub_catalog("browser" => npx(KEY))
     stub_npm
   end
@@ -46,8 +47,8 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
   end
 
   test "fills once, then a full pool does nothing" do
-    assert_equal({ installed: 1, copied: 2, removed: 0 }, NpxInstallPool.replenish!)
-    assert_equal({ installed: 0, copied: 0, removed: 0 }, NpxInstallPool.replenish!)
+    assert_equal({ attempted: 1, installed: 1, copied: 2, removed: 0 }, NpxInstallPool.replenish!)
+    assert_equal({ attempted: 0, installed: 0, copied: 0, removed: 0 }, NpxInstallPool.replenish!)
     assert_equal 1, @npm_calls.size
   end
 
@@ -98,10 +99,47 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
     assert_equal 2, @npm_calls.size
   end
 
-  test "a failed install is refused quietly and leaves nothing half-made" do
+  test "a failed install leaves nothing half-made and is tried again soon" do
     @npm[:success] = false
-    assert_equal({ installed: 0, copied: 0, removed: 0 }, NpxInstallPool.replenish!)
-    assert_equal [ "refused" ], Dir.children(File.join(@base, ".npx-installs", HASH))
+    assert_equal({ attempted: 1, installed: 0, copied: 0, removed: 0 }, NpxInstallPool.replenish!)
+    dir = File.join(@base, ".npx-installs", HASH)
+    assert_equal [ "failed" ], Dir.children(dir)
+
+    NpxInstallPool.replenish!
+    assert_equal 1, @npm_calls.size
+
+    long_ago = Time.now - NpxInstallPool::FAILURE_AGE - 60
+    File.utime(long_ago, long_ago, File.join(dir, "failed"))
+    @npm[:success] = true
+    assert_equal 2, NpxInstallPool.replenish![:copied]
+    assert_not File.exist?(File.join(dir, "failed"))
+  end
+
+  test "a pass runs one npm install even when it fails" do
+    stub_catalog("a" => npx(KEY), "b" => npx("chrome-devtools-mcp@0.16.0"))
+    @npm[:success] = false
+    NpxInstallPool.replenish!
+    assert_equal 1, @npm_calls.size
+  end
+
+  test "a copy that fails is logged, cleaned up and does not fail the pass" do
+    @npm[:copy_fails] = true
+    assert_equal 0, NpxInstallPool.replenish![:copied]
+    assert_empty Dir.glob(File.join(@base, ".npx-installs", HASH, "{.building,ready}-*"))
+  end
+
+  test "an install is never deleted under a name a session can claim" do
+    NpxInstallPool.replenish!
+    FileUtils.expects(:rm_rf).with { |path| Array(path).none? { |one| File.basename(one).start_with?("ready-") } }.at_least_once
+    ENV[NpxInstallPool::SIZE_VARIABLE] = "1"
+    assert_equal 1, NpxInstallPool.replenish![:removed]
+  ensure
+    FileUtils.unstub(:rm_rf)
+  end
+
+  test "builds nothing when the clones volume is short of space" do
+    CloneDiskGuard.stubs(:volume_stats).returns({ available: 1, total: 100 })
+    assert_equal({ attempted: 0, installed: 0, copied: 0, removed: 0 }, NpxInstallPool.replenish!)
   end
 
   test "a floating spec is reinstalled when its template ages; a pinned one never is" do
@@ -161,7 +199,10 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
     calls = @npm_calls
     npm = @npm
     BoundedSubprocess.define_singleton_method(:run) do |command, env: {}, **|
-      next [ "", "", result.new(system(*command), 0, false, nil) ] unless command.first == "npm"
+      unless command.first == "npm"
+        raise BoundedSubprocess::TimeoutError, "timed out" if npm[:copy_fails]
+        next [ "", "", result.new(system(*command), 0, false, nil) ]
+      end
 
       calls << [ command, env ]
       next [ "", "npm error", result.new(false, 1, false, nil) ] unless npm[:success]

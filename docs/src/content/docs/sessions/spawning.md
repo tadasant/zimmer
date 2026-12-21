@@ -632,14 +632,15 @@ wait for that download: about 15 seconds for the Playwright server, against 3 wi
 place. `NpxInstallPool` keeps two finished installs of each npx package the catalog names, in
 `<clones base>/.npx-installs/`, and the prepare renames one into the session's cache just before the
 runtime starts. Each session gets a copy of its own, because an agent can write to its npm cache and
-must not be able to change what another session runs.
+would otherwise change what another session runs.
 
 `NpxInstallPoolReplenishJob` refills it every minute, with at most one `npm` install per pass. It
 rebuilds a floating spec (`@latest`) every six hours. npx still checks the registry on each launch and
 reinstalls when the copy is behind, so an old copy costs time and never holds a version back.
 
 npm runs there without package scripts and without Zimmer's environment. A package that needs an
-install script is left out, and so is one npm cannot install. Those servers install in the clone, as
+install script is left out. One npm fails on is tried again after ten minutes. Nothing is built while
+the clones volume has less than 10 GiB free. The servers left out install in the clone, as
 every server does when no copy is ready. Sessions that run under their own uid also install their own.
 
 `NPX_INSTALL_POOL_SIZE` sets the copies kept per package (0–5): `2` in production and staging, `0`

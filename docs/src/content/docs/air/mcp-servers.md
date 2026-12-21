@@ -605,9 +605,9 @@ Tracked in [#63](https://github.com/tadasant/zimmer/issues/63).
 - `MCP_PACKAGE_REINSTALL` and `Dockerfile.base`'s `bin/preinstall-mcp-packages` pre-warm the python
   packages listed in `mcp.json`, and `npm install -g` the npm ones. The npm half no longer helps an
   MCP server: `NPM_CONFIG_CACHE` moves the *whole* npm cache into the clone, `_cacache` included, so
-  a cold clone pays the registry download for every npx server, on every runtime. The startup
-  budget above is the headroom that absorbs it — see
-  [Limitations](/limitations/#a-cold-clone-pays-the-npm-download-for-every-npx-mcp-server).
+  a cold clone never reads it. [Ready npx installs](/sessions/spawning/#ready-npx-installs) cover most
+  first launches instead; for the rest, the startup budget above absorbs the download — see
+  [Limitations](/limitations/#an-npx-mcp-server-with-no-ready-install-pays-the-npm-download-in-every-new-clone).
 
 ## The sixteen that ship
 
