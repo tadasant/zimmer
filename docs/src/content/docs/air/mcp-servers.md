@@ -536,7 +536,7 @@ Tracked in [#63](https://github.com/tadasant/zimmer/issues/63).
   lookup. A miss there runs `npm exec` under the adapter's own hard, non-configurable 30-second
   cap, and on timeout it kills the install and falls back to plain `npx`. What Zimmer's budget
   covers is that fallback — plus every non-npx stdio server. See the cold-clone section of
-  [Limitations](/limitations/#a-cold-clone-pays-the-npm-download-for-every-npx-mcp-server).
+  [Limitations](/limitations/#an-npx-mcp-server-with-no-ready-install-pays-the-npm-download-in-every-new-clone).
 - **Pi's spelling covers more than a startup**, and that is deliberate rather than incidental.
   `requestTimeoutMs` is the budget for *every* request on the connection, so a tool call on a Pi
   MCP server gets three minutes rather than the SDK's sixty seconds too. The adapter has no
