@@ -144,6 +144,30 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal [ "primary", "slack_fast_route" ], DecisionModelCall.sole.values_at(:role, :feature)
   end
 
+  test "TypeSafe, as either model, sees Slack text and summaries and no prompt" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    worker.update_columns(prompt: "TRIGGER INSTRUCTIONS")
+    human = ->(channel, text) { HumanMessage.create!(session: worker, content: text, author: "tadasant", channel: channel, occurred_at: Time.current) }
+    human.call(HumanMessage::SLACK, "said in Slack")
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.9 })
+    seen = lambda do
+      SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply))
+      requests.last[:messages].last[:content]
+    end
+
+    assert_includes seen.call, "TRIGGER INSTRUCTIONS", "OpenAI alone sees what it always has"
+
+    DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
+    DecisionModelSetting.apply!(feature: "slack_fast_route", updated_by: "test", challenger_provider: "typesafe", challenger_model: "jev-1.16.0")
+    input = seen.call
+    assert_not_includes input, "TRIGGER INSTRUCTIONS"
+    assert_includes input, "said in Slack"
+    assert_not_includes DecisionModelCall.last.replay.to_json, "TRIGGER INSTRUCTIONS"
+
+    human.call(HumanMessage::WEB_UI, "typed in Zimmer")
+    assert_not_includes seen.call, "typed in Zimmer"
+  end
+
   test "an answer below the floor or of none is an abstention, and one naming no candidate is no answer" do
     worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
     candidates = SlackFastRoute::Candidates.for(reply)

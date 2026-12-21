@@ -70,6 +70,11 @@ class DecisionModelSetting < ApplicationRecord
 
   def challenger? = challenger_provider.present? && challenger_model.present?
 
+  # Whether either model is a provider that may see only Slack text and session summaries.
+  def slack_text_only?
+    [ provider, challenger_provider ].any? { |name| DecisionModels.provider(name)&.const_get(:SLACK_TEXT_ONLY) }
+  end
+
   # The confidence an answer from +provider+/+model+ must reach before the feature acts on it. Kept
   # per model because a self-reported 0.8 from a chat model and a 0.8 probability from Jev are not
   # the same claim.

@@ -89,12 +89,20 @@ module DecisionModels
     setting ||= DecisionModelSetting.for(feature)
     response = call_provider(setting.provider, setting.model, state: state, questions: questions, timeout: config[:deadline_seconds])
     record = record_call(feature: feature, role: "primary", response: response, questions: questions, subject: subject,
-      replay: (setting.challenger? ? { "state" => state, "questions" => questions.map(&:to_h) } : nil))
+      replay: challenger_replay(setting, state, questions))
     queue_challenger(record) if record && setting.challenger?
     response.with(call: record)
   rescue StandardError => e
     Rails.logger.warn("[DecisionModels] #{feature} could not ask: #{e.class}: #{e.message}")
     failed(setting&.provider, setting&.model, "#{e.class}: #{e.message}")
+  end
+
+  # Names the challenger the input was prepared for, so changing the setting before the job runs cannot
+  # send it to a provider it was not narrowed for.
+  def challenger_replay(setting, state, questions)
+    return nil unless setting.challenger?
+
+    { "state" => state, "questions" => questions.map(&:to_h), "provider" => setting.challenger_provider, "model" => setting.challenger_model }
   end
 
   # On its own rescue: a comparison that could not be queued must not cost the feature its answer.

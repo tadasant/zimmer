@@ -20,6 +20,9 @@ module DecisionModels
     # (Parameter Store, then credentials, then ENV). TYPESAFE_BASE_URL points elsewhere, for a stand-in.
     class Typesafe
       API_KEY_VARIABLE = "TYPESAFE_API_KEY"
+      # What the operator approved sending here: Slack text and session summaries. Not prompts, which
+      # can carry a trigger's instructions. A feature narrows its input by this (DecisionModelSetting).
+      SLACK_TEXT_ONLY = true
       BASE_URL_ENV = "TYPESAFE_BASE_URL"
       DEFAULT_BASE_URL = "https://api.typesafe.ai"
       OPEN_TIMEOUT_SECONDS = 2

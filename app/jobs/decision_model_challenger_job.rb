@@ -15,15 +15,9 @@ class DecisionModelChallengerJob < ApplicationJob
     primary = DecisionModelCall.find_by(id: primary_call_id, role: "primary")
     return if primary.nil? || primary.replay.nil? || primary.challenger_calls.exists?
 
-    setting = DecisionModelSetting.for(primary.feature)
-    unless setting.challenger?
-      primary.update!(replay: nil)
-      return
-    end
-
     config = DecisionModels.feature!(primary.feature)
     questions = primary.replay["questions"].map { |question| DecisionModels::Question.from_h(question) }
-    response = DecisionModels.call_provider(setting.challenger_provider, setting.challenger_model,
+    response = DecisionModels.call_provider(primary.replay["provider"], primary.replay["model"],
       state: primary.replay["state"], questions: questions, timeout: config[:deadline_seconds])
     DecisionModelCall.transaction do
       DecisionModels.record_call(feature: primary.feature, role: "challenger", response: response, questions: questions,

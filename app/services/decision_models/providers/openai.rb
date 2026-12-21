@@ -12,6 +12,7 @@ module DecisionModels
     # model (DecisionModelSetting#floor_for).
     class Openai
       API_KEY_VARIABLE = OpenaiClient::API_KEY_VARIABLE
+      SLACK_TEXT_ONLY = false
       OPEN_TIMEOUT_SECONDS = 2
       MAX_COMPLETION_TOKENS = 400
 

@@ -43,6 +43,9 @@ module SlackFastRoute
       ids = candidates.map(&:id)
       return result("no_candidates", candidate_ids: ids) if candidates.empty?
 
+      # Both models are asked about the same input, so this holds when either one is restricted.
+      candidates = candidates.map(&:slack_text_only) if setting.slack_text_only?
+
       response = DecisionModels.ask(feature: FEATURE, state: input(message, candidates), questions: [ question(candidates) ],
         subject: subject, setting: setting)
       model = "#{response.provider}/#{response.model}"

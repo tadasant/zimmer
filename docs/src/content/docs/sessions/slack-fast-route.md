@@ -66,6 +66,9 @@ For each candidate the model reads what Zimmer already keeps on the session as i
 - the last prompt it was given,
 - the last human message recorded against it.
 
+TypeSafe gets less: no prompts, and only messages that came from Slack. See
+[Decision models](/sessions/decision-models/#providers).
+
 Then it reads the new message and who wrote it. The candidates' text and the message each sit inside
 marked blocks it is told are data, not instructions. Nothing is fetched from Slack or generated at
 message time: the read is one query over the live sessions (a handful of rows) plus the latest human

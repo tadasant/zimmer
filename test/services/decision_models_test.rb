@@ -127,6 +127,8 @@ class DecisionModelsTest < ActiveSupport::TestCase
     assert_equal "the thread", primary.replay["state"]
     assert_equal({ "type" => "choice", "options" => %w[s_1 s_2 none] }, primary.questions["route"], "option wording, which can hold a session title, is only in the replay")
 
+    # The input was prepared for this challenger, so it goes there whatever the setting says by then.
+    DecisionModelSetting.sole.update!(challenger_provider: "openai", challenger_model: "gpt-6-sol")
     stub_http([ [ 200, { "model" => "jev-1.14.0", "answers" => { "route" => { "choice" => "s_2", "confidence" => 0.8 } } } ] ])
     DecisionModelChallengerJob.perform_now(primary.id)
 
