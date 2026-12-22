@@ -4,9 +4,9 @@ name: CI
 # is free and unmetered on a public repository. The Ruby jobs pin `ubuntu-24.04` rather
 # than `ubuntu-latest`: ruby/setup-ruby builds only the then-newest patch of each Ruby
 # series for a newly added image, so older patches never exist on ubuntu-26.04 and a pin
-# it lacks fails in setup. The macOS jobs use `xcode-27`, the standard hosted image that carries
-# Xcode 27 (`macos-latest` has none), except the CarPlay drill, which needs the Simulator app
-# Xcode 27 dropped and so pins `macos-26`. `runs-on` is hard-coded, never switched by a variable: a fork PR must
+# it lacks fails in setup. The iOS archives use `xcode-27`, the standard hosted image that carries
+# Xcode 27 (`macos-latest` has none). The two jobs that boot a simulator, `ios_smoke` and
+# `ios_carplay`, pin `macos-26`; each says why. `runs-on` is hard-coded, never switched by a variable: a fork PR must
 # never be able to reach a self-hosted runner. Postgres + Redis come up as service
 # containers on dynamic host ports, and ruby/setup-ruby installs Ruby and caches the bundle
 # (`bundler-cache: true`) — no job relies on anything left on a runner by an earlier run.
@@ -646,10 +646,12 @@ jobs:
             echo "ios=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The iOS app, compiled by Xcode for the simulator. Mirrors tadasant/motet's `ios` job.
+  # The iOS app, archived for a device with the SDK that ships. Mirrors tadasant/motet's `ios` job.
   #
   # `xcodebuild` needs a Mac, and GitHub's hosted macOS runners are free on a public repo,
   # which is what makes the app buildable in CI with nobody having to own a Mac.
+  #
+  # NOTHING HERE BOOTS A SIMULATOR. That is `ios_smoke`, on another image.
   #
   # NOTHING HERE SIGNS WITH AN IDENTITY, and that is the property to preserve. A simulator
   # build and an ad hoc signed device archive need no certificate, no provisioning profile
@@ -661,13 +663,8 @@ jobs:
     if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && needs.ios-changes.outputs.ios == 'true' }}
     needs: ios-changes
     runs-on: xcode-27
-    # About 25 minutes: an archive, the ZimmerKit tests, one simulator build and the smoke
-    # run, most of them before the first UI test on a hosted runner. The headroom is for a pull
-    # request that touches several UI test files, whose classes the smoke run adds whole: six of
-    # them did not fit in 45 minutes, twice, with no test failed. So this is the budget of
-    # `ios-ui-tests.yml`, which runs the same classes. A job cut off here fails `all-checks-pass`,
-    # but the run concludes `cancelled`, so on `main` it pages nobody (see Known limitations).
-    timeout-minutes: 75
+    # Two archives and the ZimmerKit tests.
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -710,6 +707,31 @@ jobs:
         # also builds `ZimmerPlatform` for macOS, the only place outside the app target that
         # a compiler is pointed at the AVFoundation half.
         run: ios/bin/ci-swift
+
+  # The app, built for the simulator, launched and driven: the per-PR half of the UI suite.
+  # Gated, fork-guarded and path-filtered exactly like `ios`, and like it holds no credential.
+  ios_smoke:
+    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && needs.ios-changes.outputs.ios == 'true' }}
+    needs: ios-changes
+    # Not `xcode-27`: on its image 20261216.0451 a booted simulator keeps the runner overloaded
+    # until the job times out or GitHub loses the runner (actions/runner-images#15553). So the
+    # tests drive an iOS 26 SDK build, while `ios` compiles the app against the iOS 27 SDK that
+    # ships (see Known limitations).
+    runs-on: macos-26
+    # The headroom is for a pull request that touches several UI test files, whose classes the
+    # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. So
+    # this is the budget of `ios-ui-tests.yml`, which runs the same classes. A job cut off here
+    # fails `all-checks-pass`, but the run concludes `cancelled`, so on `main` it pages nobody
+    # (see Known limitations).
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
 
       - name: Build the app for the simulator and smoke-test it
         # THE ONLY STEP THAT RUNS THE APP, and the simulator build of record: there is no
@@ -763,7 +785,7 @@ jobs:
   # putting the call screen up and down, giving up with no call screen left behind, a tap
   # that tries again — failing on any crash. XCUITest cannot reach a real head unit, but it can
   # reach the Simulator's CarPlay window, which `ios/bin/ui-test --carplay` opens from the
-  # Simulator's own menu. A job of its own rather than a step in `ios`, because the drill's
+  # Simulator's own menu. A job of its own rather than a step in `ios_smoke`, because the drill's
   # build is signed ad hoc with the CarPlay entitlement (the CarPlay window lists no app
   # without one) and so cannot share the smoke run's unsigned build; in parallel, it costs
   # no wall-clock. Gated, fork-guarded and path-filtered exactly like `ios`.
@@ -870,6 +892,7 @@ jobs:
       # not a pass, which is the property described above.
       - ios-changes
       - ios
+      - ios_smoke
       - ios_carplay
       - ios_swift_linux
     steps:
