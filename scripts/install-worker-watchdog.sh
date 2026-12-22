@@ -199,3 +199,8 @@ fi
 
 echo "Watchdog armed on ${HOST}; last run:"
 run_q "journalctl -u zimmer-worker-watchdog.service -n 10 --no-pager -o cat" || true
+
+# The web watchdog travels with this one, so that every deploy that already converges the
+# worker's, production's included, installs both. Last, so that a failure in it leaves the
+# worker's armed.
+bash "${SCRIPT_DIR}/install-web-watchdog.sh" "$HOST"

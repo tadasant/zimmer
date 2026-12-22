@@ -451,6 +451,18 @@ jobs:
           sudo modprobe fuse || true
           sudo timeout 240 python3 scripts/worker-watchdog-fuse_test.py
 
+  # The web watchdog against a Ruby process that is really frozen, in a real container.
+  web-watchdog-freeze:
+    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restart a frozen web process and keep its stacks
+        run: |
+          command -v gdb >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
+          sudo timeout 300 scripts/web-watchdog-freeze_test.sh
+
   # ShellCheck over every tracked *.sh file.
   #
   # The scripts under scripts/ are not conveniences: clear-root-password-expiry.sh rewrites
@@ -527,6 +539,8 @@ jobs:
             scripts/tailnet-reap-node.sh \
             scripts/worker-watchdog.sh \
             scripts/install-worker-watchdog.sh \
+            scripts/web-watchdog.sh \
+            scripts/install-web-watchdog.sh \
             scripts/install-needrestart-sysbox-dropin.sh \
             scripts/install-cloudflared.sh; do
             case " ${files[*]} " in
@@ -851,6 +865,7 @@ jobs:
       - retention_logic
       - shellcheck
       - watchdog-fuse-hang
+      - web-watchdog-freeze
       # The iOS jobs skip on a change that does not touch ios/**; a skip is a non-answer,
       # not a pass, which is the property described above.
       - ios-changes

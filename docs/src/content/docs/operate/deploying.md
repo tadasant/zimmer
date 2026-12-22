@@ -2473,6 +2473,44 @@ ZIMMER_WATCHDOG_SSH_EXTRA="-F ${SSH_CONFIG}" \
   bash scripts/install-worker-watchdog.sh "$PROD_HOST"
 ```
 
+### The web watchdog travels with it
+
+The same installer puts a second watchdog on the host, for the web container:
+`scripts/install-web-watchdog.sh` drops `scripts/web-watchdog.sh` as
+`/usr/local/sbin/zimmer-web-watchdog` and runs it from a 30-second systemd timer. A deploy path that
+converges the worker watchdog needs no extra step.
+
+It exists because a web process can stay alive and stop answering
+([#1818](https://github.com/tadasant/zimmer/issues/1818)). Docker's restart policy acts on a
+container that exits, and kamal-proxy does not restart an unhealthy one. After five failed checks of
+`/up` in a row, about two to three minutes, the watchdog:
+
+1. **Collects evidence from outside the process.** It records every thread's kernel state from
+   `/proc`, then the native stacks with `gdb`, then the Ruby stacks, by having `gdb` call the
+   function Ruby prints them with when it crashes. Stack arguments and command lines are left out,
+   because they can hold request data or secrets.
+2. **Restarts the container** and waits for `/up`.
+3. **Pages.** `bin/rails zimmer:web_freeze_report` runs in the worker, or in web if that fails. It
+   sends one ERROR record, which pages, and the evidence as WARN records from `zimmer-web-watchdog`
+   in the log store. An undelivered report is kept on the host and tried again every five minutes.
+
+When it holds back:
+
+| Situation | What it does |
+| --- | --- |
+| A container is booting | Not counted until it has answered `/up` once, or has been up for 15 minutes without answering |
+| A deploy cutover | Only the newest web container is checked, and a new container starts its own count. If the container is replaced or restarted while evidence is collected, the watchdog does not restart it |
+| One slow request | Any answer resets the count, and a 500 from Rails is an answer. A 502, 503 or 504 is not: that is Thruster saying Puma did not answer |
+| The process wakes up while it is examined | Paged at most hourly, not restarted |
+| Three restarts in six hours on this host | Evidence and a page, repeated hourly, and no restart |
+
+`ZIMMER_WEB_WATCHDOG_RESTART=0`, set where the installer runs, turns restarts off and keeps the
+evidence and the page. The installer also installs `gdb` on the host. If that fails the deploy
+warns, and a freeze is still recovered, with only the `/proc` evidence.
+
+The `web-watchdog-freeze` CI job runs the script against a real Ruby process frozen while it holds
+the interpreter lock.
+
 ### What changed, and why
 
 The old flow re-rendered the whole app stack into cloud-init's `user_data` — a **replace-forcing**

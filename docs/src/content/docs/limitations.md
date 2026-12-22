@@ -9168,6 +9168,20 @@ cgroup-scoped one — the incident is still written to
 
 ---
 
+## A frozen web process is restarted, and why it froze is unknown
+
+On 2026-12-21 production's web process stayed alive and answered nothing for six minutes
+([#1818](https://github.com/tadasant/zimmer/issues/1818)). No thread dump was taken, so the cause is
+not known. The [web watchdog](/operate/deploying/#the-web-watchdog-travels-with-it) restarts such a
+process and keeps its stacks, which bounds the outage and does not prevent it: detection takes two to
+three minutes, and the evidence and the boot add to that.
+
+It asks `/up`, which touches neither the database nor Redis. A web process that answers `/up` while
+its pages fail is not caught here. And the page goes out through the worker or web container, so if
+neither can run Rails the report waits on the host until one can.
+
+---
+
 ## A hung start is ended, not prevented, and not every hang is covered
 
 `AgentFirstOutput` ends a turn whose process writes nothing for five minutes, and the host watchdog

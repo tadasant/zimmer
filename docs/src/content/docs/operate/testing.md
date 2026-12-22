@@ -22,6 +22,7 @@ sidebar:
 | `image_excludes_docs` | Asserts `docs/` is absent from the image build context — see [Deploying](/operate/deploying/#the-docs-never-ship-in-the-image) |
 | `shellcheck` | ShellCheck at `--severity=info` over every tracked `*.sh` file |
 | `watchdog-fuse-hang` | `scripts/worker-watchdog-fuse_test.py` — the worker watchdog against a real FUSE mount that stops answering, as root on a throwaway runner |
+| `web-watchdog-freeze` | `scripts/web-watchdog-freeze_test.sh` — the web watchdog against a Ruby process frozen while it holds the interpreter lock, in a real container |
 | `all-checks-pass` | Aggregate gate — `needs:` every job above and fails unless each one succeeded or was skipped |
 
 ## The single branch-protection gate
