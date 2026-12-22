@@ -346,11 +346,13 @@ elif [ -n "$refusal" ]; then
   write_state "$key" "$streak" "$now"
 else
   ruby_evidence "$cid" "$full" 2>&1 | capped >>"$evidence"
-  # The evidence took a while. A deploy may have replaced the container in the meantime, and
-  # restarting one that Kamal has stopped would bring it back.
-  if [ "$(newest_container web)" != "$cid" ]; then
-    outcome="Not restarted: while the evidence was collected it was stopped, or a newer web container started."
-    title="Web process stopped answering, and its container was stopped or replaced"
+  # The evidence took a while. In the meantime a deploy may have replaced the container, and
+  # restarting one that Kamal has stopped would bring it back. Or somebody else restarted it,
+  # and it is booting.
+  if [ "$(newest_container web)" != "$cid" ] ||
+    [ "$(dk inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null)" != "$started" ]; then
+    outcome="Not restarted: while the evidence was collected it was stopped or restarted, or a newer web container started."
+    title="Web process stopped answering, and its container was stopped, restarted or replaced"
   else
     printf '%s\n' "$now" >>"$RESTARTS_FILE"
     # Written before the restart, so that a run cut short here still pages, on a later tick.

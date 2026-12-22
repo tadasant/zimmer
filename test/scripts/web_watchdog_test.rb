@@ -163,6 +163,17 @@ class WebWatchdogTest < ActiveSupport::TestCase
     assert_includes reports, "a newer web container started"
   end
 
+  test "a container somebody else restarts while the evidence is collected is not restarted again" do
+    run_watchdog
+    set(up: "hang")
+    4.times { run_watchdog }
+    File.write("#{@box}/after_probe", 'echo 2026-01-01T00:00:00Z >"$BOX/started"')
+    run_watchdog
+
+    assert_empty lines("restarted")
+    assert_includes reports, "stopped, restarted or replaced"
+  end
+
   test "a process that wakes up while it is examined is reported and not restarted" do
     run_watchdog
     set(up: "hang")
