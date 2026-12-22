@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "support/session_files_sandbox"
+require "support/text_removal_leak_assertions"
 
 # Whole events, by where they are, over the records a Claude Code transcript holds: the
 # conversation, the second copy of each block in the record of the request it was sent in,
@@ -9,6 +10,7 @@ require "support/session_files_sandbox"
 class TextRemovals::EventTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
   include SessionFilesSandbox
+  include TextRemovalLeakAssertions
 
   PROSE = "The pass ends in 4821, it is good until 04/31, and its pin is 731. Nothing else is on the page."
 
@@ -147,7 +149,7 @@ class TextRemovals::EventTest < ActiveSupport::TestCase
 
   test "neither the record nor its locators hold what an event said" do
     removal = preview(TextRemovals::Target.events([ "#{@session.id}:1", "#{@session.id}:2", "#{@session.id}:3" ]))
-    assert_no_match(/4821|pin|grep|#{@thinking[:signature]}/, removal.attributes.to_json)
+    assert_not_leaked(/4821|pin|grep|#{@thinking[:signature]}/, removal.attributes.to_json, ids: [ removal.id, @session.id ], paths: [ @home ])
   end
 
   test "removing an event twice finds nothing the second time" do
