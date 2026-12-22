@@ -1764,16 +1764,24 @@ an advisory lands.
 package pins the vulnerable version, the security-update job fails with `security_update_not_possible`
 and [pages #alerts](#ci-failure-alerts). Bumping the parent fixes it when a release allows the
 patched version. When none does, add an `overrides` entry to that directory's `package.json` and
-prove the build is unchanged. Two are in place:
+prove the build is unchanged. Three are in place:
 
 | Directory | Override | Pinned by | Proof it is safe |
 | --- | --- | --- | --- |
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
-| `docs/` | `css-what` `^8.1.0` | `css-select@5` (through `svgo@4` under `astro`), which wants `^6`; the newest `svgo` still stops at `^7` | `astro check && astro build` passes with every page's HTML unchanged, and `css-select` 5 drives selectors through `css-what` 8 |
+| `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^5`; the newest `svgo` stops at `^6`, and both of those want `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
+| `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^6`; the newest `svgo` still stops at `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
 
-`css-what` 8 is ESM-only and `css-select` 5 loads it with `require`. That needs Node 22.12 or later,
-which is already what Astro 7 requires. Remove an override once the parent's own range allows the
-patched version.
+**Override the package that asks for the vulnerable version when a newer major of it accepts the
+patched one.** The `domutils` advisory is patched through `css-select`, not through `domutils`.
+`domutils` 4 no longer exports `isTag` and its siblings, which `css-select` 5 calls through its
+default adapter, so forcing `domutils` alone makes those calls throw. The docs build stays green
+anyway, because `svgo` passes its own adapter. A passing build is not enough: call the overridden
+package directly.
+
+`css-select` 7 and `css-what` 8 are ESM-only. Astro imports them as ESM; loading `svgo` with `require`
+needs Node 22.12 or later, which is already what Astro 7 requires. Remove an override once the
+parent's own range allows the patched version.
 
 **A transitive gem Dependabot cannot patch is fixed with a conservative lock update.** Dependabot's
 bundler security job has failed with `security_update_not_possible` for gems the Gemfile does not
