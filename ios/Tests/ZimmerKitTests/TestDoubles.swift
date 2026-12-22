@@ -58,13 +58,16 @@ enum Fixtures {
     )
 
     /// A JWT-shaped string with the given `exp` (unsigned; the app never checks signatures).
-    static func jwt(exp: Date) -> String {
+    /// An Access JWT. `issued` is its `iat`, which Access always sends; nil leaves the claim out.
+    static func jwt(exp: Date, issued: Date? = nil) -> String {
         func b64(_ object: [String: Any]) -> String {
             try! JSONSerialization.data(withJSONObject: object).base64EncodedString()
                 .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
                 .replacingOccurrences(of: "=", with: "")
         }
-        return "\(b64(["alg": "RS256"])).\(b64(["exp": Int(exp.timeIntervalSince1970), "iss": "https://tadasant.cloudflareaccess.com"])).sig"
+        var claims: [String: Any] = ["exp": Int(exp.timeIntervalSince1970), "iss": "https://tadasant.cloudflareaccess.com"]
+        if let issued { claims["iat"] = Int(issued.timeIntervalSince1970) }
+        return "\(b64(["alg": "RS256"])).\(b64(claims)).sig"
     }
 
     static func form(_ request: HTTPRequest) -> [String: String] {

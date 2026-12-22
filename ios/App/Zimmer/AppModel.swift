@@ -1385,27 +1385,33 @@ final class AppModel: ObservableObject {
         guard let edge = connection.edge else { edgeExpiry = nil; return }
         let token = await edge.headers()["cf-access-token"]
         edgeExpiry = token.flatMap(CloudflareAccessCredential.expiry(of:))
-        remindToRenewEdge()
+        remindToRenewEdge(EdgeRenewalReminder.next(token: token, renewalIsHeld: await edge.renewalIsHeld()))
     }
 
     /// The reminder for this deployment's edge credential, when it is not the one already asked for.
-    private var edgeReminderAt: Date??
+    private var edgeReminder: EdgeRenewalReminder??
 
-    /// Remind the person, on the phone, to open Zimmer before the edge credential lapses
+    /// Remind the person, on the phone, to open Zimmer when that would renew the edge credential
     /// (`EdgeRenewalReminder`): a phone used only from the car never shows the screen that renews it.
-    private func remindToRenewEdge() {
+    private func remindToRenewEdge(_ reminder: EdgeRenewalReminder?) {
         guard !environment.isFixture, let deployment else { return }
-        let date = EdgeRenewalReminder.fireDate(expiry: edgeExpiry)
-        guard edgeReminderAt != .some(date) else { return }
-        edgeReminderAt = .some(date)
+        guard edgeReminder != .some(reminder) else { return }
+        edgeReminder = .some(reminder)
         let center = UNUserNotificationCenter.current()
         let id = "edge-renewal.\(deployment.id)"
         center.removePendingNotificationRequests(withIdentifiers: [id])
-        guard let date else { return }
+        guard let reminder else { return }
         let content = UNMutableNotificationContent()
-        content.title = "Open Zimmer to stay signed in"
-        content.body = "This phone's sign-in to \(deployment.origins.api.host ?? "Zimmer") ends in about a week. Open Zimmer once to renew it, so Live Mode keeps working in the car."
-        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let host = deployment.origins.api.host ?? "Zimmer"
+        switch reminder.reason {
+        case .endsInAWeek:
+            content.title = "Open Zimmer to stay signed in"
+            content.body = "This phone's sign-in to \(host) ends in about a week. Open Zimmer so it can ask for a new one, which Live Mode in the car needs."
+        case .ended:
+            content.title = "Open Zimmer to sign in again"
+            content.body = "This phone's sign-in to \(host) has ended. Open Zimmer once to renew it, so Live Mode works in the car."
+        }
+        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: reminder.date)
         let request = UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
         Task { [log] in
             do {

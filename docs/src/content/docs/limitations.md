@@ -322,11 +322,11 @@ are unobserved.
 
 ### A phone used only from the car must be opened once a month
 
-The iOS app's Cloudflare Access credential for the app host lasts 30 days (the Access application's
-session length, set in the private companion repo), and renewing it needs the sign-in sheet, which only
-the phone's own screen can show. The app renews it when a week or less is left, at launch and whenever
-Zimmer comes to the front on the phone. A phone that never shows Zimmer's screen for the last week of
-those 30 days lets it lapse, and from then on the car cannot reach Zimmer at all: every request is
+The iOS app's Cloudflare Access credential for the app host lasts as long as the Access application's
+session, which each deployment sets: 30 days on the maintainer's, 24 hours by Cloudflare's default.
+Renewing it needs the sign-in sheet, which only the phone's own screen can show. The app asks to renew
+a 30-day one when a week or less is left, at launch and whenever Zimmer comes to the front on the
+phone. A phone that never shows Zimmer's screen for the last week of those 30 days lets it lapse, and from then on the car cannot reach Zimmer at all: every request is
 refused at the edge, before Rails or its logs see it, and the call log the app would send about it is
 refused too. The app schedules a notification for an hour into that last week to say so, which helps only if
 notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
@@ -334,6 +334,18 @@ asks for the renewal once each time Zimmer comes to the front, so a sheet closed
 for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
 opening Zimmer on the phone renews it. The *Ask Zimmer* shortcut is refused the same way, and says to
 open the app and sign in.
+
+With a shorter session the phone has to be opened that much more often: about once a day for a 24-hour
+one, which is renewed in its last six hours and has no notification. Set the app host's Access session to
+30 days if the car is to be used without the phone.
+
+**Renewing early may gain nothing.** Cloudflare documents Access issuing a new credential when the old
+one expires, and while the sheet's own Access session is alive an early renewal appears to bring back
+one with the same expiry. That is inferred from repeated sign-in sheets, not from comparing two
+credentials. When it happens the app stops asking until the expiry, so the credential does lapse, and the
+car is refused from then until Zimmer is next opened on the phone. The notification then comes a minute
+after the expiry to say so. Ending the Access session first might force a new credential; that is
+untested, and could bring back the Google login.
 
 This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
 reached production, and two code reads found nothing in the Live changes of the days before that could

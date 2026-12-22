@@ -2,7 +2,7 @@ import XCTest
 @testable import ZimmerKit
 
 final class CloudflareAccessCredentialTests: XCTestCase {
-    private let goodJWT = Fixtures.jwt(exp: Date().addingTimeInterval(30 * 86_400))
+    private let goodJWT = Fixtures.jwt(exp: Date().addingTimeInterval(30 * 86_400), issued: Date())
 
     private func credential(store: EdgeTokenStore, presenter: @escaping CloudflareAccessCredential.Presenter) -> CloudflareAccessCredential {
         CloudflareAccessCredential(apiBaseURL: Fixtures.appHost, store: store, presenter: presenter)
@@ -72,12 +72,16 @@ final class CloudflareAccessCredentialTests: XCTestCase {
 
     /// A week ahead, not a day: the phone renews only when its own screen is in front, and one used
     /// from the car for days at a time let a day's window pass unseen (2026-11-26).
-    func testRefreshIsDueWithinAWeekOfExpiry() async {
+    func testRefreshOfAThirtyDayTokenIsDueWithinAWeekOfExpiry() async {
+        func thirtyDay(left: TimeInterval) -> String {
+            let exp = Date().addingTimeInterval(left)
+            return Fixtures.jwt(exp: exp, issued: exp.addingTimeInterval(-30 * 86_400))
+        }
         let refuse: CloudflareAccessCredential.Presenter = { _ in throw URLError(.cancelled) }
         let fresh = credential(store: InMemoryEdgeTokenStore(goodJWT), presenter: refuse)
-        let eightDays = credential(store: InMemoryEdgeTokenStore(Fixtures.jwt(exp: Date().addingTimeInterval(8 * 86_400))), presenter: refuse)
-        let sixDays = credential(store: InMemoryEdgeTokenStore(Fixtures.jwt(exp: Date().addingTimeInterval(6 * 86_400))), presenter: refuse)
-        let expiring = credential(store: InMemoryEdgeTokenStore(Fixtures.jwt(exp: Date().addingTimeInterval(3_600))), presenter: refuse)
+        let eightDays = credential(store: InMemoryEdgeTokenStore(thirtyDay(left: 8 * 86_400)), presenter: refuse)
+        let sixDays = credential(store: InMemoryEdgeTokenStore(thirtyDay(left: 6 * 86_400)), presenter: refuse)
+        let expiring = credential(store: InMemoryEdgeTokenStore(thirtyDay(left: 3_600)), presenter: refuse)
         let lapsed = credential(store: InMemoryEdgeTokenStore(Fixtures.jwt(exp: Date().addingTimeInterval(-60))), presenter: refuse)
         let missing = credential(store: InMemoryEdgeTokenStore(), presenter: refuse)
 
@@ -86,6 +90,118 @@ final class CloudflareAccessCredentialTests: XCTestCase {
         XCTAssertEqual(results, [false, false, true, true, true, true])
         XCTAssertEqual(CloudflareAccessCredential.expiry(of: goodJWT).map { Int($0.timeIntervalSinceNow / 86_400) }, 29)
         XCTAssertNil(CloudflareAccessCredential.expiry(of: "not-a-jwt"))
+    }
+
+    // MARK: - Renewal fits the token's own lifetime
+
+    /// A stand-in for Access with a live browser session: the sheet completes with no login. While the
+    /// token it last issued is unexpired it hands that same one back, as Cloudflare documents ("when the
+    /// application token expires, Cloudflare will automatically issue a new application token").
+    private final class FakeAccess: @unchecked Sendable {
+        enum EarlyHandoff { case sameToken, newTokenSameExpiry, newToken }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        private let lock = NSLock()
+        private let lifetime: TimeInterval
+        private let sendsIssuedAt: Bool
+        private let early: EarlyHandoff
+        private var elapsed: TimeInterval = 0
+        private var expiry: Date?
+        private var token = ""
+        private var opened = 0
+
+        init(lifetime: TimeInterval, sendsIssuedAt: Bool = true, early: EarlyHandoff = .sameToken) {
+            self.lifetime = lifetime
+            self.sendsIssuedAt = sendsIssuedAt
+            self.early = early
+        }
+
+        var now: Date { lock.withLock { start.addingTimeInterval(elapsed) } }
+        var sheets: Int { lock.withLock { opened } }
+        func advance(to elapsed: TimeInterval) { lock.withLock { self.elapsed = elapsed } }
+
+        func present(_ url: URL) -> URL {
+            lock.withLock {
+                opened += 1
+                let now = start.addingTimeInterval(elapsed)
+                let live = expiry.flatMap { $0 > now ? $0 : nil }
+                if live == nil || early != .sameToken {
+                    let exp = early == .newToken ? now.addingTimeInterval(lifetime) : live ?? now.addingTimeInterval(lifetime)
+                    expiry = exp
+                    token = Fixtures.jwt(exp: exp, issued: sendsIssuedAt ? now : nil)
+                }
+                let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+                return URL(string: "com.tadasant.zimmer:/access/callback?state=\(state)#cf_access_token=\(token)")!
+            }
+        }
+    }
+
+    /// How many sheets had opened by each visit to the phone's screen, at these moments after the first
+    /// sign-in. Each visit is a new credential over the same store, as after a relaunch or a switch of
+    /// deployment.
+    private func sheets(_ access: FakeAccess, visitsAt visits: [TimeInterval]) async throws -> [Int] {
+        let store = InMemoryEdgeTokenStore()
+        var counts: [Int] = []
+        for visit in [0] + visits {
+            access.advance(to: visit)
+            let edge = CloudflareAccessCredential(apiBaseURL: Fixtures.appHost, store: store,
+                                                  presenter: { access.present($0) }, now: { access.now })
+            try await edge.refreshIfNeeded()
+            counts.append(access.sheets)
+        }
+        return counts
+    }
+
+    private let hour: TimeInterval = 3_600
+    private let day: TimeInterval = 86_400
+
+    /// A 30-day session with under a week left, whose handoff brings back a token with the same expiry:
+    /// one sheet, however many visits and relaunches follow, until that token has expired.
+    func testARenewalThatGainsNothingIsNotAskedForAgainUntilExpiry() async throws {
+        for early in [FakeAccess.EarlyHandoff.sameToken, .newTokenSameExpiry] {
+            let first = 24 * day
+            let opened = try await sheets(FakeAccess(lifetime: 30 * day, early: early),
+                                          visitsAt: [first, first + 153, first + 249, first + 4_641, 26 * day, 29 * day, 29.9 * day,
+                                                     30 * day + 60, 31 * day])
+            XCTAssertEqual(opened, [1, 2, 2, 2, 2, 2, 2, 2, 3, 3], "\(early)")
+        }
+    }
+
+    /// A 24-hour token would be inside a fixed week's window from the moment it was issued.
+    func testAFreshShortLivedTokenDoesNotAskAgain() async throws {
+        for lifetime in [hour / 4, hour, 24 * hour, 7 * day] {
+            let opened = try await sheets(FakeAccess(lifetime: lifetime), visitsAt: [1, 60, lifetime / 2, lifetime * 0.7])
+            XCTAssertEqual(opened, [1, 1, 1, 1, 1], "a token lasting \(lifetime) s")
+        }
+    }
+
+    /// Near expiry the sheet opens once, not on every visit, even when Access hands back the same token;
+    /// and once more when that token has expired, which gets a new one.
+    func testAShortLivedTokenAsksOnceNearExpiryAndOnceWhenItHasExpired() async throws {
+        let opened = try await sheets(FakeAccess(lifetime: 24 * hour),
+                                      visitsAt: [17 * hour, 19 * hour, 20 * hour, 23 * hour, 25 * hour, 26 * hour, 40 * hour])
+        XCTAssertEqual(opened, [1, 1, 2, 2, 2, 3, 3, 3])
+    }
+
+    /// An edge that issues a new token at every handoff is renewed ahead of expiry, never lapsing.
+    func testAnEdgeThatRemintsIsRenewedBeforeExpiry() async throws {
+        let opened = try await sheets(FakeAccess(lifetime: 24 * hour, early: .newToken),
+                                      visitsAt: [12 * hour, 20 * hour, 21 * hour, 30 * hour, 39 * hour])
+        XCTAssertEqual(opened, [1, 1, 2, 2, 2, 3])
+    }
+
+    /// A 30-day token keeps the week's early renewal.
+    func testAThirtyDayTokenIsRenewedAWeekAhead() async throws {
+        let reminted = try await sheets(FakeAccess(lifetime: 30 * day, early: .newToken), visitsAt: [day, 22.9 * day, 23.1 * day, 24 * day])
+        XCTAssertEqual(reminted, [1, 1, 1, 2, 2])
+    }
+
+    /// With no `iat` there is no lifetime to fit a window to, so the token is used until it expires.
+    func testATokenWithNoIssuedAtIsRenewedOnlyOnceExpired() async throws {
+        for lifetime in [24 * hour, 30 * day] {
+            let opened = try await sheets(FakeAccess(lifetime: lifetime, sendsIssuedAt: false),
+                                          visitsAt: [1, lifetime * 0.9, lifetime - 60, lifetime + 60, lifetime + 120])
+            XCTAssertEqual(opened, [1, 1, 1, 1, 2, 2], "a token lasting \(lifetime) s")
+        }
     }
 
     func testAnAccessRefusalOfAnAPICallRunsTheHandoffAndRetriesOnce() async throws {
@@ -166,11 +282,59 @@ final class CloudflareAccessCredentialTests: XCTestCase {
     func testTheRenewalReminderComesAnHourIntoTheWindow() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let expiry = now.addingTimeInterval(30 * 86_400)
-        let date = EdgeRenewalReminder.fireDate(expiry: expiry, now: now)
-        XCTAssertEqual(date, expiry.addingTimeInterval(-7 * 86_400 + 3_600))
-        XCTAssertEqual(EdgeRenewalReminder.fireDate(expiry: expiry, now: now.addingTimeInterval(86_400)), date, "the same moment, asked later")
-        XCTAssertNil(EdgeRenewalReminder.fireDate(expiry: expiry, now: expiry.addingTimeInterval(-6 * 86_400)), "inside the window, past the moment")
-        XCTAssertNil(EdgeRenewalReminder.fireDate(expiry: nil, now: now))
+        let token = Fixtures.jwt(exp: expiry, issued: now)
+        let date = EdgeRenewalReminder.next(token: token, renewalIsHeld: false, now: now)
+        XCTAssertEqual(date, EdgeRenewalReminder(date: expiry.addingTimeInterval(-7 * 86_400 + 3_600), reason: .endsInAWeek))
+        XCTAssertEqual(EdgeRenewalReminder.next(token: token, renewalIsHeld: false, now: now.addingTimeInterval(86_400)), date, "the same moment, asked later")
+        XCTAssertNil(EdgeRenewalReminder.next(token: token, renewalIsHeld: false, now: expiry.addingTimeInterval(-6 * 86_400)), "inside the window, past the moment")
+        XCTAssertNil(EdgeRenewalReminder.next(token: nil, renewalIsHeld: false, now: now))
+    }
+
+    /// Once renewing early has gained nothing, opening Zimmer helps only after the expiry, so that is when
+    /// the reminder comes.
+    func testTheReminderComesAtTheExpiryOnceRenewingEarlyGainedNothing() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expiry = now.addingTimeInterval(6 * 86_400)
+        let token = Fixtures.jwt(exp: expiry, issued: expiry.addingTimeInterval(-30 * 86_400))
+        XCTAssertEqual(EdgeRenewalReminder.next(token: token, renewalIsHeld: true, now: now),
+                       EdgeRenewalReminder(date: expiry.addingTimeInterval(60), reason: .ended))
+        XCTAssertNil(EdgeRenewalReminder.next(token: token, renewalIsHeld: true, now: expiry.addingTimeInterval(61)))
+    }
+
+    /// A deployment with short sessions would otherwise be reminded every day or every few.
+    func testAShortLivedCredentialIsNotRemindedAbout() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for days in [1.0, 7, 14] {
+            XCTAssertNil(EdgeRenewalReminder.next(token: Fixtures.jwt(exp: now.addingTimeInterval(days * 86_400), issued: now), renewalIsHeld: false, now: now))
+        }
+        XCTAssertNil(EdgeRenewalReminder.next(token: Fixtures.jwt(exp: now.addingTimeInterval(30 * 86_400)), renewalIsHeld: false, now: now), "no iat")
+    }
+
+    /// Removing a deployment forgets the held-back renewal with the token.
+    func testForgettingClearsTheTokenAndTheHeldBackRenewal() async throws {
+        let store = InMemoryEdgeTokenStore()
+        // Issued long ago and nearly over: the handoff brings back a token already due.
+        let due = Fixtures.jwt(exp: Date().addingTimeInterval(3_600), issued: Date().addingTimeInterval(-23 * 3_600))
+        let edge = credential(store: store, presenter: handoffPresenter(token: due, opened: OpenedURLs()))
+        try await edge.login()
+        XCTAssertNotNil(store.loadFutileRenewal())
+        await edge.forget()
+        XCTAssertNil(store.load())
+        XCTAssertNil(store.loadFutileRenewal())
+    }
+
+    /// The hold is on asking ahead of expiry only: a refusal still opens the sheet at once.
+    func testARefusalStillSignsInWhileARenewalIsHeldBack() async {
+        let due = Fixtures.jwt(exp: Date().addingTimeInterval(3_600), issued: Date().addingTimeInterval(-23 * 3_600))
+        let store = InMemoryEdgeTokenStore(due)
+        store.saveFutileRenewal(CloudflareAccessCredential.expiry(of: due))
+        let edge = credential(store: store, presenter: handoffPresenter(token: goodJWT, opened: OpenedURLs()))
+        let heldBack = await edge.needsLogin()
+        XCTAssertFalse(heldBack)
+        let renewed = await edge.reauthenticate()
+        XCTAssertTrue(renewed)
+        XCTAssertEqual(store.load(), goodJWT)
+        XCTAssertNil(store.loadFutileRenewal(), "a token that is not due ends the hold")
     }
 
     func testTheRedirectGuardStopsAtAccessLoginPagesOnly() {

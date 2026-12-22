@@ -775,18 +775,28 @@ and sends it as `cf-access-token` on every machine call, never in `Authorization
 `Authorization` through untouched. The REST API takes the app's token only on the actions a
 controller names with `accepts_native_app_tokens`, and `test/config/native_app_api_coverage_test.rb`
 reads the app's Swift sources and fails unless an action behind every path the app calls accepts it. Paths are joined so that none contains `//`, which the app
-host's tunnel answers with a 404. The JWT lives about 30 days. The app
-runs the handoff again when less than a week is left, checked at launch and every time the phone's
-own screen comes to the front, or when Access refuses a call: a redirect to
-`*.cloudflareaccess.com`, which the app never follows, or a 401/403 page with `cf-access-aud`.
+host's tunnel answers with a 404.
+
+The JWT lives as long as the deployment's Access session, 24 hours by Cloudflare's default and a month
+at most. The app runs the handoff again in the last quarter of that life, a week at most: a week ahead
+for a 30-day JWT, six hours for a 24-hour one. It checks at launch and every time the phone's own
+screen comes to the front. It also runs the handoff when Access refuses a call: a redirect to
+`*.cloudflareaccess.com`, which the app never follows, or a 401/403 page with `cf-access-aud`. The life
+is the JWT's `exp` less its `iat`; without an `iat` the app waits for the expiry. Cloudflare documents
+issuing a new JWT when the old one expires, so an early handoff may bring back the one the phone has.
+When a renewal gains nothing like that, the app remembers it across relaunches and does not open the
+sheet again until the JWT has expired or Access refuses it.
 
 The handoff is a sign-in sheet, so only the phone's screen can run it. A request the car makes with
 the phone locked, or with Zimmer not in front on it, does not try to open one: it fails at once as the
 edge refusing the phone. A Live call from the car that fails this way, or because Zimmer's own sign-in
 has ended, is not retried. The car's tile says *Sign in on your phone* until you open Zimmer on the
 phone and the next tap goes through. So that it rarely comes to that, the app schedules a phone
-notification for an hour into that last week, *Open Zimmer to stay signed in*; opening Zimmer from it
-renews the credential. See [Limitations](/limitations/#a-phone-used-only-from-the-car-must-be-opened-once-a-month).
+notification for an hour into the last week of a JWT that lives 28 days or more, *Open Zimmer to stay
+signed in*; opening Zimmer from it asks for the renewal. Once an early renewal has gained nothing, the
+notification comes a minute after the expiry instead, *Open Zimmer to sign in again*, because that is
+when opening Zimmer helps. A shorter-lived JWT gets no notification,
+which would otherwise come every few days or every day. See [Limitations](/limitations/#a-phone-used-only-from-the-car-must-be-opened-once-a-month).
 
 **Then Zimmer**, as a public OAuth client of [Zimmer's authorization server](/auth/mcp-authorization-server/#tokens),
 under the built-in `zimmer-ios` client:
