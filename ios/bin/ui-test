@@ -371,33 +371,50 @@ export TEST_RUNNER_ZIMMER_UI_TEST_ARTIFACTS="$artifacts"
 # ---------------------------------------------------------------------------------------
 if [ -n "$carplay" ]; then
   printf '==> opening the Simulator'"'"'s CarPlay window\n'
-  open -a Simulator --args -CurrentDeviceUDID "$udid"
+  windows_error="$artifacts/simulator-windows-error.txt"
   simulator_windows() {
-    osascript -e 'tell application "System Events" to tell process "Simulator" to get name of every window' 2>/dev/null || true
+    osascript -e 'tell application "System Events" to tell process "Simulator" to get name of every window' 2>"$windows_error" || true
   }
-  # Polled rather than slept: a loaded runner takes longer to draw the device, and longer
-  # again to draw the car. A minute for each, then a failure that says which.
-  for _ in $(seq 1 60); do [ -n "$(simulator_windows)" ] && break; /bin/sleep 1; done
-  [ -n "$(simulator_windows)" ] || fail "the Simulator app opened no window for $udid"
-  clicked=""
-  for _ in 1 2 3; do
-    if osascript -e 'tell application "Simulator" to activate' -e 'delay 1' \
-      -e 'tell application "System Events" to tell process "Simulator" to click menu item "CarPlay" of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' \
-      >/dev/null; then clicked=1; break; fi
-    /bin/sleep 5
-  done
-  [ -n "$clicked" ] || fail "could not open the CarPlay window from the Simulator's I/O menu"
-  windows=""
-  for _ in $(seq 1 60); do
-    windows="$(simulator_windows)"
-    case "$windows" in *CarPlay*) break ;; esac
-    /bin/sleep 1
+  # Opens the app and clicks the menu item; `windows` is what it shows at the end. Fails with a
+  # reason in `why` if the car never appears. Polled rather than slept: a loaded runner takes
+  # longer to draw the device, and longer again to draw the car. Two minutes for each, by the clock,
+  # because one question to a hung Simulator takes seconds.
+  open_carplay_window() {
+    local deadline clicked=""
+    windows=""
+    open -a Simulator --args -CurrentDeviceUDID "$udid" || { why="the Simulator app did not open"; return 1; }
+    deadline=$(( SECONDS + 120 ))
+    until [ -n "$(simulator_windows)" ]; do
+      [ "$SECONDS" -lt "$deadline" ] || { why="the Simulator app opened no window for $udid"; return 1; }
+      /bin/sleep 1
+    done
+    for _ in 1 2 3; do
+      if osascript -e 'tell application "Simulator" to activate' -e 'delay 1' \
+        -e 'tell application "System Events" to tell process "Simulator" to click menu item "CarPlay" of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' \
+        >/dev/null; then clicked=1; break; fi
+      /bin/sleep 5
+    done
+    [ -n "$clicked" ] || { why="could not open the CarPlay window from the Simulator's I/O menu"; return 1; }
+    deadline=$(( SECONDS + 120 ))
+    while :; do
+      windows="$(simulator_windows)"
+      case "$windows" in *CarPlay*) return 0 ;; esac
+      [ "$SECONDS" -lt "$deadline" ] || { why="the Simulator shows no CarPlay window"; return 1; }
+      /bin/sleep 1
+    done
+  }
+  # The Simulator app sometimes stops answering at that click and lists no window from then on
+  # (both attempts of run 51054860507). No test has started, so a fresh app loses nothing. It is
+  # killed rather than quit, because quitting can shut the device down; `bootstatus` checks it is up.
+  for attempt in 1 2 3; do
+    why=""
+    if open_carplay_window; then break; fi
+    printf '    attempt %s: %s (windows: %s; %s)\n' "$attempt" "$why" "${windows:-none}" "$(tr '\n' ' ' <"$windows_error" 2>/dev/null)"
+    [ "$attempt" -lt 3 ] || fail "$why"
+    killall -9 Simulator 2>/dev/null || true
+    xcrun simctl bootstatus "$udid" -b >/dev/null
   done
   printf '    Simulator windows: %s\n' "$windows"
-  case "$windows" in
-    *CarPlay*) ;;
-    *) fail "the Simulator shows no CarPlay window" ;;
-  esac
   # The drill skips itself without this, so a smoke run that names its file is not red for
   # want of a car.
   export ZIMMER_UI_TEST_CARPLAY=1
