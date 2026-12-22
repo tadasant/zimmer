@@ -178,7 +178,7 @@ final class CarPlayDrillUITests: XCTestCase {
         openInTheCar(callIsUp: true)
         XCTAssertTrue(car.buttons["gearshape.fill"].waitForExistence(timeout: timeout), "the call goes back to the car; \(whatTheCarShowed)")
         // The fixture presses the gear on its own clock, counted from when the app hears this
-        // call screen went up, about when the drill sees the gear; `hostStall` covers the
+        // call screen went up, about when the drill sees the gear; `panelStall` covers the
         // difference.
         let gearPressed = Date().addingTimeInterval(Self.fixtureGearDelay)
         photograph("carplay-call-screen-after-the-car-came-back")
