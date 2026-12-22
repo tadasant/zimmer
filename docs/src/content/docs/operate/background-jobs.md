@@ -132,10 +132,23 @@ poller's fresh pass, `20,40 * * * * *`, fires at seconds 20 and 40 of every minu
 A five-field expression is the same thing with the seconds field pinned to `0`. So a one-minute
 cadence anywhere in the table is a choice about how often the job should run, not a limit on how
 often it could. `test/config/cron_schedule_test.rb` pins this: it reads every expression out of
-`CronSchedule::ENTRIES`, and for each six-field one it asserts fugit still fires it more than once
-a minute — and exactly 30 seconds apart for the `*/30 * * * * *` entries. A fugit upgrade that
+`CronSchedule::ENTRIES`, and for each six-field one that runs every minute it asserts fugit still
+fires it more than once a minute — and exactly 30 seconds apart for the `*/30 * * * * *` entries. A fugit upgrade that
 stopped reading the seconds field fails CI instead of silently slowing the pollers to a crawl.
 :::
+
+### Which tick a job fires on
+
+A job that runs every 2 to 30 minutes fires at second 30 of a minute that does not end in 0, such as
+`30 3-59/5 * * * *` for every 5 minutes. People and triggers start sessions on round minutes, and the
+worker that starts them is the same Ruby process that runs these jobs. A start is hundreds of short
+waits for that process's interpreter lock, and each job firing beside it makes them longer. On `*/5`,
+`*/10` and `*/15` they all landed together: 60 jobs in the first second of an hour. Spread out, it is
+25, and the number of runs in an hour is the same.
+
+Second 30 is deliberate. The check for missed ticks counts one only when another job fired at that
+exact second (or, for second 30, on the minutes either side), and seconds 0 and 30 are the two with
+jobs every minute. A job on second 25 could stop without anything noticing. `test/config/cron_schedule_test.rb` holds both rules.
 
 ### What runs where
 
@@ -1796,7 +1809,8 @@ backward index probe (about 1 ms for all 49).
 **A tick only counts if a cron manager was running to fire it.** GoodJob does not catch up the
 ticks a worker was down for, so a deploy spanning 06:00 would otherwise make every daily key a day
 late. So before a key is judged, the ticks it owes (the newest `WITNESS_PROBES`, 10) are checked
-for a **witness**: another configured key's cron row stamped with that exact fire time. The
+for a **witness**: another configured key's cron row stamped with that exact fire time, or, for a tick
+at second 30, rows on the minutes either side of it. The
 every-minute keys fire on every minute boundary, `ScheduleTriggerJob` among them, and it is not a
 singleton, so it is never refused. A tick the cron manager fired therefore has witnesses, and a
 tick that fell inside a deploy has none and is excused. The check is one index probe per key, and

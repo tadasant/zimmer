@@ -125,6 +125,30 @@ class CronScheduleTest < ActiveSupport::TestCase
                  "#{undocumented.sort.join(', ')}. Add a row to its cron table."
   end
 
+  # --- which tick ------------------------------------------------------------------
+
+  # Sessions start on round minutes, in the same process as these jobs. See PICKING A TICK
+  # in config/cron_schedule.rb.
+  test "nothing that fires a few times an hour fires on a minute ending in 0" do
+    piled_up = CronSchedule.for(:production).select do |_, entry|
+      cron = Fugit.parse_cron(entry[:cron])
+      cron.rough_frequency.between?(61, 59.minutes.to_i) && cron.minutes&.any? { |minute| (minute % 10).zero? }
+    end
+
+    assert_empty piled_up.transform_values { |entry| entry[:cron] }
+  end
+
+  test "every entry fires on a second CronFreshness has a witness for" do
+    # A tick counts as missed only when another key fired at that exact second, and only
+    # seconds 0 and 30 have keys that fire every minute. slack_trigger_poller_fresh is the
+    # exception: its class is watched through the full pass's key.
+    unwatched = CronSchedule.for(:production).reject do |_, entry|
+      (Fugit.parse_cron(entry[:cron]).seconds - [ 0, 30 ]).empty?
+    end
+
+    assert_equal [ :slack_trigger_poller_fresh ], unwatched.keys
+  end
+
   # --- what runs where -----------------------------------------------------------
 
   test "staging schedules every cron job production does, minus the declared exceptions" do
@@ -331,12 +355,20 @@ class CronScheduleTest < ActiveSupport::TestCase
         times << from
       end
 
+      # An entry whose minute field is not `*` uses the seconds field to pick its tick, not
+      # to fire faster than once a minute.
+      if parsed.minutes
+        assert fire_times.all? { |time| parsed.seconds.include?(time.sec) },
+               "#{expression.inspect} does not fire on its own seconds: #{fire_times.map { |t| t.strftime('%H:%M:%S') }.inspect}"
+        next
+      end
+
       gaps = fire_times.each_cons(2).map { |a, b| b - a }
       assert gaps.all? { |gap| gap < 60 },
              "#{expression.inspect} is six-field but fires no more than once a minute: gaps #{gaps.inspect} " \
              "(#{fire_times.map { |t| t.strftime('%H:%M:%S') }.inspect})"
 
-      # Every six-field entry in the config today is "*/30 * * * * *", and the job comments
+      # The twice-a-minute entries are "*/30 * * * * *", and the job comments
       # plus docs/operate/background-jobs.md all state 30 seconds. Pin that exact number for
       # those, while leaving a differently-spaced six-field entry free to be added above.
       next unless expression == "*/30 * * * * *"
