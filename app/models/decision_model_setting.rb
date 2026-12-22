@@ -10,10 +10,9 @@ class DecisionModelSetting < ApplicationRecord
   EDITABLE = %w[provider model challenger_provider challenger_model floors].freeze
 
   validates :feature, inclusion: { in: ->(_) { DecisionModels::FEATURES.keys } }, uniqueness: true
-  validates :provider, inclusion: { in: ->(setting) { DecisionModels.providers_for(setting.feature).keys }, message: "%{value} cannot be used for this feature" }
+  validates :provider, inclusion: { in: ->(_) { DecisionModels.providers.keys } }
   validates :model, presence: true, format: { with: /\A[\w.:\/-]{1,100}\z/ }
-  validates :challenger_provider, allow_nil: true,
-    inclusion: { in: ->(setting) { DecisionModels.providers_for(setting.feature).keys }, message: "%{value} cannot be used for this feature" }
+  validates :challenger_provider, inclusion: { in: ->(_) { DecisionModels.providers.keys } }, allow_nil: true
   validates :challenger_model, format: { with: /\A[\w.:\/-]{1,100}\z/ }, allow_nil: true
   validate :challenger_complete
   validate :floors_are_probabilities
@@ -71,7 +70,7 @@ class DecisionModelSetting < ApplicationRecord
 
   def challenger? = challenger_provider.present? && challenger_model.present?
 
-  # Whether either model is a provider that may see only Slack text and session summaries.
+  # Whether either model is a provider the Slack fast route limits to Slack text and session summaries.
   def slack_text_only?
     [ provider, challenger_provider ].any? { |name| DecisionModels.provider(name)&.const_get(:SLACK_TEXT_ONLY) }
   end

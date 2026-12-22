@@ -34,9 +34,13 @@ Choosing `typesafe`, as a feature's model or as its challenger, sends that featu
 For the Slack fast route that is the new message, plus the title, status summary and last Slack message
 of each candidate session.
 
-It never includes a session's prompt, because a prompt can carry a trigger's instructions, or a message
-typed somewhere other than Slack. When TypeSafe is either of a feature's two models, both get this narrower
+The fast route never sends TypeSafe a session's prompt, because a prompt can carry a trigger's instructions, or a message
+typed somewhere other than Slack. When TypeSafe is either of its two models, both get this narrower
 input, so the comparison stays fair. OpenAI on its own also sees each candidate's last prompt.
+
+[MCP server prediction](#mcp-server-prediction) is different: the prompt is what it asks about, so whichever
+provider you choose gets the new session's title, its agent root's name and up to 12,000 characters of its
+prompt, plus the name and description of each server it could attach.
 
 ## Challengers
 
@@ -76,8 +80,8 @@ server it could attach, whether the new session will need it.
 **It only measures.** The prediction attaches nothing and no session sees it. It runs after the session has
 started, behind Zimmer's other model calls, so it adds no wait, and only for sessions an agent starts with the `start_session` MCP tool.
 
-It runs on OpenAI only. The input is the new session's title and prompt, and no prompt goes to TypeSafe.
-Settings, MCP and REST all refuse `typesafe` for this feature.
+It can run on either provider, or on one with the other as challenger. Each of them gets the new session's
+title and prompt.
 
 The card on `/health` compares each prediction with what happened over the last 30 days:
 
