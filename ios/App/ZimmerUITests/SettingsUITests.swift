@@ -144,10 +144,7 @@ final class SettingsUITests: XCTestCase {
     /// a Form row off screen is not in the accessibility tree: scroll down until the section is
     /// there, loading or loaded, then wait for the banner that replaces its spinner.
     private func openSettings(_ app: XCUIApplication) {
-        let settings = app.buttons["more.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: timeout))
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: timeout), "Settings opened")
+        openSettingsFromMore(app, timeout: timeout)
         let banner = app.staticTexts["settings.defaults.banner"]
         let loading = app.descendants(matching: .any)["settings.loading"]
         for _ in 0..<8 {
