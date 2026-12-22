@@ -441,7 +441,7 @@ uses them.
 Seventeen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
 are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
 time because a pull request runs every UI test class it touches, and all of them do not fit in the
-`ios` job's budget.
+`ios_smoke` job's budget.
 
 `BoardStaysCurrentUITests` waits with no late look, because there the clock is part of what is tested:
 it gives a row five seconds to go, to tell a read on return from the fifteen-second poll, and a late
@@ -1431,7 +1431,7 @@ silently stop firing forever. A loud failure beats a silent one.)
 
 `timed_out` in `alert-ci-failure.yml`'s allowlist does not catch a job that hits its own `timeout-minutes`. GitHub concluded such a run `cancelled`, twice, on [run 41991046159](https://github.com/tadasant/zimmer/actions/runs/41991046159), even though `all-checks-pass` failed. That was a pull request. On `main` the same cut-off would page nobody and would not reach the re-run script, which is inferred, because no such run on `main` has been seen. `ios-ui-tests.yml` records the same thing costing four days of post-merge coverage.
 
-The `ios` job is the likely place for it, because its smoke run grows with every UI test file a pull request touches, and nothing bounds that. Six files needed more than 45 minutes, so its budget is 75, but a wider change can still pass that.
+The `ios_smoke` job is the likely place for it, because its smoke run grows with every UI test file a pull request touches, and nothing bounds that. Six files needed more than 45 minutes, so its budget is 75, but a wider change can still pass that.
 
 ### A queued run that never starts is never alerted on
 
@@ -1448,8 +1448,8 @@ job.
 
 ### A hosted macOS runner shortage reddens `main` for up to three hours
 
-The `ios` job, the `ios-ui-tests.yml` shards and TestFlight's `upload` run on GitHub-hosted
-`xcode-27`, and the CarPlay drill on `macos-26` (both macOS arm64), and GitHub is sometimes short of macOS arm64 capacity. A job that
+The `ios` job and TestFlight's `upload` run on GitHub-hosted `xcode-27`, and every job that boots a
+simulator (`ios_smoke`, the `ios-ui-tests.yml` shards, the CarPlay drill) on `macos-26`. Both are macOS arm64, and GitHub is sometimes short of macOS arm64 capacity. A job that
 waits about 15 minutes without a runner is given up by GitHub, and nothing in this repo can change
 that wait. The run concludes `failure` even though no code is wrong. The job itself shows as
 `cancelled`, like a superseded one; the annotation "The job was not acquired by Runner of type
@@ -1474,14 +1474,24 @@ re-runs it once; a second loss pages without saying why either. GitHub's annotat
 whether its host failed or the job starved the runner of memory or CPU, so a change that makes a job
 starve its runner only some of the time gets the same free retry and may never page.
 
-### An `xcode-27` image can lose its simulator runtime
+### The UI tests run on iOS 26, and TestFlight ships an iOS 27 SDK build
 
-Image `20261112.0361` unmounted the iOS simulator runtime while a simulator booted
-([runner-images#15334](https://github.com/actions/runner-images/issues/15334)); GitHub rolled it back
-on 2026-11-16. The same host OS is back in `20261119.0378`, which GitHub expects to be fixed. For an
-`ios` job or UI shard that dies at boot with a missing runtime, check the `Image:` version in its log
-first: `alert-ci-failure.yml` re-runs only jobs that never got a runner, or whose runner GitHub lost
-mid-job.
+Every job that boots a simulator runs on `macos-26`, with Xcode 26 and an iOS 26 simulator. On the
+`xcode-27` image `20261216.0451` a booted simulator keeps the runner overloaded
+([runner-images#15553](https://github.com/actions/runner-images/issues/15553)): in
+[run 50970064981](https://github.com/tadasant/zimmer/actions/runs/50970064981) every UI shard ran out
+its time or lost its runner, twice. The `ios` job still archives the app with the iOS 27 SDK on every
+pull request, and `testflight.yml` uploads that build, so it is compiled and never driven. A layout or
+behavior that iOS 27, or linking against its SDK, changes is first seen on a phone. One such crash,
+in the deployment switcher, was caught by a UI shard while the shards ran on iOS 27
+([#1680](https://github.com/tadasant/zimmer/pull/1680)); on iOS 26 they would not have seen it.
+
+The app and its UI tests must also compile with the iOS 26 SDK. An iOS 27-only symbol, even behind
+`if #available`, fails these jobs unless a compile-time check keeps it out.
+
+To go back once GitHub ships a fixed image, change `runs-on` in `ios_smoke` and in the `ui-test`
+shards to `xcode-27`, and dispatch `ios-ui-tests.yml` on the branch more than once: the stall is
+intermittent.
 
 ### The trigger-poll liveness alarm depends on Redis, and fails quiet
 

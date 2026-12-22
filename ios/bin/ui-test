@@ -9,7 +9,7 @@
 #
 # Its own script rather than YAML, for the reason every other check here is a script: a
 # check that exists only in a workflow cannot be run by hand and will rot. The
-# `ios-ui-tests.yml` workflow's whole body is a call to this, and the `ios` job in `ci.yml`
+# `ios-ui-tests.yml` workflow's whole body is a call to this, and the `ios_smoke` job in `ci.yml`
 # calls exactly the same line.
 #
 # NOTHING HERE SIGNS ANYTHING and nothing here holds a credential: a simulator build needs

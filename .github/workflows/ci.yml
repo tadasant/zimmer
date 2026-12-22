@@ -596,7 +596,7 @@ jobs:
       pull-requests: read
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
-      # The UI test files this change touches, space-separated, so the `ios` job's smoke run
+      # The UI test files this change touches, space-separated, so the `ios_smoke` job's run
       # also runs the classes they declare. Empty whenever the answer above was a guess.
       ui_tests: ${{ steps.filter.outputs.ui_tests }}
     steps:
