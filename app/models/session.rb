@@ -1337,9 +1337,10 @@ class Session < ApplicationRecord
     transcript_source.parse_events(transcript)
   end
 
-  # The newest event of type "assistant", read from the end so that only the lines after it
-  # are looked at. The monitoring loop asks after every write, and parsing a 5 MB transcript
-  # to answer took over 0.1s of CPU.
+  # The newest event of type "assistant", read from the end so that a Claude Code transcript
+  # is parsed no further back than that. (Codex and Pi write no such event, so theirs is
+  # searched to the start.) The monitoring loop asks after every write, and parsing a 5 MB
+  # transcript to answer took over 0.1s of CPU.
   #
   # @return [Hash, nil]
   def last_assistant_event

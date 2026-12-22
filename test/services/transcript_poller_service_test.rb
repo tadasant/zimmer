@@ -13,6 +13,25 @@ class TranscriptPollerServiceTest < ActiveSupport::TestCase
     Turbo::StreamsChannel.stubs(:broadcast_remove_to)
   end
 
+  # Every poll that runs hooks must hand them the events of the content it hands them: the PR
+  # hook drops a fork's inherited events by position. Checked around every test in this file,
+  # so the carryover, recovery and re-keyed polls below are all covered.
+  setup do
+    @hook_runs = hook_runs = []
+    TranscriptHooks::Executor.define_singleton_method(:new) do |**options|
+      hook_runs << options
+      super(**options)
+    end
+  end
+
+  teardown do
+    TranscriptHooks::Executor.singleton_class.remove_method(:new)
+    @hook_runs.each do |run|
+      hook = TranscriptHooks::BaseHook.new(**run.except(:parsed_transcript))
+      assert_equal hook.send(:parsed_transcript), run.fetch(:parsed_transcript)
+    end
+  end
+
   # === Broadcast spacing is derived from the cable poll window (#108) ===
 
   test "broadcast spacing is derived from the cable adapter's polling interval" do

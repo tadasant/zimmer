@@ -27,6 +27,17 @@ class SessionLastAssistantEventTest < ActiveSupport::TestCase
     assert_nil Session.new(agent_runtime: "claude_code").last_assistant_event
   end
 
+  test "is nil for a Codex or Pi transcript, as their events have another shape" do
+    line = { "type" => "response_item", "payload" => { "role" => "assistant" } }.to_json
+    %w[codex pi].each { |runtime| assert_nil Session.new(agent_runtime: runtime, transcript: line).last_assistant_event }
+  end
+
+  test "reads a legacy transcript stored as an array" do
+    session = Session.new(agent_runtime: "claude_code")
+    session.stubs(:transcript).returns([ EARLIER, ASSISTANT, { "type" => "user" } ])
+    assert_equal ASSISTANT, session.last_assistant_event
+  end
+
   test "stops at the newest one instead of parsing the rest" do
     session = Session.new(agent_runtime: "claude_code", transcript: "#{EARLIER.to_json}\n" * 200 + ASSISTANT.to_json)
     JSON.expects(:parse).once.returns(ASSISTANT)
