@@ -613,7 +613,8 @@ class StatusSummaryBackstopJobTest < ActiveJob::TestCase
     entry = CronSchedule::ENTRIES.values.find { |e| e[:class] == "StatusSummaryBackstopJob" }
 
     assert entry, "StatusSummaryBackstopJob should still be on the cron schedule"
-    assert_equal "*/#{StatusSummaryBackstopJob::SWEEP_INTERVAL.to_i / 60} * * * *", entry[:cron]
+    cron = Fugit.parse_cron(entry[:cron])
+    assert_equal [ StatusSummaryBackstopJob::SWEEP_INTERVAL.to_i ] * 2, [ cron.rough_frequency, cron.brute_frequency.delta_max ]
   end
 
   # A session the sweep has already spent a slot on, whose repair did not land,

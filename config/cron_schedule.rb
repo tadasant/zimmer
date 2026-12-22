@@ -52,6 +52,21 @@ module CronSchedule
   # would drop on the floor.
   ENTRY_KEYS = (GOOD_JOB_KEYS + OPTIONAL_GOOD_JOB_KEYS + %i[environments cron_overrides freshness_exempt]).freeze
 
+  # PICKING A TICK
+  # --------------
+  # An entry that fires more than once an hour, and less than once a minute, stays off
+  # minutes ending in 0. People and triggers start sessions on round minutes, and the
+  # worker is one Ruby process: a start is hundreds of short waits for its interpreter
+  # lock, and every job that fires beside it makes each of them longer. With everything on
+  # `*/5`, `*/10` and `*/15`, 60 jobs were due in the first second of an hour. Only what
+  # starts sessions, or answers people, belongs on the minute itself, so these fire at
+  # second 30 of a minute of their own.
+  #
+  # Second 30 and not any other: CronFreshness counts a tick as missed only when another
+  # key fired at that exact second, and two keys fire at second 30 of every minute. An
+  # entry on second 25 would stop firing without anything noticing.
+  # `test/config/cron_schedule_test.rb` holds the line.
+  #
   # Every entry:
   #
   #   cron:            the schedule. Five-field, or six-field for seconds resolution --
@@ -91,7 +106,7 @@ module CronSchedule
       environments: %i[production staging development]
     },
     cleanup_orphaned_sessions: {
-      cron: "*/5 * * * *", # Every 5 minutes
+      cron: "30 1-59/5 * * * *", # Every 5 minutes
       class: "CleanupOrphanedSessionsJob",
       description: "Cleanup orphaned sessions every 5 minutes",
       environments: %i[production staging development]
@@ -117,7 +132,7 @@ module CronSchedule
     # producers that archived or failed, and brings the producer back when one
     # conflicts. Per-session cadence lives in Github::OrphanedPrConflictSweep.
     github_orphaned_pr_conflict_sweep: {
-      cron: "*/2 * * * *", # Every 2 minutes
+      cron: "30 1-59/2 * * * *", # Every 2 minutes
       class: "GithubOrphanedPrConflictSweepJob",
       description: "Revive archived or failed sessions whose open PR has a merge conflict",
       environments: %i[production staging development]
@@ -136,37 +151,37 @@ module CronSchedule
     # approval gate is down when it isn't. Unprobed reads as healthy, which is the honest
     # default here. Run it by hand (`ElicitationEndpointHealthCheckJob.new.perform`).
     elicitation_endpoint_health_check: {
-      cron: "*/5 * * * *", # Every 5 minutes
+      cron: "30 3-59/5 * * * *", # Every 5 minutes
       class: "ElicitationEndpointHealthCheckJob",
       description: "Probe the MCP approval (elicitation) endpoint agents are pointed at",
       environments: %i[production staging]
     },
     token_usage_ingestion: {
-      cron: "*/10 * * * *", # Every 10 minutes
+      cron: "30 4-59/10 * * * *", # Every 10 minutes
       class: "TokenUsageIngestionJob",
       description: "Sweep recent transcripts into the token-spend ledger",
       environments: %i[production staging]
     },
     cycle_time_sweep: {
-      cron: "*/15 * * * *", # Every 15 minutes; one indexed query once history is covered
+      cron: "30 3-59/15 * * * *", # Every 15 minutes; one indexed query once history is covered
       class: "CycleTimeSweepJob",
       description: "Compute the Cycle Time row of every settled session hierarchy the archive hook missed, and backfill the last 60 days",
       environments: %i[production staging development]
     },
     pi_provider_key_sweep: {
-      cron: "*/15 * * * *", # Every 15 minutes; one EXISTS query while the feature is off
+      cron: "30 4-59/15 * * * *", # Every 15 minutes; one EXISTS query while the feature is off
       class: "PiProviderKeySweepJob",
       description: "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned",
       environments: %i[production staging development]
     },
     github_app_session_token_refresh: {
-      cron: "*/10 * * * *", # Every 10 minutes; one EXISTS query while nothing is minted
+      cron: "30 6-59/10 * * * *", # Every 10 minutes; one EXISTS query while nothing is minted
       class: "GithubAppSessionTokenRefreshJob",
       description: "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone",
       environments: %i[production staging development]
     },
     token_usage_backfill: {
-      cron: "*/5 * * * *", # Every 5 minutes; a no-op once history has been swept
+      cron: "30 3-59/5 * * * *", # Every 5 minutes; a no-op once history has been swept
       class: "TokenUsageBackfillJob",
       description: "Sweep the whole transcript corpus into the ledger once, a slice at a time, so history needs no shell on the box",
       environments: %i[production staging]
@@ -176,25 +191,25 @@ module CronSchedule
     # back promptly, and 2 minutes against a 90-second slice budget is the
     # cadence that keeps a long sliced task moving without ever overlapping.
     post_deploy_tasks: {
-      cron: "*/2 * * * *",
+      cron: "30 1-59/2 * * * *",
       class: "PostDeployTaskJob",
       description: "Run the one-time post-deploy tasks in db/post_deploy, so an ops step ships with the deploy instead of needing a shell",
       environments: %i[production staging development]
     },
     experimental_flag_backfill: {
-      cron: "*/15 * * * *", # Every 15 minutes; an indexed anti-join that writes nothing once history is labelled
+      cron: "30 7-59/15 * * * *", # Every 15 minutes; an indexed anti-join that writes nothing once history is labelled
       class: "ExperimentalFlagBackfillJob",
       description: "Label pre-tracking sessions with what each experimental setting was, so the Costs experiment report has history",
       environments: %i[production staging development]
     },
     cli_status_refresh: {
-      cron: "*/2 * * * *", # Every 2 minutes
+      cron: "30 1-59/2 * * * *", # Every 2 minutes
       class: "CliStatusRefreshJob",
       description: "Refresh CLI tool status cache (gh, claude, fly)",
       environments: %i[production staging development]
     },
     catalog_refresh: {
-      cron: "*/15 * * * *", # Every 15 minutes
+      cron: "30 6-59/15 * * * *", # Every 15 minutes
       class: "CatalogRefreshJob",
       description: "Refresh catalog repo (skills, servers, agent roots) from tadasant/zimmer-catalog",
       environments: %i[production staging development]
@@ -306,7 +321,7 @@ module CronSchedule
     # Not in development: the GitHub poller is not scheduled there, so its heartbeat would
     # be seeded on any box with a gh credential and then read as a stall every five minutes.
     trigger_poller_liveness_check: {
-      cron: "*/5 * * * *", # Every 5 minutes — catches a silent poller freeze within a threshold plus one tick
+      cron: "30 2-59/5 * * * *", # Every 5 minutes — catches a silent poller freeze within a threshold plus one tick
       class: "TriggerPollerLivenessCheckJob",
       description: "Alert when the Slack or GitHub trigger poller has silently stopped polling",
       environments: %i[production staging]
@@ -318,25 +333,25 @@ module CronSchedule
       environments: %i[production staging development]
     },
     refresh_mcp_oauth_tokens: {
-      cron: "*/30 * * * *", # Every 30 minutes
+      cron: "30 13-59/30 * * * *", # Every 30 minutes
       class: "RefreshMcpOauthTokensJob",
       description: "Proactively refresh MCP OAuth tokens before they expire",
       environments: %i[production staging development]
     },
     token_broker_sweep: {
-      cron: "*/5 * * * *", # Every 5 minutes
+      cron: "30 1-59/5 * * * *", # Every 5 minutes
       class: "TokenBrokerSweepJob",
       description: "Revoke brokered session tokens left live at rest, retry failed revocations, expire the rest",
       environments: %i[production staging development]
     },
     refresh_x_oauth_tokens: {
-      cron: "*/15 * * * *", # Every 15 minutes (X access tokens live ~2h)
+      cron: "30 8-59/15 * * * *", # Every 15 minutes (X access tokens live ~2h)
       class: "RefreshXOauthTokensJob",
       description: "Proactively refresh X (Twitter) OAuth access tokens before they expire",
       environments: %i[production staging development]
     },
     transcript_archive: {
-      cron: "*/10 * * * *", # Every 10 minutes
+      cron: "30 2-59/10 * * * *", # Every 10 minutes
       class: "TranscriptArchiveJob",
       description: "Incrementally build/update transcript archive zip file",
       environments: %i[production staging development]
@@ -348,13 +363,13 @@ module CronSchedule
       environments: %i[production staging development]
     },
     cleanup_expired_elicitations: {
-      cron: "*/5 * * * *", # Every 5 minutes
+      cron: "30 4-59/5 * * * *", # Every 5 minutes
       class: "CleanupExpiredElicitationsJob",
       description: "Expire pending elicitations past their expiration time",
       environments: %i[production staging development]
     },
     cleanup_runtime_login_attempts: {
-      cron: "*/5 * * * *", # Every 5 minutes
+      cron: "30 1-59/5 * * * *", # Every 5 minutes
       class: "CleanupRuntimeLoginAttemptsJob",
       description: "Reap orphaned UI login attempts and prune old terminal rows",
       environments: %i[production staging]
@@ -376,7 +391,7 @@ module CronSchedule
     # ten minutes of rows that just aged out and returns its thread in well under a
     # second.
     log_retention: {
-      cron: "*/10 * * * *",
+      cron: "30 7-59/10 * * * *",
       class: "LogRetentionJob",
       description: "Delete log rows past their retention window, so the logs table is bounded by time rather than by fleet activity",
       environments: %i[production staging development]
@@ -387,20 +402,20 @@ module CronSchedule
     # Inert unless TRANSCRIPT_PURGE_ENABLED, storage and capacity are all set. Offset from
     # transcript_copy so the two maintenance slices do not start together.
     transcript_purge: {
-      cron: "8-59/10 * * * *",
+      cron: "30 8-59/10 * * * *",
       class: "TranscriptPurgeJob",
       description: "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true",
       environments: %i[production staging development]
     },
     # Every 5 minutes: a confirmed removal whose job was lost is waiting on nothing else.
     text_removal_sweep: {
-      cron: "3-59/5 * * * *",
+      cron: "30 3-59/5 * * * *",
       class: "TextRemovalSweepJob",
       description: "Restart a confirmed text removal whose job was lost, and expire previews nobody confirmed",
       environments: %i[production staging development]
     },
     transcript_copy: {
-      cron: "5-59/10 * * * *",
+      cron: "30 5-59/10 * * * *",
       class: "TranscriptCopyJob",
       description: "Copy transcripts of sessions archived a week ago to object storage, verified; deletes nothing and is off until a bucket is configured",
       environments: %i[production staging development]
@@ -434,7 +449,7 @@ module CronSchedule
       environments: %i[production staging development]
     },
     status_summary_backstop: {
-      cron: "*/5 * * * *", # Every 5 minutes — StatusSummaryBackstopJob::SWEEP_INTERVAL derives its budget from this
+      cron: "30 2-59/5 * * * *", # Every 5 minutes — StatusSummaryBackstopJob::SWEEP_INTERVAL derives its budget from this
       class: "StatusSummaryBackstopJob",
       description: "Re-run a status-summary generation that never landed, for sessions already at rest",
       environments: %i[production staging]
@@ -446,7 +461,7 @@ module CronSchedule
       environments: %i[production staging]
     },
     quota_reset_checker: {
-      cron: "*/15 * * * *", # Every 15 minutes
+      cron: "30 9-59/15 * * * *", # Every 15 minutes
       class: "QuotaResetCheckerJob",
       description: "Check if quota-exceeded accounts have reset and restore them to active",
       environments: %i[production staging]
@@ -476,19 +491,19 @@ module CronSchedule
       environments: %i[production staging]
     },
     slack_fast_route_scoring: {
-      cron: "*/10 * * * *", # Every 10 minutes — a router needs a few minutes to route; a verdict is not urgent
+      cron: "30 9-59/10 * * * *", # Every 10 minutes — a router needs a few minutes to route; a verdict is not urgent
       class: "SlackFastRouteScoringJob",
       description: "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message",
       environments: %i[production staging]
     },
     spot_ceiling_sweep: {
-      cron: "*/5 * * * *", # Every 5 minutes — quota readings land every 15, so this is not the bound
+      cron: "30 2-59/5 * * * *", # Every 5 minutes — quota readings land every 15, so this is not the bound
       class: "SpotCeilingSweepJob",
       description: "Pause running spot sessions when a quota window reaches its target, and resume them when it falls",
       environments: %i[production staging]
     },
     spot_hold_sweep: {
-      cron: "*/5 * * * *", # Every 5 minutes; SpotSessionHold::OVERDUE_GRACE is what bounds staleness
+      cron: "30 1-59/5 * * * *", # Every 5 minutes; SpotSessionHold::OVERDUE_GRACE is what bounds staleness
       class: "SpotHoldSweepJob",
       description: "Put held spot sessions back on the re-check ladder when their re-check never fired",
       environments: %i[production staging]
@@ -498,7 +513,7 @@ module CronSchedule
     # full of `waiting` rows left over from testing, and a sweep that woke all of
     # them at once would be a surprising way to spend an afternoon's tokens.
     stalled_start_sweep: {
-      cron: "*/5 * * * *", # Every 5 minutes; StalledSessionStart::GRACE is what bounds staleness
+      cron: "30 3-59/5 * * * *", # Every 5 minutes; StalledSessionStart::GRACE is what bounds staleness
       class: "StalledStartSweepJob",
       description: "Re-enqueue the first turn of a session that has been waiting to start with no job behind it",
       environments: %i[production staging]
@@ -507,7 +522,7 @@ module CronSchedule
     # sessions, which spends quota, and a developer's database is full of
     # `waiting` rows that will never have a wake armed against them.
     stranded_sleep_sweep: {
-      cron: "*/5 * * * *", # Every 5 minutes; StrandedSleepRescue::GRACE is what bounds staleness
+      cron: "30 4-59/5 * * * *", # Every 5 minutes; StrandedSleepRescue::GRACE is what bounds staleness
       class: "StrandedSleepSweepJob",
       description: "Resume a session asleep in waiting on a wake-up that can never fire",
       environments: %i[production staging]
@@ -534,7 +549,7 @@ module CronSchedule
       environments: %i[production staging]
     },
     burn_rate_recompute: {
-      cron: "*/20 * * * *", # Every 20 minutes — the ledger only lands every 10, so this is not the bound
+      cron: "30 17-59/20 * * * *", # Every 20 minutes — the ledger only lands every 10, so this is not the bound
       class: "BurnRateRecomputeJob",
       description: "Recompute the $/min burn rate of every harness+model combination from the token ledger",
       environments: %i[production staging]
@@ -546,25 +561,25 @@ module CronSchedule
       environments: %i[production staging]
     },
     quota_capacity_calibration: {
-      cron: "*/15 * * * *", # Every 15 minutes, matching the cadence quota snapshots land at
+      cron: "30 11-59/15 * * * *", # Every 15 minutes, matching the cadence quota snapshots land at
       class: "QuotaCapacityCalibrationJob",
       description: "Re-estimate what each Claude quota window is worth in Opus dollars, from spend over that window",
       environments: %i[production staging]
     },
     account_rebalance: {
-      cron: "*/5 * * * *", # Every 5 minutes — the idle window is an hour, so this is not the bound
+      cron: "30 3-59/5 * * * *", # Every 5 minutes — the idle window is an hour, so this is not the bound
       class: "AccountRebalanceJob",
       description: "Move an idle Claude Code pool onto its best-scoring account once the prompt cache has expired",
       environments: %i[production staging]
     },
     claude_usage_sampler: {
-      cron: "*/15 * * * *", # Every 15 minutes
+      cron: "30 12-59/15 * * * *", # Every 15 minutes
       class: "ClaudeUsageSamplerJob",
       description: "Sample the serving Claude account's quota, plus any spare whose reading has gone stale, so the pool average the spot gate decides on is fresh",
       environments: %i[production staging]
     },
     refresh_runtime_auth_tokens: {
-      cron: "*/5 * * * *", # Every 5 minutes (min rotation_interval across runtimes)
+      cron: "30 4-59/5 * * * *", # Every 5 minutes (min rotation_interval across runtimes)
       class: "RefreshRuntimeAuthTokensJob",
       description: "Proactively refresh runtime login-credential tokens before they expire (fans out per runtime)",
       environments: %i[production staging development]
@@ -609,7 +624,7 @@ module CronSchedule
       environments: %i[production staging]
     },
     zombie_reaper: {
-      cron: "*/5 * * * *", # Every 5 minutes
+      cron: "30 2-59/5 * * * *", # Every 5 minutes
       class: "ZombieReaperJob",
       description: "Reap zombie subprocesses left by agent sessions (defense in depth alongside tini init shim)",
       environments: %i[production staging development]
@@ -617,7 +632,7 @@ module CronSchedule
     # A no-op wherever no App Store Connect key resolves. Staging keeps the entry so a
     # key set there is collected.
     testflight_feedback_poll: {
-      cron: "*/15 * * * *", # Every 15 minutes — three App Store Connect reads, plus one per crash log still awaited
+      cron: "30 13-59/15 * * * *", # Every 15 minutes — three App Store Connect reads, plus one per crash log still awaited
       class: "TestflightFeedbackPollJob",
       description: "Pull new TestFlight crash (with crash logs) and screenshot feedback for the iOS app from App Store Connect",
       environments: %i[production staging]
@@ -629,7 +644,7 @@ module CronSchedule
       environments: %i[production staging]
     },
     system_health_monitor: {
-      cron: "*/2 * * * *", # Every 2 minutes
+      cron: "30 1-59/2 * * * *", # Every 2 minutes
       class: "SystemHealthMonitorJob",
       description: "Alert when the GoodJob queue backlog is critical, or a cron key has stopped producing jobs (sustained across checks)",
       environments: %i[production staging development]
