@@ -550,12 +550,12 @@ class AirPrepareService
   # app's and the result is installed as the session (SessionUid::PrepareStage).
   def prepare!
     guard_injected_files!
-    write_env_file!
+    step(:secrets) { write_env_file! }
     in_stage do
-      run_air_prepare!
+      step(:air) { run_air_prepare! }
       adopt_session_servers!
       begin
-        post_processor.post_process!
+        step(:config) { post_processor.post_process! }
       rescue SecretsInterpolator::MissingVariableError => e
         # A ${VAR} Zimmer resolves after AIR is the same configuration problem as
         # one AIR could not resolve, so it fails the session the same graceful way
@@ -601,10 +601,22 @@ class AirPrepareService
     post_processor.brokered_token_result
   end
 
+  # How long the steps of this prepare took, for SessionStartupStages.
+  def step_seconds
+    @step_seconds ||= {}
+  end
+
   # npx servers of this prepare that start from a ready install (NpxInstallPool).
   attr_reader :ready_npx_installs
 
   private
+
+  def step(name)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    yield
+  ensure
+    step_seconds[name] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+  end
 
   # Not into a clone an isolated session owns: the copies belong to the app's user.
   def place_ready_npx_installs!

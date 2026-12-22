@@ -80,6 +80,7 @@ class AirPrepareServiceTest < ActiveSupport::TestCase
     NpxInstallPool.expects(:place!).with(installs).returns(1)
     service.prepare!
     assert_equal 1, service.ready_npx_installs
+    assert_equal %i[secrets air config], service.step_seconds.keys
 
     SessionUid::PrepareStage.stubs(:needed?).returns(true)
     NpxInstallPool.expects(:place!).never

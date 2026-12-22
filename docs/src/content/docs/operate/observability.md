@@ -70,8 +70,9 @@ wait.
 ### How long each turn took to start
 
 Every agent turn logs one `[SessionStartup]` line once its process is running: the total, then the time
-in each stage (`queued`, `clone`, `prepare`, `context`, `spawn`), the CPU time the job's thread used,
-and the agent root. A start of five seconds or more is a WARN. A faster one is an INFO record enqueued
+in each stage (`queued`, `resume`, `clone`, `prepare`, `context`, `spawn`), the steps of the prepare
+(`prepare_secrets`, `prepare_air`, `prepare_config`), the CPU time the job's thread used, and the agent
+root. A start of five seconds or more is a WARN. A faster one is an INFO record enqueued
 directly, because a WARN-only stream holds only the slow starts and a median taken from it is several
 times too high.
 
@@ -81,7 +82,7 @@ deployment.environment:production "[SessionStartup]" "clone="
   | stats count() n, quantile(0.5, total) p50, quantile(0.9, total) p90, quantile(0.5, prepare) prepare_p50
 ```
 
-Only a first turn has `clone=`. A slow start with little `cpu` was waiting. See
+Only a first turn has `clone=`, and only a later one has `resume=`. A slow start with little `cpu` was waiting. See
 [Threads share one interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
 
 ### The iOS app's call log

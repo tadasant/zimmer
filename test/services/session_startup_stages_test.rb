@@ -25,6 +25,19 @@ class SessionStartupStagesTest < ActiveSupport::TestCase
     assert_in_delta 7.5, stages.total, 0.1
   end
 
+  test "a later turn's takeover and the steps of its prepare are reported" do
+    SessionStartupStages.stubs(:now).returns(0.0, 0.5, 2.5)
+    stages = SessionStartupStages.new(session_id: 7)
+    log = Lines.new
+
+    stages.mark(:resume)
+    stages.prepare_steps({ secrets: 1.2, air: 0.4 })
+    stages.mark(:prepare)
+    stages.report(log)
+
+    assert_match(/total=2500ms resume=500ms prepare=2000ms prepare_secrets=1200ms prepare_air=400ms cpu=/, log.lines.sole.last)
+  end
+
   test "a stage the turn skipped is left out, and an unknown queue time is not reported as zero" do
     SessionStartupStages.stubs(:now).returns(10.0, 10.2)
     stages = SessionStartupStages.new(session_id: 7)
