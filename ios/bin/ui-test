@@ -268,8 +268,8 @@ fi
 # they reach every target. `ios/bin/testflight` builds the archive that ships.
 #
 # The CarPlay drill keeps the optimised package. With the debug one it failed two of its first
-# four runs, each on Zimmer or the car answering half a minute late, where the optimised one had
-# passed some twenty in a row. Nothing shows the build is why; see limitations.md.
+# four runs, each on Zimmer or the car answering half a minute late or more, where the optimised
+# one had passed some twenty in a row. Nothing shows the build is why; see limitations.md.
 package_build=(ONLY_ACTIVE_ARCH=YES)
 [ -n "$carplay" ] || package_build+=(SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile)
 printf '==> building for testing\n'

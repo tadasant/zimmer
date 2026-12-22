@@ -525,7 +525,7 @@ Apart from a tap's wait for its answer, above, and the retries' 30 and 90, the o
 
 A Back on the phone can leave no mark at all. In [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2) the drill's Back on Live's thread came about two seconds after the thread had followed New's conversation, by an animated push. The screen recording shows no pop from the tap to the failure 22 seconds later, and the tree XCUITest read for the tap still held the thread that had been replaced. That fits UIKit dropping a Back while a push is still finishing, but nothing logged the push's end, so it is not proven. A thread that is replaced (New conversation, its call moving, or its conversation ending) is replaced in place, with no push. Live's screen writes each move of its path to the app log and the drill's record (`live path [old] -> [new]`), and the drill makes its Back again only when Live never went to its list.
 
-With ZimmerKit built unoptimised the drill failed two of its first four runs, on the same commit. In [run 51066700156](https://github.com/tadasant/zimmer/actions/runs/51066700156) Zimmer on the phone stopped answering XCUITest four seconds after the car was unplugged, for over 90 seconds. In [run 51066698502](https://github.com/tadasant/zimmer/actions/runs/51066698502) the scene connected 35 seconds after the tap on the icon, and by the second tap the icon was gone. Across the drills compared, the app answered XCUITest as fast in either build, so the build is a suspect and not a known cause. The drill's build keeps the package optimised, which costs it about two minutes. If it fails this way again, the build was not why.
+With ZimmerKit built unoptimised the drill failed two of its first four runs, on the same commit. In [run 51066700156](https://github.com/tadasant/zimmer/actions/runs/51066700156) Zimmer on the phone stopped answering XCUITest four seconds after the car was unplugged, for over 90 seconds. In [run 51066698502](https://github.com/tadasant/zimmer/actions/runs/51066698502) the scene connected 35 seconds after the tap on the icon, and by the second tap the icon was gone. Across the drills compared, the app answered XCUITest as fast in either build, so the build is a suspect and not a known cause. The drill's build keeps the package optimised, which costs it about two minutes. If the drill keeps failing this way, the debug build is not the whole reason.
 
 ### Send now in the car has never ended a real turn
 
@@ -1505,7 +1505,7 @@ in the deployment switcher, was caught by a UI shard while the shards ran on iOS
 
 The UI tests drive a debug build: `ios/bin/ui-test` builds the ZimmerKit package unoptimised, like the
 app that links it, for every run but the CarPlay drill. CI compiles the optimised release build in the `ios` job but never runs it, so a bug
-that only optimisation exposes would first show in TestFlight.
+that only optimisation exposes, outside what the drill drives, would first show in TestFlight.
 
 The app and its UI tests must also compile with the iOS 26 SDK. An iOS 27-only symbol, even behind
 `if #available`, fails these jobs unless a compile-time check keeps it out.
