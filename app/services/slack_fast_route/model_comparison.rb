@@ -9,8 +9,8 @@ module SlackFastRoute
   #
   # - Shadow decisions only. In deliver mode the router is told the primary's pick before it judges it,
   #   and a verdict of `right` names no other session, so a challenger that disagreed could not win.
-  # - Once a challenger has been asked, only messages both it and the primary answered and that can be
-  #   judged for both.
+  # - For a model that has been compared, only messages both it and its challenger answered and that can
+  #   be judged for both. One that has had no challenger counts on its own (DecisionModelCall.uncompared).
   #
   # A model's pick is the session it named at or above its own floor (DecisionModelSetting#floor_for),
   # or no pick. Against each verdict:

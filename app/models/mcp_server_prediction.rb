@@ -66,8 +66,8 @@ class McpServerPrediction < ApplicationRecord
   end
 
   # Per model, over the last +window+: the servers added to sessions after they started, how many of
-  # those it had named, and how many it named that the session never held. Once a challenger has been
-  # asked, only sessions both models answered for count, so neither is scored on easier ones.
+  # those it had named, and how many it named that the session never held. A model that has been
+  # compared counts only sessions its challenger answered for too, so neither is scored on easier ones.
   def self.summarize(window:)
     predictions = where(created_at: window.ago..).index_by(&:id)
     setting = DecisionModelSetting.for(FEATURE)
