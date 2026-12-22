@@ -34,6 +34,12 @@ final class CarPlayDrillUITests: XCTestCase {
     /// so, in which it answers neither the app nor XCUITest, on top of the time to draw. See
     /// limitations.md, "CarPlay's host can stop answering in the drill".
     private static let hostStall: TimeInterval = 45
+    /// The same, for the voice settings the gear opens over a call. The host has held that panel back
+    /// for longer than `hostStall`: 51 seconds in
+    /// [run 51066700156, attempt 2](https://github.com/tadasant/zimmer/actions/runs/51066700156/attempts/2)
+    /// and 60 in [run 51092796047](https://github.com/tadasant/zimmer/actions/runs/51092796047),
+    /// each time drawing it once the drill had given up.
+    private static let panelStall: TimeInterval = 90
     /// How long a tap has to change the screen before the drill asks whether Zimmer heard it. The
     /// app answers a tap it takes within a fraction of a second, though the host can stall longer
     /// before it draws the answer (`hostStall`).
@@ -172,7 +178,7 @@ final class CarPlayDrillUITests: XCTestCase {
         openInTheCar(callIsUp: true)
         XCTAssertTrue(car.buttons["gearshape.fill"].waitForExistence(timeout: timeout), "the call goes back to the car; \(whatTheCarShowed)")
         // The fixture presses the gear on its own clock, counted from when the app hears this
-        // call screen went up, about when the drill sees the gear; `hostStall` covers the
+        // call screen went up, about when the drill sees the gear; `panelStall` covers the
         // difference.
         let gearPressed = Date().addingTimeInterval(Self.fixtureGearDelay)
         photograph("carplay-call-screen-after-the-car-came-back")
@@ -195,8 +201,8 @@ final class CarPlayDrillUITests: XCTestCase {
         // XCUITest finds the gear and computes no hit point for it, as for Mute and End, and a
         // click from the Mac at its place does not reach it either. So the fixture runs the
         // gear's own closure, off the main thread, 25 seconds after the call screen goes up. The
-        // wait runs to `hostStall` past that press.
-        let panelWait = max(0, gearPressed.timeIntervalSinceNow) + Self.hostStall
+        // wait runs to `panelStall` past that press.
+        let panelWait = max(0, gearPressed.timeIntervalSinceNow) + Self.panelStall
         XCTAssertTrue(waitWhileAlive(for: row("Back to the call"), timeout: panelWait, "while waiting for the gear to open the voice settings"), "the gear opens the voice settings; \(whatTheCarShowed)")
         assertNoCallScreen("under the voice settings: the microphone is closed with it", panelUp: true)
         assertAlive("with the voice settings up")
@@ -593,8 +599,12 @@ final class CarPlayDrillUITests: XCTestCase {
         while Date() < deadline {
             if element.waitForExistence(timeout: 2) { return true }
             assertAlive(when)
+            // Each look is a question the car's host has to answer. Both times it held the panel
+            // past the wait, it drew it 7 to 16 seconds after the questions stopped, so this leaves
+            // it alone between looks, in case they are what holds it up.
+            Thread.sleep(forTimeInterval: 3)
         }
-        return false
+        return element.exists
     }
 
     /// The call screen's title is one of its five states. With no call it must be gone: a call
