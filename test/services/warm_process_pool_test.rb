@@ -23,7 +23,8 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     FileUtils.mkdir_p(@clones_base)
     ClonesDirectory.stubs(:base).returns(@clones_base)
 
-    @saved_env = ENV.to_h.slice("WARM_ROUTER_PROCESSES", "CLAUDE_SESSION_CONFIG_DIR", "AGENT_SCRATCH_DIR", "ZIMMER_SESSION_CGROUP_ROOT")
+    # Every name with its value, nil for an unset one, so the teardown unsets what a test set.
+    @saved_env = %w[WARM_ROUTER_PROCESSES CLAUDE_SESSION_CONFIG_DIR AGENT_SCRATCH_DIR ZIMMER_SESSION_CGROUP_ROOT].index_with { |name| ENV[name] }
     ENV.delete("WARM_ROUTER_PROCESSES")
     ENV["CLAUDE_SESSION_CONFIG_DIR"] = File.join(@test_dir, "claude-config")
     ENV["AGENT_SCRATCH_DIR"] = File.join(@test_dir, "session-scratch")
@@ -41,7 +42,6 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
   teardown do
     WarmProcessPool.reset!
     @processes.each { |entry| entry.terminate! }
-    @saved_env.each_key { |key| ENV.delete(key) }
     @saved_env.each { |key, value| ENV[key] = value }
     FileUtils.rm_rf(@test_dir)
   end
