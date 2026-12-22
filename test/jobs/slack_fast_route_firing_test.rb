@@ -135,13 +135,34 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_empty @worker.enqueued_messages, "shadow delivers nothing"
   end
 
-  test "shadow: a router with no recorded message is unreadable, not a guess from its prompt" do
+  test "shadow: a message from somebody not on the roster is read from Slack" do
     fast_route("shadow")
     requests = stub_fast_model(answer: { session_id: @worker.id, confidence: 0.9 })
+    raw = Slack::Messages::Message.new("ts" => "1799100100.000200", "user" => "U_ALICE", "text" => "use the second draft")
+    SlackService.expects(:get_message).with(CHANNEL, "1799100100.000200", thread_ts: THREAD).returns(raw)
+
+    router = reply
+    assert_empty router.human_messages, "nobody on the roster wrote it"
+    SlackFastRouteDecisionJob.perform_now(SlackFastRouteDecision.sole.id)
+
+    assert_equal [ "chosen", @worker.id ], SlackFastRouteDecision.sole.values_at(:outcome, :chosen_session_id)
+    assert_includes requests.sole[:messages].last[:content], "use the second draft"
+    assert_includes requests.sole[:messages].last[:content], "from Alice"
+    assert_empty router.reload.human_messages, "reading it does not attribute it to anybody"
+  end
+
+  test "shadow: a message Slack will not return is unreadable, not a guess from the router's prompt" do
+    fast_route("shadow")
+    requests = stub_fast_model(answer: { session_id: @worker.id, confidence: 0.9 })
+    SlackService.stubs(:get_message).returns(nil)
 
     reply
     SlackFastRouteDecisionJob.perform_now(SlackFastRouteDecision.sole.id)
+    assert_equal "unreadable", SlackFastRouteDecision.sole.outcome
 
+    SlackFastRouteDecision.sole.update!(outcome: "pending")
+    SlackService.stubs(:get_message).raises(SlackService::SlackError.new("channel_not_found"))
+    SlackFastRouteDecisionJob.perform_now(SlackFastRouteDecision.sole.id)
     assert_equal "unreadable", SlackFastRouteDecision.sole.outcome
     assert_empty requests
   end

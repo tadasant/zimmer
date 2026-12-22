@@ -157,7 +157,7 @@ confidence, how long the model took, and the outcome.
 | `model_unavailable` | The model could not be asked or did not answer |
 | `target_unavailable` | The chosen session stopped taking follow-ups, or another fire already delivered the message |
 | `pending` | Shadow mode: the decision job has not run yet |
-| `unreadable` | Shadow mode: the router's record of the message could not be read (its author is not on the roster), so the model was not asked |
+| `unreadable` | Shadow mode: the message could not be read, from the router's record of it or from Slack, so the model was not asked |
 
 Then each pick gets a verdict:
 

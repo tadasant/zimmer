@@ -23,8 +23,8 @@ class SlackFastRouteDecision < ApplicationRecord
   # model_unavailable   the model could not be asked (no key) or did not answer in time
   # target_unavailable  deliver mode: the chosen session stopped taking follow-ups, or the message
   #                     was already delivered by another fire
-  # unreadable          shadow mode: the router's record of the message could not be read (its
-  #                     author is not on the roster), so the model was not asked
+  # unreadable          shadow mode: the message could not be read, from the router's record of it or
+  #                     from Slack, so the model was not asked
   OUTCOMES = %w[pending delivered chosen abstained no_candidates model_unavailable target_unavailable unreadable].freeze
 
   # right       the choice was where the message belonged
