@@ -16,6 +16,7 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
 
   FAKE_CLI = Rails.root.join("test/fixtures/files/fake_stream_json_cli.rb").to_s
   ROUTER = "zimmer-orchestrator"
+  ENV_KEYS = %w[WARM_ROUTER_PROCESSES CLAUDE_SESSION_CONFIG_DIR AGENT_SCRATCH_DIR ZIMMER_SESSION_CGROUP_ROOT].freeze
 
   setup do
     @test_dir = Rails.root.join("tmp", "test_warm_processes_#{SecureRandom.hex(8)}").to_s
@@ -23,7 +24,9 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     FileUtils.mkdir_p(@clones_base)
     ClonesDirectory.stubs(:base).returns(@clones_base)
 
-    @saved_env = ENV.to_h.slice("WARM_ROUTER_PROCESSES", "CLAUDE_SESSION_CONFIG_DIR", "AGENT_SCRATCH_DIR", "ZIMMER_SESSION_CGROUP_ROOT")
+    # A key that was unset is saved as nil, so teardown unsets it: a leaked
+    # WARM_ROUTER_PROCESSES=0 fails the pre-warming settings tests in the same worker.
+    @saved_env = ENV_KEYS.index_with { |key| ENV[key] }
     ENV.delete("WARM_ROUTER_PROCESSES")
     ENV["CLAUDE_SESSION_CONFIG_DIR"] = File.join(@test_dir, "claude-config")
     ENV["AGENT_SCRATCH_DIR"] = File.join(@test_dir, "session-scratch")
@@ -41,7 +44,6 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
   teardown do
     WarmProcessPool.reset!
     @processes.each { |entry| entry.terminate! }
-    @saved_env.each_key { |key| ENV.delete(key) }
     @saved_env.each { |key, value| ENV[key] = value }
     FileUtils.rm_rf(@test_dir)
   end
@@ -125,6 +127,7 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
 
     assert_nil WarmProcessPool.claim(session)
     assert_equal "boot_context_changed", session.reload.metadata["warm_process"]
+    wait_until { !entry.alive? }
     assert_not entry.alive?
     assert_not File.exist?(entry.clone_path), "a refused claim's clone is never the session's"
   end
