@@ -260,6 +260,12 @@ fi
 # ---------------------------------------------------------------------------------------
 # Build, then check the built bundle before running anything.
 # ---------------------------------------------------------------------------------------
+
+# The last three settings make the ZimmerKit package a debug build, like the app that links it.
+# The project sets them for Staging, but not for the package: SwiftPM builds a configuration
+# named Staging as a release. Without them the package is optimised as one whole module, for
+# arm64 and for an Intel simulator that this Mac never starts, and that is half of the build. On
+# the command line they reach every target. `ios/bin/testflight` builds the archive that ships.
 printf '==> building for testing\n'
 xcodebuild build-for-testing \
   -project App/Zimmer.xcodeproj \
@@ -269,11 +275,15 @@ xcodebuild build-for-testing \
   -destination "id=$udid" \
   -derivedDataPath "$derived" \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
+  ONLY_ACTIVE_ARCH=YES \
+  SWIFT_OPTIMIZATION_LEVEL=-Onone \
+  SWIFT_COMPILATION_MODE=singlefile \
   "${signing[@]}"
 
-# Booted here (`-b`) and not alongside the build. On runner image 20261216.0451, with the boot
-# beside it, the build took four and a half minutes just to start resolving packages, and the
-# smoke run hit its job's 75-minute limit in this script.
+# Booted here (`-b`) and not alongside the build, which it starves. On runner image 20261216.0451,
+# with the boot beside it, the build took four and a half minutes just to start resolving
+# packages, and the smoke run hit its job's 75-minute limit in this script. On `macos-26`, one
+# run of each with the boot beside the build was slower too: smoke by two minutes, CarPlay by five.
 xcrun simctl bootstatus "$udid" -b
 
 # ---------------------------------------------------------------------------------------
