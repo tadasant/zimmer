@@ -23,7 +23,27 @@ class AgentSessionJob < ApplicationJob
   # See test/contracts/job_contract_test.rb for contract tests that enforce correct usage.
   # ============================================================================
 
+  # GoodJob priority for a turn a person is waiting on: ahead of the 0 a machine-written
+  # turn carries, behind EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY (whose turn
+  # takes a thread its own session is giving up).
+  #
+  # The `agents` lane is GOOD_JOB_AGENTS_THREADS deep and dequeues by priority, then age.
+  # It is only ever a queue when every thread is taken, and then a Slack message or a
+  # follow-up from the app would otherwise wait behind every scheduled wake and poller
+  # notice that got there first. It takes the next free thread and interrupts nothing.
+  PERSON_JOB_PRIORITY = -5
+
+  # Which priority a turn from `source` queues at; nil is GoodJob's default.
+  #
+  # @param source [TurnSource, nil]
+  # @return [Integer, nil]
+  def self.priority_for(source)
+    PERSON_JOB_PRIORITY if source&.person?
+  end
+
   # Enqueue a job to start a new session with its initial prompt
+  #
+  # A session a person started queues at PERSON_JOB_PRIORITY.
   #
   # @param session_id [Integer] The session ID to start
   # @param images [Array<Hash>, nil] Array of image data hashes with :path, :media_type keys
@@ -42,7 +62,11 @@ class AgentSessionJob < ApplicationJob
     options[:images] = images if images.present?
     options[:files] = files if files.present?
 
-    target = delay ? set(wait: delay) : self
+    job_options = {}
+    job_options[:wait] = delay if delay
+    priority = priority_for(TurnSource.from_h(Session.where(id: session_id).pick(:source_context)))
+    job_options[:priority] = priority if priority
+    target = job_options.any? ? set(**job_options) : self
 
     if options.any?
       target.perform_later(session_id, nil, **options)
@@ -67,9 +91,12 @@ class AgentSessionJob < ApplicationJob
   #     { path: "/tmp/image.png", media_type: "image/png" }
   #   ])
   #
-  # @param priority [Integer, nil] GoodJob priority for the row (smaller runs first;
-  #   every other `agents` job carries 0). Only the queued-message handoff passes one —
-  #   see EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY.
+  # @param priority [Integer, nil] GoodJob priority for the row (smaller runs first). Only
+  #   the queued-message handoff passes one — see
+  #   EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY. Without one, a prompt that
+  #   ends with a genuine turn-source note naming a person queues at PERSON_JOB_PRIORITY,
+  #   and anything else at 0. Reading the signed note rather than taking a source from the
+  #   caller covers every path that re-enqueues a prompt, and no prompt text can forge it.
   def self.enqueue_with_prompt(session_id, prompt, images: nil, files: nil, delay: nil, priority: nil)
     raise ArgumentError, "session_id cannot be nil" if session_id.nil?
     raise ArgumentError, "prompt must be a String" unless prompt.is_a?(String)
@@ -79,6 +106,7 @@ class AgentSessionJob < ApplicationJob
     options[:images] = images if images.present?
     options[:files] = files if files.present?
 
+    priority ||= priority_for(TurnSource.extract(prompt).last)
     job_options = {}
     job_options[:wait] = delay if delay
     job_options[:priority] = priority unless priority.nil?
@@ -117,8 +145,11 @@ class AgentSessionJob < ApplicationJob
     options = { resume_monitoring: true }
     options[:monitor_pid] = monitor_pid.to_i if monitor_pid.present?
 
-    target = delay ? set(wait: delay) : self
-    target.perform_later(session_id, nil, **options)
+    # Its turn has already started and nobody is reading its output, so it does not
+    # wait behind turns that have not.
+    job_options = { priority: PERSON_JOB_PRIORITY }
+    job_options[:wait] = delay if delay
+    set(**job_options).perform_later(session_id, nil, **options)
   end
 
   # Enqueue a job to set up a clone-only session without starting Claude CLI
@@ -3354,7 +3385,7 @@ class AgentSessionJob < ApplicationJob
       BOOTSTRAP_RETRY_AT => Time.current.iso8601
     )
 
-    retry_job = self.class.set(wait: delay).perform_later(*arguments)
+    retry_job = self.class.set(wait: delay, priority: priority).perform_later(*arguments)
 
     # Past this line the replacement EXISTS, so the answer is `:retried` whatever
     # else goes wrong. Failing the session now would leave it terminal with a
@@ -3879,7 +3910,7 @@ class AgentSessionJob < ApplicationJob
     end
 
     delay = INTERRUPTED_START_REQUEUE_DELAY + rand(INTERRUPTED_START_REQUEUE_JITTER.to_i).seconds
-    retry_job = self.class.set(wait: delay).perform_later(*arguments)
+    retry_job = self.class.set(wait: delay, priority: priority).perform_later(*arguments)
 
     session.merge_metadata!(INTERRUPTED_START_REQUEUE_COUNT => count)
 

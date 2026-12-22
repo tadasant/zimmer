@@ -99,11 +99,12 @@ module Sessions
   #
   # Freeing a thread is not the same as getting it. GoodJob dequeues
   # `priority ASC NULLS LAST, created_at ASC`. An ordinary AgentSessionJob carries
-  # GoodJob's own DEFAULT_PRIORITY of 0 and a queued-message handoff carries
+  # GoodJob's own DEFAULT_PRIORITY of 0, one a person sent carries
+  # AgentSessionJob::PERSON_JOB_PRIORITY (-5), and a queued-message handoff carries
   # EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY (-10), so the freed thread
   # would go to a handoff or to whichever queued turn is oldest, which is very
   # unlikely to be this one. The forced job's priority is therefore set to
-  # {FORCED_JOB_PRIORITY}, a negative number that sorts ahead of both. Two forced
+  # {FORCED_JOB_PRIORITY}, a negative number that sorts ahead of all three. Two forced
   # turns tie there and fall back to `created_at`, which is first-come among forced
   # turns and is the order a human forcing two sessions in a row would expect.
   #
@@ -165,7 +166,8 @@ module Sessions
     FORCED_COUNT = "forced_out_count"
 
     # Sorts ahead of the 0 an ordinary AgentSessionJob carries (`GoodJob::Job`'s
-    # own DEFAULT_PRIORITY) and of a queued-message handoff's
+    # own DEFAULT_PRIORITY), of AgentSessionJob::PERSON_JOB_PRIORITY (-5) and of a
+    # queued-message handoff's
     # EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY (-10). Nowhere near
     # the integer bounds, so the lane has room on both sides.
     FORCED_JOB_PRIORITY = -100

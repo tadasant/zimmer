@@ -115,6 +115,10 @@ authenticated actor at the input boundary, and this feature does not touch it. A
 writes a turn source, and it fails when a new file starts reading one. A new reader has to be added
 on purpose, after checking that it only renders or reports the value.
 
+One reader does more than that. When every agent slot is busy, a turn from a person queues
+[ahead of machine-written ones](/sessions/lifecycle/#a-turn-a-person-is-waiting-on-goes-first). That
+decides which waiting turn goes first, never whether a turn may run.
+
 ## Why the note is signed
 
 The note travels inside the prompt string. That is what carries it through every path a turn takes,

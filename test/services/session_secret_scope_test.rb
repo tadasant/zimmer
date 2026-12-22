@@ -21,6 +21,8 @@ class SessionSecretScopeTest < ActiveSupport::TestCase
     GCS_ADMIN_SERVICE_ACCOUNT_KEY_JSON
   ].freeze
 
+  setup { SessionSecretScope.reset_scans! }
+
   def session(**attrs)
     Session.new({
       mcp_servers: [], catalog_skills: [], catalog_hooks: [],
@@ -207,6 +209,80 @@ class SessionSecretScopeTest < ActiveSupport::TestCase
   end
 
   # ---------------------------------------------------------------------------
+  # One scan per catalog load
+  # ---------------------------------------------------------------------------
+
+  test "an unchanged skill is read once per catalog load" do
+    with_scanned_skill("$STRAD_API_KEY") do |dir|
+      assert_equal %w[STRAD_API_KEY], allowed(session(catalog_skills: %w[cached-skill]))
+
+      File.write(File.join(dir, "SKILL.md"), "$SLACK_BOT_TOKEN")
+      assert_equal %w[STRAD_API_KEY], allowed(session(catalog_skills: %w[cached-skill])),
+        "a second start under the same load reuses the scan"
+
+      AirCatalogService.stubs(:last_known_good_at).returns(Time.current + 1.hour)
+      assert_equal %w[SLACK_BOT_TOKEN], allowed(session(catalog_skills: %w[cached-skill])),
+        "a fresh catalog load reads the files again"
+    end
+  end
+
+  test "a scan expires even when the catalog never loads again" do
+    with_scanned_skill("$STRAD_API_KEY") do |dir|
+      allowed(session(catalog_skills: %w[cached-skill]))
+      File.write(File.join(dir, "SKILL.md"), "$SLACK_BOT_TOKEN")
+
+      later = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SessionSecretScope::SCAN_TTL + 1
+      SessionSecretScope.stubs(:monotonic_now).returns(later)
+      assert_equal %w[SLACK_BOT_TOKEN], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  test "a scan that could not read a file is not kept" do
+    with_scanned_skill("$STRAD_API_KEY") do
+      File.stubs(:read).raises(Errno::EIO)
+      assert_empty allowed(session(catalog_skills: %w[cached-skill]))
+
+      File.unstub(:read)
+      assert_equal %w[STRAD_API_KEY], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  test "a catalog update drops every scan, even when the resolve after it fails" do
+    with_scanned_skill("$STRAD_API_KEY") do |dir|
+      allowed(session(catalog_skills: %w[cached-skill]))
+      File.write(File.join(dir, "SKILL.md"), "$SLACK_BOT_TOKEN")
+
+      AirCatalogService.stubs(:run_air_update!)
+      AirCatalogService.stubs(:reload!).raises(AirCatalogService::CatalogError, "resolve failed")
+      assert_raises(AirCatalogService::CatalogError) { AirCatalogService.refresh! }
+
+      assert_equal %w[SLACK_BOT_TOKEN], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  test "an empty listing is not kept" do
+    AirCatalogService.stubs(:last_known_good_at).returns(Time.current)
+    with_artifact_dir({}) do |dir|
+      SkillsConfig.stubs(:find).with("cached-skill")
+        .returns(SkillsConfig::Skill.new("cached-skill", "path" => dir))
+      assert_empty allowed(session(catalog_skills: %w[cached-skill]))
+
+      File.write(File.join(dir, "SKILL.md"), "$STRAD_API_KEY")
+      assert_equal %w[STRAD_API_KEY], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  test "nothing is kept before the catalog has loaded" do
+    AirCatalogService.stubs(:last_known_good_at).returns(nil)
+    with_scanned_skill("$STRAD_API_KEY", loaded: false) do |dir|
+      allowed(session(catalog_skills: %w[cached-skill]))
+      File.write(File.join(dir, "SKILL.md"), "$SLACK_BOT_TOKEN")
+
+      assert_equal %w[SLACK_BOT_TOKEN], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # The escape hatches
   # ---------------------------------------------------------------------------
 
@@ -243,6 +319,15 @@ class SessionSecretScopeTest < ActiveSupport::TestCase
   end
 
   private
+
+  def with_scanned_skill(body, loaded: true)
+    AirCatalogService.stubs(:last_known_good_at).returns(Time.current) if loaded
+    with_artifact_dir("SKILL.md" => body) do |dir|
+      SkillsConfig.stubs(:find).with("cached-skill")
+        .returns(SkillsConfig::Skill.new("cached-skill", "path" => dir))
+      yield dir
+    end
+  end
 
   def with_artifact_dir(files)
     Dir.mktmpdir("scope-artifact") do |dir|

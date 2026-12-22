@@ -33,7 +33,8 @@ class EnqueuedMessageProcessorService
   # as not stale and delivered — the same fail-open answer an unreadable PR gets.
   STALENESS_SWEEP_BUDGET_SECONDS = 25
 
-  # GoodJob priority for the turn a handoff enqueues: ahead of the 0 every other
+  # GoodJob priority for the turn a handoff enqueues: ahead of a turn a person is
+  # waiting on (AgentSessionJob::PERSON_JOB_PRIORITY) and of the 0 every other
   # `agents` job carries, behind Sessions::ForceTurnStart::FORCED_JOB_PRIORITY.
   #
   # The handoff runs on a worker thread that is about to be released: the outgoing
@@ -52,7 +53,7 @@ class EnqueuedMessageProcessorService
   # known to come free the moment the row lands, so nothing queued loses a thread it
   # would otherwise have had: it waits for the next one, as it would if the outgoing
   # turn had simply run longer. Every other caller — the post-pause drain, recovery,
-  # an interrupt — enqueues at the default.
+  # an interrupt — enqueues at the message's own priority.
   #
   # The priority stays on the row for its lifetime, so a `retry_on` re-run of the same
   # job, or a deploy-interrupted row GoodJob re-runs, keeps its place ahead of the
