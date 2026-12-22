@@ -1960,8 +1960,8 @@ in the request is saved.
 
 `decision_model: {feature, provider, model, challenger_provider, challenger_model, floor}` changes one
 [decision model](/sessions/decision-models/). An omitted key is left alone, and empty challenger strings
-clear the challenger. It is applied on its own, before the rest. An unknown feature, a provider that feature may
-not use (`decision_models.features[].providers` lists the ones it may), or one whose key is not set, is a 422 (`error: "Decision model not saved"`).
+clear the challenger. It is applied on its own, before the rest. An unknown feature, or a provider whose
+key is not set, is a 422 (`error: "Decision model not saved"`).
 
 ```bash
 curl -X PATCH "$BASE_URL/app_settings" \

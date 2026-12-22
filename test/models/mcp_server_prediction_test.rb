@@ -50,12 +50,22 @@ class McpServerPredictionTest < ActiveSupport::TestCase
     assert_not_includes DecisionModelCall.sole.attributes.to_json, "Summarise the unread mail"
   end
 
-  test "a session's prompt cannot be pointed at TypeSafe" do
+  test "with Jev as challenger, both models are asked about the same prompt" do
     DecisionModels::Providers::Typesafe.stubs(:api_key).returns("ts-test")
-    [ { provider: "typesafe", model: "jev-1.16.0" }, { challenger_provider: "typesafe", challenger_model: "jev-1.16.0" } ].each do |change|
-      error = assert_raises(ActiveRecord::RecordInvalid) { DecisionModelSetting.apply!(feature: "mcp_server_prediction", updated_by: "test", **change) }
-      assert_match(/typesafe cannot be used for this feature/, error.message)
-    end
+    DecisionModelSetting.apply!(feature: "mcp_server_prediction", updated_by: "test", challenger_provider: "typesafe", challenger_model: "jev-1.16.0")
+    turn_on
+    prediction = McpServerPrediction.record!(@session)
+    stub_answers("notion" => 0.1, "gmail-ro" => 0.9, "grafana" => 0.1)
+    prediction.predict!(servers: SERVERS)
+
+    asked = nil
+    DecisionModels::Providers::Typesafe.any_instance.stubs(:ask).with { |**args| asked = args }
+      .returns(answers: { "gmail-ro" => { "noul" => 0.8 } }, model: "jev-1.16.0", input_tokens: 10)
+    DecisionModelChallengerJob.perform_now(DecisionModelCall.primary.sole.id)
+
+    assert_includes asked[:state], "Summarise the unread mail"
+    assert_equal %w[notion gmail-ro grafana], asked[:questions].map(&:key)
+    assert_equal [ "openai/gpt-6-luna", "typesafe/jev-1.16.0" ], McpServerPrediction.summary[:models].pluck(:model)
   end
 
   test "a session given another prompt before the job ran is not asked about" do
