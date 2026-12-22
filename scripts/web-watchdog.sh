@@ -201,7 +201,9 @@ ruby_evidence() {
   [ -n "$pid" ] && command -v gdb >/dev/null 2>&1 || return
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   echo "== ruby stacks of pid ${pid}"
-  run_gdb "$pid" -ex 'set scheduler-locking on' -ex 'thread 1' \
+  # A signal already waiting for the process would otherwise cut the call short.
+  run_gdb "$pid" -ex 'handle SIGSTOP SIGTERM SIGHUP SIGUSR1 SIGUSR2 nostop noprint nopass' \
+    -ex 'set scheduler-locking on' -ex 'thread 1' \
     -ex 'call (void)rb_vmdebug_stack_dump_all_threads()' | grep -iE 'error|no symbol|not |signal'
   # Only the dump's own lines. Whatever else the container logs meanwhile, Thruster's request
   # log for one, can hold request data.
