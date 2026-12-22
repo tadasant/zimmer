@@ -203,6 +203,44 @@ class AgentSessionJobFirstOutputTest < ActiveJob::TestCase
     assert_nil @session.metadata["failure_reason"]
   end
 
+  test "a silent turn paused after the pass began is not reported" do
+    @processes.kill_hook = ->(_signal, _pid) { @alive = false }
+    errors = run_turn_changing_mid_pass { Session.find(@session.id).pause! }
+
+    assert_empty errors
+    assert_equal "needs_input", @session.reload.status
+    assert_nil @session.metadata["failure_reason"]
+  end
+
+  test "a silent turn interrupted after the pass began is not reported" do
+    @processes.kill_hook = ->(_signal, _pid) { @alive = false }
+    errors = run_turn_changing_mid_pass do
+      Session.find(@session.id).merge_metadata!("interrupt_terminate_pid" => PID)
+    end
+
+    assert_empty errors
+    assert_nil @session.reload.metadata["failure_reason"]
+  end
+
+  test "a silent process that has exited and not been reaped is answered as an exit" do
+    AgentProcessLiveness.stubs(:process_snapshot).returns({ state: "Z", started_at_ticks: 1 })
+    waits = 0
+    @processes.wait_hook = ->(pid, _flags) { [ pid, MockProcessManager::MockStatus.new(0) ] if (waits += 1) > 1 }
+    ProcessLifecycleManager.any_instance.expects(:handle_exit).once
+                           .returns(ProcessLifecycleManager::ExitDecision.new(action: :needs_input))
+
+    assert_empty run_turn
+  end
+
+  test "a zombie that cannot be reaped still pages and gives the job back" do
+    AgentProcessLiveness.stubs(:process_snapshot).returns({ state: "Z", started_at_ticks: 1 })
+    ProcessTerminationService.any_instance.stubs(:wait_for_termination)
+
+    assert_equal 1, run_turn.size
+    assert_equal "failed", @session.reload.status
+    assert_nil @session.running_job_id
+  end
+
   test "a silent process that is gone by the verdict is answered as an exit" do
     ErrorReporter.expects(:report_message).with("Agent turn hung at startup", anything).never
     # Read by #overdue?, so the process goes after the pass has found it running.

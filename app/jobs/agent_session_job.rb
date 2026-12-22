@@ -2164,6 +2164,8 @@ class AgentSessionJob < ApplicationJob
       last_lost_pass_at = nil
       answering_exit = false
       pass_began_at = nil
+      # The pid last seen as a zombie by 3a, which sends each one back to be reaped once.
+      zombie_pid = nil
 
       loop do
         loop_iteration += 1
@@ -2641,13 +2643,22 @@ class AgentSessionJob < ApplicationJob
         #
         # Asked here, before the poll, because the steps above have just established that
         # the turn is still this job's and the process still exists. After a poll that took
-        # minutes, neither is known. The row is read once more AFTER the disk: a transcript
-        # is deleted only once its session is archived, so if the silence is a deletion, the
-        # archive is already visible.
+        # minutes, neither is known. The row is read once more AFTER the disk: a finished
+        # turn's transcript is deleted only after its session is archived, so if the silence
+        # is a deletion, the archive is already visible.
         if first_output&.overdue?
           with_db_retry { session.reload }
-          # The top of the loop, or 2 and 3, end each of these properly.
+          # The top of the loop, or 2 and 3, handle each of these.
           next if turn_moved_on?(session, process_pid) || !lifecycle_manager.running?
+
+          # Signal 0 also finds a process that has exited and not been reaped, which 2 does.
+          # Once only: a killed process with a thread stuck in the kernel stays a zombie that
+          # cannot be reaped, and that one is hung.
+          zombie = AgentProcessLiveness.process_snapshot(process_pid)&.fetch(:state) == AgentProcessLiveness::ZOMBIE_STATE
+          if zombie && zombie_pid != process_pid
+            zombie_pid = process_pid
+            next
+          end
 
           end_silent_turn(
             session, process_pid, first_output,

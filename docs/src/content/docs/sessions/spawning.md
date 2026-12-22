@@ -1613,11 +1613,12 @@ A process can hang while starting: alive, never exiting, and never writing a lin
 wait on it for ever, holding an `agents` thread. `AgentFirstOutput` bounds that.
 
 The question is asked of the process, not the session. The transcript file is fingerprinted just
-before the spawn, and any change to it settles the matter for the life of that process. The transcript
-poll records the change as soon as it finds the file, and the disk is checked again at the limit. So
-a transcript that is seen and then deleted, as archiving a session does, still counts. Codex answers
-on its `--json` stream instead. So a long tool call or a slow model response is never judged, however
-long it runs. A recovery that spawns a replacement process gets its own limit. A job that re-attaches to a process another job spawned does not apply one.
+before the spawn, and any change to it settles the matter for the life of that process. The
+transcript poll records the change as soon as it finds the file, and the disk is checked again at
+the limit. So a transcript that is seen and then deleted, as archiving a session does, still counts.
+Codex answers on its `--json` stream instead. So a long tool call or a slow model response is never
+judged, however long it runs. A recovery that spawns a replacement process gets its own limit. A job
+that re-attaches to a process another job spawned does not apply one.
 
 The limit is the MCP startup budget (`McpStartupTimeout`, 180s, or the longest any of the session's
 servers declares) plus two minutes: **five minutes** by default. Measured over 34 first starts on a
@@ -1630,11 +1631,12 @@ archived, paused or taken over by then is not reported, and a process that has g
 exit, not a hang.
 
 When a live process reaches the limit in silence, the turn is reported first: an ERROR log line,
-"Agent turn hung at startup", naming the session, runtime, pid and process state, plus a GlitchTip event. Then the process is
-killed. One blocked in an uninterruptible read does not die until the read returns, but the SIGKILL
-stays pending and it runs nothing more, so the turn ends either way and the thread goes back to the
-lane. Termination reads only `/proc/<pid>` and never runs `ps`, which reads files
-[sysbox-fs](/operate/nested-docker/#when-sysbox-fs-stops-answering) serves and would hang with it.
+"Agent turn hung at startup", naming the session, runtime, pid and process state, plus a GlitchTip
+event. Then the process is killed. One blocked in an uninterruptible read does not die until the
+read returns, but the SIGKILL stays pending and it runs nothing more, so the turn ends either way
+and the thread goes back to the lane. Termination reads only `/proc/<pid>` and never runs `ps`,
+which reads files [sysbox-fs](/operate/nested-docker/#when-sysbox-fs-stops-answering) serves and
+would hang with it.
 
 A follow-up is [parked with its prompt kept](/sessions/lifecycle/), like any undelivered turn. A first
 turn fails with `failure_reason: "no_first_output"`, and restarting the session runs it again. If an
