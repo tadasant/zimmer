@@ -260,6 +260,17 @@ fi
 # ---------------------------------------------------------------------------------------
 # Build, then check the built bundle before running anything.
 # ---------------------------------------------------------------------------------------
+
+# The simulator boots beside the build: the build's longest stretch is one Swift module on one
+# core, so the boot takes time the build leaves idle. `bootstatus` below waits for it, and boots
+# it if this did not. That holds on the macos-26 runners. On the xcode-27 image 20261216.0451 a
+# boot beside the build starved it for minutes, so measure again before running this there.
+xcrun simctl boot "$udid" 2>/dev/null || true
+
+# ONLY_ACTIVE_ARCH on the command line, where it reaches every target. The project sets it, but
+# not for the ZimmerKit package: SwiftPM builds a configuration not named Debug as a release, for
+# every architecture, so the package's one long compile ran twice, once for an Intel simulator
+# that this Mac never starts.
 printf '==> building for testing\n'
 xcodebuild build-for-testing \
   -project App/Zimmer.xcodeproj \
@@ -269,11 +280,9 @@ xcodebuild build-for-testing \
   -destination "id=$udid" \
   -derivedDataPath "$derived" \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
+  ONLY_ACTIVE_ARCH=YES \
   "${signing[@]}"
 
-# Booted here (`-b`) and not alongside the build. On runner image 20261216.0451, with the boot
-# beside it, the build took four and a half minutes just to start resolving packages, and the
-# smoke run hit its job's 75-minute limit in this script.
 xcrun simctl bootstatus "$udid" -b
 
 # ---------------------------------------------------------------------------------------
