@@ -83,9 +83,13 @@ require "digest"
 #     is not constant — 60-second TTL, and every tier degrades to "missing"
 #     rather than raising. The full re-scan used to give that back for free: a
 #     credential that entered the set late was scrubbed out of every earlier line
-#     on the next poll. `#reusable?` compares
-#     `TranscriptRedactor.known_secrets_fingerprint` so prefix reuse keeps that
-#     property.
+#     on the next poll. `#reusable?` keeps that property: a prefix is reused under
+#     a changed set only when nothing that joined or left the set occurs in its
+#     raw text. The known-secret pass is an exact string search, so over such text
+#     both sets find the same things and the prefix is, byte for byte, what a
+#     re-scan would give. The set changes whenever any session's token is
+#     minted, refreshed or expires, and re-scanning every live transcript in full
+#     each time cost 1.7 s of CPU for a 7.7 MB one.
 #   * **The prefix's bytes having changed unseen.** The fingerprints below sample
 #     rather than hash the whole prefix, so a rewrite confined to the middle of a
 #     transcript — same length, same head and boundary windows, every line
@@ -153,9 +157,13 @@ class TranscriptRedactionCache
     :head_digest,
     :boundary_digest,
     :secrets_fingerprint,
+    :known_secrets,
     :touched_at,
     keyword_init: true
-  )
+  ) do
+    # It holds the set of known secrets its text was redacted under.
+    include RedactedInspect
+  end
 
   MUTEX = Mutex.new
 
@@ -182,16 +190,21 @@ class TranscriptRedactionCache
       # Read ONCE and threaded through, so the entry is stamped with the same
       # generation of the known-credential set the tail is redacted against. If
       # the set rebuilds in the microseconds between, the stamp is the older one
-      # and the next poll re-scans in full — an unnecessary re-scan, never a
-      # missed one.
+      # and the next poll compares the two sets — an unnecessary comparison, never
+      # a missed one.
       #
       # A text removal rewrites the middle of a transcript on disk, which the sampled
       # fingerprints can miss, and the reused prefix would then bring the text back. So
       # the stamp also says which removals had finished.
-      secrets = [ TranscriptRedactor.known_secrets_fingerprint, TextRemoval.epoch ]
+      known, fingerprint = TranscriptRedactor.known_secrets_and_fingerprint
+      secrets = [ fingerprint, TextRemoval.epoch ]
 
       entry = checkout(path)
-      return redact_fully(path, content, secrets) unless entry && reusable?(entry, content, secrets)
+      return redact_fully(path, content, secrets, known) unless entry && reusable?(entry, content, secrets, known)
+
+      # Good under the set now in force, so the next poll need not ask again.
+      entry.secrets_fingerprint = secrets
+      entry.known_secrets = known
 
       pending = content.byteslice(entry.raw_committed_size, content.bytesize - entry.raw_committed_size)
       return entry.chunks.join if pending.nil? || pending.empty?
@@ -201,9 +214,9 @@ class TranscriptRedactionCache
       # ever stopped holding, splitting would stop being equivalent — so the
       # cheap version of the check is paid on the tail every poll, and a mismatch
       # drops the entry rather than emitting bytes we cannot vouch for.
-      return redact_fully(path, content, secrets) unless redacted_pending.count(NEWLINE) == pending.count(NEWLINE)
+      return redact_fully(path, content, secrets, known) unless redacted_pending.count(NEWLINE) == pending.count(NEWLINE)
 
-      extend_entry(path, entry, content, pending, redacted_pending, secrets)
+      extend_entry(path, entry, content, pending, redacted_pending, secrets, known)
     end
 
     # Drop everything. For tests, and for anything that wants to measure or prove
@@ -238,7 +251,7 @@ class TranscriptRedactionCache
     end
 
     # Redact the whole thing, and seed an entry so the NEXT read is incremental.
-    def redact_fully(path, content, secrets)
+    def redact_fully(path, content, secrets, known)
       output = TranscriptRedactor.redact(content)
       return output unless output.is_a?(String)
 
@@ -263,6 +276,7 @@ class TranscriptRedactionCache
           head_digest: digest(content.byteslice(0, FINGERPRINT_WINDOW)),
           boundary_digest: boundary_digest(content, raw_commit),
           secrets_fingerprint: secrets,
+          known_secrets: known,
           touched_at: monotonic_now
         )
       )
@@ -273,7 +287,7 @@ class TranscriptRedactionCache
     # Answer the read from the cached prefix plus this poll's freshly redacted
     # tail, and move the commit point forward over the part of the tail that is
     # now settled.
-    def extend_entry(path, entry, content, pending, redacted_pending, secrets)
+    def extend_entry(path, entry, content, pending, redacted_pending, secrets, known)
       # One join, not `chunks.join + tail`, which would build the whole prefix
       # and then copy it again — two full copies of the transcript per poll, in
       # the hot path this class exists to make cheap.
@@ -296,6 +310,7 @@ class TranscriptRedactionCache
           head_digest: entry.head_digest,
           boundary_digest: boundary_digest(content, raw_committed_size),
           secrets_fingerprint: secrets,
+          known_secrets: known,
           touched_at: monotonic_now
         )
       )
@@ -347,15 +362,14 @@ class TranscriptRedactionCache
       offset + 1
     end
 
-    def reusable?(entry, content, secrets)
+    def reusable?(entry, content, secrets, known)
       return false unless entry.raw_committed_size.positive?
       return false if content.bytesize < entry.raw_committed_size
       # The redactor is a function of the text AND of a 60-second-TTL,
-      # failure-degradable known-credential set. A prefix redacted under an older
-      # generation of that set is thrown away, so a credential that entered the
-      # set late is still scrubbed retroactively out of the whole transcript —
-      # which is what the full re-scan used to do for free.
-      return false unless entry.secrets_fingerprint == secrets
+      # failure-degradable known-credential set. A credential that entered the set
+      # late must still be scrubbed retroactively out of the whole transcript, so a
+      # prefix that holds one is thrown away.
+      return false unless entry.secrets_fingerprint == secrets || still_redacted?(entry, content, secrets, known)
       # The tail must start where a line starts IN THE CONTENT BEING READ NOW.
       # This is the check that makes under-redaction impossible: no pattern can
       # match across a newline, so a tail that begins at one cannot hide the
@@ -364,6 +378,21 @@ class TranscriptRedactionCache
       return false unless digest(content.byteslice(0, FINGERPRINT_WINDOW)) == entry.head_digest
 
       boundary_digest(content, entry.raw_committed_size) == entry.boundary_digest
+    end
+
+    # Whether a prefix redacted under an older set of known secrets is what the current
+    # set would give: the same text removals have finished, and nothing that has joined or
+    # left the set since occurs in it. What left counts too: its marker may have broken up a
+    # match for one of the patterns, which run after it. Asked of the raw text, where a value
+    # is still whole.
+    def still_redacted?(entry, content, secrets, known)
+      return false unless entry.secrets_fingerprint.last == secrets.last
+
+      changed = (known - entry.known_secrets) + (entry.known_secrets - known)
+      return true if changed.empty?
+
+      prefix = content.byteslice(0, entry.raw_committed_size)
+      changed.none? { |value, _label| prefix.include?(value) }
     end
 
     # Fingerprint of the last FINGERPRINT_WINDOW bytes before the commit point.

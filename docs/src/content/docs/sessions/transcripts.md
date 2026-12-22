@@ -513,6 +513,13 @@ committed prefix, the commit point still lands immediately after a newline **in 
 now**, and 16 KB fingerprints of the file's head and of the bytes just before the commit point still
 match. Any mismatch falls back to a full re-scan.
 
+The set of known secrets changes too, whenever any session's token is minted, refreshed or expires. The
+prefix is kept when no value that joined or left the set occurs in its raw text: known secrets are found
+by exact match, so a re-scan would give the same bytes. When one does occur, the whole transcript is
+re-scanned. Without this, one new token anywhere cost
+a full re-scan of every live transcript, 1.7 s of CPU for a 7.7 MB one. Each change of the set is logged
+as `[TranscriptRedactor] known secrets changed`, with counts only.
+
 The middle check is the one that carries the safety weight. A stale prefix is not a leak — the
 cached prefix is itself redactor output, so re-emitting one produces a wrong transcript, never an
 unredacted one. The only way an incremental scan can *under*-redact is if the tail begins mid-line,

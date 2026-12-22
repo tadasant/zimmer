@@ -2053,8 +2053,8 @@ the appended bytes rather than the whole file — 8.5 s down to 34 ms on a real 
   and a 15-minute idle sweep. Past those bounds a transcript goes back to costing a full re-scan
   every poll — correct, just slow, which is exactly the old behavior.
 - **Invalidation samples rather than hashes the whole prefix.** It checks the length, that the commit
-  point still lands after a newline in the bytes being read now, that the known-credential set has not
-  changed generation, and 16 KB fingerprints of the file's head and of the bytes just before the commit
+  point still lands after a newline in the bytes being read now, that nothing which joined or left the
+  known-credential set occurs in the prefix, and 16 KB fingerprints of the file's head and of the bytes just before the commit
   point. A rewrite that changed only the *middle* of a transcript, left its length and both fingerprints
   intact, and kept every line boundary would be served the old prefix for that region. Usually that
   means stale bytes rather than leaked ones — the cached prefix is redactor output, so re-emitting it
@@ -2064,12 +2064,13 @@ the appended bytes rather than the whole file — 8.5 s down to 34 ms on a real 
   a transcript that way — the runtime appends, and the resume restore rewrites from byte 0 with the
   stored, already-redacted bytes — and closing it would mean hashing the whole prefix on every poll,
   which is the O(total size) cost the cache exists to remove.
-- **The known-credential set is versioned, so a late-arriving credential still costs a full re-scan.**
+- **A credential that joins or leaves the known set costs a full re-scan of each transcript holding it.**
   That set rebuilds on a 60-second TTL and every tier degrades to "missing" rather than raising when
   its source is unreachable, so a credential can be absent from one window and present in the next.
   The old full re-scan scrubbed it retroactively out of the whole transcript for free; the cache buys
-  that back by discarding any prefix redacted under an older generation. Expect an occasional full
-  re-scan of a hot transcript when a secret rotates or a provider blips.
+  that back by discarding a prefix whose raw text holds anything that joined or left the set since.
+  Expect an occasional full re-scan of a hot transcript when a secret it printed rotates or a provider
+  blips. A change to any other secret costs a string search.
 - **A transcript carrying multi-line PEM armor stops advancing its commit point.** The armor walk is
   the one stage that spans newlines, so the commit point never crosses a line that could open a
   block. A transcript with one degrades toward re-scanning from that line on every poll. JSONL
