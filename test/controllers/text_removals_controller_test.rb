@@ -2,9 +2,11 @@
 
 require "test_helper"
 require "support/session_files_sandbox"
+require "support/text_removal_leak_assertions"
 
 class TextRemovalsControllerTest < ActionDispatch::IntegrationTest
   include SessionFilesSandbox
+  include TextRemovalLeakAssertions
 
   CARD = "4111 1111 1111 1111"
 
@@ -23,7 +25,7 @@ class TextRemovalsControllerTest < ActionDispatch::IntegrationTest
     follow_redirect!
     assert_select "[data-testid=text-removal-status]", /1 place/
     assert_select "[data-testid=text-removal-not-covered]", /backups/
-    assert_no_match(/4111/, response.body)
+    assert_not_leaked(/4111/, response.body, ids: [ removal.id, @session.id ])
 
     post confirm_text_removal_path(removal), params: { expected_count: 9 }
     assert_match(/Nothing was changed/, flash[:alert])
@@ -46,7 +48,7 @@ class TextRemovalsControllerTest < ActionDispatch::IntegrationTest
     get text_removal_path(located)
     assert_select "input[name='events[]'][value='#{@session.id}:0.0']"
     assert_select "form[action='#{confirm_text_removal_path(located)}']", false
-    assert_no_match(/731/, response.body.gsub(@session.id.to_s, ""))
+    assert_not_leaked(/731/, response.body, ids: [ located.id, @session.id ])
     assert_select "input[type=checkbox][name=copies][checked]"
     post confirm_text_removal_path(located), params: { expected_count: located.match_count }
     assert_match(/too short/, flash[:alert])

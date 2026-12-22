@@ -2,10 +2,12 @@
 
 require "test_helper"
 require "support/session_files_sandbox"
+require "support/text_removal_leak_assertions"
 
 class Mcp::Tools::RemoveSessionTextTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
   include SessionFilesSandbox
+  include TextRemovalLeakAssertions
 
   setup do
     @session = Session.create!(title: "s", prompt: "x", git_root: "https://github.com/test/repo.git", branch: "main", status: :needs_input,
@@ -20,7 +22,7 @@ class Mcp::Tools::RemoveSessionTextTest < ActiveSupport::TestCase
   test "preview, confirm, status" do
     found = call(action: "preview", session_ids: [ @session.id ], pattern: "payment_card")
     assert_equal [ "previewed", 1 ], found.values_at(:status, :expected_count)
-    assert_no_match(/4111/, found.to_json)
+    assert_not_leaked(/4111/, found.to_json, ids: [ found[:removal_id], @session.id ])
     assert_raises(Mcp::ToolError) { call(action: "confirm", removal_id: found[:removal_id]) }
     assert_equal "running", call(action: "confirm", removal_id: found[:removal_id], expected_count: 1)[:status]
     perform_enqueued_jobs(only: TextRemovalJob)

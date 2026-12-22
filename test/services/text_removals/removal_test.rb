@@ -3,12 +3,14 @@
 require "test_helper"
 require "mocha/minitest"
 require "support/session_files_sandbox"
+require "support/text_removal_leak_assertions"
 
 # End to end over real rows and real files: preview, confirm, apply, and then the things
 # that could bring the text back. Every value is made up or a published test number.
 class TextRemovals::RemovalTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
   include SessionFilesSandbox
+  include TextRemovalLeakAssertions
 
   CARD = "4111 1111 1111 1111"
   BARE = CARD.delete(" ")
@@ -97,7 +99,7 @@ class TextRemovals::RemovalTest < ActiveSupport::TestCase
     entry = removal.plan["sessions"].sole
     assert_equal removal.match_count, entry["matches"]
     assert_equal({ "label" => "Transcript", "count" => 2, "items" => 1, "lines" => [ 1, 2 ] }, entry["places"].first)
-    assert_no_match(/4111|731/, removal.attributes.except("locators").to_json)
+    assert_not_leaked(/4111|731/, removal.attributes.except("locators").to_json, ids: [ removal.id, @session.id ])
     assert_no_match(TextRemovals::Needle.new(CARD).regexp, removal.locators.to_json)
     assert_includes @session.reload.transcript, CARD, "a preview changes nothing"
 
@@ -111,7 +113,7 @@ class TextRemovals::RemovalTest < ActiveSupport::TestCase
     logger = ActiveSupport::Logger.new(io)
     Rails.stubs(:logger).returns(logger)
     assert_no_enqueued_jobs(only: AgentSessionJob) { remove!(TextRemovals::Target.value("731", after: "Door pin")) }
-    assert_no_match(/731|Door pin/, io.string)
+    assert_not_leaked(/731|Door pin/, io.string, ids: [ TextRemoval.last.id, @session.id ])
   end
 
   test "a short value goes only where its label is" do

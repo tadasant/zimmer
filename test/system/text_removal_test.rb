@@ -1,11 +1,13 @@
 require "application_system_test_case"
 require "support/session_files_sandbox"
+require "support/text_removal_leak_assertions"
 
 # The whole path in a browser, at phone width: type a value, see where it is, confirm, and
 # read the transcript without it. The card number is a published test number.
 class TextRemovalTest < ApplicationSystemTestCase
   include ActiveJob::TestHelper
   include SessionFilesSandbox
+  include TextRemovalLeakAssertions
 
   test "an operator removes a value from a session" do
     session = Session.create!(title: "Fill in the form", prompt: "Read the form", git_root: "https://github.com/test/repo.git", branch: "main", status: :needs_input)
@@ -26,7 +28,7 @@ class TextRemovalTest < ApplicationSystemTestCase
     assert_text "2 places found"
     assert_text "lines 1"
     assert_link fork.id.to_s
-    assert_no_text "4111"
+    assert_not_leaked(/4111/, page.text, ids: [ TextRemoval.last.id, session.id, fork.id ])
     assert_operator page.evaluate_script("document.documentElement.scrollWidth"), :<=, page.evaluate_script("window.innerWidth")
     shot "2-preview"
     accept_confirm { click_button "Remove from 2 places" }
@@ -38,7 +40,7 @@ class TextRemovalTest < ApplicationSystemTestCase
 
     visit session_path(session)
     assert_text "The form lists card [TEXT REMOVED], and a delivery window of 9 to 12."
-    assert_no_text "4111"
+    assert_not_leaked(/4111/, page.text, ids: [ TextRemoval.last.id, session.id, fork.id ])
     shot "4-transcript"
   end
 
