@@ -314,7 +314,7 @@
       "description": "Derive operating costs from Zimmer's own ledgers, rebuild the daily cost series and re-split the month"
     },
     "quota_capacity_calibration": {
-      "cron": "30 11-59/15 * * * *",
+      "cron": "30 14-59/15 * * * *",
       "class": "QuotaCapacityCalibrationJob",
       "description": "Re-estimate what each Claude quota window is worth in Opus dollars, from spend over that window"
     },
@@ -724,7 +724,7 @@
       "description": "Derive operating costs from Zimmer's own ledgers, rebuild the daily cost series and re-split the month"
     },
     "quota_capacity_calibration": {
-      "cron": "30 11-59/15 * * * *",
+      "cron": "30 14-59/15 * * * *",
       "class": "QuotaCapacityCalibrationJob",
       "description": "Re-estimate what each Claude quota window is worth in Opus dollars, from spend over that window"
     },

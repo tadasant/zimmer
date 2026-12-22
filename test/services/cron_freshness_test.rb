@@ -268,6 +268,24 @@ class CronFreshnessTest < ActiveSupport::TestCase
     assert_equal NOW - 5.minutes, sweep[:last_enqueued_at]
   end
 
+  # The keys on second 30 of every minute are singletons, so one wedge can hang them and
+  # everything that shares the second with them.
+  test "a tick at second 30 is witnessed by the minutes either side of it" do
+    entries = [ entry(:sweep, "30 1-59/5 * * * *"), entry(:clock, "* * * * *") ]
+    cron_row("sweep", enqueued: NOW.beginning_of_hour - 4.hours + 90, finished: NOW - 4.hours + 95)
+    ticking("clock", every: 1.minute, window: (NOW.beginning_of_minute - 3.hours)..NOW.beginning_of_minute)
+
+    assert_equal :stale, reading(report(entries), :sweep)[:state]
+  end
+
+  test "a tick at second 30 with a row on only one side is not witnessed" do
+    entries = [ entry(:sweep, "30 1-59/5 * * * *"), entry(:clock, "* * * * *") ]
+    cron_row("sweep", enqueued: NOW.beginning_of_hour - 4.hours + 90, finished: NOW - 4.hours + 95)
+    ticking("clock", every: 2.minutes, window: (NOW.beginning_of_minute - 3.hours)..NOW.beginning_of_minute)
+
+    assert_equal :fresh, reading(report(entries), :sweep)[:state]
+  end
+
   test "a deploy that spans a daily key's fire time does not make it late" do
     yesterday = Time.new(2026, 9, 10, 6, 0, 0)
     cron_row("daily", enqueued: yesterday, finished: yesterday + 30)

@@ -368,7 +368,7 @@ class CronScheduleTest < ActiveSupport::TestCase
              "#{expression.inspect} is six-field but fires no more than once a minute: gaps #{gaps.inspect} " \
              "(#{fire_times.map { |t| t.strftime('%H:%M:%S') }.inspect})"
 
-      # Every six-field entry in the config today is "*/30 * * * * *", and the job comments
+      # The twice-a-minute entries are "*/30 * * * * *", and the job comments
       # plus docs/operate/background-jobs.md all state 30 seconds. Pin that exact number for
       # those, while leaving a differently-spaced six-field entry free to be added above.
       next unless expression == "*/30 * * * * *"

@@ -40,7 +40,8 @@
 # does not catch up ticks a worker was down for, so a deploy spanning 06:00 would
 # otherwise make every daily key read as a day late. So before a key is judged, the
 # ticks it owes (the newest WITNESS_PROBES of them) are checked for a witness: another
-# key's cron row stamped with that exact fire time. The every-minute keys fire on every
+# key's cron row stamped with that exact fire time, or, for a tick at second 30, rows on
+# the minutes either side of it. The every-minute keys fire on every
 # minute boundary, so a tick at which the cron manager was up has witnesses, and a tick
 # that fell inside a deploy has none and is excused. This is deliberately NOT "count
 # from the worker's start": deploys here are frequent enough that a clock restarted on
@@ -442,14 +443,23 @@ class CronFreshness
   end
 
   # Was a cron manager running at any of these ticks? Another key's cron row stamped
-  # with the same fire time says it was. Restricted to the configured keys so each
+  # with the same fire time says it was, and so do rows on the minutes either side of a
+  # tick at second 30. Restricted to the configured keys so each
   # becomes an index probe on `(cron_key, cron_at)`. A schedule of one key has nothing
   # to witness with, and is judged on its own rows.
   def witnessed?(key, ticks)
     others = @entries.map { |entry| entry.key.to_s } - [ key ]
     return true if others.empty?
 
-    GoodJob::Job.where(cron_key: others, cron_at: ticks).exists?
+    return true if GoodJob::Job.where(cron_key: others, cron_at: ticks).exists?
+
+    # The keys that fire at second 30 of every minute are singletons, so a wedge that
+    # hangs both leaves that second with no rows. A manager that enqueued on the minute
+    # before such a tick and on the minute after it was running at the tick.
+    ticks.select { |tick| tick.sec == 30 }.any? do |tick|
+      sides = [ tick - 30, tick + 30 ]
+      GoodJob::Job.where(cron_key: others, cron_at: sides).distinct.count(:cron_at) == 2
+    end
   end
 
   # The unfinished copy holding a singleton's slot when the newest tick has already

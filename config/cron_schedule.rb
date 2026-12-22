@@ -561,7 +561,7 @@ module CronSchedule
       environments: %i[production staging]
     },
     quota_capacity_calibration: {
-      cron: "30 11-59/15 * * * *", # Every 15 minutes, matching the cadence quota snapshots land at
+      cron: "30 14-59/15 * * * *", # Every 15 minutes, matching the cadence quota snapshots land at
       class: "QuotaCapacityCalibrationJob",
       description: "Re-estimate what each Claude quota window is worth in Opus dollars, from spend over that window",
       environments: %i[production staging]

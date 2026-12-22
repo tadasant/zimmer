@@ -147,8 +147,8 @@ waits for that process's interpreter lock, and each job firing beside it makes t
 25, and the number of runs in an hour is the same.
 
 Second 30 is deliberate. The check for missed ticks counts one only when another job fired at that
-exact second, and seconds 0 and 30 are the two with jobs every minute. A job on second 25 could stop
-without anything noticing. `test/config/cron_schedule_test.rb` holds both rules.
+exact second (or, for second 30, on the minutes either side), and seconds 0 and 30 are the two with
+jobs every minute. A job on second 25 could stop without anything noticing. `test/config/cron_schedule_test.rb` holds both rules.
 
 ### What runs where
 
@@ -1809,7 +1809,8 @@ backward index probe (about 1 ms for all 49).
 **A tick only counts if a cron manager was running to fire it.** GoodJob does not catch up the
 ticks a worker was down for, so a deploy spanning 06:00 would otherwise make every daily key a day
 late. So before a key is judged, the ticks it owes (the newest `WITNESS_PROBES`, 10) are checked
-for a **witness**: another configured key's cron row stamped with that exact fire time. The
+for a **witness**: another configured key's cron row stamped with that exact fire time, or, for a tick
+at second 30, rows on the minutes either side of it. The
 every-minute keys fire on every minute boundary, `ScheduleTriggerJob` among them, and it is not a
 singleton, so it is never refused. A tick the cron manager fired therefore has witnesses, and a
 tick that fell inside a deploy has none and is excused. The check is one index probe per key, and

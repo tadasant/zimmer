@@ -9,7 +9,7 @@
 # child before that thread's own `waitpid` runs, the waitpid gets `ECHILD` and
 # `wait_thr.value` returns nil, so `capture3` returns `[stdout, stderr, nil]`.
 # In Zimmer that "anything else" was `ZombieReaperJob` reaping `waitpid(-1)` on
-# the `*/5 * * * *` cron, in the same worker process as the GitHub pollers, which
+# the every-5-minutes cron, in the same worker process as the GitHub pollers, which
 # shell out to `gh` every 30 s. The two collided and crashed the tick with
 # `undefined method 'success?' for nil` (#271).
 #
