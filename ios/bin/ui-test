@@ -373,12 +373,14 @@ if [ -n "$carplay" ]; then
   printf '==> opening the Simulator'"'"'s CarPlay window\n'
   windows_error="$artifacts/simulator-windows-error.txt"
   simulator_windows() {
-    osascript -e 'tell application "System Events" to tell process "Simulator" to get name of every window' 2>"$windows_error" || true
+    osascript -e 'with timeout of 15 seconds' \
+      -e 'tell application "System Events" to tell process "Simulator" to get name of every window' \
+      -e 'end timeout' 2>"$windows_error" || true
   }
   # Opens the app and clicks the menu item; `windows` is what it shows at the end. Fails with a
   # reason in `why` if the car never appears. Polled rather than slept: a loaded runner takes
   # longer to draw the device, and longer again to draw the car. Two minutes for each, by the clock,
-  # because one question to a hung Simulator takes seconds.
+  # because one question to a hung Simulator takes seconds; AppleScript's own limit is two minutes.
   open_carplay_window() {
     local deadline clicked=""
     windows=""
@@ -389,9 +391,9 @@ if [ -n "$carplay" ]; then
       /bin/sleep 1
     done
     for _ in 1 2 3; do
-      if osascript -e 'tell application "Simulator" to activate' -e 'delay 1' \
+      if osascript -e 'with timeout of 15 seconds' -e 'tell application "Simulator" to activate' -e 'delay 1' \
         -e 'tell application "System Events" to tell process "Simulator" to click menu item "CarPlay" of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' \
-        >/dev/null; then clicked=1; break; fi
+        -e 'end timeout' >/dev/null; then clicked=1; break; fi
       /bin/sleep 5
     done
     [ -n "$clicked" ] || { why="could not open the CarPlay window from the Simulator's I/O menu"; return 1; }
@@ -408,11 +410,13 @@ if [ -n "$carplay" ]; then
   # killed rather than quit, because quitting can shut the device down; `bootstatus` checks it is up.
   for attempt in 1 2 3; do
     why=""
+    : >"$windows_error"
     if open_carplay_window; then break; fi
-    printf '    attempt %s: %s (windows: %s; %s)\n' "$attempt" "$why" "${windows:-none}" "$(tr '\n' ' ' <"$windows_error" 2>/dev/null)"
+    printf '    attempt %s: %s (windows: %s; %s)\n' "$attempt" "$why" "${windows:-none}" "$(tr '\n' ' ' <"$windows_error")"
     [ "$attempt" -lt 3 ] || fail "$why"
     killall -9 Simulator 2>/dev/null || true
-    xcrun simctl bootstatus "$udid" -b >/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Simulator >/dev/null || break; /bin/sleep 1; done
+    xcrun simctl bootstatus "$udid" -b >/dev/null || fail "the simulator did not come back for another attempt"
   done
   printf '    Simulator windows: %s\n' "$windows"
   # The drill skips itself without this, so a smoke run that names its file is not red for

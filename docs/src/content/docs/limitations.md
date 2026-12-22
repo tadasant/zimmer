@@ -10216,7 +10216,8 @@ so a conversation's own states (listening, hearing you, replying) are not driven
 (the window stays blank), so the drill runs in one process; whether a car does the same after
 Zimmer crashes or is killed is untested. Opening the CarPlay window needs the Simulator app's GUI and a System Events click, which
 GitHub's hosted macOS runners allow; a runner that refuses Accessibility fails the drill rather
-than skipping it. The app ships no crash reporter, so a crash in the car reaches nobody unless
+than skipping it. Sometimes the Simulator app stops answering at that click and never shows the car;
+`ios/bin/ui-test` then kills it and opens it again, up to twice, before any test has started. The app ships no crash reporter, so a crash in the car reaches nobody unless
 TestFlight's crash feedback is read in App Store Connect.
 
 The call's connect deadline, its dropped-socket and lost-microphone rules are tested on Linux as
