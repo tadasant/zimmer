@@ -261,11 +261,17 @@ fi
 # Build, then check the built bundle before running anything.
 # ---------------------------------------------------------------------------------------
 
-# The last three settings make the ZimmerKit package a debug build, like the app that links it.
-# The project sets them for Staging, but not for the package: SwiftPM builds a configuration
-# named Staging as a release. Without them the package is optimised as one whole module, for
-# arm64 and for an Intel simulator that this Mac never starts, and that is half of the build. On
-# the command line they reach every target. `ios/bin/testflight` builds the archive that ships.
+# These settings make the ZimmerKit package a debug build, like the app that links it. The project
+# sets them for Staging, but not for the package: SwiftPM builds a configuration named Staging as
+# a release. Without them the package is optimised as one whole module, for arm64 and for an
+# Intel simulator that this Mac never starts, and that is half of the build. On the command line
+# they reach every target. `ios/bin/testflight` builds the archive that ships.
+#
+# The CarPlay drill keeps the optimised package. With the debug one it failed two of its first
+# four runs, each on Zimmer or the car answering half a minute late, where the optimised one had
+# passed some twenty in a row. Nothing shows the build is why; see limitations.md.
+package_build=(ONLY_ACTIVE_ARCH=YES)
+[ -n "$carplay" ] || package_build+=(SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile)
 printf '==> building for testing\n'
 xcodebuild build-for-testing \
   -project App/Zimmer.xcodeproj \
@@ -275,9 +281,7 @@ xcodebuild build-for-testing \
   -destination "id=$udid" \
   -derivedDataPath "$derived" \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
-  ONLY_ACTIVE_ARCH=YES \
-  SWIFT_OPTIMIZATION_LEVEL=-Onone \
-  SWIFT_COMPILATION_MODE=singlefile \
+  "${package_build[@]}" \
   "${signing[@]}"
 
 # Booted here (`-b`) and not alongside the build, which it starves. On runner image 20261216.0451,
@@ -377,6 +381,11 @@ if [ -n "$carplay" ]; then
       -e 'tell application "System Events" to tell process "Simulator" to get name of every window' \
       -e 'end timeout' 2>"$windows_error" || true
   }
+  click_external_display() {
+    osascript -e 'with timeout of 15 seconds' -e 'tell application "Simulator" to activate' -e 'delay 1' \
+      -e "tell application \"System Events\" to tell process \"Simulator\" to click menu item \"$1\" of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1" \
+      -e 'end timeout' >/dev/null
+  }
   # Opens the app and clicks the menu item; `windows` is what it shows at the end. Fails with a
   # reason in `why` if the car never appears. Polled rather than slept: a loaded runner takes
   # longer to draw the device, and longer again to draw the car. Two minutes for each, by the clock,
@@ -390,10 +399,11 @@ if [ -n "$carplay" ]; then
       [ "$SECONDS" -lt "$deadline" ] || { why="the Simulator app opened no window for $udid"; return 1; }
       /bin/sleep 1
     done
+    # After a restart, choosing CarPlay again drew no car (run 51072862600): the app seems to hold
+    # it as already chosen. So a retry switches the external display off first.
+    [ "$attempt" = 1 ] || click_external_display Disabled || true
     for _ in 1 2 3; do
-      if osascript -e 'with timeout of 15 seconds' -e 'tell application "Simulator" to activate' -e 'delay 1' \
-        -e 'tell application "System Events" to tell process "Simulator" to click menu item "CarPlay" of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' \
-        -e 'end timeout' >/dev/null; then clicked=1; break; fi
+      if click_external_display CarPlay; then clicked=1; break; fi
       /bin/sleep 5
     done
     [ -n "$clicked" ] || { why="could not open the CarPlay window from the Simulator's I/O menu"; return 1; }
