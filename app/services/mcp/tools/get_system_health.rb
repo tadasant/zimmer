@@ -383,7 +383,7 @@ module Mcp
         models = Array(route[:models]).map do |row|
           right = row[:right_pct] ? "#{row[:right_pct]}% right of #{row[:judged]} judged" : "none judged yet"
           "  - #{row[:passive] ? 'passive replies' : 'mentions and DMs'}, #{row[:role]} `#{row[:model]}`: #{row[:calls]} calls, #{right}, #{row[:errors]} errors" \
-            "#{"; median #{row[:median_latency_ms]}ms" if row[:median_latency_ms]}"
+            "#{"; median #{row[:median_latency_ms]}ms" if row[:median_latency_ms]}#{decision_model_error(row)}"
         end
         passive = if route.dig(:passive, :total).to_i.positive?
           [ "  - passive replies, never delivered: #{route[:passive][:total]}. Outcomes: #{counts.call(route[:passive][:outcomes])}. " \
@@ -398,13 +398,17 @@ module Mcp
         ]
       end
 
+      def decision_model_error(row)
+        " (last: #{row[:last_error].squish})" if row[:last_error].present?
+      end
+
       def mcp_server_prediction_lines(report)
         summary = report[:mcp_server_prediction_health]
         return [] if summary.nil? || (!summary[:enabled] && summary[:sessions].zero?)
 
         models = summary[:models].map do |row|
           "  - #{row[:role]} `#{row[:model]}`: named #{row[:caught]} of #{row[:added]} servers added later, " \
-            "#{row[:extras_per_session] || 'no'} extra per session, #{row[:errors]} errors in #{row[:calls]} calls"
+            "#{row[:extras_per_session] || 'no'} extra per session, #{row[:errors]} errors in #{row[:calls]} calls#{decision_model_error(row)}"
         end
         [ "- **MCP server prediction:** #{summary[:enabled] ? 'On' : 'Off'}; #{summary[:sessions_changed]} of #{summary[:sessions]} " \
           "sessions had a server added after they started, in #{summary[:window_days]} days.", *models ]

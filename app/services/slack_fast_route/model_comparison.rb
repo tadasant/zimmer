@@ -53,7 +53,7 @@ module SlackFastRoute
       right = judged.count(:right)
       latencies = calls.filter_map(&:latency_ms).sort
       {
-        role: role, model: label, calls: calls.size, errors: calls.count { |call| call.error.present? },
+        role: role, model: label, calls: calls.size, errors: calls.count { |call| call.error.present? }, last_error: DecisionModelCall.last_error(calls),
         judged: judged.size, right: right, wrong: judged.size - right,
         right_pct: judged.empty? ? nil : (100.0 * right / judged.size).round(1),
         median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2]

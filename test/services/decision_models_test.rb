@@ -87,6 +87,7 @@ class DecisionModelsTest < ActiveSupport::TestCase
 
   test "a provider with no key answers nothing and says why" do
     DecisionModels::Providers::Typesafe.stubs(:api_key).returns(nil)
+    Rails.logger.expects(:warn).with("[DecisionModels] typesafe/jev-latest did not answer: TYPESAFE_API_KEY is not set").once
 
     response = DecisionModels.call_provider("typesafe", "jev-latest", state: "s", questions: QUESTIONS, timeout: 5)
 
