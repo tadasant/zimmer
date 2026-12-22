@@ -261,11 +261,17 @@ fi
 # Build, then check the built bundle before running anything.
 # ---------------------------------------------------------------------------------------
 
-# The last three settings make the ZimmerKit package a debug build, like the app that links it.
-# The project sets them for Staging, but not for the package: SwiftPM builds a configuration
-# named Staging as a release. Without them the package is optimised as one whole module, for
-# arm64 and for an Intel simulator that this Mac never starts, and that is half of the build. On
-# the command line they reach every target. `ios/bin/testflight` builds the archive that ships.
+# These settings make the ZimmerKit package a debug build, like the app that links it. The project
+# sets them for Staging, but not for the package: SwiftPM builds a configuration named Staging as
+# a release. Without them the package is optimised as one whole module, for arm64 and for an
+# Intel simulator that this Mac never starts, and that is half of the build. On the command line
+# they reach every target. `ios/bin/testflight` builds the archive that ships.
+#
+# The CarPlay drill keeps the optimised package. With the debug one it failed two of its first
+# four runs, each on Zimmer or the car answering half a minute late or more, where the optimised
+# one had passed some twenty in a row. Nothing shows the build is why; see limitations.md.
+package_build=(ONLY_ACTIVE_ARCH=YES)
+[ -n "$carplay" ] || package_build+=(SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=singlefile)
 printf '==> building for testing\n'
 xcodebuild build-for-testing \
   -project App/Zimmer.xcodeproj \
@@ -275,9 +281,7 @@ xcodebuild build-for-testing \
   -destination "id=$udid" \
   -derivedDataPath "$derived" \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
-  ONLY_ACTIVE_ARCH=YES \
-  SWIFT_OPTIMIZATION_LEVEL=-Onone \
-  SWIFT_COMPILATION_MODE=singlefile \
+  "${package_build[@]}" \
   "${signing[@]}"
 
 # Booted here (`-b`) and not alongside the build, which it starves. On runner image 20261216.0451,
@@ -371,33 +375,60 @@ export TEST_RUNNER_ZIMMER_UI_TEST_ARTIFACTS="$artifacts"
 # ---------------------------------------------------------------------------------------
 if [ -n "$carplay" ]; then
   printf '==> opening the Simulator'"'"'s CarPlay window\n'
-  open -a Simulator --args -CurrentDeviceUDID "$udid"
+  windows_error="$artifacts/simulator-windows-error.txt"
   simulator_windows() {
-    osascript -e 'tell application "System Events" to tell process "Simulator" to get name of every window' 2>/dev/null || true
+    osascript -e 'with timeout of 15 seconds' \
+      -e 'tell application "System Events" to tell process "Simulator" to get name of every window' \
+      -e 'end timeout' 2>"$windows_error" || true
   }
-  # Polled rather than slept: a loaded runner takes longer to draw the device, and longer
-  # again to draw the car. A minute for each, then a failure that says which.
-  for _ in $(seq 1 60); do [ -n "$(simulator_windows)" ] && break; /bin/sleep 1; done
-  [ -n "$(simulator_windows)" ] || fail "the Simulator app opened no window for $udid"
-  clicked=""
-  for _ in 1 2 3; do
-    if osascript -e 'tell application "Simulator" to activate' -e 'delay 1' \
-      -e 'tell application "System Events" to tell process "Simulator" to click menu item "CarPlay" of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' \
-      >/dev/null; then clicked=1; break; fi
-    /bin/sleep 5
-  done
-  [ -n "$clicked" ] || fail "could not open the CarPlay window from the Simulator's I/O menu"
-  windows=""
-  for _ in $(seq 1 60); do
-    windows="$(simulator_windows)"
-    case "$windows" in *CarPlay*) break ;; esac
-    /bin/sleep 1
+  click_external_display() {
+    osascript -e 'with timeout of 15 seconds' -e 'tell application "Simulator" to activate' -e 'delay 1' \
+      -e "tell application \"System Events\" to tell process \"Simulator\" to click menu item \"$1\" of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1" \
+      -e 'end timeout' >/dev/null
+  }
+  # Opens the app and clicks the menu item; `windows` is what it shows at the end. Fails with a
+  # reason in `why` if the car never appears. Polled rather than slept: a loaded runner takes
+  # longer to draw the device, and longer again to draw the car. Two minutes for each, by the clock,
+  # because one question to a hung Simulator takes seconds; AppleScript's own limit is two minutes.
+  open_carplay_window() {
+    local deadline clicked=""
+    windows=""
+    open -a Simulator --args -CurrentDeviceUDID "$udid" || { why="the Simulator app did not open"; return 1; }
+    deadline=$(( SECONDS + 120 ))
+    until [ -n "$(simulator_windows)" ]; do
+      [ "$SECONDS" -lt "$deadline" ] || { why="the Simulator app opened no window for $udid"; return 1; }
+      /bin/sleep 1
+    done
+    # After a restart, choosing CarPlay again drew no car (run 51072862600): the app seems to hold
+    # it as already chosen. So a retry switches the external display off first.
+    [ "$attempt" = 1 ] || click_external_display Disabled || true
+    for _ in 1 2 3; do
+      if click_external_display CarPlay; then clicked=1; break; fi
+      /bin/sleep 5
+    done
+    [ -n "$clicked" ] || { why="could not open the CarPlay window from the Simulator's I/O menu"; return 1; }
+    deadline=$(( SECONDS + 120 ))
+    while :; do
+      windows="$(simulator_windows)"
+      case "$windows" in *CarPlay*) return 0 ;; esac
+      [ "$SECONDS" -lt "$deadline" ] || { why="the Simulator shows no CarPlay window"; return 1; }
+      /bin/sleep 1
+    done
+  }
+  # The Simulator app sometimes stops answering at that click and lists no window from then on
+  # (both attempts of run 51054860507). No test has started, so a fresh app loses nothing. It is
+  # killed rather than quit, because quitting can shut the device down; `bootstatus` checks it is up.
+  for attempt in 1 2 3; do
+    why=""
+    : >"$windows_error"
+    if open_carplay_window; then break; fi
+    printf '    attempt %s: %s (windows: %s; %s)\n' "$attempt" "$why" "${windows:-none}" "$(tr '\n' ' ' <"$windows_error")"
+    [ "$attempt" -lt 3 ] || fail "$why"
+    killall -9 Simulator 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Simulator >/dev/null || break; /bin/sleep 1; done
+    xcrun simctl bootstatus "$udid" -b >/dev/null || fail "the simulator did not come back for another attempt"
   done
   printf '    Simulator windows: %s\n' "$windows"
-  case "$windows" in
-    *CarPlay*) ;;
-    *) fail "the Simulator shows no CarPlay window" ;;
-  esac
   # The drill skips itself without this, so a smoke run that names its file is not red for
   # want of a car.
   export ZIMMER_UI_TEST_CARPLAY=1
