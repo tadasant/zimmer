@@ -53,6 +53,10 @@ class AgentSessionJobPersonPriorityTest < ActiveJob::TestCase
     assert_equal PERSON, enqueued_priority { @session.deliver_follow_up!("hello", source: source) }
   end
 
+  test "reattaching to a running process does not wait behind turns that have not started" do
+    assert_equal PERSON, enqueued_priority { AgentSessionJob.enqueue_for_monitoring(@session.id, monitor_pid: 123) }
+  end
+
   test "the lanes order: forced, handoff, person, everything else" do
     assert_operator Sessions::ForceTurnStart::FORCED_JOB_PRIORITY, :<, EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY
     assert_operator EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY, :<, PERSON

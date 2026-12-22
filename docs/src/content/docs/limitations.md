@@ -3472,9 +3472,12 @@ that does it has known limits:
   `waiting` is a state with four meanings (a spot hold, a ceiling pause, a quota park, a queued
   turn), and only the session detail page and `get_session` name which one. A session list showing
   forty `waiting` rows does not distinguish the ones about to run from the ones parked for hours.
-- **Force is the only lever on that wait, and it is a click per session, not a policy.**
+- **People go first in that queue, and nothing ages.** A person's turn sorts ahead of machine-written
+  ones, so a steady stream of messages into a full lane can hold scheduled wakes back for as long as it
+  lasts. A Slack trigger counts as a person even when a bot posted the message.
+- **Force is the only lever on one session's wait, and it is a click per session, not a policy.**
   `Sessions::ForceTurnStart` takes a thread off the most recently started turn and gives it to one
-  queued session; there is nothing that reorders the queue as a whole, nothing that keeps a session
+  queued session; there is no control for reordering the queue as a whole, nothing that keeps a session
   at the front for its next turn too, and no record of the force anywhere but the two sessions'
   own rows. Forcing the same session twice means clicking twice, each time at the cost of another
   session's in-flight tool call.

@@ -69,8 +69,11 @@ A turn a person sent queues at `AgentSessionJob::PERSON_JOB_PRIORITY` (−5), ah
 scheduled wakes, poller notices, recovery nudges and other agents' messages carry. "A person" means
 the turn's [source](/sessions/turn-sources/) is Slack, the web app, the iOS app, CarPlay or the
 browser extension. A first turn reads it from the session's `source_context`; a follow-up reads the
-signed note at the end of its prompt, so a re-enqueued prompt keeps its place and message text cannot
-claim one. The REST API and MCP clients queue at 0, because either is as likely to be a script.
+signed note at the end of its prompt, so message text cannot claim it. A turn that is retried because
+its setup failed or a deploy interrupted it keeps its level. A replay from the stored prompt (an MCP
+reconnect, a restart, an unstarted turn sent again) carries no note and queues at 0, as does a prompt
+too close to the length limit to be given one. Reattaching to a process that is already running queues
+at −5, because that turn has started and nothing is reading its output. The REST API and MCP clients queue at 0, because either is as likely to be a script.
 
 It takes the next thread that comes free and interrupts nothing: a full lane of long turns still makes
 a person wait for one of them to end. [Force](#force-taking-a-thread-off-somebody-elses-turn) is the
@@ -290,9 +293,9 @@ The victim ends where the forcing session began: `waiting`, with a ready turn, b
 resume owner is GoodJob's poller, the same owner every queued turn has, so Force adds no sweep.
 
 **Freeing a thread is not the same as getting it.** GoodJob dequeues `priority ASC NULLS LAST,
-created_at ASC`, and nothing in Zimmer sets a job priority, so every `AgentSessionJob` carries
-GoodJob's default of `0` and the freed thread would otherwise go to whichever queued turn is oldest.
-The forced job's priority is set to `-100`, which sorts ahead of that. Two forced turns tie there and
+created_at ASC`, and the levels in the `agents` lane are `-100` (forced), `-10` (a queued message's
+handoff), `-5` (a person's turn) and `0` (everything else), so the freed thread would otherwise go to
+the oldest turn at the best level. The forced job's priority is set to `-100`, ahead of all of them. Two forced turns tie there and
 fall back to `created_at`.
 
 **When there is no eligible victim the button is not drawn**, and the banner prints the reason

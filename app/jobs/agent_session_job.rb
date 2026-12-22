@@ -145,8 +145,11 @@ class AgentSessionJob < ApplicationJob
     options = { resume_monitoring: true }
     options[:monitor_pid] = monitor_pid.to_i if monitor_pid.present?
 
-    target = delay ? set(wait: delay) : self
-    target.perform_later(session_id, nil, **options)
+    # Its turn has already started and nobody is reading its output, so it does not
+    # wait behind turns that have not.
+    job_options = { priority: PERSON_JOB_PRIORITY }
+    job_options[:wait] = delay if delay
+    set(**job_options).perform_later(session_id, nil, **options)
   end
 
   # Enqueue a job to set up a clone-only session without starting Claude CLI
@@ -3382,7 +3385,7 @@ class AgentSessionJob < ApplicationJob
       BOOTSTRAP_RETRY_AT => Time.current.iso8601
     )
 
-    retry_job = self.class.set(wait: delay).perform_later(*arguments)
+    retry_job = self.class.set(wait: delay, priority: priority).perform_later(*arguments)
 
     # Past this line the replacement EXISTS, so the answer is `:retried` whatever
     # else goes wrong. Failing the session now would leave it terminal with a
@@ -3907,7 +3910,7 @@ class AgentSessionJob < ApplicationJob
     end
 
     delay = INTERRUPTED_START_REQUEUE_DELAY + rand(INTERRUPTED_START_REQUEUE_JITTER.to_i).seconds
-    retry_job = self.class.set(wait: delay).perform_later(*arguments)
+    retry_job = self.class.set(wait: delay, priority: priority).perform_later(*arguments)
 
     session.merge_metadata!(INTERRUPTED_START_REQUEUE_COUNT => count)
 

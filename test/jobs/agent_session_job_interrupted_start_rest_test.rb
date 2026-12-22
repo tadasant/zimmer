@@ -93,6 +93,16 @@ class AgentSessionJobInterruptedStartRestTest < ActiveJob::TestCase
       "the replay owns this case; the rest-state repair must not also fire on it"
   end
 
+  test "a re-queued start keeps its place in the lane" do
+    @session.update!(status: :waiting)
+    job = AgentSessionJob.new(@session.id).set(priority: AgentSessionJob::PERSON_JOB_PRIORITY)
+    @session.update!(running_job_id: job.job_id)
+
+    job.send(:handle_interrupt_error, GoodJob::InterruptError.new("Interrupted after starting perform"))
+
+    assert_equal AgentSessionJob::PERSON_JOB_PRIORITY, enqueued_jobs.last["priority"]
+  end
+
   # The loop both bounds exist to stop. The replay budget still fails a start job
   # that can never survive, rather than re-queueing it forever.
   test "the interrupted-start replay budget still fails a session that can never start" do

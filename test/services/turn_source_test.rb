@@ -141,6 +141,8 @@ class TurnSourceTest < ActiveSupport::TestCase
   # has to be added here on purpose — and nothing that gates a permission, a merge,
   # a scope or a spend may be one. Sessions::RecordCarplayEngagement reads the
   # surface to write a CarPlay-fit mark, which is presentation and triage only.
+  # AgentSessionJob reads it to order the `agents` queue: it decides which waiting turn
+  # goes first, never whether one may run.
   # McpEvents::Firing writes the trigger's source onto an event it folds into a session,
   # as SlackEventJob does for a folded Slack message. SlackFastRoute::Delivery writes the Slack
   # source onto the message it queues into the session a thread reply is for, the same way.
