@@ -1614,8 +1614,8 @@ wait on it for ever, holding an `agents` thread. `AgentFirstOutput` bounds that.
 
 The question is asked of the process, not the session. The transcript file is fingerprinted just
 before the spawn, and any change to it settles the matter for the life of that process. The transcript
-poll records the change as soon as it has read the file, and the disk is checked again at the limit. So
-a transcript that is read and then deleted, as archiving a session does, still counts. Codex answers
+poll records the change as soon as it finds the file, and the disk is checked again at the limit. So
+a transcript that is seen and then deleted, as archiving a session does, still counts. Codex answers
 on its `--json` stream instead. So a long tool call or a slow model response is never judged, however
 long it runs. A recovery that spawns a replacement process gets its own limit. A job that re-attaches to a process another job spawned does not apply one.
 

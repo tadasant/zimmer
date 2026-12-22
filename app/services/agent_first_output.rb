@@ -18,10 +18,10 @@
 # Codex answers on its `--json` stream, which is truncated at every spawn and whose
 # first line is printed before the model is contacted.
 #
-# The transcript poll says when it has read something (#observe), and the disk is asked
+# The transcript poll says when it has found the file (#observe), and the disk is asked
 # once more when the limit is reached. One write settles it for the life of the process,
 # so a long tool call, a slow model response or an hour of thinking is never judged here,
-# and neither is a transcript deleted after it was read: archiving a session deletes it
+# and neither is a transcript deleted after it was seen: archiving a session deletes it
 # along with the clone. Anything that cannot be read counts as output: not knowing is no
 # reason to end a turn.
 #
@@ -100,7 +100,7 @@ class AgentFirstOutput
   end
 
   # Look for output while it is there to be seen, and remember it. The monitoring loop
-  # calls this as it reads the transcript, because the file may be gone by the limit.
+  # calls this as it polls the transcript, because the file may be gone by the limit.
   # A look that fails settles nothing; #overdue? decides what that means.
   def observe
     return if @spoken || !@watched || @started_at.nil?

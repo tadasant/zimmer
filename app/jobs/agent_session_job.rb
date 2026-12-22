@@ -4962,7 +4962,7 @@ class AgentSessionJob < ApplicationJob
 
   # Poll the transcript file and broadcast new messages
   # Returns true on success, false on error, nil on waiting state
-  # The block is called once the transcript has been read.
+  # The block is called once the transcript file is found.
   def poll_and_broadcast_transcript(session, &on_read)
     # Skip polling if another job has taken over this session (Bug pulsemcp/agents#550)
     # This prevents duplicate broadcasts during job transitions

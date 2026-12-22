@@ -61,8 +61,8 @@ class TranscriptPollerService
   end
 
   # Poll the transcript file and broadcast new messages
-  # @yield once the transcript has been read and before anything is written or broadcast,
-  #   which for a long transcript on a slow database can take minutes
+  # @yield once the transcript file is found and before anything about it is written or
+  #   broadcast, which for a long transcript on a slow database can take minutes
   # @return [Boolean, nil] Returns:
   #   - true: Successfully polled and processed transcript
   #   - false: Error occurred (exception or missing working_directory)
@@ -133,6 +133,8 @@ class TranscriptPollerService
       return nil
     end
 
+    yield if block_given?
+
     # Log when we first start reading
     unless @session.metadata&.dig("transcript_reading_started_logged")
       with_db_retry do
@@ -153,7 +155,6 @@ class TranscriptPollerService
     # conversation, so `transcript_content` below re-attaches the history the
     # earlier rollouts hold.
     live_content = @source.read(main_transcript_file)
-    yield if block_given?
     live_events = parse_transcript_lines(live_content)
 
     # Poll and store subagent transcripts (agent-*.jsonl files)
