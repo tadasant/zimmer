@@ -186,6 +186,16 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
     assert_equal 1, @session.reload.metadata[EnqueuedMessageProcessorService::HANDOFF_STREAK_KEY]["count"]
   end
 
+  test "a person's queued message drained after a pause queues at a person's priority" do
+    @session.update!(status: :needs_input)
+    @session.enqueued_messages.create!(content: "Any news?", position: 1,
+      source_context: TurnSource.new(surface: "slack", modality: "text").to_h)
+
+    assert EnqueuedMessageProcessorService.new(@session).process_next_message
+
+    assert_equal [ AgentSessionJob::PERSON_JOB_PRIORITY ], handoff_job_priorities
+  end
+
   test "process_next_message handoff from running does NOT call resume!" do
     # may_resume? is false from running, so resume! would raise AASM::InvalidTransition.
     # The service must detect this and skip the resume call.

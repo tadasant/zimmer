@@ -59,9 +59,31 @@ routes, `Trigger#follow_up_session!`, `EnqueuedMessageDrainJob`, `Sessions::Mess
 `Session#claim_system_recovery_turn!`, which is what stops a recovery sweep enqueuing a second turn
 against a session that already has one queued.
 
+### A turn a person is waiting on goes first
+
+The `agents` lane dequeues by GoodJob priority, then by age. While a worker thread is free the order
+never matters. Once every thread is taken it decides who waits, and on 2026-12-22 that wait reached
+699 seconds with eight turns queued.
+
+A turn a person sent queues at `AgentSessionJob::PERSON_JOB_PRIORITY` (−5), ahead of the 0 that
+scheduled wakes, poller notices, recovery nudges and other agents' messages carry. "A person" means
+the turn's [source](/sessions/turn-sources/) is Slack, the web app, the iOS app, CarPlay or the
+browser extension. A first turn reads it from the session's `source_context`; a follow-up reads the
+signed note at the end of its prompt, so message text cannot claim it. A turn that is retried because
+its setup failed or a deploy interrupted it keeps its level. A replay from the stored prompt (an MCP
+reconnect, a restart, an unstarted turn sent again) carries no note and queues at 0, as does a prompt
+too close to the length limit to be given one. Reattaching to a process that is already running queues
+at −5, because that turn has started and nothing is reading its output. The REST API and MCP clients queue at 0, because either is as likely to be a script.
+
+It takes the next thread that comes free and interrupts nothing: a full lane of long turns still makes
+a person wait for one of them to end. [Force](#force-taking-a-thread-off-somebody-elses-turn) is the
+way to take a thread now. A Slack trigger's turn counts as a person's even when the message it fired
+on was posted by a bot, and a session that a Slack-started router spawns is another agent's turn, so
+it queues at 0.
+
 ### A queued message keeps the thread it was handed off on
 
-The `agents` lane dequeues by GoodJob priority, then by age, and an ordinary turn carries priority 0.
+An ordinary turn carries priority 0.
 A turn that ends with a message queued behind it hands off: it enqueues the next turn and exits,
 releasing its thread. At priority 0 that new row would join the back of the lane and the released
 thread would go to whatever row is oldest, so on a full pool every queued message would cost the
@@ -69,7 +91,7 @@ session a fresh wait for a thread. A router with two follow-ups queued behind a 
 `waiting` for four minutes between them that way (https://zimmer.tadasant.com/sessions/33206).
 
 So the handoff turn is enqueued at `EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY` (−10),
-ahead of every ordinary turn and behind a [Force](#force-taking-a-thread-off-somebody-elses-turn)
+ahead of every other turn and behind a [Force](#force-taking-a-thread-off-somebody-elses-turn)
 (−100), and the thread the outgoing turn releases goes to the session's own next turn. Only a caller
 that is about to release an `agents` thread asks for it — `AgentSessionJob`, at the end of a turn
 and when a queued message takes over from a recovery nudge, passes
@@ -77,13 +99,13 @@ and when a queued message takes over from a recovery nudge, passes
 free the moment the row lands, so nothing queued loses a thread it would otherwise have had; it waits
 as it would if the outgoing turn had run a little longer. Every other path that delivers a queued
 message — `EnqueuedMessageDrainJob` after a pause, a recovery sweep, an interrupt — enqueues at the
-default.
+message's own priority: −5 from a person, 0 otherwise.
 
 The run is capped at `MAX_CONSECUTIVE_PRIORITY_HANDOFFS` (3) per session. The session records it under
 `queued_handoff_streak` in its metadata, with the job id of the turn the last priority handoff
 enqueued; the run continues only while that turn is the one handing off again, so any other turn in
-between ends it. A fourth consecutive handoff is enqueued at priority 0, behind everything already
-waiting, and the count starts again. The cap is per session, not per thread: several sessions with
+between ends it. A fourth consecutive handoff is enqueued at the message's own priority, behind
+everything already waiting at it, and the count starts again. The cap is per session, not per thread: several sessions with
 long queues can each keep their thread for three turns before any of those threads goes back to the
 lane.
 
@@ -271,9 +293,9 @@ The victim ends where the forcing session began: `waiting`, with a ready turn, b
 resume owner is GoodJob's poller, the same owner every queued turn has, so Force adds no sweep.
 
 **Freeing a thread is not the same as getting it.** GoodJob dequeues `priority ASC NULLS LAST,
-created_at ASC`, and nothing in Zimmer sets a job priority, so every `AgentSessionJob` carries
-GoodJob's default of `0` and the freed thread would otherwise go to whichever queued turn is oldest.
-The forced job's priority is set to `-100`, which sorts ahead of that. Two forced turns tie there and
+created_at ASC`, and the levels in the `agents` lane are `-100` (forced), `-10` (a queued message's
+handoff), `-5` (a person's turn) and `0` (everything else), so the freed thread would otherwise go to
+the oldest turn at the best level. The forced job's priority is set to `-100`, ahead of all of them. Two forced turns tie there and
 fall back to `created_at`.
 
 **When there is no eligible victim the button is not drawn**, and the banner prints the reason
