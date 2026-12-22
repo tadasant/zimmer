@@ -25,6 +25,12 @@ module ExternalAppAuthentication
     ApiKey::EXTERNAL_APP_GRANT
   end
 
+  # A plugin's key is accepted only once its plugin is known to be enabled, so
+  # the call from authenticate_api_key, which runs first, counts nothing.
+  def record_credential_use(credential)
+    super if current_external_app
+  end
+
   # 403 rather than 401 for a disabled plugin: the key is fine, and saying so
   # tells whoever holds it to look at the plugin rather than rotate the key.
   def require_enabled_external_app
@@ -40,6 +46,7 @@ module ExternalAppAuthentication
       render_api_error("Forbidden", "This Zimmer plugin is disabled", status: :forbidden)
     else
       @current_external_app = external_app
+      record_credential_use(@authenticated_api_key)
     end
   end
 end

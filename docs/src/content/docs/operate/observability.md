@@ -984,12 +984,15 @@ OAuth discovery starts) and `oauth_access_token` `expired` (a client about to re
 The `[auth_failure]` lines are per request, not a rate. So `HealthMonitorService#security_health`
 carries one: the `security_health` section of `/health/export_diagnostics`, `GET /api/v1/health`
 and `get_system_health`'s JSON. It is what an alert rule thresholds for "someone is guessing
-credentials", "something is creating sessions a thousand at a time" or "nobody can sign in".
+credentials", "something is creating sessions a thousand at a time", "nobody can sign in" or "one key
+is being used from more places than usual".
 
 Every count is over the same trailing hour (`window_seconds: 3600`). Recorded counts
 (`SecurityTelemetry`) live in Redis as one counter per label set per five-minute bucket, and the
-report sums the current bucket and the eleven before it, so it covers 55 to 60 minutes. The rest
-are `created_at` counts read from the database.
+report sums the current bucket and the eleven before it, so it covers 55 to 60 minutes. The two
+`max_…_per_credential` readings cover the same buckets but are
+[stored differently](#how-an-accepted-credential-is-used). The rest are `created_at` counts read from
+the database.
 
 **Recording stays off the request path.** A refusal or a response adds one to a counter in the
 process's own memory. A background thread in each process flushes those counters to Redis every
@@ -1004,6 +1007,8 @@ seconds late.
 | `web_sign_ins_by_stage` | `started`/`completed` | web sign-ins, [by how far they got](#web-sign-ins-started-and-completed) |
 | `responses_by_surface_and_status_class` | surface, `2xx`/`3xx`/`4xx`/`5xx` | controller responses |
 | `client_errors_by_surface_and_status` | surface, `400`/`401`/`403`/`404`/`422`/`429`/`other` | 4xx responses |
+| `max_networks_per_credential` | — | the most distinct client networks [any one accepted credential](#how-an-accepted-credential-is-used) was used from, at most 64 |
+| `max_calls_per_credential` | — | the most calls any one accepted credential made |
 | `sessions_created_by_genesis` | genesis (every `SessionGenesis` key, plus `other`) | sessions created |
 | `oauth_grants_issued` | — | OAuth grants issued for `/mcp` and the iOS app |
 | `oauth_clients_registered` | — | OAuth clients registered (DCR or a metadata document) |
@@ -1033,7 +1038,7 @@ an unrouted probe like `/api/v1/admin` counts against `api`.
 
 **Every label value is a constant.** A reason nobody listed is counted as `other`, so a caller can
 never mint a new series, and nothing from the request (an address, a token, a user, a path) can
-reach a key or a label. Every label set is reported, zeros included, so a series exists before its
+reach a counter's key or label, or the report. Every label set is reported, zeros included, so a series exists before its
 first event.
 
 A few refusals are deliberately left out of the auth counts, because they are not the caller
@@ -1051,9 +1056,44 @@ a rate of guesses or of browsers. A rule on it should read reasons.
 See [the reasons](#a-refused-websocket-is-logged-by-what-an-operator-has-to-do-about-it).
 
 Recording never raises, never waits on Redis, and never changes an auth decision. A flush that
-fails is logged and its counts are lost. The section carries no status and is not part of `overall_status`, because a
+fails is logged and its counts are lost, except the two per-credential readings, which are retried. The section carries no status and is not part of `overall_status`, because a
 threshold on these is a judgement for the alert rule, not the report. See
 [the limitation](/limitations/#security-counts-undercount-rather-than-block).
+
+### How an accepted credential is used
+
+A copied key that works is refused nowhere, so no failure count moves. Two readings do:
+
+- **`max_networks_per_credential`** is the largest number of distinct client networks that any one
+  API key or OAuth grant was used from. A network is an IPv4 /24 or an IPv6 /48 of Rails' `remote_ip`.
+  It stops at 64.
+- **`max_calls_per_credential`** is the largest number of requests any one of them made. An MCP
+  request is one call, whatever it asks for.
+
+They cover requests to `/api` and `/mcp` whose credential was accepted, whatever the response was
+afterwards. A refused key or token is not counted, nor is a plugin's key while its plugin is disabled.
+Elicitation-URL tokens and the Live delegation token are neither API keys nor grants, so they are not
+counted either. The iOS app's grant is one credential on both surfaces, and refreshing its token does
+not make it another. The report says neither which credential nor which network. The two maxima can
+belong to different credentials.
+
+**What is stored.** Distinct networks cannot be added up across processes or buckets, because the same
+network can appear in several. So each process writes one snapshot per five-minute bucket, and the
+report takes the union of all of them for each credential. For each credential a snapshot holds:
+
+- a digest standing for the credential,
+- its call count, and
+- a digest for each network it was seen from, up to 64.
+
+A digest is a truncated HMAC under a key derived from the app's secret, so Redis holds no address,
+network, credential or record id. Each snapshot expires 70 minutes after its bucket began. A process
+also keeps its own snapshots in memory, for at most the window.
+
+Recording is an update in memory, like the other counts. A snapshot is rewritten whole, so one that
+could not be written is tried again at the next flush. A short outage in which Redis keeps its data
+loses nothing. If Redis loses its data, the snapshots in it are gone, and the current bucket can
+undercount until it ends.
+Each snapshot holds at most 256 credentials.
 
 ### Web sign-ins, started and completed
 

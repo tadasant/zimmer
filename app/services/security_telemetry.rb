@@ -2,7 +2,7 @@
 
 # Security-relevant counts for the monitoring plane: who is failing to
 # authenticate, how many people are signing in, how the machine surfaces are
-# answering, and what was created.
+# answering, how widely an accepted credential is used, and what was created.
 #
 # Most refusals log at INFO, which never leaves the container, and the WARN ones
 # are per-record lines with an IP in them, not a rate. "Someone is guessing API
@@ -39,11 +39,30 @@
 # Every label value is drawn from a constant in this file. A reason or status
 # nobody listed is counted as `other`, so a caller can never mint a new series,
 # and nothing derived from the request — an IP, a token, a user, a path — can
-# reach a key or a report. That is the whole privacy story: there is nowhere for
-# PII or secret material to go.
+# reach a counter's key or label, or a report.
 #
 # Every label set is reported, zeros included, so a series exists before its
 # first event and an alert rule never has to tell "absent" from "zero".
+#
+# == The one thing stored that comes from the request
+#
+# Counting the distinct networks a credential is used from means remembering
+# which were already seen, so CredentialUse stores more than counters. For each
+# API key or OAuth grant that was accepted on /api or /mcp it keeps, in process
+# memory and in Rails.cache:
+#
+# - a digest standing for the credential (its row id or, for an API_KEYS entry
+#   that has no row, its fingerprint, under a keyed hash),
+# - its number of calls, and
+# - one digest per client network (IPv4 /24, IPv6 /48), at most 64.
+#
+# Each digest is a truncated HMAC under a key derived from the app's secret, so
+# the cache holds no address, network, id or credential, and none can be
+# recovered from it without that secret. Entries are per bucket and expire TTL
+# (70 minutes) after their bucket began. A process keeps its own copy until the
+# bucket is over and written, and never past the window. The report carries two
+# numbers, the largest network count and the largest call count, with no label:
+# it does not say which credential or which network.
 #
 # == The log line
 #
@@ -73,7 +92,8 @@
 # Recording never raises and never waits on Redis. A flush that fails is
 # logged and its counts dropped (RedisCacheStore's failsafe also logs the error),
 # and the test env's :null_store keeps nothing. A count that could not be stored
-# is lost, which undercounts; it never blocks or changes an auth decision. This
+# is lost, which undercounts; it never blocks or changes an auth decision.
+# (CredentialUse rewrites a whole snapshot, so it can retry one instead.) This
 # module only observes.
 module SecurityTelemetry
   WINDOW = 1.hour
@@ -162,6 +182,7 @@ module SecurityTelemetry
   MAX_LOG_FIELD_CHARS = 160
 
   FLUSHER_LOCK = Mutex.new
+  CREDENTIAL_USE_LOCK = Mutex.new
 
   module_function
 
@@ -243,6 +264,22 @@ module SecurityTelemetry
     increment("web_sign_in", stage)
   end
 
+  # One request on /api or /mcp whose API key or OAuth grant was accepted. Never
+  # called for a refused one. See CredentialUse for what is kept.
+  #
+  # @param credential [ApiKey, OauthServer::Grant]
+  # @param request [ActionDispatch::Request]
+  def record_credential_use(credential, request:)
+    # An API_KEYS entry authenticates without a row when one could not be written.
+    ref = credential.id || credential.fingerprint
+    credential_use.record("#{credential.class.name}:#{ref}", remote_ip(request))
+    ensure_flusher
+    nil
+  rescue StandardError => e
+    Rails.logger.error("[SecurityTelemetry] could not record a credential's use: #{e.class}")
+    nil
+  end
+
   # @param path [String] the request path (a query string is ignored)
   # @param status [Integer, nil] the response status
   def record_response(path, status)
@@ -301,7 +338,8 @@ module SecurityTelemetry
       end,
       client_errors_by_surface_and_status: SURFACES.to_h do |surface|
         [ surface, CLIENT_ERROR_LABELS.to_h { |code| [ code, totals[[ "client_error", surface, code ]] ] } ]
-      end
+      end,
+      **CredentialUse.report(now: now)
     }
   end
 
@@ -315,10 +353,23 @@ module SecurityTelemetry
     nil
   end
 
+  # Moves everything this process recorded into Rails.cache.
+  def flush!
+    flush_counts!
+    flush_credential_use!
+  end
+
+  def flush_credential_use!
+    credential_use.flush!
+  rescue StandardError => e
+    Rails.logger.error("[SecurityTelemetry] could not flush credential use: #{e.class}")
+    nil
+  end
+
   # Moves this process's pending counts into Rails.cache. `delete` hands each
   # count to exactly one flush, and a record racing it starts a fresh entry that
   # the next flush carries.
-  def flush!
+  def flush_counts!
     pending.each_key do |key|
       count = pending.delete(key)
       Rails.cache.increment(key, count, expires_in: TTL) if count.to_i.positive?
@@ -329,9 +380,24 @@ module SecurityTelemetry
     nil
   end
 
-  # Drops this process's pending counts unflushed. For tests.
+  # Drops what this process has recorded and not flushed. For tests.
   def discard_pending!
     pending.clear
+    @credential_use = nil
+  end
+
+  # This process's CredentialUse. Keyed on the pid like the flusher: a forked
+  # worker that inherited its parent's would write over the parent's snapshots.
+  def credential_use
+    return @credential_use if @credential_use && @credential_use_pid == Process.pid
+
+    CREDENTIAL_USE_LOCK.synchronize do
+      unless @credential_use && @credential_use_pid == Process.pid
+        @credential_use = CredentialUse.new
+        @credential_use_pid = Process.pid
+      end
+      @credential_use
+    end
   end
 
   def pending

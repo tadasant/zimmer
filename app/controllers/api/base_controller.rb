@@ -113,6 +113,7 @@ class Api::BaseController < ActionController::API
 
     if authentication.authenticated?
       @authenticated_api_key = authentication.api_key
+      record_credential_use(@authenticated_api_key)
       Rails.logger.info("[api_key] #{request.request_method} #{request.path} authenticated as #{api_key_label(authentication.api_key)}")
     else
       log_api_key_refusal(authentication)
@@ -120,6 +121,12 @@ class Api::BaseController < ActionController::API
                                             api_key_id: authentication.api_key&.id)
       render_api_error("Unauthorized", "Invalid or missing API key", status: :unauthorized)
     end
+  end
+
+  # Counts an accepted credential's request (SecurityTelemetry::CredentialUse).
+  # A surface that can still refuse the credential after this overrides it.
+  def record_credential_use(credential)
+    SecurityTelemetry.record_credential_use(credential, request: request)
   end
 
   # Whether this request came from Zimmer's iOS app, on the OAuth grant its
@@ -173,6 +180,7 @@ class Api::BaseController < ActionController::API
 
     if refusal.nil?
       @native_app_grant = lookup.grant
+      record_credential_use(@native_app_grant)
       Rails.logger.info("[native_app] #{request.request_method} #{request.path} authenticated as grant #{@native_app_grant.id} (#{@native_app_grant.user_email})")
     else
       Rails.logger.info("[native_app] #{request.request_method} #{request.path} refused from #{request.remote_ip}: access token #{refusal}")
