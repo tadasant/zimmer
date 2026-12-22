@@ -86,7 +86,8 @@ final class CarPlayDrillUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(XCUIScreen.screens.count, 2, "the CarPlay window is a second screen, and there is none")
         zimmer = XCUIApplication()
         zimmer.launchArguments = ["-ZimmerFixture", "-ZimmerFixtureVoiceTurnedUp", "-ZimmerFixtureMicrophoneUnanswered"]
-        try? FileManager.default.removeItem(at: zimmerRecord)
+        // Empty rather than absent: Zimmer writes its first line only when the car connects.
+        XCTAssertNoThrow(try Data().write(to: zimmerRecord))
         zimmer.launchEnvironment["ZIMMER_CARPLAY_DRILL_RECORD"] = zimmerRecord.path
         zimmer.launch()
         openInTheCar()
@@ -320,9 +321,54 @@ final class CarPlayDrillUITests: XCTestCase {
             }
         }
         XCTAssertTrue(settled, "Zimmer's icon stays up on the CarPlay home screen (\(looks) looks, Home pressed \(presses)x); it showed:\n\(dashboard.debugDescription)")
-        icon.tap()
+        tapTheIcon(icon)
         guard !callIsUp else { return }
         XCTAssertTrue(waitFor(anyOf: Self.newTitles, seconds: Int(timeout)), "Zimmer's CarPlay scene connected; \(whatTheCarShowed)")
+    }
+
+    /// Taps Zimmer's icon until the car's scene connects, at most three times. The scene connects
+    /// at the tap, at launch and after the plug, so with no new `the car connected` in Zimmer's
+    /// record the tap is taken to be lost, and only then is it made again. The record cannot tell a
+    /// lost tap from a Zimmer too stalled to run its connect: a connect that comes, but later than
+    /// `hostStall` after the tap, fails the drill, and one that is late but inside it leaves a record.
+    ///
+    /// In [run 50988224580, attempt 1](https://github.com/tadasant/zimmer/actions/runs/50988224580/attempts/1)
+    /// XCUITest spent 76 seconds in its check for interrupting elements before it sent the tap,
+    /// where it takes about one. The scene never connected, CarPlay's host logged nothing, and the
+    /// icon was still on the CarPlay home screen when the drill failed 106 seconds later.
+    private func tapTheIcon(_ icon: XCUIElement) {
+        let before = connects()
+        for number in 1...3 {
+            icon.tap()
+            let tapped = Date()
+            if connected(since: before, within: Self.lostTap) { return }
+            assertAlive("after a tap on Zimmer's icon")
+            // Each waits out a stall on its side, as in `tap`, so a connect that is only late is
+            // seen before the next tap.
+            _ = dashboard.windows.firstMatch.exists
+            _ = zimmer.windows.firstMatch.exists
+            photograph("carplay-icon-tap-\(number)-unanswered")
+            record("tap \(number) on Zimmer's icon: no connect in \(Int(Self.lostTap)) seconds", dashboard.debugDescription)
+            if connected(since: before, within: 5) {
+                let took = Int(Date().timeIntervalSince(tapped))
+                record("tap \(number) on Zimmer's icon: a late connect", "seen \(took) seconds after the tap")
+                XCTAssertLessThan(TimeInterval(took), Self.hostStall, "Zimmer's CarPlay scene connected too long after the tap on its icon")
+                return
+            }
+        }
+        XCTFail("three taps on Zimmer's icon never connected its CarPlay scene; the CarPlay home screen showed:\n\(dashboard.debugDescription)")
+    }
+
+    /// How many times the car's scene has connected to Zimmer.
+    private func connects() -> Int { whatZimmerDid().filter { $0 == "the car connected" }.count }
+
+    private func connected(since count: Int, within seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if connects() > count { return true }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return connects() > count
     }
 
     /// Clicks an item of the Simulator's External Displays menu, through `ios/bin/ui-test`: only

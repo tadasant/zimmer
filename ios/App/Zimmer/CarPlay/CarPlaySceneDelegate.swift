@@ -37,6 +37,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         _ templateApplicationScene: CPTemplateApplicationScene,
         didConnect interfaceController: CPInterfaceController
     ) {
+        #if DEBUG
+        CarPlayDrillRecord.note("the car connected")
+        #endif
         // A connect without the disconnect before it (CarPlay restarting the scene) starts clean.
         tearDown()
         // A car that launched the app before the phone's first unlock read no deployment list.
