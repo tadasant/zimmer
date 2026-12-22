@@ -1090,7 +1090,9 @@ network, credential or record id. Each snapshot expires 70 minutes after its buc
 also keeps its own snapshots in memory, for at most the window.
 
 Recording is an update in memory, like the other counts. A snapshot is rewritten whole, so one that
-could not be written is tried again at the next flush, and a short Redis outage loses nothing.
+could not be written is tried again at the next flush. A short outage in which Redis keeps its data
+loses nothing. If Redis loses its data, the snapshots in it are gone, and the current bucket can
+undercount until it ends.
 Each snapshot holds at most 256 credentials.
 
 ### Web sign-ins, started and completed

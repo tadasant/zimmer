@@ -23,7 +23,8 @@ class SecurityTelemetry::CredentialUseTest < ActiveSupport::TestCase
 
   setup do
     @original_cache = Rails.cache
-    Rails.cache = @store = FlakyStore.new
+    # Through production's coder, so what is stored is what production can store.
+    Rails.cache = @store = FlakyStore.new(coder: SignedCacheCoder.new)
     travel_to MID_BUCKET
   end
 
@@ -150,8 +151,7 @@ class SecurityTelemetry::CredentialUseTest < ActiveSupport::TestCase
     use.flush!
 
     bucket = SecurityTelemetry.bucket_for(MID_BUCKET)
-    json = @store.read(CredentialUse.snapshot_key(bucket, 1), raw: true)
-    stored = JSON.parse(json)
+    stored = @store.read(CredentialUse.snapshot_key(bucket, 1))
     assert_equal 2, stored.size
     stored.each do |id, (count, network_ids)|
       assert_match(/\A\h{16}\z/, id)
@@ -159,7 +159,7 @@ class SecurityTelemetry::CredentialUseTest < ActiveSupport::TestCase
       assert_match(/\A\h{16}\z/, network_ids.sole)
     end
     refute_equal(*stored.values.map(&:last), "one network under two credentials does not match")
-    [ json, use.inspect ].each { |text| refute_match(/203\.0\.113|ApiKey|4242/, text) }
+    [ stored.inspect, use.inspect ].each { |text| refute_match(/203\.0\.113|ApiKey|4242/, text) }
   end
 
   test "a snapshot the store did not take is written by a later flush" do
@@ -180,6 +180,22 @@ class SecurityTelemetry::CredentialUseTest < ActiveSupport::TestCase
     assert_equal [ 2, 2 ], [ networks, calls ]
     use.flush!
     assert_equal 2, calls, "a second flush adds nothing"
+  end
+
+  test "a snapshot of an unexpected shape is skipped, and the rest of the report stands" do
+    3.times do |i|
+      use = CredentialUse.new
+      use.record("k", "203.0.#{i}.1")
+      use.flush!
+    end
+    bucket = SecurityTelemetry.bucket_for(MID_BUCKET)
+    @store.write(CredentialUse.snapshot_key(bucket, 1), "garbage")
+    @store.write(CredentialUse.snapshot_key(bucket, 2), { "id" => { "calls" => 9 } })
+
+    SecurityTelemetry.discard_pending!
+    report = SecurityTelemetry.report
+    assert_equal [ 1, 1 ], report.values_at(:max_networks_per_credential, :max_calls_per_credential)
+    assert report.key?(:auth_failures_by_kind)
   end
 
   test "recording does not wait for a flush that is stuck on the store" do

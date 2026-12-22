@@ -18,8 +18,14 @@ module SecurityTelemetry
   # that bucket, and rewrites it whole when it changes. The entry's number comes
   # from an atomic increment of the bucket's writer counter, so no two processes
   # share one, no write is a read-modify-write, and a report finds every entry by
-  # reading the counter. A snapshot whose write failed is written again on the
-  # next flush, so a short Redis outage costs nothing.
+  # reading the counter. That holds while Redis keeps the counter: if it is lost,
+  # that bucket undercounts. A snapshot whose write failed is written again on the
+  # next flush, so a short outage in which Redis keeps its data costs nothing.
+  #
+  # Snapshots go through the cache's coder, so in production they are signed
+  # (SignedCacheCoder) and one this deployment did not write reads as absent. One
+  # of an unexpected shape is skipped, so it cannot take the rest of the security
+  # report down with it.
   #
   # == What is stored
   #
@@ -111,12 +117,14 @@ module SecurityTelemetry
       keys = buckets.flat_map do |bucket|
         (1..writers[writers_key(bucket)].to_i).map { |writer| snapshot_key(bucket, writer) }
       end
-      stored = keys.empty? ? {} : Rails.cache.read_multi(*keys, raw: true)
+      stored = keys.empty? ? {} : Rails.cache.read_multi(*keys)
 
       calls = Hash.new(0)
       networks = Hash.new { |hash, id| hash[id] = Set.new }
-      stored.each_value do |json|
-        JSON.parse(json).each do |id, (count, network_ids)|
+      stored.each_value do |usages|
+        next unless well_formed?(usages)
+
+        usages.each do |id, (count, network_ids)|
           calls[id] += count
           networks[id].merge(network_ids)
         end
@@ -127,6 +135,11 @@ module SecurityTelemetry
         max_calls_per_credential: calls.each_value.max || 0
       }
     end
+
+    def self.well_formed?(usages)
+      usages.is_a?(Hash) && usages.each_value.all? { |usage| usage in [ Integer, Array ] }
+    end
+    private_class_method :well_formed?
 
     def self.writers_key(bucket) = "#{KEY_PREFIX}:credential_use:#{bucket}:writers"
     def self.snapshot_key(bucket, writer) = "#{KEY_PREFIX}:credential_use:#{bucket}:#{writer}"
@@ -150,8 +163,7 @@ module SecurityTelemetry
       end
       stored = false
       begin
-        stored = Rails.cache.write(self.class.snapshot_key(bucket, snapshot.writer), usages.to_json,
-                                   raw: true, expires_in: expires_in).present?
+        stored = Rails.cache.write(self.class.snapshot_key(bucket, snapshot.writer), usages, expires_in: expires_in).present?
       ensure
         @lock.synchronize { snapshot.dirty = true } unless stored
       end

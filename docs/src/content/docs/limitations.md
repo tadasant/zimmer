@@ -1810,8 +1810,8 @@ whatever it had not flushed, which on a deploy is at most ten seconds of counts.
 zeros for what it lost, and an alert on a rise in failures stays quiet for that stretch. That is
 the trade for never putting Redis in front of a request.
 
-`max_networks_per_credential` and `max_calls_per_credential` survive a short outage, because a process
-retries what it could not write, but they are maxima and say nothing about the credentials below the
+`max_networks_per_credential` and `max_calls_per_credential` survive a short outage in which
+Redis keeps its data, because a process retries what it could not write, but they are maxima and say nothing about the credentials below the
 top one. The `API_KEYS` entry every agent session shares usually makes the most calls, so a copied
 key that stays quieter than that does not move the call count. The same holds for networks: a copy
 shows only once its credential passes the most widely used one. A thief on the owner's own network adds
