@@ -548,13 +548,6 @@ if [ -z "${LD_PRELOAD+x}" ]; then
     export LD_PRELOAD
 fi
 
-# How long one Ruby thread may hold the interpreter lock while others wait, in
-# milliseconds (Ruby's default is 100). The worker runs about 45 threads in one process,
-# and a starting session does hundreds of short waits: queries, file reads, subprocesses.
-# Each one that ends while N threads are busy waits up to N slices for the lock, usually
-# twice a trip: at the default a one-millisecond query takes 1.2s with six threads busy.
-export RUBY_THREAD_TIMESLICE="${RUBY_THREAD_TIMESLICE:-10}"
-
 # git's GitHub credential helper is baked into the image (Dockerfile.base:
 # bin/zimmer-git-credential). Do NOT run `gh auth setup-git` here: it rewrites
 # credential.https://github.com.helper to `gh auth git-credential`, which would
