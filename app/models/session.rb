@@ -1337,6 +1337,26 @@ class Session < ApplicationRecord
     transcript_source.parse_events(transcript)
   end
 
+  # The newest event of type "assistant", read from the end so that only the lines after it
+  # are looked at. The monitoring loop asks after every write, and parsing a 5 MB transcript
+  # to answer took over 0.1s of CPU.
+  #
+  # @return [Hash, nil]
+  def last_assistant_event
+    stored = transcript
+    return stored.reverse_each.find { |event| event["type"] == "assistant" } if stored.is_a?(Array)
+
+    stored.to_s.lines.reverse_each do |line|
+      next unless line.include?("assistant")
+
+      event = JSON.parse(line)
+      return event if event.is_a?(Hash) && event["type"] == "assistant"
+    rescue JSON::ParserError
+      next # Read mid-write, or not an event: #parsed_transcript drops these too.
+    end
+    nil
+  end
+
   # Parse transcript lines within a specific index range [start_idx, end_idx).
   # Used by timeline_items for efficient infinite scroll pagination.
   def parsed_transcript_range(start_idx, end_idx)

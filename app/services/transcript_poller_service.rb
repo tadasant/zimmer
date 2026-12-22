@@ -273,7 +273,7 @@ class TranscriptPollerService
       end
 
       # Run transcript hooks to extract data and update custom_metadata
-      run_transcript_hooks(transcript_content, messages_to_broadcast)
+      run_transcript_hooks(transcript_content, messages_to_broadcast, new_messages)
 
       refresh_pi_usage_if_billed(messages_to_broadcast)
 
@@ -887,11 +887,12 @@ class TranscriptPollerService
 
   # Run transcript hooks to extract data and update custom_metadata
   # Hooks are run in a fire-and-forget manner - errors don't affect transcript polling
-  def run_transcript_hooks(transcript_content, new_messages)
+  def run_transcript_hooks(transcript_content, new_messages, parsed_transcript)
     executor = TranscriptHooks::Executor.new(
       session: @session,
       transcript_content: transcript_content,
-      new_messages: new_messages
+      new_messages: new_messages,
+      parsed_transcript: parsed_transcript
     )
 
     results = executor.run_all

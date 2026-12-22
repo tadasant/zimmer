@@ -115,4 +115,17 @@ class TranscriptHooks::ExecutorTest < ActiveSupport::TestCase
       raise "Test error"
     end
   end
+
+  test "hooks read the parsed transcript they are handed instead of parsing it again" do
+    line = { type: "assistant", message: { content: [ { type: "text", text: "hello" } ] } }.to_json
+    parsed = [ JSON.parse(line) ]
+    options = { session: sessions(:running), transcript_content: line, new_messages: parsed }
+
+    given = TranscriptHooks::BaseHook.new(**options, parsed_transcript: parsed)
+    assert_same parsed, given.send(:parsed_transcript)
+
+    alone = TranscriptHooks::BaseHook.new(**options)
+    assert_equal parsed, alone.send(:parsed_transcript)
+    assert_same alone.send(:parsed_transcript), alone.send(:parsed_transcript)
+  end
 end
