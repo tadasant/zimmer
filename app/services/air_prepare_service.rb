@@ -549,7 +549,7 @@ class AirPrepareService
   # In a clone an isolated session owns, the generating happens in a directory of the
   # app's and the result is installed as the session (SessionUid::PrepareStage).
   def prepare!
-    guard_injected_files!
+    step(:guard) { guard_injected_files! }
     step(:secrets) { write_env_file! }
     in_stage do
       step(:air) { run_air_prepare! }
@@ -562,9 +562,9 @@ class AirPrepareService
         # instead of escaping as a job crash that pages.
         raise SecretResolutionError.new(e.message, variable_names: [ e.variable_name ].compact)
       end
-      artifact_bridge.write!
+      step(:artifacts) { artifact_bridge.write! }
     end
-    place_ready_npx_installs!
+    step(:npx) { place_ready_npx_installs! }
     write_system_prompt_file!
   end
 
@@ -635,7 +635,7 @@ class AirPrepareService
       # Both are bound to the stage's file system.
       @post_processor = @artifact_bridge = nil
       yield
-      stage.install!
+      step(:install) { stage.install! }
     end
   rescue SessionUid::PrepareStage::Error => e
     raise AirPrepareError, e.message
