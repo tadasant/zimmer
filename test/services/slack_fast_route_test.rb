@@ -351,6 +351,19 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal [ 66.7, 100.0 ], [ primary[:right_pct], challenger[:right_pct] ]
   end
 
+  test "a model chosen after a comparison ended is scored on its own" do
+    picked = sessions(:needs_input)
+    compared = decision(outcome: "model_unavailable", chosen: nil, router: router_at_rest)
+    ledger(compared, "s_#{picked.id}", primary: ledger(compared, nil, error: "no credits"), provider: "typesafe", model: "jev-1.16.0")
+    later = decision(outcome: "chosen", chosen: picked, router: router_at_rest)
+    later.update!(verdict: "right")
+    ledger(later, "s_#{picked.id}", provider: "typesafe", model: "jev-1.16.0")
+
+    rows = SlackFastRoute::ModelComparison.summary.to_h { |row| [ row.values_at(:role, :model), row.values_at(:judged, :right) ] }
+    assert_equal [ 1, 1 ], rows[[ "primary", "typesafe/jev-1.16.0" ]]
+    assert_equal [ 0, 0 ], rows[[ "challenger", "typesafe/jev-1.16.0" ]]
+  end
+
   test "a delivered choice is not compared, since the router was told the primary's pick" do
     picked, other = sessions(:needs_input), sessions(:running)
     row = decision(outcome: "delivered", mode: "deliver", chosen: picked, router: router_at_rest)

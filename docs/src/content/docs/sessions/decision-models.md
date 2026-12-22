@@ -54,7 +54,8 @@ would have been right, its errors and its median answer time. `get_system_health
 When a model fails, both also show its last error, and each failure is logged as a `[DecisionModels]` warning.
 
 Right and wrong count only shadow decisions, and only messages both models answered, so neither is scored
-on an easier set. In deliver mode the router already knows the first model's pick, which would favour it.
+on an easier set. A model that had no challenger in the
+window is scored on every answer that can be judged, so its numbers are not directly comparable with a pair's. In deliver mode the router already knows the first model's pick, which would favour it.
 
 ## Floors
 

@@ -66,8 +66,8 @@ class McpServerPrediction < ApplicationRecord
   end
 
   # Per model, over the last +window+: the servers added to sessions after they started, how many of
-  # those it had named, and how many it named that the session never held. Once a challenger has been
-  # asked, only sessions both models answered for count, so neither is scored on easier ones.
+  # those it had named, and how many it named that the session never held. A model that has been
+  # compared counts only sessions its challenger answered for too, so neither is scored on easier ones.
   def self.summarize(window:)
     predictions = where(created_at: window.ago..).index_by(&:id)
     setting = DecisionModelSetting.for(FEATURE)
@@ -75,11 +75,9 @@ class McpServerPrediction < ApplicationRecord
     challengers = DecisionModelCall.challenger.where(primary_call_id: primaries.map(&:id)).to_a
     by_id = primaries.index_by(&:id)
 
-    counted = primaries.select { |call| call.error.nil? }.to_set
-    if challengers.any?
-      pairs = challengers.map { |call| [ by_id[call.primary_call_id], call ] }.select { |pair| pair.all? { |call| call.error.nil? } }
-      counted = pairs.flatten.to_set
-    end
+    pairs = challengers.map { |call| [ by_id[call.primary_call_id], call ] }.select { |pair| pair.all? { |call| call.error.nil? } }
+    alone = DecisionModelCall.uncompared(primaries, challengers).select { |call| call.error.nil? }
+    counted = (pairs.flatten + alone).to_set
 
     models = (primaries + challengers).group_by { |call| [ call.role, call.label ] }.map do |(role, label), calls|
       tallies = calls.select { |call| counted.include?(call) }.map do |call|

@@ -27,6 +27,14 @@ class DecisionModelCall < ApplicationRecord
 
   def choice(key) = answer(key)&.dig("choice")
 
+  # The primary calls that no challenger comparison is about: those of a model that has had no
+  # challenger. They count on their own, where a compared model's count only in pairs, so a comparison
+  # that has ended does not stop the model chosen after it from being scored.
+  def self.uncompared(primaries, challengers)
+    compared = primaries.index_by(&:id).values_at(*challengers.map(&:primary_call_id)).compact.map(&:label).uniq
+    primaries.reject { |call| compared.include?(call.label) }
+  end
+
   # The newest failure among +calls+, for the health report: a count of errors says nothing about why.
   def self.last_error(calls)
     calls.select { |call| call.error.present? }.max_by(&:id)&.error&.truncate(200)

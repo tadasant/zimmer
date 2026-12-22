@@ -9,8 +9,8 @@ module SlackFastRoute
   #
   # - Shadow decisions only. In deliver mode the router is told the primary's pick before it judges it,
   #   and a verdict of `right` names no other session, so a challenger that disagreed could not win.
-  # - Once a challenger has been asked, only messages both it and the primary answered and that can be
-  #   judged for both.
+  # - For a model that has been compared, only messages both it and its challenger answered and that can
+  #   be judged for both. One that has had no challenger counts on its own (DecisionModelCall.uncompared).
   #
   # A model's pick is the session it named at or above its own floor (DecisionModelSetting#floor_for),
   # or no pick. Against each verdict:
@@ -63,10 +63,8 @@ module SlackFastRoute
     # @return [Hash{Integer => Symbol}] call id => :right or :wrong, for the calls that count
     def judge(primaries, challengers)
       each = (primaries + challengers).to_h { |call| [ call.id, result_of(call) ] }.compact
-      return each if challengers.empty?
-
       paired = challengers.select { |call| each[call.id] && each[call.primary_call_id] }
-      each.slice(*paired.flat_map { |call| [ call.id, call.primary_call_id ] })
+      each.slice(*paired.flat_map { |call| [ call.id, call.primary_call_id ] }, *DecisionModelCall.uncompared(primaries, challengers).map(&:id))
     end
 
     def decision_for(call) = @decisions[(call.primary_call || call).subject_id]
