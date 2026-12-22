@@ -826,7 +826,6 @@ class ContextLengthRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-
     # Simulate the race condition: session changes to needs_input AFTER
     # attempt_recovery starts but BEFORE spawn_and_verify_recovery's status check
     status_check_count = 0

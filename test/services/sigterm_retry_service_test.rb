@@ -103,7 +103,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-
     # Simulate the race condition: session changes to needs_input AFTER
     # wait_with_status_checks returns but BEFORE spawn_and_verify_retry's status check
     # The first reload is from check_session_status in wait_with_status_checks
@@ -250,7 +249,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-
     service.attempt_retry("/tmp/test")
 
     @log_buffer.flush
@@ -274,7 +272,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { pid == 103 }
 
     service = create_service
-
 
     result = service.attempt_retry("/tmp/test")
 
@@ -300,7 +297,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-
     result = service.attempt_retry("/tmp/test")
 
     assert_equal :success, result
@@ -314,7 +310,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
     end
 
     service = create_service
-
 
     result = service.attempt_retry("/tmp/test")
 
@@ -392,7 +387,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
     end
 
     service = create_service
-
 
     # Uses execute_hook since no transcript exists (falls back to fresh spawn)
     @mock_cli_adapter.execute_hook = ->(opts) do

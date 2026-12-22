@@ -565,9 +565,10 @@ class ProcessTerminationServiceTest < ActiveSupport::TestCase
       process_manager: @mock_process_manager
     )
 
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    # The service's own clock, which VirtualWaits moves by every wait it asks for.
+    started = service.send(:monotonic_now)
     result = service.terminate
-    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    elapsed = service.send(:monotonic_now) - started
 
     assert_equal :terminated, result.status
     assert_operator elapsed, :<, 1.0, "a child that died on the first SIGTERM must not cost a full ladder"

@@ -19,18 +19,15 @@ module VirtualWaits
     return super unless virtual_waits?
 
     @virtual_wait = @virtual_wait.to_f + seconds
-    seconds.round
+    # A test that has started DatabaseOutage's clock needs that one to move too.
+    DatabaseOutage.active? ? super : seconds.round
   end
 
   private
 
   def monotonic_now = super + @virtual_wait.to_f
 
-  # DatabaseOutage's clock, when a test has started it, is the one that decides when the
-  # database comes back, so it takes the sleeps.
-  def virtual_waits?
-    !process_manager.is_a?(SystemProcessManager) && !DatabaseOutage.active?
-  end
+  def virtual_waits? = !process_manager.is_a?(SystemProcessManager)
 end
 
 RespawnScaffold.prepend(VirtualWaits)
