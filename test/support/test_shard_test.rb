@@ -6,6 +6,9 @@ class TestShardTest < ActiveSupport::TestCase
   # Taken out of Minitest's list, so the suite's own run never collects it.
   class Probe < Minitest::Test
     %w[a b c d e f g].each { |n| define_method("test_#{n}") { } }
+
+    # Rails' parallelization queues every Minitest::Test for a worker. Run these in place.
+    def self.run(klass, method_name, reporter) = reporter.record(klass.new(method_name).run)
   end
   Minitest::Runnable.runnables.delete(Probe)
 

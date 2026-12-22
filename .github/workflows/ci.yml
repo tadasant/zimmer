@@ -139,18 +139,18 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
       redis:
         image: redis:7
         ports:
           - 6379/tcp
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     env:
       RAILS_ENV: test
@@ -181,7 +181,7 @@ jobs:
       # With no paths, `bin/rails test` runs `test:prepare` itself, which builds the Tailwind
       # stylesheet every rendered page links.
       - name: Run this shard's tests (unit + integration; system tests excluded)
-        run: bin/rails test
+        run: bin/rails test --profile 40
 
   # Chrome-driven system tests (test/system/*.rb), the browser suite `bin/rails test`
   # never descends into. Ported from the AO parent's `test-system` job. Kept a SEPARATE
@@ -219,18 +219,18 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
       redis:
         image: redis:7
         ports:
           - 6379/tcp
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     env:
       RAILS_ENV: test
@@ -264,7 +264,7 @@ jobs:
       - name: Build Tailwind CSS
         run: bin/rails tailwindcss:build
       - name: Run this shard's system tests
-        run: bin/rails test:system
+        run: bin/rails test:system --profile 40
       # Rails writes a PNG per failing system test to `Capybara.save_path`, which
       # `capybara/rails` points at tmp/capybara (it falls back to tmp/screenshots only
       # when save_path is unset, which `require "capybara/rails"` never leaves it).
@@ -322,9 +322,9 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     env:
       RAILS_ENV: test

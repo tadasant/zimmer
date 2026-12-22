@@ -69,6 +69,9 @@ ran it, set the same two variables and pass the seed from its log:
 SHARD_INDEX=2 SHARD_TOTAL=4 PARALLEL_WORKERS=4 bin/rails test --seed 12345
 ```
 
+Rails' opening line, `Running N tests in parallel`, counts the whole suite in every shard. The `N runs`
+in the closing summary is what the shard ran.
+
 The split is by test because whole files cannot be dealt evenly: one system test file holds a tenth
 of the browser suite's tests. The cost is that a test class whose test *names* differ from one
 machine to the next would lose or repeat tests. Generate names from the checkout, never from
