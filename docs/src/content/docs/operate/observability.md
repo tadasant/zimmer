@@ -87,6 +87,18 @@ Only a first turn has `clone=`, and only a later one has `resume=`, which includ
 cloning again when its clone is gone. A slow start with little `cpu` was waiting. See
 [Threads share one interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
 
+### What the worker spends its CPU on
+
+Every five minutes the worker sends two INFO records, as shares of one core (`WorkerCpuSampler`).
+`[WorkerCpu]` has the total and the share of each job class. `[WorkerCpuCode]` has the innermost method of
+Zimmer's own code each busy thread was in, which is a sample and only right on average. A total near 100%
+means every job, and every session that is starting, is waiting for the
+[interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
+
+```text
+deployment.environment:production "[WorkerCpu]" | fields _time, _msg
+```
+
 ### The iOS app's call log
 
 A third kind of record comes from the phone. The iOS app logs every step of its Live voice calls
