@@ -89,11 +89,10 @@ cloning again when its clone is gone. A slow start with little `cpu` was waiting
 
 ### What the worker spends its CPU on
 
-Every five minutes the worker sends two INFO records, as shares of one core (`WorkerCpuSampler`).
-`[WorkerCpu]` has the total and the share of each job class. `[WorkerCpuCode]` has the innermost method of
-Zimmer's own code each running thread was in. That is a sample, and threads that had gone back to sleep
-are listed as `asleep-by-then`, so compare the named methods with each other rather than adding them up. A total near 100%
-means every job, and every session that is starting, is waiting for the
+Every five minutes the worker sends one INFO record, `[WorkerCpu]`: the total and the share of each job
+class, in shares of one core (`WorkerCpuSampler`). `AgentSessionJob` is a session starting, and
+`AgentSessionJob/monitor` is watching one that runs. A total near 100% means every job, and every session
+that is starting, is waiting for the
 [interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
 
 ```text

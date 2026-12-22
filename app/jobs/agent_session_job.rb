@@ -2102,6 +2102,7 @@ class AgentSessionJob < ApplicationJob
       last_flush_time = Time.current
       transcript_poll_failures = 0
       poll_gate = TranscriptPollGate.new
+      WorkerCpuSampler.phase!("monitor")
       # Tracks whether we've already logged entry into an elicitation-blocked wait,
       # so we log it once per block rather than on every 0.5s loop iteration.
       waiting_on_elicitation = false

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Which jobs, and which code, use the worker's CPU.
+# Which jobs use the worker's CPU.
 #
 # The worker runs every job in one Ruby process, and only one of its threads runs Ruby at a
 # time, so a session that is starting waits for whatever else is running
@@ -8,16 +8,10 @@
 # not with what.
 #
 # A thread of its own reads the CPU time the kernel has charged each thread since the last
-# look, and charges it to the job that thread is running and to the innermost line of
-# Zimmer's own code on its stack. Every REPORT_EVERY seconds it sends two INFO records:
+# look, and charges it to the job that thread is running. Every REPORT_EVERY seconds it sends
+# one INFO record, in shares of one core:
 #
-#   [WorkerCpu] window=300s total=78% AgentSessionJob=41% SlackTriggerPollerJob=9% …
-#   [WorkerCpuCode] window=300s app/services/transcript_redactor.rb:redact=12% …
-#
-# Percentages are of one core. The code record is a sample. Only a thread that is running, or
-# waiting for its turn to, has its stack read: one that worked and then slept would blame the
-# line it sleeps on. What such threads used is listed as `asleep-by-then`, so the named lines
-# are to be compared with each other rather than added up.
+#   [WorkerCpu] window=300s total=78.0% AgentSessionJob/monitor=41.0% SlackTriggerPollerJob=9.0% …
 class WorkerCpuSampler
   LOOK_EVERY = 0.5
   REPORT_EVERY = 300
@@ -25,11 +19,7 @@ class WorkerCpuSampler
   # Labels under this share of a core are summed as `other`.
   SMALLEST_SHARE = 0.5
   LARGEST_REPORT = 20
-  # Below this a thread did next to nothing, and its stack is not worth reading.
-  WORTH_A_STACK_NS = 2_000_000
-  STACK_DEPTH = 60
   JOB_KEY = :zimmer_job_class
-  APP_CODE = %r{/(app/(?!views/).+\.rb)\z}
 
   class << self
     def should_start?(worker: ConnectionBudget.good_job_worker?, mode: ConnectionBudget.execution_mode)
@@ -54,6 +44,12 @@ class WorkerCpuSampler
   end
 
   def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+  # Charge what this thread does from here on to a phase of its job. ApplicationJob clears it.
+  def self.phase!(name)
+    job = Thread.current[JOB_KEY]
+    Thread.current[JOB_KEY] = "#{job.split("/").first}/#{name}" if job
+  end
 
   # @param cpu_time [#call] thread => nanoseconds of CPU it has used, or nil when it is gone
   def initialize(exporter: -> { OtelLogsExporter.instance }, threads: -> { Thread.list }, cpu_time: nil)
@@ -83,8 +79,16 @@ class WorkerCpuSampler
 
   def report
     window = self.class.now - @since
-    send_record("[WorkerCpu]", window, @by_job, total: true)
-    send_record("[WorkerCpuCode]", window, @by_code)
+    percent = @by_job.transform_values { |nanoseconds| nanoseconds / 1e7 / window }.sort_by { |_label, share| -share }
+    listed = percent.first(LARGEST_REPORT).take_while { |_label, share| share >= SMALLEST_SHARE }
+    total = percent.sum { |_label, share| share }
+    parts = [ "[WorkerCpu]", "window=#{window.round}s", "total=#{total.round(1)}%" ]
+    parts.concat(listed.map { |label, share| "#{label}=#{share.round(1)}%" })
+    parts << "other=#{(total - listed.sum { |_label, share| share }).round(1)}%"
+
+    @exporter.call&.enqueue(
+      timestamp: Time.now.to_f, severity: "INFO", scope: OtelLogsExporter::LOGGER_SCOPE, body: parts.join(" "), attributes: {}
+    )
   ensure
     clear
   end
@@ -93,7 +97,6 @@ class WorkerCpuSampler
 
   def clear
     @by_job = Hash.new(0)
-    @by_code = Hash.new(0)
     @since = self.class.now
   end
 
@@ -101,22 +104,11 @@ class WorkerCpuSampler
     return unless nanoseconds.positive?
 
     @by_job[label(thread)] += nanoseconds
-    @by_code[code(thread)] += nanoseconds if nanoseconds >= WORTH_A_STACK_NS
   end
 
   # Digits go, so that a pool's numbered threads are one label.
   def label(thread)
     thread[JOB_KEY] || "thread:#{(thread.name || "unnamed").gsub(/\d+/, "").tr("^A-Za-z:_-", "_").first(40)}"
-  end
-
-  def code(thread)
-    return "asleep-by-then" unless thread.status == "run"
-
-    thread.backtrace_locations(0, STACK_DEPTH)&.each do |frame|
-      file = frame.path&.match(APP_CODE)&.[](1)
-      return "#{file}:#{frame.base_label}" if file && !file.end_with?("worker_cpu_sampler.rb")
-    end
-    "outside app/"
   end
 
   # What the kernel has charged the thread, from its first field, in nanoseconds.
@@ -125,19 +117,5 @@ class WorkerCpuSampler
     id && File.read("/proc/self/task/#{id}/schedstat").to_i
   rescue SystemCallError
     nil
-  end
-
-  def send_record(name, window, shares, total: false)
-    percent = shares.transform_values { |ns| ns / 1e7 / window }.sort_by { |_label, share| -share }
-    listed = percent.first(LARGEST_REPORT).take_while { |_label, share| share >= SMALLEST_SHARE }
-    sum = percent.sum { |_label, share| share }
-    parts = [ name, "window=#{window.round}s" ]
-    parts << "total=#{sum.round(1)}%" if total
-    parts.concat(listed.map { |label, share| "#{label}=#{share.round(1)}%" })
-    parts << "other=#{(sum - listed.sum { |_label, share| share }).round(1)}%"
-
-    @exporter.call&.enqueue(
-      timestamp: Time.now.to_f, severity: "INFO", scope: OtelLogsExporter::LOGGER_SCOPE, body: parts.join(" "), attributes: {}
-    )
   end
 end

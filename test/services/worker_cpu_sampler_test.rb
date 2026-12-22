@@ -54,33 +54,38 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     2.times { finish(sampler, seconds: 10) }
 
     assert_equal "[WorkerCpu] window=10s total=1.0% other=1.0%", @records.first[:body]
-    assert_equal "[WorkerCpu] window=10s total=0% other=0%", @records[2][:body].gsub(".0%", "%")
+    assert_equal "[WorkerCpu] window=10s total=0% other=0%", @records[1][:body].gsub(".0%", "%")
   end
 
-  test "reads a real thread's CPU and names the code it is in" do
+  test "reads a real thread's CPU" do
     WorkerCpuSampler.unstub(:now)
     @spun = Thread.new do
       Thread.current[WorkerCpuSampler::JOB_KEY] = "SpinJob"
-      loop { TranscriptRedactor.redact("a line of text\n" * 2_000) }
+      loop { 1000.times { Math.sqrt(2) } }
     end
     sampler = WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { [ @spun ] })
-    20.times { sampler.look; sleep 0.05 }
+    10.times { sampler.look; sleep 0.05 }
     sampler.report
 
-    assert_match(/SpinJob=\d+/, @records.first[:body])
-    assert_match(%r{app/services/transcript_redactor\.rb:\w+=\d+}, @records.last[:body])
+    assert_operator @records.sole[:body][/SpinJob=([\d.]+)%/, 1].to_f, :>, 5
   end
 
-  test "a thread that is asleep when looked at does not blame the line it sleeps on" do
-    WorkerCpuSampler.unstub(:now)
-    @spun = Thread.new { sleep }
-    sleep 0.05
-    used = 0
-    sampler = WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { [ @spun ] }, cpu_time: ->(_thread) { used += 50 * MS })
-    3.times { sampler.look }
-    sampler.report
+  test "a job's phase is charged apart, and does not outlive the job" do
+    seen = nil
+    job = Class.new(ApplicationJob) do
+      define_method(:perform) do
+        2.times { |n| WorkerCpuSampler.phase!("part#{n}") }
+        seen = Thread.current[WorkerCpuSampler::JOB_KEY]
+        raise ArgumentError
+      end
+    end
+    job.define_singleton_method(:name) { "LongJob" }
 
-    assert_match(/asleep-by-then=/, @records.last[:body])
+    assert_raises(ArgumentError) { job.perform_now }
+    assert_equal "LongJob/part1", seen
+    assert_nil Thread.current[WorkerCpuSampler::JOB_KEY]
+    WorkerCpuSampler.phase!("outside a job")
+    assert_nil Thread.current[WorkerCpuSampler::JOB_KEY]
   end
 
   test "a look that fails is swallowed" do
@@ -112,8 +117,6 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     thread = Object.new
     thread.define_singleton_method(:[]) { |_key| job }
     thread.define_singleton_method(:name) { name }
-    thread.define_singleton_method(:status) { "run" }
-    thread.define_singleton_method(:backtrace_locations) { |*| nil }
     thread
   end
 
