@@ -110,7 +110,7 @@ jobs:
       # disk before the ref it resolves can be checked out. This first one is the branch
       # the workflow was dispatched from, at checkout's default single-commit depth; it is
       # here for scripts/, and the second checkout is the one that decides what gets built.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # These scripts come from THIS workflow's commit, not the deploy ref: the second
       # checkout replaces the tree with a ref that may predate them (a PR branch cut before
@@ -139,7 +139,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/resolve-deploy-ref.sh
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.ref.outputs.ref }}
 
@@ -185,7 +185,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -202,10 +202,10 @@ jobs:
       # name its own builder explicitly so it can never be inferred wrong.
       - name: Set up Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build & push base image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
@@ -216,7 +216,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=base
 
       - name: Build & push app image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
@@ -233,7 +233,7 @@ jobs:
           cache-from: type=gha,scope=app
           cache-to: type=gha,mode=max,scope=app
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.10.5"
           # select-staging-droplet-size.sh READS terraform's stdout, so it gets the raw
@@ -418,7 +418,7 @@ jobs:
         run: bash "$RUNNER_TEMP/ci-scripts/tailnet-authkey.sh" "$RUNNER_TEMP/tailnet-authkey"
 
       - name: Tailscale
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@v4
         with:
           authkey: file:${{ runner.temp }}/tailnet-authkey
 

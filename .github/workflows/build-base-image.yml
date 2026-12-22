@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Hosted runners have far less free disk than a multi-GB image build
       # wants: about 14 GB is guaranteed, and the image ships SDKs (.NET, Android,
       # GHC, CodeQL) this job never uses. Delete them before the first layer lands.
@@ -58,7 +58,7 @@ jobs:
           mkdir -p "$cfg"
           echo "DOCKER_CONFIG=$cfg" >> "$GITHUB_ENV"
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -74,7 +74,7 @@ jobs:
       # name its own builder explicitly so it can never be inferred wrong.
       - name: Set up Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Resolve what this run publishes
         id: plan
@@ -119,7 +119,7 @@ jobs:
       # — and every one of them sits in a layer whose cache key has not moved. A cache
       # hit replays the image the refresh was meant to replace.
       - name: Build and push to the unverified tag
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
