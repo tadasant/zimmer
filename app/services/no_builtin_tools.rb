@@ -48,25 +48,58 @@ module NoBuiltinTools
     named = named_roots(env)
     return false if named.empty?
 
+    warn_unknown(named)
     (root_names(session) & named.flat_map { |name| spellings(name) }).any?
   end
 
-  # The names a session's root goes by: the one it was created with, or, for a fork, the
-  # one its source had (SessionUid.scope_root). A session that records none, or one the
-  # catalog has since dropped, is on the root its repository matches, as everywhere else
-  # in the app.
+  # Every name the session's root may go by.
+  #
+  # Normally the one recorded on it, or on the session it was forked from. With none
+  # recorded, or one the catalog no longer has, all there is to go on is the repository,
+  # and several roots can share one: then it is every root that fits, so that a session
+  # that may be on a named root is treated as if it were.
   def root_names(session)
-    recorded = SessionUid.scope_root(session)
-    names = recorded ? spellings(recorded) : []
-    return names if recorded && AgentRootsConfig.find(recorded)
+    recorded = recorded_root(session)
+    return spellings(recorded) if recorded && AgentRootsConfig.find(recorded)
 
-    names | [ AgentRootsConfig.find_for_session(session)&.name ].compact
+    fitting = AgentRootsConfig.all.select { |root| root.url == session.git_root && root.subdirectory.to_s == session.subdirectory.to_s }
+    fitting.map(&:name) | (recorded ? spellings(recorded) : [])
   end
 
-  # A name as written, and the canonical one the catalog resolves it to.
+  # The root recorded on the session, or on the nearest session it descends from by
+  # forking. A fork made before forks recorded their source's root has to be followed back.
+  def recorded_root(session)
+    seen = Set.new
+    while session
+      root = SessionUid.scope_root(session)
+      return root if root
+
+      source_id = session.metadata&.dig("forked_from_session_id")
+      return nil if source_id.blank? || !seen.add?(source_id)
+
+      session = Session.find_by(id: source_id)
+    end
+  end
+
+  # A name as written, without the scope a bare name implies, and the canonical one the
+  # catalog resolves it to.
   def spellings(name)
-    [ name.to_s, AgentRootsConfig.find(name)&.name ].compact.uniq
+    [ name.to_s, name.to_s.delete_prefix("@#{ArtifactIdentity::LOCAL_SCOPE}/"), AgentRootsConfig.find(name)&.name ].compact.uniq
   end
+
+  # Say so, once per process, when the operator named a root the catalog does not have:
+  # misspelt, or renamed since. Its sessions have their usual tools.
+  def warn_unknown(named)
+    unknown = named - reported_unknown.to_a
+    return if unknown.empty? || AgentRootsConfig.all.empty?
+
+    unknown.reject { |name| AgentRootsConfig.find(name) }.each do |name|
+      reported_unknown << name
+      Rails.logger.warn "[NoBuiltinTools] #{ROOTS} names #{name.inspect}, which is not an agent root in the catalog"
+    end
+  end
+
+  def reported_unknown = @reported_unknown ||= Concurrent::Set.new
 
   # Whether `session` may not run on its runtime at all.
   def refused?(session, env = ENV)
@@ -82,7 +115,7 @@ module NoBuiltinTools
   end
 
   def refusal_message(session)
-    "Sessions on the #{SessionUid.scope_root(session) || session.agent_root_key} agent root run without built-in tools " \
+    "Sessions on the #{recorded_root(session) || session.agent_root_key} agent root run without built-in tools " \
       "on this deployment (#{ROOTS}), and #{RuntimeRegistry.label_for(session.agent_runtime)} cannot be started that way. " \
       "Runtimes that can: #{supported_runtime_labels.to_sentence.presence || 'none'}."
   end

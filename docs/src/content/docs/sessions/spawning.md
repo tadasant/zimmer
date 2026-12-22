@@ -455,7 +455,8 @@ with these on top of its usual flags:
 `NoBuiltinTools` decides which sessions this is, and `CliSpawnEnv#confine_session_command` applies it.
 Every runtime's argv goes through that method just before `Process.spawn`, so a retry or a recovery
 cannot skip it. An adapter that has not declared `can_disable_builtin_tools?` is refused there, and
-so is a spawn whose session row cannot be found. A fork counts as being on its source's root.
+so is a spawn whose session row cannot be found. A fork counts as being on its source's root,
+and a session with no recorded root as being on every root that shares its repository.
 
 A warm router process is booted with the same flags when the router root is named, and the setting is
 part of the configuration a claim has to match.

@@ -60,12 +60,36 @@ class NoBuiltinToolsTest < ActiveSupport::TestCase
     assert_not NoBuiltinTools.applies_to?(create_session(root: OTHER))
   end
 
-  test "a session that records no root is on the one its repository matches" do
-    root = AgentRootsConfig.all.first
-    ENV[ROOTS] = root.name
-    session = create_session(root: nil, git_root: root.url, subdirectory: root.subdirectory)
+  test "a session that records no root counts as on every root sharing its repository" do
+    first, second = AgentRootsConfig.all.group_by { |root| [ root.url, root.subdirectory.to_s ] }.values.find(&:many?)
+    session = create_session(root: nil, git_root: second.url, subdirectory: second.subdirectory)
+    [ first, second ].each do |root|
+      ENV[ROOTS] = root.name
+      assert NoBuiltinTools.applies_to?(session), root.name
+    end
+    assert_not NoBuiltinTools.applies_to?(create_session(root: nil)), "no root has this repository"
+  end
 
-    assert_equal root.name, session.agent_root_key
+  test "a fork that recorded no root is followed back to a session that did" do
+    named = AgentRootsConfig.find(NAMED)
+    other = AgentRootsConfig.all.find { |root| root.name != NAMED && root.url == named.url && root.subdirectory.to_s == named.subdirectory.to_s }
+    { NAMED => true, other.name => false }.each do |root, expected|
+      fork = create_session(root: root, git_root: named.url)
+      2.times { fork = create_session(root: nil, git_root: named.url, metadata: { "forked_from_session_id" => fork.id }) }
+      assert_equal expected, NoBuiltinTools.applies_to?(fork), root
+    end
+  end
+
+  test "a named root the catalog does not have is logged once" do
+    ENV[ROOTS] = "no-such-root-#{SecureRandom.hex(4)}"
+    Rails.logger.expects(:warn).with(regexp_matches(/not an agent root/)).once
+    2.times { NoBuiltinTools.applies_to?(Session.new(session_attributes)) }
+  end
+
+  test "a name with the local scope applies even while the catalog cannot be read" do
+    session = create_session
+    ENV[ROOTS] = "@local/#{NAMED}"
+    AgentRootsConfig.stubs(:all).returns([])
     assert NoBuiltinTools.applies_to?(session)
   end
 
@@ -206,7 +230,10 @@ class NoBuiltinToolsTest < ActiveSupport::TestCase
   end
 
   test "the session's timeline says how it was started" do
-    assert_includes claude_adapter(create_session).command_summary(session_id: "u", prompt: "p"), '--tools "" --strict-mcp-config'
+    summary = claude_adapter(create_session).command_summary(session_id: "u", prompt: "p", mcp_config_path: mcp_path)
+    assert_includes summary, '--tools "" --strict-mcp-config'
+    assert_includes summary, ClaudeCliAdapter::PERMITTED_MCP_CONFIG_FILENAME
+    assert_not_includes summary, mcp_path
   end
 
   # == MCP servers
@@ -216,6 +243,13 @@ class NoBuiltinToolsTest < ActiveSupport::TestCase
     claude_adapter(create_session).execute(prompt: "p", session_id: "u", working_dir: @working_dir, mcp_config_path: mcp_path)
     assert_includes argv, "--strict-mcp-config"
     assert_not_includes argv, "--mcp-config"
+  end
+
+  test "a permitted server is passed on as it was written, secret placeholders included" do
+    entry = { "type" => "http", "url" => "https://s.test/mcp", "headers" => { "Authorization" => "Bearer ${ZIMMER_MCP_A}" } }
+    write_mcp_config("playwright-custom" => entry)
+    claude_adapter(create_session).execute(prompt: "p", session_id: "u", working_dir: @working_dir)
+    assert_equal({ "playwright-custom" => entry }, config_servers)
   end
 
   test "a config that cannot be read stops the spawn" do

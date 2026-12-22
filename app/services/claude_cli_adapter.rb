@@ -245,7 +245,10 @@ class ClaudeCliAdapter
   # truncated; this is a debugging summary, not an exact reproduction.
   def command_summary(session_id:, prompt:, mcp_config_path: nil, resume: false)
     parts = [ binary_name, "--dangerously-skip-permissions" ]
-    parts << '--tools ""' << "--strict-mcp-config" if @zimmer_session_id.present? && session_without_builtin_tools
+    if @zimmer_session_id.present? && session_without_builtin_tools
+      parts << '--tools ""' << "--strict-mcp-config"
+      mcp_config_path &&= File.join(ClaudeSessionConfigDirectory.path_for(@zimmer_session_id), PERMITTED_MCP_CONFIG_FILENAME)
+    end
     if resume
       parts << "--resume" << session_id
     else

@@ -2327,7 +2327,9 @@ that leaves:
 - **Claude Code only.** Codex and Pi are refused on a named root.
 - **Skills and uploaded files are out of reach.** The agent has no tool to open a skill, or a file
   attached to the session. Images still work, because they are part of the prompt.
-- **A misspelt root name does nothing, silently.** Check a session's `Command:` line after turning it on.
+- **A misspelt or renamed root is not covered.** The name matches no root, and the only sign is a
+  warning in the application log. Check a session's `Command:` line after turning it on, and update the
+  variable when a root is renamed.
 - **It depends on the installed Claude Code.** The flags were checked against 2.1.355. The tests check
   what Zimmer passes, not what a later version does with it.
 

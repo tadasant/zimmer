@@ -578,9 +578,15 @@ is created and when one that already exists tries to start.
 To turn it on:
 
 1. Deploy with the variable set to the root's name as the catalog has it. A name that matches no root
-   is not reported, so check the next step.
+   takes tools from nobody, and only the application log says so, so check the next step.
 2. Start a session on the root and read its timeline. The `Command:` line has
    `--tools "" --strict-mcp-config` when the setting applies.
+
+If you rename the root in the catalog, change the variable too: sessions created after the rename are
+on the new name.
+
+A session that records no root is judged by its repository. If any named root uses the same repository
+and subdirectory, the session gets no built-in tools, because Zimmer cannot tell that it is not on it.
 
 A process already running when you deploy keeps its tools until it exits. How it works is in
 [Spawning](/sessions/spawning/#a-root-can-go-without-built-in-tools), and what it does not cover is in
