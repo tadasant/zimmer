@@ -276,7 +276,7 @@ jobs:
       # against — CI's Chrome is the only place a screenshot for a PR can come from.
       - name: Upload system test screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: system-test-screenshots-${{ matrix.shard }}
           path: |
@@ -360,7 +360,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -764,7 +764,7 @@ jobs:
         # `always()`: a red run is the one whose video, screenshot and result bundle
         # somebody needs, and nobody here has a Mac to reproduce it on.
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-ui-test
           path: ${{ runner.temp }}/ui-test
@@ -802,7 +802,7 @@ jobs:
 
       - name: Keep what the run produced
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-carplay-drill
           path: ${{ runner.temp }}/carplay-drill
@@ -824,7 +824,7 @@ jobs:
       # hosted image happens to ship: the image updates its tools without notice. About
       # 1 GB, so it is kept in the Actions cache, keyed on the script that pins it.
       - name: Restore the pinned Swift toolchain
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/swift
           key: swift-${{ runner.os }}-${{ hashFiles('ios/bin/install-swift-toolchain') }}

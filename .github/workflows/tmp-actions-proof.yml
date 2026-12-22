@@ -1,0 +1,33 @@
+# Temporary: exercises the bumped actions that no pull-request job uses. Removed before merge.
+name: tmp-actions-proof
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  proof:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+      - name: terraform is the raw binary at the pinned version
+        run: |
+          set -euo pipefail
+          file -L "$(command -v terraform)" | grep -q ELF
+          terraform version -json | jq -e '.terraform_version == "1.10.5"'
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            const pr = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (pr.data.number !== number) throw new Error("wrong PR");
+            if (typeof github.rest.issues.createComment !== "function" || typeof github.rest.pulls.update !== "function") throw new Error("missing API");
+            core.info(`read #${number}`);
