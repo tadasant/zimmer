@@ -2009,9 +2009,8 @@ seconds on a host that was mostly idle. The remedy is less Ruby work in the work
 `TranscriptPollGate` is for ([Spawning](/sessions/spawning/)).
 
 `RUBY_THREAD_TIMESLICE` is left at Ruby's default. A 10 ms slice ran in the web and worker containers on
-the evening of 2026-12-21. Session starts did not get measurably faster, because the lock was fully used
-either way, and the web process stopped answering for about six minutes during that time. The slice was
-not shown to be the cause.
+the evening of 2026-12-21, and session starts did not get measurably faster: the lock was fully used
+either way.
 
 A burst of `[DatabaseSlow]` lines for trivial queries (`SELECT 1`) all taking about a second is this
 lock or a saturated host, not the database.
