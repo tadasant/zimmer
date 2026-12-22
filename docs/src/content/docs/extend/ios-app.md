@@ -783,7 +783,8 @@ for a 30-day JWT, six hours for a 24-hour one. It checks at launch and every tim
 screen comes to the front. It also runs the handoff when Access refuses a call: a redirect to
 `*.cloudflareaccess.com`, which the app never follows, or a 401/403 page with `cf-access-aud`. The life
 is the JWT's `exp` less its `iat`; without an `iat` the app waits for the expiry. Cloudflare documents
-issuing a new JWT when the old one expires, so an early handoff may bring back the one the phone has.
+issuing a new JWT when the old one expires, and on a real phone an early handoff has brought back one
+with the same expiry.
 When a renewal gains nothing like that, the app remembers it across relaunches and does not open the
 sheet again until the JWT has expired or Access refuses it.
 

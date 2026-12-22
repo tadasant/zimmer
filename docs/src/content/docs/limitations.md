@@ -340,11 +340,12 @@ With a shorter session the phone has to be opened that much more often: about on
 one, which is renewed in its last six hours and has no notification. Set the app host's Access session to
 30 days if the car is to be used without the phone.
 
-**Renewing early may gain nothing.** Cloudflare documents Access issuing a new credential when the old
-one expires, and while the sheet's own Access session is alive an early renewal appears to bring back
-one with the same expiry. That is inferred from repeated sign-in sheets, not from comparing two
-credentials. When it happens the app stops asking until the expiry, so the credential does lapse, and the
-car is refused from then until Zimmer is next opened on the phone. The notification then comes a minute
+**Renewing early can gain nothing, and then the car is cut off at the expiry.** Cloudflare documents
+Access issuing a new credential when the old one expires. On a real phone, against a deployment with
+30-day sessions, signing in to the edge again left the expiry in Settings where it was (one observation).
+When that happens the app stops asking until the expiry, so the credential does lapse, and the car is
+refused from then until Zimmer is next opened on the phone. Opening Zimmer during the last week does not
+prevent it. The notification then comes a minute
 after the expiry to say so. Ending the Access session first might force a new credential; that is
 untested, and could bring back the Google login.
 
