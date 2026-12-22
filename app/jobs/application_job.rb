@@ -69,7 +69,7 @@ class ApplicationJob < ActiveJob::Base
     Thread.current[:job_id] = job.job_id
     # A job run inside another is charged to the outer one, which is what holds the thread.
     outer_job = Thread.current[WorkerCpuSampler::JOB_KEY]
-    Thread.current[WorkerCpuSampler::JOB_KEY] = outer_job || job.class.name
+    WorkerCpuSampler.label!(outer_job || job.class.name)
 
     # Extract session_id from job arguments if present
     if job.arguments.first.is_a?(Hash) && job.arguments.first[:session_id]
@@ -94,7 +94,7 @@ class ApplicationJob < ActiveJob::Base
     # Clean up thread-local variables
     Thread.current[:correlation_id] = nil
     Thread.current[:job_id] = nil
-    Thread.current[WorkerCpuSampler::JOB_KEY] = outer_job
+    WorkerCpuSampler.label!(outer_job)
     Thread.current[:session_id] = nil
     Thread.current[:process_pid] = nil
   end

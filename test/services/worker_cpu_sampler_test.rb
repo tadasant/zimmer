@@ -27,7 +27,7 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     sampler.look
     finish(sampler, seconds: 10)
 
-    assert_equal "[WorkerCpu] window=10s total=31.0% AgentSessionJob=30.0% thread:worker-=1.0% other=0.0%", @records.first[:body]
+    assert_equal "[WorkerCpu] window=10s total=31.0% AgentSessionJob=30.0% thread:worker-=1.0% other=0.0% unattributed=0.0%", @records.first[:body]
     assert_equal "INFO", @records.first[:severity]
   end
 
@@ -53,8 +53,8 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     sampler.look
     2.times { finish(sampler, seconds: 10) }
 
-    assert_equal "[WorkerCpu] window=10s total=1.0% other=1.0%", @records.first[:body]
-    assert_equal "[WorkerCpu] window=10s total=0% other=0%", @records[1][:body].gsub(".0%", "%")
+    assert_equal "[WorkerCpu] window=10s total=1.0% other=1.0% unattributed=0.0%", @records.first[:body]
+    assert_equal "[WorkerCpu] window=10s total=0% other=0% unattributed=0%", @records[1][:body].gsub(".0%", "%")
   end
 
   test "reads a real thread's CPU" do
@@ -86,6 +86,53 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     assert_nil Thread.current[WorkerCpuSampler::JOB_KEY]
     WorkerCpuSampler.phase!("outside a job")
     assert_nil Thread.current[WorkerCpuSampler::JOB_KEY]
+  end
+
+  test "jobs too short for a look to see are charged what they used, not the pool they ran on" do
+    WorkerCpuSampler.unstub(:now)
+    sampler = WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { [ Thread.current ] })
+    job = Class.new(ApplicationJob) do
+      define_method(:perform) do
+        started = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
+        Math.sqrt(2) while Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID) - started < 0.03
+      end
+    end
+    job.define_singleton_method(:name) { "ShortJob" }
+    WorkerCpuSampler.instance_variable_set(:@sampler, sampler)
+
+    sampler.look
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    10.times { job.perform_now }
+    sampler.look
+    seconds = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+    sampler.report
+
+    share = @records.sole[:body][/ShortJob=([\d.]+)%/, 1].to_f
+    assert_operator share * seconds / 100, :>, 0.25, @records.sole[:body]
+  ensure
+    WorkerCpuSampler.instance_variable_set(:@sampler, nil)
+  end
+
+  test "what no settled thread accounts for is reported as unattributed" do
+    thread = fake_thread("AJob")
+    used = 0
+    process = 0
+    sampler = WorkerCpuSampler.new(
+      exporter: -> { @exporter }, threads: -> { [ thread ] }, cpu_time: ->(_thread) { used }, process_time: -> { process }
+    )
+    sampler.look
+    used = 1_000 * MS
+    process = 3_000 * MS
+    sampler.look
+    finish(sampler, seconds: 10)
+
+    assert_equal "[WorkerCpu] window=10s total=30.0% AJob=10.0% other=0.0% unattributed=20.0%", @records.sole[:body]
+  end
+
+  test "a job never fails because its CPU could not be read" do
+    sampler = WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { [] }, cpu_time: ->(_thread) { raise "boom" })
+    sampler.look
+    assert_nil sampler.settle(Thread.current)
   end
 
   test "a look that fails is swallowed" do
@@ -121,7 +168,11 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
   end
 
   def sampler_for(used)
-    WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { used.keys }, cpu_time: ->(thread) { used[thread] })
+    ever = {}.compare_by_identity # The process keeps the time of threads that have ended.
+    WorkerCpuSampler.new(
+      exporter: -> { @exporter }, threads: -> { used.keys }, cpu_time: ->(thread) { used[thread] },
+      process_time: -> { ever.merge!(used).values.sum }
+    )
   end
 
   def finish(sampler, seconds:)

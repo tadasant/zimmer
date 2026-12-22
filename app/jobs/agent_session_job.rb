@@ -6491,6 +6491,7 @@ class AgentSessionJob < ApplicationJob
     stop_flag = Concurrent::AtomicBoolean.new(false)
 
     thread = DatabaseRetry.outage_tolerant_thread do
+      WorkerCpuSampler.label!("AgentSessionJob/logs")
       # Thread-local log buffer for streaming logs
       thread_log_buffer = LogBuffer.new(session)
       stderr_position = 0
