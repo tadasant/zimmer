@@ -753,7 +753,7 @@ class HealthMonitorService
     unless report[:enabled]
       return HealthStatus.new(
         status: :healthy,
-        message: "Off: Quick Router requests spawn their own process. Turn it on under Settings → Experimental."
+        message: "Off: Quick Router requests spawn their own process#{" (#{report[:off_reason]})" if report[:off_reason]}."
       )
     end
 

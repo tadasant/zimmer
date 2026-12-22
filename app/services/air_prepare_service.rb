@@ -866,7 +866,7 @@ class AirPrepareService
   end
 
   def secrets_outside_clone?
-    SecretsOutsideClone.enabled? && session&.id.present?
+    SecretsOutsideClone.enabled? && SessionSecretsDirectory.owner_id(session).present?
   end
 
   # The session's artifact selection — `mcp_servers`, `catalog_skills`,

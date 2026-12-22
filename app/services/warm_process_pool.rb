@@ -136,16 +136,18 @@ module WarmProcessPool
     # Off while GitHub App session tokens are on (GithubAppSessionTokens): a warm
     # process boots before any session exists, so there is no session to mint its
     # token for, and its environment cannot be changed once it has started.
-    #
-    # Off while SecretsOutsideClone is on, for the same reason: the session's MCP
-    # credentials reach the runtime only through its environment, which a warm
-    # process fixed before the session existed.
-    def enabled?
-      return false if GithubAppSessionTokens.enabled_mode?
-      return false if SecretsOutsideClone.enabled?
+    def enabled? = off_reason.nil?
+
+    # What keeps the pool off, for whoever reads that it is; nil while it is on. Named
+    # because the setting can be on and the pool still off.
+    def off_reason
+      return "short-lived GitHub tokens are on (ZIMMER_GITHUB_APP_SESSION_TOKENS)" if GithubAppSessionTokens.enabled_mode?
 
       setting = AppSetting.current(context: "WarmProcessPool.enabled?")
-      size(setting: setting).positive? && !isolates_router_sessions? && setting.warm_router_process_enabled?
+      return "turn it on under Settings → Experimental" unless setting.warm_router_process_enabled?
+      return "its size is 0 (Settings → Pre-warming, or WARM_ROUTER_PROCESSES)" unless size(setting: setting).positive?
+
+      "router sessions run under their own uid (ZIMMER_SESSION_UID)" if isolates_router_sessions?
     end
 
     # A warm process boots before its session exists, so it cannot be started as that
@@ -241,7 +243,9 @@ module WarmProcessPool
       raise Entry::Mismatch, "workspace_changed" unless digest_file(File.join(working_directory, EnvFile::FILENAME)) == entry.env_digest
       raise Entry::Mismatch, "workspace_changed" unless claude_dir_digest(working_directory) == entry.claude_dir_digest
 
-      servers = read_mcp_servers(working_directory)
+      raise Entry::Mismatch, "secrets_changed" unless secrets_digest(session.id) == entry.secrets_digest
+
+      servers = reveal_secrets(read_mcp_servers(working_directory), session)
       raise Entry::Mismatch, "mcp_servers_removed" if (entry.boot_servers.keys - servers.keys).any?
       raise Entry::Mismatch, "oauth_mcp_servers" if mcp_oauth_credentials?(session)
 
@@ -452,6 +456,8 @@ module WarmProcessPool
       FileUtils.mkdir_p(dir)
       @mutex.synchronize { @known_ids << id }
       write_state(dir, "id" => id, "created_at" => Time.current.iso8601)
+      template = template.dup
+      template.metadata = (template.metadata || {}).merge(SessionSecretsDirectory::WARM_PROCESS_KEY => id)
       entry = nil
 
       clone = GitCloneService.create_clone(
@@ -495,6 +501,7 @@ module WarmProcessPool
         config_signature: config_signature(template), environment_key: environment_key(spawned[:account]),
         account: spawned[:account], boot_servers: boot_servers,
         env_digest: digest_file(File.join(working_directory, EnvFile::FILENAME)),
+        secrets_digest: secrets_digest(id),
         claude_dir_digest: claude_dir_digest(working_directory),
         catalog_digest: catalog_digest(template), head: git_head(clone[:clone_path]),
         stdout_path: stdout_path, stderr_log_path: spawned[:stderr_log_path]
@@ -502,6 +509,8 @@ module WarmProcessPool
       write_state(dir, "pid" => entry.pid, "identity" => entry.identity)
 
       entry.await_boot!(timeout: BOOT_TIMEOUT_SECONDS)
+      # The process has read them into its environment, and nothing reads them here again.
+      SessionSecretsDirectory.cleanup_for(id)
       register(entry)
       logger.info("Booted a warm router process", entry: id, pid: entry.pid, working_directory: working_directory)
       entry
@@ -570,6 +579,7 @@ module WarmProcessPool
       end
       {
         enabled: enabled?,
+        off_reason: off_reason,
         size: size,
         max_age_minutes: (MAX_AGE / 1.minute).to_i,
         stale: state[:at].nil? || state[:at] < STALE_STATE_AFTER.ago,
@@ -790,6 +800,7 @@ module WarmProcessPool
     # them onto a session — the symlinks left at their old paths. A symlink is
     # unlinked, never followed: what it points at is the session's.
     def remove_warm_paths(id)
+      SessionSecretsDirectory.cleanup_for(id)
       { ClaudeSessionConfigDirectory => ClaudeSessionConfigDirectory.path_for(id),
         SessionScratchDirectory => SessionScratchDirectory.path_for(id) }.each do |owner, path|
         if File.symlink?(path)
@@ -913,6 +924,41 @@ module WarmProcessPool
       return {} unless File.exist?(path)
 
       JSON.parse(File.read(path))[McpJsonConfigFormat::SERVERS_KEY] || {}
+    end
+
+    # With SecretsOutsideClone on, the config names each credential by a placeholder that the
+    # CLI expands from its environment, and this process's was fixed before the session
+    # existed. It gets the values themselves instead, over its stdin and never on disk. The
+    # CLI would not expand one in a `url` sent this way in any case.
+    #
+    # @raise [Entry::Mismatch] when a placeholder has no value
+    def reveal_secrets(servers, session)
+      return servers unless SecretsOutsideClone.enabled?
+
+      reveal_in(servers, SessionSecretsDirectory.mcp_env(session.id))
+    end
+
+    def reveal_in(node, values)
+      case node
+      when Hash then node.transform_values { |item| reveal_in(item, values) }
+      when Array then node.map { |item| reveal_in(item, values) }
+      when String
+        node.gsub(McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN) do
+          name = Regexp.last_match(1)
+          values.fetch(name) { raise Entry::Mismatch.new("secrets_missing", "no value for #{name}") }
+        end
+      else node
+      end
+    end
+
+    # A digest of the scoped secrets `id`'s agent finds in its environment, which a process
+    # that has started cannot be given. nil when they are kept in the clone, where the
+    # entry's `env_digest` covers them. The MCP values beside them are not in it: a session's
+    # differ by its own elicitation address, and #reveal_secrets hands them over.
+    def secrets_digest(id)
+      return unless SecretsOutsideClone.enabled?
+
+      Digest::SHA256.hexdigest(SessionSecretsDirectory.read(id, SessionSecretsDirectory::SESSION_ENV_FILENAME).to_s)
     end
 
     def digest_file(path)

@@ -901,7 +901,6 @@ away from the agent:
   resolved `${VAR}` inside hook definitions. A hook command still works, since its shell expands
   `${VAR}` from the environment. A `${VAR}` anywhere else in a hook's config is passed through as
   written. No catalog hook uses one today.
-- **The warm router process stands down** while the switch is on, so router sessions start cold.
 - **Staging's deploy workflow has no input for it yet.** Turning it on there means setting the
   variable in the deploy environment by hand.
 - **It has not run in production.** Each runtime has been seen sending a placeholder's value from its

@@ -308,7 +308,7 @@ class RuntimeConfigPostProcessor
   def secrets_outside_clone?
     return @secrets_outside_clone if defined?(@secrets_outside_clone)
 
-    @secrets_outside_clone = SecretsOutsideClone.enabled? && session&.id.present?
+    @secrets_outside_clone = SecretsOutsideClone.enabled? && SessionSecretsDirectory.owner_id(session).present?
   end
 
   # What resolves a server entry's `${VAR}`s: the values themselves, or, with the
@@ -329,7 +329,7 @@ class RuntimeConfigPostProcessor
     @secret_placeholders ||= McpSecretPlaceholders.new(
       interpolator: secrets_interpolator,
       previous: placeholder_values_on_record,
-      known: { "ELICITATION_URL" => ElicitationEndpoint.session_url(session.id) }
+      known: session.id ? { "ELICITATION_URL" => ElicitationEndpoint.session_url(session.id) } : {}
     )
   end
 
@@ -345,7 +345,7 @@ class RuntimeConfigPostProcessor
       externalize_entry_secrets!(name.to_s, entry)
       inline_unexpandable!(name.to_s, entry)
     end
-    SessionSecretsDirectory.write_mcp_env!(session.id, secret_placeholders.values)
+    SessionSecretsDirectory.write_mcp_env!(SessionSecretsDirectory.owner_id(session), secret_placeholders.values)
     Rails.logger.info "[#{self.class.name}] Kept #{secret_placeholders.values.size} MCP secret value(s) " \
       "out of #{File.basename(config_path)}: the runtime reads them from its environment"
   end

@@ -68,7 +68,7 @@ class SessionEnvFile
       scoped = secrets.slice(*allowed)
 
       path = File.join(working_directory, EnvFile::FILENAME)
-      if SecretsOutsideClone.enabled? && session.id.present?
+      if SecretsOutsideClone.enabled? && SessionSecretsDirectory.owner_id(session).present?
         write_outside_clone!(session, path, scoped, secrets.keys, file_system)
         return Result.new(key_names: scoped.keys.sort, available_count: secrets.size, outside_clone: true)
       end
@@ -87,7 +87,9 @@ class SessionEnvFile
     # directory, and the clone's `.env` keeps only what Zimmer does not own. A
     # `.env` left with nothing in it was Zimmer's alone, and is removed.
     def write_outside_clone!(session, path, scoped, managed_names, file_system)
-      SessionSecretsDirectory.write!(session.id, SessionSecretsDirectory::SESSION_ENV_FILENAME, render(scoped, []))
+      SessionSecretsDirectory.write!(
+        SessionSecretsDirectory.owner_id(session), SessionSecretsDirectory::SESSION_ENV_FILENAME, render(scoped, [])
+      )
       return unless file_system.exists?(path)
 
       preserved = preserved_lines(path, file_system, managed_names)

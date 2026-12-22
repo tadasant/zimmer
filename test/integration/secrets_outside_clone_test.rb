@@ -51,13 +51,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     test "#{runtime}: no file under the working folder holds a secret value" do
       repo = prepare!(runtime)
 
-      secrets = SECRET_VALUES + [ ElicitationEndpoint.session_url(@session.id) ]
-      leaks = files_under(repo).filter_map do |path|
-        content = File.binread(path)
-        found = secrets.select { |value| content.include?(value) }
-        "#{path.delete_prefix("#{repo}/")}: #{found.join(', ')}" if found.any?
-      end
-      assert_empty leaks, "resolved secrets written into the clone"
+      assert_no_secret_under(repo)
       assert_not File.exist?(File.join(repo, ".env")), "a .env holding only Zimmer's block should not exist"
     end
 
@@ -109,6 +103,33 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     end
   end
 
+  test "a warm router process: its prepare leaves no secret in the clone, and a session's own prepare matches it" do
+    warm_id = "warm-1-abcd"
+    template = @session.dup
+    template.metadata = (template.metadata || {}).merge(SessionSecretsDirectory::WARM_PROCESS_KEY => warm_id)
+    update_session("claude_code")
+    template.assign_attributes(@session.attributes.slice("agent_runtime", "mcp_servers", "catalog_skills", "catalog_hooks", "catalog_plugins"))
+    repo = File.join(@root, "warm")
+    FileUtils.mkdir_p(repo)
+    git(repo, "init", "-q", "-b", "main")
+
+    AirPrepareService.new(session: template, working_directory: repo).prepare!
+
+    assert_nil template.id
+    assert_no_secret_under(repo)
+    booted = SessionSecretsDirectory.read(warm_id, SessionSecretsDirectory::SESSION_ENV_FILENAME)
+    assert FAKE_SECRETS.values.any? { |value| booted.include?(value) }, "the scoped secrets went to the warm process's directory"
+    digest = WarmProcessPool.send(:secrets_digest, warm_id)
+
+    AirPrepareService.new(session: @session, working_directory: repo).prepare!
+
+    assert_no_secret_under(repo)
+    assert_equal digest, WarmProcessPool.send(:secrets_digest, @session.id), "the same configuration must find the same scoped secrets"
+    sent = WarmProcessPool.send(:reveal_secrets, WarmProcessPool.send(:read_mcp_servers, repo), @session)
+    assert_no_match McpSecretPlaceholders::OWN_PLACEHOLDER_PATTERN, sent.to_json
+    assert_equal effective_servers("claude_code", repo, spawn_env(repo)), normalize(sent, repo)
+  end
+
   test "codex: turned off after a secret rotated, the config gets the new value, not the recorded one" do
     repo = prepare!("codex")
     SecretsLoader.stubs(:all).returns(FAKE_SECRETS.merge("SLACK_BOT_TOKEN" => "fake-rotated-slack-token"))
@@ -158,6 +179,16 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
   end
 
   private
+
+  def assert_no_secret_under(repo)
+    secrets = SECRET_VALUES + [ ElicitationEndpoint.session_url(@session.id) ]
+    leaks = files_under(repo).filter_map do |path|
+      content = File.binread(path)
+      found = secrets.select { |value| content.include?(value) }
+      "#{path.delete_prefix("#{repo}/")}: #{found.join(', ')}" if found.any?
+    end
+    assert_empty leaks, "resolved secrets written into the clone"
+  end
 
   def prepare!(runtime, repo: nil)
     repo ||= File.join(@root, runtime)

@@ -34,13 +34,14 @@ module WarmProcessPool
 
     attr_reader :id, :pid, :identity, :dir, :clone_path, :working_directory, :subdirectory,
                 :claude_session_id, :model, :config_signature, :environment_key, :account,
-                :boot_servers, :env_digest, :claude_dir_digest, :catalog_digest, :head, :created_at,
+                :boot_servers, :env_digest, :secrets_digest, :claude_dir_digest, :catalog_digest, :head, :created_at,
                 :stdout_path, :stderr_log_path, :timings
     attr_accessor :state
 
     def initialize(id:, pid:, stdin:, dir:, clone_path:, working_directory:, subdirectory:, claude_session_id:,
                    model:, config_signature:, environment_key:, account:, boot_servers:, env_digest:,
-                   claude_dir_digest:, catalog_digest:, head:, stdout_path:, stderr_log_path:, created_at: Time.current)
+                   claude_dir_digest:, catalog_digest:, head:, stdout_path:, stderr_log_path:, secrets_digest: nil,
+                   created_at: Time.current)
       @id = id
       @pid = pid
       @stdin = stdin
@@ -55,6 +56,7 @@ module WarmProcessPool
       @account = account
       @boot_servers = boot_servers
       @env_digest = env_digest
+      @secrets_digest = secrets_digest
       @claude_dir_digest = claude_dir_digest
       @catalog_digest = catalog_digest
       @head = head
