@@ -14,8 +14,8 @@ sidebar:
 | `lint` | `bin/rubocop -f github --parallel`, then the migration drop/rename guard (pure Ruby, no Rails boot — see [Deploying](/operate/deploying/#the-guard)) |
 | `security` | `bin/brakeman --no-pager -q` |
 | `verify_lockfile` | `bundle lock` then `git diff --exit-code Gemfile.lock` |
-| `test-unit` | `bin/rails test` — unit + integration; Postgres 16 + Redis 7 service containers |
-| `test-system` | `bin/rails test:system` — the Chrome-driven browser suite; `PARALLEL_WORKERS=1` |
+| `test-unit` | `bin/rails test` — unit + integration, in four shards; Postgres 16 + Redis 7 service containers |
+| `test-system` | `bin/rails test:system` — the Chrome-driven browser suite, in three shards; `PARALLEL_WORKERS=1` |
 | `schema_verify` | `bin/rails db:schema:verify` — round-trips `db/schema.rb` against `db/migrate/`, the dump and a catalog of what the dump cannot describe, on a scratch Postgres 16 container |
 | `retention_logic` | `ruby scripts/ghcr_retention_test.rb` (pure Ruby, no Rails boot) |
 | `docs_site` | Builds this documentation site |
@@ -55,6 +55,24 @@ because it pins `PARALLEL_WORKERS=1` — the persistent per-worker `--user-data-
 is the Google Chrome the hosted ubuntu runner image ships: the job sets `CHROME_BIN` to it, and
 under `CI` that file adds `--no-sandbox`. This closes
 [#87](https://github.com/tadasant/zimmer/issues/87).
+
+## The suites are sharded by test
+
+`test-unit` and `test-system` each run as a matrix, and `all-checks-pass` needs every shard. A shard
+runs the same command as an unsharded run, with `SHARD_INDEX` and `SHARD_TOTAL` set.
+`test/support/test_shard.rb` then keeps that shard's share of every test class: the class's tests,
+sorted, dealt round-robin from an offset taken from the class name. The deal depends only on names,
+so every shard computes the same one and each test runs in exactly one shard. To rerun a shard as CI
+ran it, set the same two variables and pass the seed from its log:
+
+```bash
+SHARD_INDEX=2 SHARD_TOTAL=4 PARALLEL_WORKERS=4 bin/rails test --seed 12345
+```
+
+The split is by test because whole files cannot be dealt evenly: one system test file holds a tenth
+of the browser suite's tests. The cost is that a test class whose test *names* differ from one
+machine to the next would lose or repeat tests. Generate names from the checkout, never from
+the environment, the clock or an unsorted directory listing.
 
 ## Shell scripts are linted, not just parsed
 
@@ -587,7 +605,7 @@ their options that way, so a test clicking an option mid-scroll is still aiming 
 
 The rule: **never wait out an animation to make a click land — remove the motion.** And when a system
 test fails only on the runner, look at the screenshot: `test-system` uploads `tmp/capybara/` (that is
-where `capybara/rails` points `Capybara.save_path`) as the `system-test-screenshots` artifact. The
+where `capybara/rails` points `Capybara.save_path`) as the shard's `system-test-screenshots-<n>` artifact. The
 picture of the wrong page is usually the whole diagnosis.
 
 The upload runs on success too, and that is deliberate. A test may deliberately

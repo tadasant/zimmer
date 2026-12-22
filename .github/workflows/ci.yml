@@ -113,20 +113,20 @@ jobs:
   # descend into test/system; the Chrome-driven suite runs in the separate `test-system`
   # job below). PARALLEL_WORKERS matches the 4 vCPUs of a standard hosted Linux runner.
   #
-  # Split across a matrix, which costs nothing on a public repo: on one 4-vCPU runner the
-  # suite takes about ten minutes, twice what it did on the old 32-core box. Each shard runs
-  # every SHARD_TOTAL-th file of the list `bin/rails test` would load by default (same glob,
-  # same exclusions), so the shards cover the suite exactly once between them. `all-checks-pass`
-  # needs `test-unit`, which means every shard.
+  # Split across a matrix, which costs nothing on a public repo. Each shard runs its share of
+  # every class's tests (test/support/test_shard.rb, driven by SHARD_INDEX and SHARD_TOTAL), so
+  # the shards cover the suite exactly once between them and finish together however large one
+  # file grows. `all-checks-pass` needs `test-unit`, which means every shard. SHARD_TOTAL comes
+  # from the matrix itself, so adding a shard is a one-word change.
   test-unit:
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
-      # One shard failing must not cancel the other: its own failures are the ones you need next.
+      # One shard failing must not cancel the others: their failures are the ones you need next.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
 
     services:
       postgres:
@@ -164,7 +164,7 @@ jobs:
       DATABASE_PASSWORD: postgres
       PARALLEL_WORKERS: 4
       SHARD_INDEX: ${{ matrix.shard }}
-      SHARD_TOTAL: 2
+      SHARD_TOTAL: ${{ strategy.job-total }}
 
     steps:
       - uses: actions/checkout@v4
@@ -178,35 +178,18 @@ jobs:
           bundler-cache: true
       - name: Prepare test database
         run: bin/rails db:test:prepare
-      # `bin/rails test` with explicit files skips `test:prepare`, and tailwindcss-rails
-      # builds the stylesheet every rendered page links as part of it. Run it here, so a
-      # shard prepares exactly what an unsharded `bin/rails test` would.
-      - name: Prepare test assets (test:prepare)
-        run: bin/rails test:prepare
+      # With no paths, `bin/rails test` runs `test:prepare` itself, which builds the Tailwind
+      # stylesheet every rendered page links.
       - name: Run this shard's tests (unit + integration; system tests excluded)
-        run: |
-          set -euo pipefail
-          # The default glob and exclusions of Rails::TestUnit::Runner, sorted, then every
-          # SHARD_TOTAL-th file starting at this shard's offset.
-          mapfile -t files < <(ruby -rrake -e '
-            files = Rake::FileList["test/**/*_test.rb"].exclude("test/{system,dummy,fixtures}/**/*_test.rb").to_a.sort
-            index, total = Integer(ENV.fetch("SHARD_INDEX")), Integer(ENV.fetch("SHARD_TOTAL"))
-            puts files.select.with_index { |_, i| i % total == index - 1 }')
-          # An empty shard would run `bin/rails test` with no arguments, which is the WHOLE suite
-          # — or, if that ever changed, nothing at all and a green job.
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::Shard ${SHARD_INDEX}/${SHARD_TOTAL} selected no test files."
-            exit 1
-          fi
-          echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL}: ${#files[@]} test files"
-          bin/rails test "${files[@]}"
+        run: bin/rails test
 
   # Chrome-driven system tests (test/system/*.rb), the browser suite `bin/rails test`
   # never descends into. Ported from the AO parent's `test-system` job. Kept a SEPARATE
   # job (not folded into test-unit) because `PARALLEL_WORKERS` is pinned to 1 here — the
   # persistent per-worker `--user-data-dir` in test/application_system_test_case.rb does not
   # tolerate concurrent Chrome instances (higher worker counts fail with "Chrome instance
-  # exited") — and running beside test-unit costs no wall-clock.
+  # exited") — and running beside test-unit costs no wall-clock. It is sharded across runners
+  # instead, by the same test/support/test_shard.rb as test-unit.
   #
   # The browser is the Google Chrome the hosted ubuntu image ships, named through CHROME_BIN
   # (application_system_test_case.rb runs it with --no-sandbox under CI). Selenium Manager
@@ -220,6 +203,10 @@ jobs:
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     services:
       postgres:
@@ -257,6 +244,8 @@ jobs:
       # The persistent per-worker Chrome profile does not survive concurrent workers;
       # pin to 1 so the suite runs effectively serial. See the job comment above.
       PARALLEL_WORKERS: 1
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_TOTAL: ${{ strategy.job-total }}
 
     steps:
       - uses: actions/checkout@v4
@@ -274,7 +263,7 @@ jobs:
       # app/assets/builds (git-ignored) before the suite drives a browser against it.
       - name: Build Tailwind CSS
         run: bin/rails tailwindcss:build
-      - name: Run system tests
+      - name: Run this shard's system tests
         run: bin/rails test:system
       # Rails writes a PNG per failing system test to `Capybara.save_path`, which
       # `capybara/rails` points at tmp/capybara (it falls back to tmp/screenshots only
@@ -289,7 +278,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: system-test-screenshots
+          name: system-test-screenshots-${{ matrix.shard }}
           path: |
             tmp/capybara/
             tmp/screenshots/
