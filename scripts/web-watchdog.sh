@@ -149,15 +149,17 @@ thread_table() {
   done <<<"$1"
 }
 
-# gdb reads files that belong to the container, so it must not run any script it finds
+# The binaries and their symbols are in the container's filesystem, which /proc/<pid>/root
+# leads to. Those files belong to the container, so gdb must not run any script it finds
 # there. Arguments are left out of the frames because they can hold request data.
 run_gdb() {
   local pid="$1"
   shift
   timeout -k 5 "$GDB_TIMEOUT" gdb -nx -q -batch \
     -iex 'set auto-load off' -iex 'set debuginfod enabled off' \
+    -iex "set sysroot ${PROC_ROOT}/${pid}/root" \
     -ex 'set pagination off' -ex 'set print frame-arguments none' -ex 'set backtrace limit 80' \
-    -p "$pid" "$@" 2>&1 </dev/null | grep -vE '^(\[New LWP|warning: |Reading symbols|Downloading)'
+    "${PROC_ROOT}/${pid}/exe" -p "$pid" "$@" 2>&1 </dev/null | grep -vE '^(\[New LWP|Reading symbols|$)'
 }
 
 native_evidence() {
@@ -284,6 +286,7 @@ if [ -n "$refusal" ] && [ "$last_page" -gt 0 ] && [ $((now - last_page)) -lt "$R
   exit 0
 fi
 
+failure="$PROBE_RESULT"
 err "${name} (${cid}): web is not answering /up; collecting evidence"
 stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 evidence=$(mktemp "${STATE_DIR}/evidence.XXXXXX")
@@ -332,7 +335,7 @@ report="${PENDING_DIR}/${stamp}-${cid}.txt"
   echo "$title"
   echo "Host: $(hostname)"
   echo "Container: ${name} (${cid}), started ${started}"
-  echo "Detected: ${stamp}, after ${streak} failed checks of /up in a row. Last result: ${PROBE_RESULT}"
+  echo "Detected: ${stamp}, after ${streak} failed checks of /up in a row, the last with ${failure}"
   echo "Outcome: ${outcome}"
   echo "Restarts in the last $((RESTART_WINDOW / 3600)) hours before this one: ${recent} (limit ${MAX_RESTARTS})"
   echo "--- evidence ---"
