@@ -1488,6 +1488,10 @@ behavior that iOS 27, or linking against its SDK, changes is first seen on a pho
 in the deployment switcher, was caught by a UI shard while the shards ran on iOS 27
 ([#1680](https://github.com/tadasant/zimmer/pull/1680)); on iOS 26 they would not have seen it.
 
+The UI tests drive a debug build: `ios/bin/ui-test` builds the ZimmerKit package unoptimised, like the
+app that links it. CI compiles the optimised release build in the `ios` job but never runs it, so a bug
+that only optimisation exposes would first show in TestFlight.
+
 The app and its UI tests must also compile with the iOS 26 SDK. An iOS 27-only symbol, even behind
 `if #available`, fails these jobs unless a compile-time check keeps it out.
 

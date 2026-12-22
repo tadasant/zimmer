@@ -260,12 +260,12 @@ fi
 # ---------------------------------------------------------------------------------------
 # Build, then check the built bundle before running anything.
 # ---------------------------------------------------------------------------------------
-#
+
 # The last three settings make the ZimmerKit package a debug build, like the app that links it.
-# The project sets them for Staging, but not for the package: SwiftPM builds any configuration
-# not named Debug as a release, so the package was optimised as one whole module, for arm64 and
-# for an Intel simulator that this Mac never starts, and that was half of the build. On the
-# command line they reach every target. The archive that ships is built by `ios/bin/testflight`.
+# The project sets them for Staging, but not for the package: SwiftPM builds a configuration
+# named Staging as a release. Without them the package is optimised as one whole module, for
+# arm64 and for an Intel simulator that this Mac never starts, and that is half of the build. On
+# the command line they reach every target. `ios/bin/testflight` builds the archive that ships.
 printf '==> building for testing\n'
 xcodebuild build-for-testing \
   -project App/Zimmer.xcodeproj \

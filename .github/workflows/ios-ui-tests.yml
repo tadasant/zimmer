@@ -17,7 +17,7 @@ name: iOS UI tests
 # post-merge UI coverage for four days and nothing said so. Each shard is a job of its own:
 # `ios/bin/ui-test --only <classes>` runs its classes, and the `photos` shard also runs the
 # `simctl` photograph pass a pull request body embeds. Each shard builds the app itself
-# (about ten minutes) rather than sharing a gigabyte of DerivedData through an artifact —
+# (a few minutes) rather than sharing a gigabyte of DerivedData through an artifact —
 # free on a public repository, and simpler than a fourth job and three downloads.
 #
 # A FIFTH JOB, `carplay`, is the CarPlay drill: `ios/bin/ui-test --carplay` opens the
@@ -151,7 +151,7 @@ jobs:
           - name: photos
             classes: AccountUITests,WaitingUITests,InteractionUITests,DecisionsUITests,SessionListUITests,BoardFiltersUITests,InAppLinksUITests,BoardStaysCurrentUITests,DeploymentSwitcherUITests,QuickRouterAttachmentsUITests
             photos: true
-    # Per shard: ten minutes of Xcode build, a simulator boot, 16 to 26 minutes of UI tests
+    # Per shard: a few minutes of Xcode build, a simulator boot, 16 to 26 minutes of UI tests
     # at the balance above (double that on a loaded runner: 52 at most), ten minutes of
     # photographs on the one shard that takes them, and the upload — under the budget even
     # loaded. A run cut off here reads as "cancelled", which hides whether the suite passed,
