@@ -429,7 +429,17 @@ recorder=$!
 # Crash reports newer than this are the run's own.
 touch "$artifacts/.started"
 
+# How busy the Mac is, before the tests and after: a tap lost, or a query nothing answers, is
+# otherwise a guess about load. A figure for the log and never a reason to wait or fail: in run
+# 51070202068 the one-minute load average was 322 after the boot and still 118 five idle minutes later.
+report_load() {
+  printf '    load average %s on %s cores; busiest: %s\n' \
+    "$(sysctl -n vm.loadavg | awk '{ print $2 }')" "$(sysctl -n hw.ncpu)" \
+    "$(ps -Ao pcpu=,comm= -r | awk 'NR <= 6 { cpu = $1; sub(/.*\//, ""); sub(/^ *[0-9.]+ +/, ""); printf "%s%s %s%%", (NR > 1 ? ", " : ""), $0, cpu }')" || true
+}
+
 printf '==> running the UI tests\n'
+report_load
 status=0
 # One ordered test that spends a minute and a half reaching the car before it starts.
 test_allowance=300
@@ -446,6 +456,7 @@ xcodebuild test-without-building \
   -test-timeouts-enabled YES \
   -maximum-test-execution-time-allowance "$test_allowance" \
   "${signing[@]}" || status=$?
+report_load
 
 # The drill's photographs of the CarPlay window as plain files, beside the result bundle, so
 # they can be read without a Mac.

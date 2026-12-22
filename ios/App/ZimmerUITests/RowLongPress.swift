@@ -103,14 +103,16 @@ extension XCTestCase {
     /// one call has hung for its whole 60-second IPC timeout and come back
     /// `kAXErrorIPCTimeout` ("Failed to get list of active applications"), with the app idle
     /// and the row on screen. The same call returned in 20 ms for the rest of the run
-    /// (actions/runs/41371175993, session-page shard). Nothing was pressed. The app did nothing
+    /// (actions/runs/41371175993, session-page shard). XCTest can also give up on the call first,
+    /// at 65 seconds, and then the same failure says `Timed out while fetching attributes` instead
+    /// (actions/runs/51056430832, photos shard). Nothing was pressed. The app did nothing
     /// wrong, and pressing again is the honest answer.
     ///
     /// `continueAfterFailure` is held true for the action, so the test goes on past the absorbed
     /// timeout whatever XCTest does with an expected failure in a test that stops on failures.
     /// An unmatched issue under it still fails the test, and the test then stops at its next
-    /// assertion rather than at the action. The waits and taps around the press run the same
-    /// check unguarded: this covers the press, where the hang was seen.
+    /// assertion rather than at the action. The waits and taps around it run the same check
+    /// unguarded: this covers the presses, and `AccountUITests`' drags, where the hang was seen.
     @MainActor
     func absorbingAXIPCTimeout(_ action: @MainActor () -> Void) -> Bool {
         let timedOut = Flag()
@@ -120,6 +122,7 @@ extension XCTestCase {
             let text = [issue.compactDescription, issue.detailedDescription ?? "",
                         issue.associatedError.map { String(describing: $0) } ?? ""].joined(separator: " ")
             let matches = text.contains("kAXErrorIPCTimeout")
+                || (text.contains("Failed to get list of active applications") && text.contains("Timed out while fetching attributes"))
             if matches { timedOut.raised = true }
             return matches
         }
@@ -156,6 +159,12 @@ final class RowLongPressUITests: XCTestCase {
         }
         XCTAssertTrue(ran, "the test goes on past an absorbed timeout")
         XCTAssertFalse(clean, "a timed-out action reports itself, so the press is made again")
+    }
+
+    func test_the_same_timeout_in_xctests_own_words_is_absorbed() {
+        XCTAssertFalse(absorbingAXIPCTimeout {
+            XCTFail("Failed to get list of active applications: Timed out while fetching attributes 'XC_kAXXCAttributeFocusedApplications'")
+        })
     }
 
     func test_an_action_that_records_nothing_is_clean() {

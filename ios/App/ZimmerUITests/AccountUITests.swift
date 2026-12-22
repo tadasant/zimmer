@@ -187,9 +187,7 @@ final class AccountUITests: XCTestCase {
 
     /// From the More tab, until the server has said who this is.
     private func openSettings(_ app: XCUIApplication) {
-        let settings = app.buttons["more.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: timeout))
-        settings.tap()
+        openSettingsFromMore(app, timeout: timeout)
         XCTAssertTrue(app.staticTexts["settings.signin.email"].waitForExistence(timeout: timeout), "/me is read")
     }
 
@@ -252,11 +250,14 @@ final class AccountUITests: XCTestCase {
     }
 
     /// A third of the screen, held at the end so there is no fling to overshoot by. The
-    /// finger moves down to bring what is above into view, up for what is below.
+    /// finger moves down to bring what is above into view, up for what is below. A drag that
+    /// XCUITest never made, because its question to SpringBoard timed out first, is made again,
+    /// once (`absorbingAXIPCTimeout`): main's run 51056430832 lost the mint test to one.
     private func drag(_ app: XCUIApplication, towardTop: Bool) {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardTop ? 0.45 : 0.75))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardTop ? 0.75 : 0.45))
-        from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.3)
+        let swipe = { @MainActor in from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.3) }
+        if !absorbingAXIPCTimeout(swipe) { swipe() }
     }
 
     private func waitForLabelContaining(_ element: XCUIElement, _ text: String) -> Bool {

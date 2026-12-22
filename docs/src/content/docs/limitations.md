@@ -369,11 +369,27 @@ for a system alert in the way. On a loaded CI simulator that one call has hung f
 with the row on screen
 ([run 41371175993](https://github.com/tadasant/zimmer/actions/runs/41371175993), session-page shard).
 `pressForMenu` in `ios/App/ZimmerUITests/RowLongPress.swift` records the first such timeout in a
-call as an expected failure and presses again, and so does `pressForMenuInPlace` beside it. A
-second timeout in the same call, or any other error, still fails the test. Only those two helpers
-do this. Every other XCUITest action runs the same
+call as an expected failure and presses again, and so do `pressForMenuInPlace` beside it and the
+drag in `AccountUITests`. A
+second timeout in the same call, or any other error, still fails the test. XCTest can give up on the
+call first, at 65 seconds, and then the message is `Timed out while fetching attributes`
+([run 51056430832](https://github.com/tadasant/zimmer/actions/runs/51056430832), photos shard), so both
+messages count. Every other XCUITest action runs the same
 check unprotected, so the same hang anywhere else in the suite still fails its test, and a failure
 reading "Failed to get list of active applications" means a re-run, not a code change.
+
+### The iOS UI tests run on an overloaded Mac, and waiting does not help
+
+GitHub's `macos-26` runner has three cores, and a booted simulator keeps it overloaded for the whole
+run. In [run 51070202068](https://github.com/tadasant/zimmer/actions/runs/51070202068) the one-minute
+load average was over 300 just after the boot. Left alone for five minutes it was still 118, it rose past
+300 again once the tests started, and it never fell below 62. So `ios/bin/ui-test` does not wait for a
+quiet simulator. It prints the load and the busiest processes before and after the tests.
+
+A tap can be lost on such a Mac. In run 51056430832 the first test's tap on Settings was sent and never
+opened the sheet. That the load is why is inferred: that run recorded no load. `openSettingsFromMore`
+taps Settings again, at most twice, when no sheet has opened, and keeps the app's hierarchy each time.
+A tap lost anywhere without a retry of its own still fails its test.
 
 ### Two rows in the iOS UI tests are tapped again if their page does not open
 
