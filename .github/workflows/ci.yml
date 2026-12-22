@@ -698,9 +698,12 @@ jobs:
         run: ios/bin/ci-swift
 
   # The app, built for the simulator, launched and driven: the per-PR half of the UI suite.
-  # Gated, fork-guarded and path-filtered exactly like `ios`, and like it holds no credential.
+  # Fork-guarded and path-filtered exactly like `ios`, and like it holds no credential.
+  # On pull requests only. On `main`, `ios-ui-tests.yml` runs every one of these tests on the same
+  # commit, and the hosted macOS runners are five for the whole account: a second copy here only
+  # keeps a pull request waiting for one.
   ios_smoke:
-    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && needs.ios-changes.outputs.ios == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.ios-changes.outputs.ios == 'true' }}
     needs: ios-changes
     # Not `xcode-27`: on its image 20261216.0451 a booted simulator keeps the runner overloaded
     # until the job times out or GitHub loses the runner (actions/runner-images#15553). So the
@@ -777,9 +780,10 @@ jobs:
   # Simulator's own menu. A job of its own rather than a step in `ios_smoke`, because the drill's
   # build is signed ad hoc with the CarPlay entitlement (the CarPlay window lists no app
   # without one) and so cannot share the smoke run's unsigned build; in parallel, it costs
-  # no wall-clock. Gated, fork-guarded and path-filtered exactly like `ios`.
+  # no wall-clock. Fork-guarded and path-filtered exactly like `ios`.
+  # On pull requests only, like `ios_smoke`: `ios-ui-tests.yml` runs this same drill on `main`.
   ios_carplay:
-    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && needs.ios-changes.outputs.ios == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.ios-changes.outputs.ios == 'true' }}
     needs: ios-changes
     # Not `xcode-27`: Xcode 27 has no Simulator.app, and Device Hub, which replaced it, shows no
     # CarPlay window for a simulator. The drill runs an iOS 26 SDK build; `ios` compiles the same

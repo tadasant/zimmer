@@ -156,8 +156,9 @@ the job's log). It does not run `build-app`: `ui-test` builds the same app for t
 CarPlayDrillUITests`: Zimmer in the Simulator's CarPlay window, through a Live call that cannot
 connect, its retries and giving up, and a tap that tries again, failing on any crash. It keeps the
 `ios-carplay-drill` artifact. `ios_swift_linux` (`ubuntu-24.04`) runs `ci-swift` on Linux. All five
-carry the fork-PR guard and are in `all-checks-pass`. `ios-ui-tests.yml` is the full run, every UI test and every screenshot, as
-four shards and the CarPlay drill on five simulators (`--only` a share of the classes each, the `photos` shard taking
+carry the fork-PR guard and are in `all-checks-pass`; `ios_smoke` and `ios_carplay` skip a push to
+`main`, where the full run below includes them. `ios-ui-tests.yml` is the full run, every UI test and every screenshot, as
+four shards, two at a time, and the CarPlay drill (`--only` a share of the classes each, the `photos` shard taking
 the screenshots, the `carplay` job running the drill with `--carplay`; `test/config/ios_ui_test_shards_test.rb` holds every class to one of them), on
 each push to `main` that touches `ios/**`, and on demand: against a branch
 (`gh workflow run ios-ui-tests.yml --ref <branch>`) or against a server named by the *name* of a
