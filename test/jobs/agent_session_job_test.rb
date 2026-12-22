@@ -12109,7 +12109,7 @@ class AgentSessionJobTest < ActiveJob::TestCase
     end
     mock_process_manager.running_hook = ->(pid) { pid == current_pid }
 
-    perform_with_stubs(job: job, skip_retry_delays: true) do
+    perform_with_stubs(job: job) do
       job.perform(@session.id, nil, resume_monitoring: true)
     end
 
@@ -12178,7 +12178,7 @@ class AgentSessionJobTest < ActiveJob::TestCase
     end
     mock_process_manager.running_hook = ->(pid) { pid == current_pid }
 
-    perform_with_stubs(job: job, skip_retry_delays: true) do
+    perform_with_stubs(job: job) do
       job.perform(@session.id, nil, resume_monitoring: true)
     end
 
@@ -12618,10 +12618,8 @@ class AgentSessionJobTest < ActiveJob::TestCase
   end
 
   # The monitoring loop's ambient collaborators (transcript polling, the log
-  # streaming thread, the poll-interval sleep) stubbed out. skip_retry_delays
-  # also removes SigtermRetryService's backoff and process-verification sleeps,
-  # which would otherwise add ~8s of real waiting per retry.
-  def perform_with_stubs(job:, skip_retry_delays: false, &block)
+  # streaming thread, the poll-interval sleep) stubbed out.
+  def perform_with_stubs(job:, &block)
     poller_stub = ->(_session, file_system: nil, broadcast_service: nil) {
       poller = Object.new
       def poller.poll_and_broadcast; true; end
@@ -12634,22 +12632,10 @@ class AgentSessionJobTest < ActiveJob::TestCase
       def thread.join(*); end
       thread
     }
-    sleepless_retry_service = ->(session, **kwargs) do
-      service = SigtermRetryService.allocate
-      service.send(:initialize, session, **kwargs)
-      service.define_singleton_method(:sleep) { |_duration| }
-      service
-    end
 
     TranscriptPollerService.stub(:new, poller_stub) do
       Thread.stub(:new, thread_stub) do
-        job.stub(:sleep, ->(_duration) { }) do
-          if skip_retry_delays
-            SigtermRetryService.stub(:new, sleepless_retry_service, &block)
-          else
-            block.call
-          end
-        end
+        job.stub(:sleep, ->(_duration) { }, &block)
       end
     end
   end

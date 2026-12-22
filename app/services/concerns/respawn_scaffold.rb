@@ -200,10 +200,10 @@ module RespawnScaffold
   # @param retry_attempt [Integer] Current attempt number, for the log line
   # @return [Boolean] true if the process is verified running, false if it died
   def verify_process_running(pid, retry_attempt)
-    process_start_time = Time.current
+    started_at = monotonic_now
 
     loop do
-      elapsed = Time.current - process_start_time
+      elapsed = monotonic_now - started_at
 
       unless process_manager.running?(pid)
         add_log(
@@ -219,6 +219,9 @@ module RespawnScaffold
       sleep(0.5)
     end
   end
+
+  # A process's uptime is measured on the clock that never steps.
+  def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
   # Wait out a retry delay, checking session status periodically for long delays.
   #

@@ -276,8 +276,6 @@ class ContextLengthRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { pid == 102 }
 
     service = create_service
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone", @stderr_log_path)
 
@@ -301,8 +299,6 @@ class ContextLengthRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { false }
 
     service = create_service
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone", @stderr_log_path)
 
@@ -806,8 +802,6 @@ class ContextLengthRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { pid == 102 }
 
     service = create_service
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone", @stderr_log_path)
 
@@ -832,8 +826,6 @@ class ContextLengthRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps during the recovery
-    service.define_singleton_method(:sleep) { |_| }
 
     # Simulate the race condition: session changes to needs_input AFTER
     # attempt_recovery starts but BEFORE spawn_and_verify_recovery's status check

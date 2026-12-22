@@ -319,6 +319,20 @@ The file also carries a `VisibilityProbe` that defines all three styles under a 
 asserts which ones `runnable_methods` returns, so the claim above is pinned to real Ruby semantics
 rather than to a comment. It is the one file excluded from the on-disk scan, for the obvious reason.
 
+## Waits on a fake process take no time
+
+A respawned agent has to stay up for five seconds before the respawn counts, and stopping one allows
+several seconds of grace. Both loops poll until a deadline. In a test the process is a stand-in, so
+those seconds prove nothing. `test/support/virtual_waits.rb` gives `RespawnScaffold` and
+`ProcessTerminationService` a clock of their own whenever the process manager is not
+`SystemProcessManager`: `sleep` moves that clock forward and returns at once. The loop still makes
+every check it makes in production and reaches its deadline by the same arithmetic. A wait on a real
+process still takes real time.
+
+Do not stub `sleep` on these services with a no-op. Without the clock moving, the loop spins for its
+whole deadline: five seconds of a busy CPU instead of five seconds asleep. To record a sleep or
+change something during one, override it and call `super`.
+
 ## Flaky tests and the root causes behind them
 
 A run of CI flakes ([#2](https://github.com/tadasant/zimmer/issues/2),

@@ -171,7 +171,8 @@ class TriggerSpawnConcurrencyTest < ActiveSupport::TestCase
     ActiveRecord::Base.connection_pool.with_connection do
       Trigger.with_spawn_lock(trigger.id, wait: 0.1) do |acquired|
         serialized = acquired
-        session = trigger.create_session!(prompt: "wake the fleet")
+        # The spawn asks for the lock again, with the wait production gives it.
+        session = stub_const(Trigger, :SPAWN_LOCK_WAIT, 0.1.seconds) { trigger.create_session!(prompt: "wake the fleet") }
       end
     end
 

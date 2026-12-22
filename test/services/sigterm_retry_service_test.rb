@@ -103,8 +103,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps during the retry delay
-    service.define_singleton_method(:sleep) { |_| }
 
     # Simulate the race condition: session changes to needs_input AFTER
     # wait_with_status_checks returns but BEFORE spawn_and_verify_retry's status check
@@ -252,8 +250,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test")
 
@@ -279,8 +275,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test")
 
@@ -306,8 +300,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test")
 
@@ -323,8 +315,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test")
 
@@ -382,10 +372,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Override SUCCESS_THRESHOLD check time by stubbing sleep
-    sleep_count = 0
-    service.define_singleton_method(:sleep) { |_| sleep_count += 1 }
-
     # The verify method is private, so we test through attempt_retry
     # Uses execute_hook since no transcript exists (falls back to fresh spawn)
     @mock_cli_adapter.execute_hook = ->(opts) do
@@ -407,8 +393,6 @@ class SigtermRetryServiceTest < ActiveSupport::TestCase
 
     service = create_service
 
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     # Uses execute_hook since no transcript exists (falls back to fresh spawn)
     @mock_cli_adapter.execute_hook = ->(opts) do

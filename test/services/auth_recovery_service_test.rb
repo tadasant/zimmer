@@ -360,7 +360,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
 
     coordinator = FakeCoordinator.new(plan(:rotated))
     service = create_service(coordinator: coordinator)
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone")
 
@@ -404,7 +403,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
       detail: "benched bob@example.com (its organization disabled Claude subscription access; " \
         "a human must re-enable it) and rotated from bob@example.com to rotated@example.com"))
     service = create_service(coordinator: coordinator)
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone")
     assert_equal [ true ], coordinator.access_disabled_calls
@@ -421,7 +419,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
 
     coordinator = FakeCoordinator.new(plan(:rotated))
     service = create_service(coordinator: coordinator)
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_recovery("/tmp/test-clone")
 
@@ -439,7 +436,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
 
     coordinator = FakeCoordinator.new(plan(:rotated))
     service = create_service(coordinator: coordinator)
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_recovery("/tmp/test-clone")
 
@@ -451,7 +447,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
   test "logs ERROR only when an org refusal leaves no healthy account" do
     setup_transcript_with_org_disabled_error
     service = create_service(coordinator: FakeCoordinator.new(plan(:unusable, email: nil, detail: "none")))
-    service.define_singleton_method(:sleep) { |_| }
     logger = service.instance_variable_get(:@logger)
     logger.expects(:error).with(regexp_matches(/no valid account available after benching/))
     logger.expects(:warn).never
@@ -462,7 +457,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
   test "a credential auth failure with no healthy account parks at WARN, not ERROR" do
     setup_transcript_with_auth_error
     service = create_service(coordinator: FakeCoordinator.new(plan(:unusable, email: nil, detail: "none")))
-    service.define_singleton_method(:sleep) { |_| }
     logger = service.instance_variable_get(:@logger)
     logger.expects(:error).never
     logger.expects(:warn).with("Auth recovery unrecoverable: no valid account available")
@@ -481,7 +475,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_recovery("/tmp/test-clone")
 
@@ -497,7 +490,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
 
     coordinator = FakeCoordinator.new(plan(:unusable, email: nil, detail: "no usable credentials"))
     service = create_service(coordinator: coordinator)
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone")
 
@@ -523,7 +515,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
 
     coordinator = FakeCoordinator.new(plan(:quota_exhausted, email: nil, detail: "all over quota"))
     service = create_service(coordinator: coordinator)
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone")
 
@@ -544,7 +535,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @session.update!(metadata: @session.metadata.merge("auth_recovery_count" => AuthRecoveryService::MAX_RECOVERY_ATTEMPTS))
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone")
 
@@ -565,7 +555,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { false }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone")
 
@@ -586,7 +575,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { pid == 6002 }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_recovery("/tmp/test-clone")
 
@@ -636,7 +624,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     service = create_service(coordinator: FakeCoordinator.new(
       plan(:adopted, email: "someone-elses-rotation@example.com", detail: "pool already rotated")
     ))
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone")
 
@@ -656,7 +643,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     service = create_service(coordinator: FakeCoordinator.new(
       plan(:reseeded, email: "current@example.com", detail: detail)
     ))
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone")
 
@@ -678,7 +664,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service(coordinator: FakeCoordinator.new(plan(:adopted)))
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone")
 
@@ -698,7 +683,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service(coordinator: FakeCoordinator.new(plan(:adopted)))
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone")
 
@@ -719,7 +703,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     service = create_service(coordinator: FakeCoordinator.new(
       plan(:rotation_in_flight, email: nil, detail: "another rotation is running")
     ))
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone")
 
@@ -771,7 +754,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
         @mock_file_system.read(@transcript_file) + auth_error_json + "\n"
       )
       service = create_service
-      service.define_singleton_method(:sleep) { |_| }
       results << service.attempt_recovery("/tmp/test-clone")
       break if results.last == :exhausted
     end
@@ -798,7 +780,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_recovery("/tmp/test-clone"),
       "A rotation long after the last one is a new incident, not a continuing loop"
@@ -815,7 +796,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
     ))
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :exhausted, service.attempt_recovery("/tmp/test-clone")
     assert_equal 0, @mock_cli_adapter.resumed_sessions.length
@@ -861,7 +841,6 @@ class AuthRecoveryServiceTest < ActiveSupport::TestCase
       @mock_process_manager.running_hook = ->(_pid) { true }
 
       service = create_service
-      service.define_singleton_method(:sleep) { |_| }
       assert_equal :success, service.attempt_recovery("/tmp/test-clone")
 
       # The recovered process finishes its turn normally, and the next turn is
