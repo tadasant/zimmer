@@ -72,11 +72,15 @@ class SecretsOutsideCloneUnitTest < ActiveSupport::TestCase
     assert_equal({}, spawn_env("/clone"))
   end
 
-  test "the warm process pool stands down while the switch is on" do
-    GithubAppSessionTokens.stubs(:enabled_mode?).returns(false)
-    AppSetting.expects(:current).never
+  test "the warm process a template is prepared for owns its secrets directory, and a session keeps its own" do
+    template = Session.new(metadata: { SessionSecretsDirectory::WARM_PROCESS_KEY => "warm-1-abc" })
+    assert_equal "warm-1-abc", SessionSecretsDirectory.owner_id(template)
+    assert_nil SessionSecretsDirectory.owner_id(Session.new)
+    assert_nil SessionSecretsDirectory.owner_id(nil)
 
-    assert_not WarmProcessPool.enabled?
+    session = sessions(:running)
+    session.metadata = (session.metadata || {}).merge(SessionSecretsDirectory::WARM_PROCESS_KEY => "warm-1-abc")
+    assert_equal session.id, SessionSecretsDirectory.owner_id(session)
   end
 
   test "the air.json AIR prepares with has no secrets transform and anchored sources" do

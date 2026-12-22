@@ -265,9 +265,11 @@ companion repo:
 3. **Every machine call** goes to the api origin with `cf-access-token: <JWT>`. API calls also
    carry `Authorization: Bearer <Zimmer token>`; the two never mix — `HTTPRequest.apply(_:)`
    drops any `Authorization` an edge credential offers.
-4. **Refresh**: the JWT's `exp` (~30 days) is read without checking the signature; the handoff
-   runs again when under 24 hours remain, or when the edge refuses a call. Re-running it *is* the
-   refresh.
+4. **Refresh**: the JWT's `exp` and `iat` are read without checking the signature; the handoff
+   runs again in the last quarter of its life, a week at most (so a week for a 30-day JWT, six hours
+   for a 24-hour one), or when the edge refuses a call. With no `iat` it waits for the expiry.
+   Re-running it *is* the refresh. Access may hand back the same JWT, or one ending no later, until
+   that one expires; once a renewal gains nothing, the next waits for the expiry or a refusal.
 5. **Telling refusals apart** (`EdgeRefusal`): Access redirects to `*.cloudflareaccess.com` (the
    transport never follows that — `AccessRedirectGuard`), sends `www-authenticate:
    Cloudflare-Access …`, or a 401/403 HTML page with `cf-access-aud`. Rails answers a JSON 401

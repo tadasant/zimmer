@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 import ZimmerKit
 import ZimmerPlatform
 
@@ -187,6 +188,7 @@ final class AppEnvironment {
         await beforeSignOut(doomed.api, deployment)
         await doomed.auth.signOut()
         await doomed.edge?.forget()
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [deployment.edgeReminderID])
         UserDefaultsDeploymentStore.forgetDefaults(of: deployment, legacyKeys: AppModel.legacyDefaultsKeys + PushCoordinator.legacyDefaultsKeys)
         fixtureConnections[id] = nil
         deployments.remove(id)

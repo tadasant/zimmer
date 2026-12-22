@@ -34,13 +34,14 @@ module WarmProcessPool
 
     attr_reader :id, :pid, :identity, :dir, :clone_path, :working_directory, :subdirectory,
                 :claude_session_id, :model, :config_signature, :environment_key, :account,
-                :boot_servers, :env_digest, :claude_dir_digest, :catalog_digest, :head, :created_at,
+                :boot_servers, :env_digest, :secrets_digest, :claude_dir_digest, :catalog_digest, :head, :created_at,
                 :stdout_path, :stderr_log_path, :timings
     attr_accessor :state
 
     def initialize(id:, pid:, stdin:, dir:, clone_path:, working_directory:, subdirectory:, claude_session_id:,
                    model:, config_signature:, environment_key:, account:, boot_servers:, env_digest:,
-                   claude_dir_digest:, catalog_digest:, head:, stdout_path:, stderr_log_path:, created_at: Time.current)
+                   claude_dir_digest:, catalog_digest:, head:, stdout_path:, stderr_log_path:, secrets_digest: nil,
+                   created_at: Time.current)
       @id = id
       @pid = pid
       @stdin = stdin
@@ -55,10 +56,16 @@ module WarmProcessPool
       @account = account
       @boot_servers = boot_servers
       @env_digest = env_digest
+      @secrets_digest = secrets_digest
       @claude_dir_digest = claude_dir_digest
       @catalog_digest = catalog_digest
       @head = head
       @stdout_path = stdout_path
+      # The CLI writes to this file and only this object reads it, so it needs no name. It
+      # loses it here, before anything is asked: the answer to `mcp_status` holds every
+      # server's config with its credentials filled in.
+      @stdout = File.open(stdout_path, "rb")
+      File.delete(stdout_path)
       @stderr_log_path = stderr_log_path
       @created_at = created_at
       @identity = AgentProcessLiveness.identity_for(pid)
@@ -158,6 +165,11 @@ module WarmProcessPool
       nil
     end
 
+    # Nothing more will be asked of the process. Its output is freed when it exits.
+    def close_stdout
+      @stdout.close
+    end
+
     def env_file_path
       File.join(dir, "session.env")
     end
@@ -208,10 +220,8 @@ module WarmProcessPool
     # Complete lines appended to stdout since the last read, parsed. A partial
     # last line waits for the next read.
     def read_stdout_lines
-      chunk = File.open(stdout_path, "rb") do |file|
-        file.seek(@stdout_offset)
-        file.read
-      end
+      @stdout.seek(@stdout_offset)
+      chunk = @stdout.read
       return [] if chunk.blank?
 
       complete = chunk.rpartition("\n")
