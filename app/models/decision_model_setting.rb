@@ -70,7 +70,7 @@ class DecisionModelSetting < ApplicationRecord
 
   def challenger? = challenger_provider.present? && challenger_model.present?
 
-  # Whether either model is a provider that may see only Slack text and session summaries.
+  # Whether either model is a provider the Slack fast route limits to Slack text and session summaries.
   def slack_text_only?
     [ provider, challenger_provider ].any? { |name| DecisionModels.provider(name)&.const_get(:SLACK_TEXT_ONLY) }
   end

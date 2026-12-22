@@ -39,7 +39,8 @@ typed somewhere other than Slack. When TypeSafe is either of its two models, bot
 input, so the comparison stays fair. OpenAI on its own also sees each candidate's last prompt.
 
 [MCP server prediction](#mcp-server-prediction) is different: the prompt is what it asks about, so whichever
-provider you choose gets the new session's title and up to 12,000 characters of its prompt.
+provider you choose gets the new session's title, its agent root's name and up to 12,000 characters of its
+prompt, plus the name and description of each server it could attach.
 
 ## Challengers
 
