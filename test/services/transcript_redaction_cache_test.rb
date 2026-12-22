@@ -129,6 +129,84 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
     end
   end
 
+  test "a new known secret that is not in the transcript costs the appended bytes, not a re-scan" do
+    content = transcript
+    with_known("first-value-with-no-shape") { TranscriptRedactionCache.redact(PATH, content) }
+
+    content += %({"role":"assistant","content":"one more line"}\n)
+    with_known("first-value-with-no-shape", "second-value-with-no-shape") do
+      scanned = record_scanned_bytes do
+        assert_equal TranscriptRedactor.redact(content), TranscriptRedactionCache.redact(PATH, content)
+      end
+      assert_operator scanned.last, :<, 1_000, "the cached prefix was re-scanned"
+    end
+  end
+
+  test "a new known secret is scrubbed from the prefix wherever it is, even across several changes of the set" do
+    late = "late-value-with-no-shape"
+    content = transcript(extra_line: %({"role":"user","content":"it was #{late}"}))
+    with_known("other-value-with-no-shape") { assert_includes TranscriptRedactionCache.redact(PATH, content), late }
+    with_known("third-value-with-no-shape") { assert_includes TranscriptRedactionCache.redact(PATH, content), late }
+
+    with_known("third-value-with-no-shape", late) do
+      result = TranscriptRedactionCache.redact(PATH, content)
+      refute_includes result, late
+      assert_equal TranscriptRedactor.redact(content), result
+    end
+  end
+
+  test "a new known secret that contains an already redacted one is scrubbed whole" do
+    inner = "inner-value-with-no-shape"
+    outer = "#{inner}-and-the-rest-of-it"
+    content = transcript(extra_line: %({"role":"user","content":"it was #{outer}"}))
+    with_known(inner) { assert_includes TranscriptRedactionCache.redact(PATH, content), "-and-the-rest-of-it" }
+
+    with_known(inner, outer) do
+      result = TranscriptRedactionCache.redact(PATH, content)
+      refute_includes result, "-and-the-rest-of-it"
+      assert_equal TranscriptRedactor.redact(content), result
+    end
+  end
+
+  test "a secret that leaves the known set stays redacted where it was" do
+    gone = "gone-value-with-no-shape"
+    content = transcript(extra_line: %({"role":"user","content":"it was #{gone}"}))
+    with_known(gone) { refute_includes TranscriptRedactionCache.redact(PATH, content), gone }
+
+    with_known("other-value-with-no-shape") do
+      refute_includes TranscriptRedactionCache.redact(PATH, content + %({"role":"user","content":"more"}\n)), gone
+    end
+  end
+
+  test "a finished text removal still discards the prefix under a changed set" do
+    content = transcript
+    with_known("first-value-with-no-shape") { TranscriptRedactionCache.redact(PATH, content) }
+    TextRemoval.stub(:epoch, "another epoch") do
+      with_known("second-value-with-no-shape") do
+        assert_equal [ content.bytesize ], record_scanned_bytes { TranscriptRedactionCache.redact(PATH, content) }
+      end
+    end
+  end
+
+  test "an entry never prints what it holds" do
+    with_known("first-value-with-no-shape") { TranscriptRedactionCache.redact(PATH, transcript) }
+    refute_includes TranscriptRedactionCache.send(:entries)[PATH].inspect, "first-value-with-no-shape"
+  end
+
+  test "a change of the set is recorded as counts, without a name or a value" do
+    records = []
+    exporter = Object.new
+    exporter.define_singleton_method(:enqueue) { |record| records << record }
+    OtelLogsExporter.stub(:instance, exporter) do
+      build = ->(*values) { TranscriptRedactor.stub(:build_known_secrets, values.map { |v| [ v, "TOKEN" ] }) { expire_known_secrets; TranscriptRedactor.known_secrets } }
+      build.call("value-one", "value-two")
+      build.call("value-one", "value-two")
+      build.call("value-two", "value-three", "value-four")
+    end
+
+    assert_equal [ "[TranscriptRedactor] known secrets changed added=2 removed=1 total=3" ], records.pluck(:body)
+  end
+
   test "the known-secret fingerprint changes only when the set does" do
     TranscriptRedactor.reset_known_secrets!
     first = TranscriptRedactor.known_secrets_fingerprint
@@ -417,6 +495,17 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
       match && match[0].include?("\n")
     end
   end
+
+  # Run the block with exactly these known secrets in force.
+  def with_known(*values)
+    set = values.sort_by { |value| -value.length }.map { |value| [ value, "TOKEN" ] }
+    TranscriptRedactor.stub(:build_known_secrets, set) do
+      TranscriptRedactor.reset_known_secrets!
+      yield
+    end
+  end
+
+  def expire_known_secrets = TranscriptRedactor.instance_variable_set(:@known_secrets_loaded_at, nil)
 
   def committed_size
     TranscriptRedactionCache.send(:entries)[PATH].raw_committed_size
