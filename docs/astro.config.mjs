@@ -1,5 +1,6 @@
 // @ts-check
 import { defineConfig } from "astro/config";
+import { unified } from "@astrojs/markdown-remark";
 import starlight from "@astrojs/starlight";
 import { remarkMermaid } from "./src/plugins/remark-mermaid.mjs";
 
@@ -9,6 +10,9 @@ const site = process.env.SITE_URL || "https://docs.zimmer.tadasant.com";
 
 export default defineConfig({
   site,
+  // Astro defaults to attribute selectors, which outrank `:where()`. Our component
+  // styles and src/styles/custom.css are written against the lower specificity.
+  scopedStyleStrategy: "where",
   // Pages that were removed or merged into another, so old links still land.
   redirects: {
     "/sessions/user-view/": "/sessions/board-v2/",
@@ -16,14 +20,15 @@ export default defineConfig({
   markdown: {
     // Runs before Expressive Code, so ```mermaid fences are swapped for a raw
     // HTML node and never reach the syntax highlighter.
-    remarkPlugins: [remarkMermaid],
+    // The plugin is a remark one, so this names the `unified` processor in place of
+    // Astro's default (Sätteri), which does not run remark plugins.
+    processor: unified({ remarkPlugins: [remarkMermaid] }),
   },
   integrations: [
     starlight({
       title: "Zimmer",
       description:
         "Self-hostable orchestration for AI coding agents. Sessions as isolated clones, a lifecycle you can reason about, and a catalog that wires the agent's context.",
-      tagline: "Self-hostable orchestration for AI coding agents",
       logo: {
         light: "./src/assets/logo-light.svg",
         dark: "./src/assets/logo-dark.svg",

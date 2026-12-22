@@ -145,7 +145,7 @@ sequenceDiagram
         J->>S: fail! (failure_reason = oauth_required)
         Note over U: UI shows "Authorize" buttons
     end
-    J->>Au: inject_for_session! (settle the current account; Codex writes auth.json)
+    J->>Au: inject_for_session! (settle the current account, Codex writes auth.json)
     J->>J: OrchestratorSystemPromptBuilder.build
     J->>P: spawn(claude --dangerously-skip-permissions …<br/>pgroup: true, stderr → claude_stderr.log)
     P-->>J: pid

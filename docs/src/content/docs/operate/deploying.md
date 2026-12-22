@@ -1769,8 +1769,8 @@ prove the build is unchanged. Three are in place:
 | Directory | Override | Pinned by | Proof it is safe |
 | --- | --- | --- | --- |
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
-| `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^5`; the newest `svgo` stops at `^6`, and both of those want `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
-| `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^6`; the newest `svgo` still stops at `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
+| `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^6`, and `css-select` 6 wants `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
+| `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
 
 **Override the package that asks for the vulnerable version when a newer major of it accepts the
 patched one.** The `domutils` advisories are patched through `css-select`, not through `domutils`.

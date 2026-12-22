@@ -39,6 +39,10 @@ import Default from "@astrojs/starlight/components/Head.astro";
     mermaid.initialize({
       startOnLoad: false,
       theme: THEMES[currentTheme()],
+      // Mermaid defaults to the ELK layout and the "neo" look. The palette below and
+      // the diagrams themselves are drawn for these two.
+      layout: "dagre",
+      look: "classic",
       // Paint the diagrams in Zimmer's own palette rather than stock Mermaid, and
       // give the nodes enough fill contrast to sit above the figure panel. The
       // accent border ties every diagram back to the logo.
