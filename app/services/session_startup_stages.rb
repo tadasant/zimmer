@@ -11,7 +11,9 @@
 #   queued    the turn waiting for a worker: session creation (first turn) or the
 #             enqueue (later turns) until the job starts
 #   clone     taking a warm process or clone, or cloning
-#   prepare   `air prepare`: MCP config, skills, the session's secrets
+#   resume    a later turn only: taking over the session, checking its clone and transcript
+#   prepare   `air prepare`: MCP config, skills, the session's secrets. Its own steps follow
+#             it as `prepare_<step>` (AirPrepareService#step_seconds)
 #   context   everything else before the spawn: OAuth gate, system prompt, checks
 #   spawn     starting the process, or handing the prompt to a warm one
 #
@@ -23,7 +25,7 @@
 # median of all starts. Only a slow one is a WARN in Rails' own log.
 class SessionStartupStages
   SLOW_AFTER_SECONDS = 5
-  STAGES = %i[clone prepare context spawn].freeze
+  STAGES = %i[resume clone prepare context spawn].freeze
 
   def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   def self.cpu_now = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
@@ -36,6 +38,7 @@ class SessionStartupStages
     @started = self.class.now
     @last = @started
     @seconds = {}
+    @prepare_steps = {}
   end
 
   # The stage named has just finished.
@@ -43,6 +46,11 @@ class SessionStartupStages
     now = self.class.now
     @seconds[stage] = (@seconds[stage] || 0) + (now - @last)
     @last = now
+  end
+
+  # The parts of the prepare stage, by name.
+  def prepare_steps(seconds)
+    @prepare_steps = seconds || {}
   end
 
   # One line for the session's log and one for the log store: a WARN when the whole start
@@ -73,6 +81,7 @@ class SessionStartupStages
     parts = [ "[SessionStartup] session=#{@session_id} total=#{ms(total)}" ]
     parts << "queued=#{ms(@queued)}" if @queued
     STAGES.each { |stage| parts << "#{stage}=#{ms(@seconds[stage])}" if @seconds.key?(stage) }
+    @prepare_steps.each { |step, seconds| parts << "prepare_#{step}=#{ms(seconds)}" }
     parts << "cpu=#{ms(self.class.cpu_now - @cpu_started)}"
     parts << "root=#{root}" if root.present?
     parts << "warm_process=#{warm_process}" if warm_process

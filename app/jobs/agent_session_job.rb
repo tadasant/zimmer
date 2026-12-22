@@ -1224,6 +1224,8 @@ class AgentSessionJob < ApplicationJob
           level: "info"
         )
 
+        @startup_stages.mark(:resume)
+
         # Re-run AIR prepare for follow-up prompts to sync skills, hooks, and MCP config.
         # Handles skills/hooks added/removed mid-session and new MCP servers.
         # Heal a mcp_servers column that landed empty at create time before deciding
@@ -1264,6 +1266,7 @@ class AgentSessionJob < ApplicationJob
           air_service.ensure_baseline_mcp_config!
           report_brokered_tokens(session, air_service, log_buffer)
         end
+        @startup_stages.prepare_steps(air_service.step_seconds)
         @startup_stages.mark(:prepare)
         store_injected_mcp_servers(session, air_service.injected_mcp_servers)
 
@@ -1572,6 +1575,7 @@ class AgentSessionJob < ApplicationJob
             air_service.ensure_baseline_mcp_config!
             report_brokered_tokens(session, air_service, log_buffer)
           end
+          @startup_stages.prepare_steps(air_service.step_seconds)
           @startup_stages.mark(:prepare)
           store_injected_mcp_servers(session, air_service.injected_mcp_servers)
 
