@@ -106,6 +106,9 @@ class CloneArtifactService
 
   attr_reader :file_system, :logger
 
+  # The parent of every session's preserved artifacts.
+  def self.base = File.join(Dir.home, ARTIFACTS_BASE_DIR)
+
   # @param git_timeout [Numeric] wall-clock bound for each git subprocess.
   #   Injectable so a test can prove the watchdog actually kills a wedged git
   #   without sitting through GIT_TIMEOUT_SECONDS.
@@ -441,8 +444,7 @@ class CloneArtifactService
 
   # Get the artifacts directory path for a session.
   def artifacts_path_for(session_id)
-    home_dir = File.expand_path("~")
-    File.join(home_dir, ARTIFACTS_BASE_DIR, session_id.to_s)
+    File.join(self.class.base, session_id.to_s)
   end
 
   private
