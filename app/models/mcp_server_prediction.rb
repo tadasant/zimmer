@@ -86,7 +86,7 @@ class McpServerPrediction < ApplicationRecord
         predictions.fetch((by_id[call.primary_call_id] || call).subject_id).tally(call, floor: setting.floor_for(call.provider, call.model))
       end
       latencies = calls.filter_map(&:latency_ms).sort
-      { role: role, model: label, calls: calls.size, errors: calls.count { |call| call.error.present? },
+      { role: role, model: label, calls: calls.size, errors: calls.count { |call| call.error.present? }, last_error: DecisionModelCall.last_error(calls),
         added: tallies.sum { |t| t[:added] }, caught: tallies.sum { |t| t[:caught] },
         extras_per_session: tallies.empty? ? nil : (tallies.sum { |t| t[:extras] }.to_f / tallies.size).round(1),
         median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2] }

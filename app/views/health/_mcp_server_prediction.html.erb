@@ -39,6 +39,11 @@
         </table>
       </div>
     <% end %>
+    <% Array(prediction[:models]).select { |row| row[:last_error].present? }.each do |row| %>
+      <p class="mb-4 text-sm text-red-700 break-words">
+        Last error from <code class="font-mono text-xs"><%= row[:model] %></code>: <%= row[:last_error] %>
+      </p>
+    <% end %>
   </div>
 </div>
 <% end %>

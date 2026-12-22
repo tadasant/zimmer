@@ -51,6 +51,7 @@ after the first has answered. Nothing acts on its answer. `DecisionModelChalleng
 Both models are then judged against the same outcome. For the fast route that is where the router
 really sent the message, and the **Slack Fast Route** card on `/health` shows, for each model and kind of reply, how often it
 would have been right, its errors and its median answer time. `get_system_health` prints the same rows.
+When a model fails, both also show its last error, and each failure is logged as a `[DecisionModels]` warning.
 
 Right and wrong count only shadow decisions, and only messages both models answered, so neither is scored
 on an easier set. In deliver mode the router already knows the first model's pick, which would favour it.

@@ -27,6 +27,11 @@ class DecisionModelCall < ApplicationRecord
 
   def choice(key) = answer(key)&.dig("choice")
 
+  # The newest failure among +calls+, for the health report: a count of errors says nothing about why.
+  def self.last_error(calls)
+    calls.select { |call| call.error.present? }.max_by(&:id)&.error&.truncate(200)
+  end
+
   # A challenger waits minutes at most. State still held after this belongs to one that never ran.
   REPLAY_RETENTION = 1.day
 
