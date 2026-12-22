@@ -661,6 +661,9 @@ jobs:
           # Per-session uids: empty (the default) renders the config exactly as before.
           ZIMMER_SESSION_UID: ${{ inputs.session_uid == 'on' && '1' || (inputs.session_uid == 'rollback' && '0' || '') }}
           ZIMMER_SESSION_UID_ROOTS: ${{ inputs.session_uid_roots }}
+          # Agent roots whose sessions get no built-in tools, from a repository variable.
+          # Unset renders nothing.
+          ZIMMER_NO_BUILTIN_TOOLS_ROOTS: ${{ vars.STAGING_NO_BUILTIN_TOOLS_ROOTS }}
           # Secrets outside the clone: empty (the default) renders nothing, so the
           # config is exactly what it was without the switch.
           ZIMMER_SECRETS_OUTSIDE_CLONE: ${{ inputs.secrets_outside_clone == 'on' && '1' || '' }}

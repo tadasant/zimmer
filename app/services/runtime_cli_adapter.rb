@@ -83,6 +83,11 @@
 #   Files the spawned process writes into the working directory, which a session
 #   starting in a copied clone must shed. Defaults to the stderr log alone.
 #
+# .can_disable_builtin_tools? -> Boolean
+#   Whether #without_builtin_tools(command, working_dir, session) can turn an argv
+#   into one that starts the runtime with no tools of its own (NoBuiltinTools).
+#   Defaults to false, which refuses the spawn on a root that needs it.
+#
 # == Optional hooks (sensible defaults provided here) ==
 #
 # disallowed_tools -> Array<String>
@@ -171,6 +176,16 @@ module RuntimeCliAdapter
     #
     # @return [Boolean]
     def compacts_on_resume?
+      false
+    end
+
+    # Can this adapter start its runtime with none of the runtime's own tools
+    # (NoBuiltinTools)? One that can must also define #without_builtin_tools, which
+    # CliSpawnEnv#confine_session_command calls. False until an adapter says otherwise, so
+    # a new runtime is refused on a root that needs this rather than started with its tools.
+    #
+    # @return [Boolean]
+    def can_disable_builtin_tools?
       false
     end
 

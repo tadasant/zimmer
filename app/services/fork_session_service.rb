@@ -261,6 +261,7 @@ class ForkSessionService
 
     # Before the clone is copied. Session validates it again when the fork's row is written.
     return SessionUid.refusal_message(source_session.agent_runtime) if SessionUid.runtime_refused?(source_session.agent_runtime)
+    return NoBuiltinTools.refusal_message(source_session) if NoBuiltinTools.refused?(source_session)
 
     clone_error = validate_source_clone
     return clone_error if clone_error

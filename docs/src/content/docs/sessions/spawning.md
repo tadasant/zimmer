@@ -439,6 +439,28 @@ workflow dispatch.
 `AskUserQuestion` is blocked because an interactive prompt would stall an autonomous session
 forever.
 
+### A root can go without built-in tools
+
+A session on a root named in
+[`ZIMMER_NO_BUILTIN_TOOLS_ROOTS`](/operate/deploying/#agent-roots-without-built-in-tools) is started
+with these on top of its usual flags:
+
+| | What it does |
+| --- | --- |
+| `--tools ""` | None of Claude Code's own tools. An agent file or a setting in the repository cannot add one back. |
+| `--strict-mcp-config` | No MCP server except those in `--mcp-config`. |
+| `--mcp-config <config dir>/zimmer-mcp-config.json` | The session's own config, cut down to the servers attached to it and the ones Zimmer injected. Passed on every spawn, because strict mode stops the CLI finding the clone's `.mcp.json` itself. |
+| `CLAUDE_CODE_DISABLE_ATTACHMENTS=1` | Leaves `@path` in a prompt as text. Without it the CLI puts that file's contents in the prompt even with no tools, and a session can write its own next prompt with `wake_me_up_later`. |
+
+`NoBuiltinTools` decides which sessions this is, and `CliSpawnEnv#confine_session_command` applies it.
+Every runtime's argv goes through that method just before `Process.spawn`, so a retry or a recovery
+cannot skip it. An adapter that has not declared `can_disable_builtin_tools?` is refused there, and
+so is a spawn whose session row cannot be found. A fork counts as being on its source's root,
+and a session with no recorded root as being on every root that shares its repository.
+
+A warm router process is booted with the same flags when the router root is named, and the setting is
+part of the configuration a claim has to match.
+
 ### Runtime differences that leak
 
 | | Claude Code | Codex | Pi |

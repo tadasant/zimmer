@@ -137,6 +137,18 @@ module ClaudeSpawnEnv
     # HOME (SessionUid).
     apply_session_uid_env(env_vars, working_dir)
 
+    # Also after the clone's env file, which must not undo it.
+    apply_no_builtin_tools_env(env_vars)
+
+    env_vars
+  end
+
+  # `--tools ""` takes the file tools away but not `@path` in a prompt, which the CLI
+  # itself expands into the file's contents. A session can write its own next prompt
+  # (wake_me_up_later), so left on that reads any file the process can: its environment,
+  # its MCP config, another session's clone.
+  def apply_no_builtin_tools_env(env_vars)
+    env_vars["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1" if session_without_builtin_tools
     env_vars
   end
 

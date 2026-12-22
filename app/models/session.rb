@@ -867,8 +867,9 @@ class Session < ApplicationRecord
   validates :agent_runtime, inclusion: { in: ->(_) { RuntimeRegistry.registered_runtimes }, message: "%{value} is not a valid agent runtime" }
   # Every surface that picks a runtime (REST, MCP, the web forms, triggers, forks, the
   # supervisor) writes this column through the model, so this is where a runtime that would
-  # run outside the per-session uid boundary is refused. Only when it is being chosen: a
-  # row that already has one must stay saveable, and SessionUid.context_for stops it spawning.
+  # run outside the per-session uid boundary is refused, and one that cannot start without
+  # built-in tools on a root that requires it (NoBuiltinTools). Only when it is being
+  # chosen: a row that already has one must stay saveable, and the spawn refuses it.
   validate :agent_runtime_allowed_here, if: -> { new_record? || will_save_change_to_agent_runtime? }
   validates :git_root, presence: true
   validates :branch, presence: true
@@ -3458,9 +3459,8 @@ class Session < ApplicationRecord
   end
 
   def agent_runtime_allowed_here
-    return unless SessionUid.runtime_refused?(agent_runtime)
-
-    errors.add(:base, SessionUid.refusal_message(agent_runtime))
+    errors.add(:base, SessionUid.refusal_message(agent_runtime)) if SessionUid.runtime_refused?(agent_runtime)
+    errors.add(:base, NoBuiltinTools.refusal_message(self)) if NoBuiltinTools.refused?(self)
   end
 
   # The app clones this as its own user, so it must name a repository and nothing else.

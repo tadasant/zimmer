@@ -94,6 +94,14 @@ class ClaudeCliAdapter
   # spawn, so a resumed turn never appends a stale one.
   SYSTEM_PROMPT_FILENAME = "zimmer-system-prompt.md"
 
+  # The MCP config of a session with no built-in tools, in its own config directory.
+  # Rewritten on every spawn, like the system prompt.
+  PERMITTED_MCP_CONFIG_FILENAME = "zimmer-mcp-config.json"
+
+  def self.can_disable_builtin_tools?
+    true
+  end
+
   attr_accessor :process_manager, :file_system, :zimmer_session_id
 
   def initialize(logger: Rails.logger)
@@ -173,9 +181,12 @@ class ClaudeCliAdapter
   #
   # @param env_file [String] CLAUDE_ENV_FILE: a shell file the CLI sources before
   #   every Bash command, which a claim fills with the session's own environment
+  # @param template [Session, nil] the unsaved session this process is booted for, which
+  #   says what `zimmer_session_id` cannot: whether its root gets built-in tools
   # @return [Hash] { pid:, stdin:, stderr_log_path:, account: }
   def spawn_warm(session_id:, working_dir:, mcp_config_path:, model:, stdout_path:, env_file:,
-                 auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
+                 auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW, template: nil)
+    @spawn_session = template
     command = build_stream_json_command(
       session_id: session_id,
       mcp_config_path: mcp_config_path,
@@ -234,6 +245,10 @@ class ClaudeCliAdapter
   # truncated; this is a debugging summary, not an exact reproduction.
   def command_summary(session_id:, prompt:, mcp_config_path: nil, resume: false)
     parts = [ binary_name, "--dangerously-skip-permissions" ]
+    if @zimmer_session_id.present? && session_without_builtin_tools
+      parts << '--tools ""' << "--strict-mcp-config"
+      mcp_config_path &&= File.join(ClaudeSessionConfigDirectory.path_for(@zimmer_session_id), PERMITTED_MCP_CONFIG_FILENAME)
+    end
     if resume
       parts << "--resume" << session_id
     else
@@ -428,10 +443,13 @@ class ClaudeCliAdapter
   def write_system_prompt(system_prompt)
     raise ClaudeCliError, "Cannot pass a system prompt without a Zimmer session id" if @zimmer_session_id.blank?
 
-    path = File.join(ClaudeSessionConfigDirectory.ensure_for(@zimmer_session_id), SYSTEM_PROMPT_FILENAME)
-    SessionUid::PathGuard.open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, 0o600) do |file|
-      file.write(system_prompt)
-    end
+    write_config_file(SYSTEM_PROMPT_FILENAME, system_prompt)
+  end
+
+  # Write a file only the session can read into its config directory.
+  def write_config_file(name, content)
+    path = File.join(ClaudeSessionConfigDirectory.ensure_for(@zimmer_session_id), name)
+    SessionUid::PathGuard.open_for_write(path, File::WRONLY | File::CREAT | File::TRUNC, 0o600) { |file| file.write(content) }
     path
   end
 
@@ -440,6 +458,34 @@ class ClaudeCliAdapter
   def append_disallowed_tools(cmd)
     cmd << "--disallowedTools"
     cmd.concat(DISALLOWED_TOOLS)
+  end
+
+  # The argv for a session that gets no built-in tools (NoBuiltinTools):
+  #
+  #   --tools ""            none of Claude Code's own tools, nor any an agent file asks for
+  #   --strict-mcp-config   no MCP server but those in --mcp-config: not the clone's, the
+  #                         user's, a plugin's or an agent file's
+  #   --mcp-config          the session's own servers, whether or not the caller passed a
+  #                         path. A resume that passes none otherwise relies on the CLI
+  #                         finding `.mcp.json` itself, which strict mode stops.
+  def without_builtin_tools(command, working_dir, session)
+    argv = command.dup
+    index = argv.index("--mcp-config")
+    argv.slice!(index, 2) if index
+    argv << "--tools" << "" << "--strict-mcp-config"
+    config = write_permitted_mcp_config(working_dir, session)
+    argv << "--mcp-config" << config if config
+    argv
+  end
+
+  # @return [String, nil] nil when the session has no MCP config
+  def write_permitted_mcp_config(working_dir, session)
+    source = File.join(working_dir, McpJsonConfigFormat::MCP_CONFIG_FILENAME)
+    return nil unless @file_system.exists?(source)
+
+    servers = JSON.parse(@file_system.read(source))[McpJsonConfigFormat::SERVERS_KEY] || {}
+    permitted = { McpJsonConfigFormat::SERVERS_KEY => NoBuiltinTools.permitted_servers(session, servers) }
+    write_config_file(PERMITTED_MCP_CONFIG_FILENAME, JSON.generate(permitted))
   end
 
   # @param stdin_content [String, nil] what the CLI reads, or nil for an empty stdin

@@ -2250,7 +2250,9 @@ trigger with no cap can start sessions as fast as it can call. Set a cap on any 
 
 Agents run as the app user, on the app host, with the app's git and `gh` credentials, spawned with
 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox`. There is no sandbox,
-and nothing in the product offers one.
+and nothing in the product offers one. An operator can take the shell, file and web tools away from
+the sessions of chosen agent roots, which is
+[narrower than a sandbox](#a-root-without-built-in-tools-is-not-a-sandbox).
 
 **What an agent process inherits.** Every runtime (Claude Code, Codex, Pi) and the warm process pool
 build the agent's environment in `CliSpawnEnv#clear_inherited_env_vars`, which unsets Zimmer's own
@@ -2319,6 +2321,27 @@ None of that adds a sandbox, and nothing in the product offers one. Building one
 a new runner, new images, credential brokering, cloud provisioning — and it is not in flight. If it
 is ever built, the seam it grows from is `RuntimeRegistry` and `ProcessLifecycleManager`, which is
 where sessions actually start, rather than an abstraction kept warm beside them.
+
+### A root without built-in tools is not a sandbox
+
+[`ZIMMER_NO_BUILTIN_TOOLS_ROOTS`](/operate/deploying/#agent-roots-without-built-in-tools) removes the
+agent's own shell, file and web tools. The process still runs where and as whom it did before. What
+that leaves:
+
+- **MCP servers are as powerful as they are.** A stdio server runs as the session's user, and one that
+  offers a shell or file access gives the agent exactly that. So does one that can change the
+  session's servers. A Zimmer server that can start sessions can start one on a root that has its tools.
+- **The repository's hooks still run.** They are shell commands Claude Code runs itself, from
+  `.claude/settings.json`. The agent cannot edit them without file access, but whoever can push to the
+  repository can.
+- **Claude Code only.** Codex and Pi are refused on a named root.
+- **Skills and uploaded files are out of reach.** The agent has no tool to open a skill, or a file
+  attached to the session. Images still work, because they are part of the prompt.
+- **A misspelt or renamed root is not covered.** The name matches no root, and the only sign is a
+  warning in the application log. Check a session's `Command:` line after turning it on, and update the
+  variable when a root is renamed.
+- **It depends on the installed Claude Code.** The flags were checked against 2.1.355. The tests check
+  what Zimmer passes, not what a later version does with it.
 
 ### The app's Redis has no password until a deployment sets one
 

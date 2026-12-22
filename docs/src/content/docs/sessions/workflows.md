@@ -225,7 +225,8 @@ and each is open to revisiting:
 - **`plan` may do I/O, for resolution only.** No side effects, and a failed lookup raises. There is
   no retry or dead-letter yet: the exception reaches whoever called `WorkflowRunner`.
 - **Equipment is a union with the root's defaults**, not an override. A workflow cannot yet ask for a
-  narrower tool surface than its root's.
+  narrower tool surface than its root's. An operator can narrow a whole root, by
+  [taking its built-in tools away](/operate/deploying/#agent-roots-without-built-in-tools).
 - **Workflow ids are not versioned.** Nothing re-runs a stored input yet, so a param change cannot
   yet break one.
 - **No reuse.** See above.
