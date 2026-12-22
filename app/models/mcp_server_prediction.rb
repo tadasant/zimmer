@@ -75,11 +75,9 @@ class McpServerPrediction < ApplicationRecord
     challengers = DecisionModelCall.challenger.where(primary_call_id: primaries.map(&:id)).to_a
     by_id = primaries.index_by(&:id)
 
-    counted = primaries.select { |call| call.error.nil? }.to_set
-    if challengers.any?
-      pairs = challengers.map { |call| [ by_id[call.primary_call_id], call ] }.select { |pair| pair.all? { |call| call.error.nil? } }
-      counted = pairs.flatten.to_set
-    end
+    pairs = challengers.map { |call| [ by_id[call.primary_call_id], call ] }.select { |pair| pair.all? { |call| call.error.nil? } }
+    alone = DecisionModelCall.uncompared(primaries, challengers).select { |call| call.error.nil? }
+    counted = (pairs.flatten + alone).to_set
 
     models = (primaries + challengers).group_by { |call| [ call.role, call.label ] }.map do |(role, label), calls|
       tallies = calls.select { |call| counted.include?(call) }.map do |call|

@@ -63,10 +63,8 @@ module SlackFastRoute
     # @return [Hash{Integer => Symbol}] call id => :right or :wrong, for the calls that count
     def judge(primaries, challengers)
       each = (primaries + challengers).to_h { |call| [ call.id, result_of(call) ] }.compact
-      return each if challengers.empty?
-
       paired = challengers.select { |call| each[call.id] && each[call.primary_call_id] }
-      each.slice(*paired.flat_map { |call| [ call.id, call.primary_call_id ] })
+      each.slice(*paired.flat_map { |call| [ call.id, call.primary_call_id ] }, *DecisionModelCall.uncompared(primaries, challengers).map(&:id))
     end
 
     def decision_for(call) = @decisions[(call.primary_call || call).subject_id]

@@ -68,6 +68,23 @@ class McpServerPredictionTest < ActiveSupport::TestCase
     assert_equal [ "openai/gpt-6-luna", "typesafe/jev-1.16.0" ], McpServerPrediction.summary[:models].pluck(:model)
   end
 
+  test "a model chosen after a comparison ended is scored on its own" do
+    turn_on
+    compared = McpServerPrediction.record!(@session)
+    call = ->(subject, role, provider, **rest) do
+      DecisionModelCall.create!(feature: "mcp_server_prediction", subject: subject, role: role, provider: provider, model: "m",
+        questions: { "gmail-ro" => {} }, answers: { "gmail-ro" => { "noul" => 0.9 } }, **rest)
+    end
+    failed = call.(compared, "primary", "openai", error: "no credits")
+    call.(compared, "challenger", "typesafe", primary_call: failed)
+    later = McpServerPrediction.create!(session: sessions(:waiting), given_servers: [])
+    call.(later, "primary", "typesafe")
+
+    extras = McpServerPrediction.summary[:models].to_h { |row| [ row.values_at(:role, :model), row[:extras_per_session] ] }
+    assert_equal 1.0, extras[[ "primary", "typesafe/m" ]]
+    assert_nil extras[[ "challenger", "typesafe/m" ]], "nothing to compare it with"
+  end
+
   test "the health report says why a model failed" do
     turn_on
     prediction = McpServerPrediction.record!(@session)
