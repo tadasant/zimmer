@@ -103,9 +103,8 @@ class StaleCloneCleanupJob < ApplicationJob
       # planner satisfies that order with a free primary-key scan — filtering the
       # entire sessions table instead of using the partial indexes that back these
       # scopes. The unordered pluck lets the planner pick the partial index, turning
-      # a multi-second full scan into a sub-millisecond index scan. Candidate counts
-      # here are tiny (stale clones), so loading the ids up front is cheap.
-      scope.pluck(:id).each do |session_id|
+      # a multi-second full scan into an index scan.
+      ids_with_something_on_disk(scope).each do |session_id|
         # Top of the iteration, so the true bound is the budget plus one
         # session's clone delete. Counted rather than broken out of, so the log
         # below can say how much was left rather than just that something was.
@@ -160,6 +159,46 @@ class StaleCloneCleanupJob < ApplicationJob
   end
 
   private
+
+  # The candidates that have anything to clean: a clone, or a directory of their own.
+  #
+  # A session keeps its `clone_path` after its clone is gone, so the scopes name every
+  # session ever archived, tens of thousands of them. Loading each to find nothing there
+  # used the run's whole budget every hour, cleaned nothing, and left the phases after this
+  # one without a turn. So the directories are listed once and the rows matched to them.
+  # What is listed can change before its turn comes; #cleanup_session_clone looks again.
+  def ids_with_something_on_disk(scope)
+    scope.pluck(:id, Arel.sql("metadata->>'clone_path'")).filter_map do |id, clone_path|
+      id if on_disk?(File.dirname(clone_path), File.basename(clone_path)) ||
+        session_storage_roots.any? { |root| on_disk?(root, id.to_s) }
+    end
+  end
+
+  # Where a session's own directories live, each named by its id. Every directory
+  # #cleanup_session_clone removes must have its root here, or it is never looked at.
+  def session_storage_roots
+    @session_storage_roots ||= [
+      SessionScratchDirectory.base, ClaudeSessionConfigDirectory.base, FileStorageService.base_dir,
+      ImageStorageService.base_dir, SessionSecretsDirectory.base, CloneArtifactService.base
+    ].map(&:to_s)
+  end
+
+  # Whether `parent` holds `name`, from one listing of each parent per run. A parent that
+  # cannot be read counts as holding it, so that session is looked at on its own.
+  def on_disk?(parent, name)
+    @listings ||= {}
+    listing = @listings.fetch(parent) do
+      @listings[parent] = begin
+        Dir.children(parent).to_set
+      rescue Errno::ENOENT, Errno::ENOTDIR
+        Set.new
+      rescue SystemCallError => e
+        Rails.logger.warn "[StaleCloneCleanupJob] Could not list #{parent}: #{e.class}"
+        nil
+      end
+    end
+    listing.nil? || listing.include?(name)
+  end
 
   def stale_clone_candidate_scopes
     [
