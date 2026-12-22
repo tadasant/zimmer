@@ -196,7 +196,7 @@ class SessionSecretScope
       return [] if path.blank?
 
       generation = AirCatalogService.last_known_good_at
-      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      now = monotonic_now
       cached = @scans[path]
       return cached.names if cached && cached.generation == generation && now - cached.scanned_at < SCAN_TTL
 
@@ -211,13 +211,17 @@ class SessionSecretScope
 
       # Symlinks are skipped: a link inside a skill directory could otherwise put
       # an arbitrary file outside it in front of the scan.
-      found = Dir.glob(File.join(path, "**", "*"))
+      entries = Dir.glob(File.join(path, "**", "*"))
+      found = entries
         .select { |entry| File.file?(entry) && !File.symlink?(entry) }
         .sort
         .first(MAX_FILES_PER_ARTIFACT)
         .map { |entry| variables_in_file(entry) }
 
-      [ found.compact.flatten.uniq.freeze, found.none?(&:nil?) ]
+      # A catalog update rewrites these files in place, so a listing that came back empty
+      # or lost an entry while it was read is a scan of a directory in motion.
+      complete = found.any? && found.none?(&:nil?) && entries.all? { |entry| File.exist?(entry) || File.symlink?(entry) }
+      [ found.compact.flatten.uniq.freeze, complete ]
     end
 
     # nil when the file could not be read.
@@ -231,6 +235,8 @@ class SessionSecretScope
     rescue SystemCallError
       nil
     end
+
+    def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     def extra_keys(env:)
       env[EXTRA_KEYS_VARIABLE].to_s.split(",").filter_map { |name| name.strip.presence }

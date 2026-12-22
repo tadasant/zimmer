@@ -21,6 +21,8 @@ class SessionSecretScopeTest < ActiveSupport::TestCase
     GCS_ADMIN_SERVICE_ACCOUNT_KEY_JSON
   ].freeze
 
+  setup { SessionSecretScope.reset_scans! }
+
   def session(**attrs)
     Session.new({
       mcp_servers: [], catalog_skills: [], catalog_hooks: [],
@@ -230,7 +232,7 @@ class SessionSecretScopeTest < ActiveSupport::TestCase
       File.write(File.join(dir, "SKILL.md"), "$SLACK_BOT_TOKEN")
 
       later = Process.clock_gettime(Process::CLOCK_MONOTONIC) + SessionSecretScope::SCAN_TTL + 1
-      Process.stubs(:clock_gettime).returns(later)
+      SessionSecretScope.stubs(:monotonic_now).returns(later)
       assert_equal %w[SLACK_BOT_TOKEN], allowed(session(catalog_skills: %w[cached-skill]))
     end
   end
@@ -241,6 +243,31 @@ class SessionSecretScopeTest < ActiveSupport::TestCase
       assert_empty allowed(session(catalog_skills: %w[cached-skill]))
 
       File.unstub(:read)
+      assert_equal %w[STRAD_API_KEY], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  test "a catalog update drops every scan, even when the resolve after it fails" do
+    with_scanned_skill("$STRAD_API_KEY") do |dir|
+      allowed(session(catalog_skills: %w[cached-skill]))
+      File.write(File.join(dir, "SKILL.md"), "$SLACK_BOT_TOKEN")
+
+      AirCatalogService.stubs(:run_air_update!)
+      AirCatalogService.stubs(:reload!).raises(AirCatalogService::CatalogError, "resolve failed")
+      assert_raises(AirCatalogService::CatalogError) { AirCatalogService.refresh! }
+
+      assert_equal %w[SLACK_BOT_TOKEN], allowed(session(catalog_skills: %w[cached-skill]))
+    end
+  end
+
+  test "an empty listing is not kept" do
+    AirCatalogService.stubs(:last_known_good_at).returns(Time.current)
+    with_artifact_dir({}) do |dir|
+      SkillsConfig.stubs(:find).with("cached-skill")
+        .returns(SkillsConfig::Skill.new("cached-skill", "path" => dir))
+      assert_empty allowed(session(catalog_skills: %w[cached-skill]))
+
+      File.write(File.join(dir, "SKILL.md"), "$STRAD_API_KEY")
       assert_equal %w[STRAD_API_KEY], allowed(session(catalog_skills: %w[cached-skill]))
     end
   end

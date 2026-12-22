@@ -1212,6 +1212,10 @@ class AirPrepareService
   rescue BoundedSubprocess::TimeoutError => e
     Rails.logger.warn("[AirPrepareService] catalog cache refresh timed out: #{e.message}")
     false
+  ensure
+    # The update rewrites artifact files in place without a catalog load, and one that
+    # failed may have rewritten some of them.
+    SessionSecretScope.reset_scans!
   end
 
   # Whether an `air prepare` failure message looks like a transient github.com

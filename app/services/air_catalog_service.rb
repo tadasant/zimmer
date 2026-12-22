@@ -283,6 +283,9 @@ class AirCatalogService
       # session form still shows a healthy catalog.
       record_failure(e.message, attempted_at: attempted_at)
       raise
+    ensure
+      # The update rewrites artifact files in place even when the resolve after it fails.
+      SessionSecretScope.reset_scans!
     end
 
     # When the provider clones behind the served catalog were last fetched — the
