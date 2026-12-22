@@ -40,6 +40,18 @@ class GithubHostedRunnersTest < ActiveSupport::TestCase
     end
   end
 
+  # `ios/bin/ui-test` boots a simulator, and on the `xcode-27` image a booted simulator keeps the
+  # runner overloaded until the job times out or GitHub loses it (actions/runner-images#15553).
+  # Moving back once an image is fixed: Known limitations, "The UI tests run on iOS 26".
+  test "every job that boots an iOS simulator runs on macos-26" do
+    booting = self.class.jobs.select do |_, job|
+      (job["steps"] || []).any? { |step| step["run"].to_s.match?(%r{^\s*ios/bin/ui-test\b}) }
+    end
+
+    assert_operator booting.size, :>=, 4, "found too few jobs calling ios/bin/ui-test, so this checks nothing"
+    booting.each { |where, job| assert_equal "macos-26", job["runs-on"], "#{where}: boots an iOS simulator" }
+  end
+
   test "every job bounds its own runtime" do
     self.class.jobs.each do |where, job|
       next if job["uses"]

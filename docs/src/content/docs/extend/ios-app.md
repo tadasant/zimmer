@@ -1151,7 +1151,8 @@ When a tap in the drill changes nothing, the job log says how far it got: `ios/b
 app's and CarPlay's logs in time order, and keeps CarPlay's as `carplay-host-log.txt` with the run.
 The drill taps again, up to three times, only when Zimmer's own record of the car
 (`carplay-drill-record.txt`, written by `CarPlayDrillRecord`, compiled under `DEBUG`) shows it ran no handler and
-redrew nothing after the tap. A tap Zimmer heard and did nothing about fails. The phone's Live screen
+redrew nothing after the tap. Zimmer's icon on the car's home screen is tapped again on the same terms,
+when the record shows the car never connected. A tap Zimmer heard and did nothing about fails. The phone's Live screen
 writes each move of its path to the same record (`live path [old] -> [new]`, and to the app log under
 the `live` category), so the drill's Back on the phone is made again only when Live never went to its
 list, and a list covered again by a thread fails with the moves as evidence. A thread that is replaced

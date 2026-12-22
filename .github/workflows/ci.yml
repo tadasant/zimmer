@@ -653,9 +653,9 @@ jobs:
   #
   # NOTHING HERE BOOTS A SIMULATOR. That is `ios_smoke`, on another image.
   #
-  # NOTHING HERE SIGNS WITH AN IDENTITY, and that is the property to preserve. A simulator
-  # build and an ad hoc signed device archive need no certificate, no provisioning profile
-  # and no App Store Connect key, so this job holds no credential and needs no human in the
+  # NOTHING HERE SIGNS WITH AN IDENTITY, and that is the property to preserve. An ad hoc
+  # signed device archive needs no certificate, no provisioning profile and no App Store
+  # Connect key, so this job holds no credential and needs no human in the
   # loop — which is the only reason it can run on every PR. Real signing and the TestFlight
   # upload live in `testflight.yml`, behind a `main`-only environment; do not add them here.
   # Which entitlements are signed in is decided by `ios/bin/testflight`'s guard, not here.

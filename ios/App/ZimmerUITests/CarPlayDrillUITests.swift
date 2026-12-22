@@ -327,8 +327,10 @@ final class CarPlayDrillUITests: XCTestCase {
     }
 
     /// Taps Zimmer's icon until the car's scene connects, at most three times. The scene connects
-    /// at the tap, at launch and after the plug, so a record with no new `the car connected` is a
-    /// tap that never reached Zimmer, and only a tap like that is made again.
+    /// at the tap, at launch and after the plug, so with no new `the car connected` in Zimmer's
+    /// record the tap is taken to be lost, and only then is it made again. The record cannot tell a
+    /// lost tap from a Zimmer too stalled to run its connect: a connect that comes, but later than
+    /// `hostStall` after the tap, fails the drill, and one that is late but inside it leaves a record.
     ///
     /// In [run 50988224580, attempt 1](https://github.com/tadasant/zimmer/actions/runs/50988224580/attempts/1)
     /// XCUITest spent 76 seconds in its check for interrupting elements before it sent the tap,
@@ -338,6 +340,7 @@ final class CarPlayDrillUITests: XCTestCase {
         let before = connects()
         for number in 1...3 {
             icon.tap()
+            let tapped = Date()
             if connected(since: before, within: Self.lostTap) { return }
             assertAlive("after a tap on Zimmer's icon")
             // Each waits out a stall on its side, as in `tap`, so a connect that is only late is
@@ -346,7 +349,12 @@ final class CarPlayDrillUITests: XCTestCase {
             _ = zimmer.windows.firstMatch.exists
             photograph("carplay-icon-tap-\(number)-unanswered")
             record("tap \(number) on Zimmer's icon: no connect in \(Int(Self.lostTap)) seconds", dashboard.debugDescription)
-            if connected(since: before, within: 5) { return }
+            if connected(since: before, within: 5) {
+                let took = Int(Date().timeIntervalSince(tapped))
+                record("tap \(number) on Zimmer's icon: a late connect", "seen \(took) seconds after the tap")
+                XCTAssertLessThan(TimeInterval(took), Self.hostStall, "Zimmer's CarPlay scene connected too long after the tap on its icon")
+                return
+            }
         }
         XCTFail("three taps on Zimmer's icon never connected its CarPlay scene; the CarPlay home screen showed:\n\(dashboard.debugDescription)")
     }

@@ -273,7 +273,7 @@ xcodebuild build-for-testing \
 
 # Booted here (`-b`) and not alongside the build. On runner image 20261216.0451, with the boot
 # beside it, the build took four and a half minutes just to start resolving packages, and the
-# `ios` job hit its 75-minute limit in this script.
+# smoke run hit its job's 75-minute limit in this script.
 xcrun simctl bootstatus "$udid" -b
 
 # ---------------------------------------------------------------------------------------

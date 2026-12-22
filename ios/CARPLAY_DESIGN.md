@@ -515,7 +515,8 @@ then drives the real templates, which the system's `CarPlayTemplateUIHost` draws
   microphone prompt over the phone, so the drill answers it first if it is up, with Don't Allow.
 
 A tap on a tile or a row that changes nothing is made again only when Zimmer's record of the car
-(`CarPlayDrillRecord`) shows no Zimmer handler ran for it, because CarPlay's host can drop one. A tap Zimmer
+(`CarPlayDrillRecord`) shows no Zimmer handler ran for it, because CarPlay's host can drop one. A tap on
+Zimmer's icon on the car's home screen is made again only when the record shows no connect. A tap Zimmer
 heard and did nothing about fails the drill. See `limitations.md`, "CarPlay's host can stop answering
 in the drill".
 
@@ -615,8 +616,8 @@ in, and the tap starts from cold. The design, the measurements and the numbers a
   is reached by saying so on a call. `LiveAPI.switchLiveConversation(nil, from:)` is what a tile
   would call: `LiveAPI.conversation(for:)` is where Continue would reach for it, and the home's read
   is where a reopenable conversation would keep the Continue tile up.
-- **iOS 27 overlay.** The voice control template as an overlay. CI builds with Xcode 27, but the drill
-  compiles the app with Xcode 26, so it needs a compile-time SDK check (see Known limitations).
+- **iOS 27 overlay.** The voice control template as an overlay. CI archives with Xcode 27, but the
+  simulator jobs compile the app with Xcode 26, so it needs a compile-time SDK check (see Known limitations).
 - **Siri App Intents.** "Tell Zimmer to …" without opening the app; works in CarPlay without the
   entitlement. A phone-app change.
 - **A nudge on the Lock Screen.** A Live Activity for a call handed to a locked phone, with no sound.
