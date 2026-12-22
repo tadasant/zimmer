@@ -33,6 +33,36 @@ class AgentFirstOutputTest < ActiveSupport::TestCase
     at(6 * 3600) { assert_not watch.overdue? }
   end
 
+  test "output seen while it was there still counts after the transcript is deleted" do
+    watch = started
+    write_transcript(1.second.from_now)
+    watch.observe
+    @fs.rm_rf(@dir)
+
+    at(470) { assert_not watch.overdue? }
+    assert_equal :written, watch.output_state
+    assert watch.turn_had_output?
+  end
+
+  test "looking settles nothing while there is only a resumed session's old transcript" do
+    write_transcript(1.hour.ago)
+    watch = started
+    watch.observe
+
+    at(300) { assert watch.overdue? }
+  end
+
+  test "a look that fails settles nothing" do
+    watch = started
+    readable = false
+    fs = @fs
+    fs.define_singleton_method(:directory?) { |path| readable ? super(path) : raise(Errno::EIO) }
+    watch.observe
+    readable = true
+
+    at(300) { assert watch.overdue? }
+  end
+
   test "a resumed session's existing transcript is not this process's output" do
     write_transcript(1.hour.ago)
     watch = started

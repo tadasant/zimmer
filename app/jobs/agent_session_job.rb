@@ -2636,6 +2636,28 @@ class AgentSessionJob < ApplicationJob
           break
         end
 
+        # 3a. A process that has written nothing in the time any healthy start takes is
+        # hung. End the turn so it gives its `agents` thread back.
+        #
+        # Asked here, before the poll, because the steps above have just established that
+        # the turn is still this job's and the process still exists. After a poll that took
+        # minutes, neither is known. The row is read once more AFTER the disk: a transcript
+        # is deleted only once its session is archived, so if the silence is a deletion, the
+        # archive is already visible.
+        if first_output&.overdue?
+          with_db_retry { session.reload }
+          # The top of the loop, or 2 and 3, end each of these properly.
+          next if turn_moved_on?(session, process_pid) || !lifecycle_manager.running?
+
+          end_silent_turn(
+            session, process_pid, first_output,
+            runtime_label: runtime_label, prompt: follow_up_prompt, log_buffer: log_buffer
+          )
+          # Not `break`: the code after the loop reports a completed job and clears
+          # `running_job_id`, which may be a newer turn's by now.
+          return
+        end
+
         # 4. Poll transcript file and broadcast updates (track failures)
         # poll_result can be:
         #   - true: successfully polled and processed transcript
@@ -2643,7 +2665,9 @@ class AgentSessionJob < ApplicationJob
         #   - nil: waiting state (transcript directory or files not yet created)
         #   - :unchanged: nothing the poll reads has changed since the last one (TranscriptPollGate)
         with_db_retry { session.reload }
-        poll_result = poll_gate.poll(session) { poll_and_broadcast_transcript(session) }
+        poll_result = poll_gate.poll(session) do
+          poll_and_broadcast_transcript(session) { first_output&.observe }
+        end
         if poll_result == false
           transcript_poll_failures += 1
           if transcript_poll_failures >= MAX_TRANSCRIPT_POLL_FAILURES
@@ -2683,18 +2707,6 @@ class AgentSessionJob < ApplicationJob
         # for whether the process is alive, which 2 and 3 above check on every pass.
         if poll_result != :unchanged && check_and_handle_prompt_too_long_hang(session, process_pid, log_buffer)
           next
-        end
-
-        # 4d. A process that has written nothing in the time any healthy start takes is
-        # hung. End the turn so it gives its `agents` thread back.
-        if first_output&.overdue?
-          end_silent_turn(
-            session, process_pid, first_output,
-            runtime_label: runtime_label, prompt: follow_up_prompt, log_buffer: log_buffer
-          )
-          # Not `break`: the code after the loop reports a completed job and clears
-          # `running_job_id`, which may be a newer turn's by now.
-          return
         end
 
         # 5. Reset retry budgets whose process has been running successfully for the
@@ -4950,7 +4962,8 @@ class AgentSessionJob < ApplicationJob
 
   # Poll the transcript file and broadcast new messages
   # Returns true on success, false on error, nil on waiting state
-  def poll_and_broadcast_transcript(session)
+  # The block is called once the transcript has been read.
+  def poll_and_broadcast_transcript(session, &on_read)
     # Skip polling if another job has taken over this session (Bug pulsemcp/agents#550)
     # This prevents duplicate broadcasts during job transitions
     with_db_retry { session.reload }
@@ -4964,7 +4977,7 @@ class AgentSessionJob < ApplicationJob
       file_system: @file_system,
       broadcast_service: @broadcast_service
     )
-    poller.poll_and_broadcast
+    poller.poll_and_broadcast(&on_read)
   end
 
   # Map an ExitDecision's error message to the failure_reason the health
@@ -6151,6 +6164,17 @@ class AgentSessionJob < ApplicationJob
       session: session, working_directory: working_directory, file_system: @file_system,
       turn_had_output: replacing.nil? || replacing.turn_had_output?
     )
+  end
+
+  # Has something else already settled this turn? Exactly the states the top of the
+  # monitoring loop acts on, so a pass that skips ahead on this answer is certain to be
+  # caught there. A nil `running_job_id` is not a takeover (branch 1c).
+  def turn_moved_on?(session, process_pid)
+    interrupt_pid = session.metadata&.dig("interrupt_terminate_pid")
+
+    session.archived? || session.needs_input? ||
+      (interrupt_pid.present? && interrupt_pid.to_i == process_pid.to_i) ||
+      (session.running_job_id.present? && session.running_job_id != job_id)
   end
 
   # End a turn whose agent process never wrote anything (AgentFirstOutput).
