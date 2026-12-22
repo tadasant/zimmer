@@ -660,7 +660,14 @@ It is off by default. Turn on **Warm Quick Router process** under Settings → E
 It also stands down, whatever the setting says, while
 [short-lived GitHub tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions)
 are on: a warm process boots before any session exists, so there is no session to mint its token
-for.
+for. `/health` and `get_system_health` name what keeps it off.
+
+With [secrets kept out of the clone](/operate/secrets-parameter-store/), a warm process is prepared
+under an id of its own, so its clone holds placeholders like any session's. The values go into its
+environment, and the directory they came from is removed once it has booted. A session claims it only
+when its scoped secrets are the same as the ones the process booted with (`secrets_changed`
+otherwise). Its MCP credentials are sent with the server map, on the process's stdin and never on
+disk: Claude Code expands a placeholder in a header sent that way, and does not expand one in a `url`.
 
 ### Idle, without spending anything
 
@@ -1327,9 +1334,9 @@ that may not rewrite the file, and they join `air prepare`'s environment. A name
 under its own spelling is not restored from the record; the off path inlines it fresh from
 `SecretsLoader`. A forked session resolves its parent's placeholders the same way.
 
-The [warm router process](#the-warm-router-process) stands down while the switch is on. Its
-environment is fixed before the session it serves exists, and that environment is now where the
-session's MCP credentials live.
+The [warm router process](#the-warm-router-process) keeps running while the switch is on. Its
+environment is fixed before the session it serves exists, so the session's MCP credentials reach it on
+its stdin instead.
 
 What this does not close is in [Secrets outside the clone are still in the agent's
 environment](/limitations/#secrets-outside-the-clone-are-still-in-the-agents-environment).

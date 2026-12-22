@@ -903,7 +903,6 @@ away from the agent:
   resolved `${VAR}` inside hook definitions. A hook command still works, since its shell expands
   `${VAR}` from the environment. A `${VAR}` anywhere else in a hook's config is passed through as
   written. No catalog hook uses one today.
-- **The warm router process stands down** while the switch is on, so router sessions start cold.
 - **Staging's deploy workflow has no input for it yet.** Turning it on there means setting the
   variable in the deploy environment by hand.
 - **It has not run in production.** Each runtime has been seen sending a placeholder's value from its
@@ -10469,10 +10468,11 @@ slows both paths. The production win is a projection from those numbers. `metada
   `mcp_set_servers`, `set_model` and `mcp_status` are what the SDK sends on stdin, not a documented
   CLI interface, and an update could change them. A refused or unanswered request falls back to a
   cold spawn, and a CLI update recycles the process.
-- **A claimed process writes its turn's stdout to disk.** The cold path sends stdout to
-  `/dev/null`. A warm process's stdout is the file the pool reads control responses from, so once it
-  is the session's turn, the turn's whole stream-json output (tool results included) lands in the
-  entry directory until the process exits and the sweep removes it.
+- **A claimed process's stdout takes disk space until it exits.** The cold path sends stdout to
+  `/dev/null`. A warm process's goes to the file the pool reads control responses from, so the turn's
+  whole stream-json output (tool results included) is written there. The file has no name once the
+  process has started, because those responses hold MCP credentials, so nothing can open it by path and
+  its space comes back when the process exits.
 - **Its boot memory stays charged to its own cgroup.** Moving a process between cgroups does not move
   memory it already charged, so about 250 MB of boot memory is counted against the warm process's
   cgroup, not the session's bound. Both sit under the sessions pool.

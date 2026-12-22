@@ -57,8 +57,8 @@ class SessionUidDirectWritesTest < ActiveSupport::TestCase
     "app/services/transcript_archive_staging.rb" => [ 6, "the transcript archive's staging directory" ],
     "app/services/transcript_directory_reaper.rb" => [ 1, "entries of the app's shared transcript directory" ],
     "app/services/warm_clone_pool.rb" => [ 8, "pooled clones, which no session has had" ],
-    "app/services/warm_process_pool.rb" => [ 12, "the warm pool, which stands down where its sessions would be isolated" ],
-    "app/services/warm_process_pool/entry.rb" => [ 1, "the warm pool, as above" ],
+    "app/services/warm_process_pool.rb" => [ 13, "the warm pool, which stands down where its sessions would be isolated" ],
+    "app/services/warm_process_pool/entry.rb" => [ 2, "the warm pool, as above" ],
     "config/environments/staging.rb" => [ 2, "the rewritten catalog config, under the app's tmp" ],
     "lib/schema_verify_task.rb" => [ 1, "a developer task's report" ],
     "lib/tasks/clones.rake" => [ 1, "a developer task's destination" ]

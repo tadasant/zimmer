@@ -50,6 +50,20 @@ module SessionSecretsDirectory
     File.join(base, session_id.to_s)
   end
 
+  # The metadata a warm router process's template carries in place of a session id. It is
+  # never saved: the template is not a session.
+  WARM_PROCESS_KEY = "warm_process_id"
+
+  # Whose directory a prepare writes to: the session's own, or, for the unsaved template a
+  # warm router process is built from, that process's.
+  #
+  # @return [Integer, String, nil]
+  def owner_id(session)
+    return if session.nil?
+
+    session.id || session.metadata&.dig(WARM_PROCESS_KEY)
+  end
+
   # Write one file atomically: a 0600 staging file in the same directory, renamed
   # over the old one. The base is created 0700 if it does not exist; an existing
   # base keeps its mode.

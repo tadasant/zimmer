@@ -51,6 +51,10 @@ class NoWholeColumnMetadataWritersTest < ActiveSupport::TestCase
       # Session#record_explicit_mcp_servers!, which merges atomically.
       "self.metadata = remaining"
     ],
+    # The unsaved template a warm router process is prepared from. It never has a row.
+    "services/warm_process_pool.rb" => [
+      "template.metadata = (template.metadata || {}).merge(SessionSecretsDirectory::WARM_PROCESS_KEY => id)"
+    ],
     "services/fork_session_service.rb" => [ "metadata: new_metadata," ],
     # Trigger#create_new_session! hands the new session its metadata at creation:
     # the fire's own stamp (a Zimmer plugin's name) under the trigger's keys. The
