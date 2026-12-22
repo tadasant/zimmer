@@ -60,7 +60,8 @@ Requires=docker.service
 Type=oneshot
 Environment=ZIMMER_WEB_WATCHDOG_RESTART=${RESTART}
 ExecStart=/usr/local/sbin/zimmer-web-watchdog
-TimeoutStartSec=900
+# Above the sum of the script's own limits, which add up to about 20 minutes at worst.
+TimeoutStartSec=1800
 UNIT
 
 run "cat > /etc/systemd/system/zimmer-web-watchdog.timer" <<'UNIT'

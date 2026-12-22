@@ -17,9 +17,14 @@ class WebWatchdogTest < ActiveSupport::TestCase
       inspect)
         case "$3" in
           *IPAddress*) echo "10.0.0.9 " ;;
+          "{{.State.StartedAt}}") cat "$BOX/started" ;;
           *) echo "full-$4|/zimmer-web|$(cat "$BOX/started")|$(cat "$BOX/paused")" ;;
         esac ;;
+      logs)
+        printf '%s\n' "th: 0x55, native_id: 0x7f" "c:0002 p:0006 s:0022 e:000021 METHOD /rails/app/x.rb:9" \
+          '{"path":"/callback","query":"code=SEKRIT"}' ;;
       restart)
+        [ -e "$BOX/killed_by_restart" ] && kill -9 "$(cat "$BOX/watchdog_pid")"
         echo "$4" >>"$BOX/restarted"
         date -u +%Y-%m-%dT%H:%M:%S.%NZ >"$BOX/started"
         [ -e "$BOX/stays_down" ] || echo 200 >"$BOX/up" ;;
@@ -78,6 +83,8 @@ class WebWatchdogTest < ActiveSupport::TestCase
     assert_includes reports, "pid=7 tid=7 puma state=S cpu=29"
     assert_includes reports, "wchan=futex_wait_queue"
     assert_includes reports, "#0 stub_frame"
+    assert_includes reports, "METHOD /rails/app/x.rb:9"
+    assert_not_includes reports, "SEKRIT", "the container's other log lines can hold request data"
     assert_equal [ "wrk" ], lines("attempts"), "the worker delivers it, not the container that froze"
 
     3.times { run_watchdog }
@@ -117,9 +124,32 @@ class WebWatchdogTest < ActiveSupport::TestCase
     run_watchdog
     set(up: "hang")
     4.times { run_watchdog }
-    set(web: "newer\nnew", started: 10.seconds.ago.utc.iso8601)
+    set(web: "newer\nnew", started: 20.minutes.ago.utc.iso8601)
     4.times { run_watchdog }
     assert_untouched
+    run_watchdog
+    assert_equal [ "newer" ], lines("restarted")
+  end
+
+  test "a second freeze right after a restart is not mistaken for a slow boot" do
+    run_watchdog
+    2.times { set(up: "hang"); 5.times { run_watchdog } }
+    assert_equal 2, lines("restarted").size
+  end
+
+  test "a run cut short during the restart still pages later" do
+    run_watchdog
+    set(up: "hang", killed_by_restart: "")
+    4.times { run_watchdog }
+    assert_not Open3.capture2e(environment, "bash", "-c", 'echo $$ >"$BOX/watchdog_pid"; exec bash "$0"', SCRIPT.to_s).last.success?
+    assert_equal "", reports
+
+    kept = Dir["#{@box}/state/pending/*.txt"].sole
+    File.utime(10.minutes.ago.to_time, 10.minutes.ago.to_time, kept)
+    set(up: "200")
+    run_watchdog
+    assert_includes reports, "restarting it, and the outcome is unknown"
+    assert_includes reports, "#0 stub_frame"
   end
 
   test "a container replaced while the evidence is collected is not restarted" do
@@ -130,7 +160,7 @@ class WebWatchdogTest < ActiveSupport::TestCase
     run_watchdog
 
     assert_empty lines("restarted")
-    assert_includes reports, "another web container replaced it"
+    assert_includes reports, "a newer web container started"
   end
 
   test "a process that wakes up while it is examined is reported and not restarted" do
@@ -142,6 +172,13 @@ class WebWatchdogTest < ActiveSupport::TestCase
 
     assert_empty lines("restarted")
     assert_includes reports, "then recovered while it was being examined"
+
+    FileUtils.rm("#{@box}/after_probe")
+    set(up: "hang")
+    4.times { run_watchdog }
+    File.write("#{@box}/after_probe", 'echo 200 >"$BOX/up"')
+    assert_includes run_watchdog, "not paged again"
+    assert_equal 1, reports.scan("then recovered while").size
   end
 
   test "restarts stop at the limit, counted across containers, and the page repeats only hourly" do
@@ -199,13 +236,17 @@ class WebWatchdogTest < ActiveSupport::TestCase
 
   private
 
-  def run_watchdog(env = {})
-    out, status = Open3.capture2e({
+  def environment
+    {
       "PATH" => "#{@box}/bin:#{ENV["PATH"]}", "BOX" => @box,
       "ZIMMER_WEB_WATCHDOG_STATE_DIR" => "#{@box}/state",
       "ZIMMER_WEB_WATCHDOG_PROC_ROOT" => "#{@box}/proc",
       "ZIMMER_WEB_WATCHDOG_CGROUP_ROOT" => "#{@box}/cgroup"
-    }.merge(env), "bash", SCRIPT.to_s)
+    }
+  end
+
+  def run_watchdog(env = {})
+    out, status = Open3.capture2e(environment.merge(env), "bash", SCRIPT.to_s)
     assert status.success?, out
     out
   end

@@ -2501,7 +2501,7 @@ When it holds back:
 | A container is booting | Not counted until it has answered `/up` once, or has been up for 15 minutes without answering |
 | A deploy cutover | Only the newest web container is checked, and a new container starts its own count. If the container is replaced while evidence is collected, it is not restarted |
 | One slow request | Any answer resets the count, and a 500 from Rails is an answer. A 502, 503 or 504 is not: that is Thruster saying Puma did not answer |
-| The process wakes up while it is examined | Paged, not restarted |
+| The process wakes up while it is examined | Paged at most hourly, not restarted |
 | Three restarts in six hours on this host | Evidence and a page, repeated hourly, and no restart |
 
 `ZIMMER_WEB_WATCHDOG_RESTART=0`, set where the installer runs, turns restarts off and keeps the

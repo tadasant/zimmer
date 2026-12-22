@@ -77,9 +77,11 @@ curl -sf --max-time 2 "$(url /up)" >/dev/null || fail "not answering after the r
 
 report="$WORK/app/report"
 expect "$report" "^Web process was frozen; restarted and answering again$" "the page does not say what happened"
-expect "$report" "pthread_mutex_lock|futex|lll_lock_wait" "the native stack does not show the lock"
-expect "$report" "freeze_the_interpreter" "the Ruby stack does not name the method that froze it"
-expect "$report" "waiting_for_work" "the Ruby stacks of the other threads are missing"
+expect "$report" "in pthread_mutex_lock \(\)" "the native stacks do not show the lock"
+expect "$report" "in thread_sched_wait_running_turn " "the native stacks do not show who waits for the interpreter"
+line_of() { grep -n "$1" "$WORK/server.rb" | cut -d: -f1; }
+expect "$report" "/server.rb:$(line_of 'lock.call(mutex)')$" "the Ruby stacks do not show the line that froze it"
+expect "$report" "/server.rb:$(line_of 'queue.pop')$" "the Ruby stacks of the other threads are missing"
 [ -z "$(ls "$ZIMMER_WEB_WATCHDOG_STATE_DIR/pending")" ] || fail "a delivered report is still pending"
 
 echo "--- frozen again, over the restart limit"

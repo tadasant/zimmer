@@ -60,7 +60,8 @@ REALERT_INTERVAL="${ZIMMER_WEB_WATCHDOG_REALERT_INTERVAL:-3600}"
 RECOVERY_WAIT="${ZIMMER_WEB_WATCHDOG_RECOVERY_WAIT:-120}"
 
 GDB_TIMEOUT="${ZIMMER_WEB_WATCHDOG_GDB_TIMEOUT:-60}"
-MAX_EVIDENCE_BYTES=300000
+# For the native half of the evidence and for the Ruby half, so that neither crowds out the other.
+MAX_EVIDENCE_BYTES=150000
 
 STATE_DIR="${ZIMMER_WEB_WATCHDOG_STATE_DIR:-/var/lib/zimmer-web-watchdog}"
 PROC_ROOT="${ZIMMER_WEB_WATCHDOG_PROC_ROOT:-/proc}"
@@ -70,6 +71,7 @@ ARMED_FILE="${STATE_DIR}/armed"       # <container>@<start time> that has answer
 RESTARTS_FILE="${STATE_DIR}/restarts" # one epoch per restart
 INCIDENT_DIR="${STATE_DIR}/incidents"
 PENDING_DIR="${STATE_DIR}/pending"    # reports that have not been delivered yet
+RECOVERED_FILE="${STATE_DIR}/recovered" # when it last paged about a process that woke up by itself
 
 log() { printf '%s\n' "$*"; }
 # The prefix is how journald files a line at error priority.
@@ -201,7 +203,14 @@ ruby_evidence() {
   echo "== ruby stacks of pid ${pid}"
   run_gdb "$pid" -ex 'set scheduler-locking on' -ex 'thread 1' \
     -ex 'call (void)rb_vmdebug_stack_dump_all_threads()' | grep -iE 'error|no symbol|not |signal'
-  dk logs --since "$since" "$cid" 2>&1 | tail -n 3000
+  # Only the dump's own lines. Whatever else the container logs meanwhile, Thruster's request
+  # log for one, can hold request data.
+  dk logs --since "$since" "$cid" 2>&1 | grep -E '^(th: 0x|-- Control frame|c:[0-9]+ p:)'
+}
+
+capped() {
+  head -c "$MAX_EVIDENCE_BYTES"
+  [ "$(wc -c)" -eq 0 ] || printf '\n(cut at %s bytes)\n' "$MAX_EVIDENCE_BYTES"
 }
 
 # ---------------------------------------------------------------------------
@@ -224,17 +233,21 @@ deliver() {
   return 1
 }
 
-# A report that did not get out is tried again every five minutes.
-while read -r waiting; do
+# A report that did not get out is tried again every five minutes. Called once a run has done
+# its checking, because a delivery can take minutes.
+retry_pending() {
+  local waiting
+  waiting=$(find "$PENDING_DIR" -type f -name '*.txt' -mmin +5 2>/dev/null | head -1)
+  [ -n "$waiting" ] || return 0
   touch "$waiting"
-  deliver "$waiting"
-done < <(find "$PENDING_DIR" -type f -mmin +5 2>/dev/null | head -1)
+  deliver "$waiting" || true
+}
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 cid=$(newest_container web)
-[ -n "$cid" ] || { log "no running web container"; exit 0; }
+[ -n "$cid" ] || { log "no running web container"; retry_pending; exit 0; }
 IFS='|' read -r full name started paused < <(dk inspect -f '{{.Id}}|{{.Name}}|{{.State.StartedAt}}|{{.State.Paused}}' "$cid" 2>/dev/null)
 name="${name#/}"
 ip=$(container_ip "$cid")
@@ -257,6 +270,7 @@ if probe "$ip"; then
   printf '%s\n' "$key" >"$ARMED_FILE"
   rm -f "$STATE_FILE"
   log "${name}: /up answered (${PROBE_RESULT})"
+  retry_pending
   exit 0
 fi
 
@@ -264,6 +278,7 @@ if ! grep -qsxF "$key" "$ARMED_FILE"; then
   age=$((now - $(number "$(date -d "$started" +%s 2>/dev/null)")))
   if [ "$age" -lt "$BOOT_GRACE" ]; then
     log "${name}: ${PROBE_RESULT}, but it started ${age}s ago and has not answered yet: still booting"
+    retry_pending
     exit 0
   fi
 fi
@@ -283,6 +298,7 @@ else
 fi
 if [ -n "$refusal" ] && [ "$last_page" -gt 0 ] && [ $((now - last_page)) -lt "$REALERT_INTERVAL" ]; then
   log "${name}: still not answering; paged $((now - last_page))s ago, and not restarting because ${refusal}"
+  retry_pending
   exit 0
 fi
 
@@ -291,7 +307,23 @@ err "${name} (${cid}): web is not answering /up; collecting evidence"
 stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 evidence=$(mktemp "${STATE_DIR}/evidence.XXXXXX")
 trap 'rm -f "$evidence"' EXIT
-native_evidence "$cid" "$full" >"$evidence" 2>&1
+native_evidence "$cid" "$full" 2>&1 | capped >"$evidence"
+
+report="${PENDING_DIR}/${stamp}-${cid}.txt"
+write_report() {
+  {
+    echo "$title"
+    echo "Report: ${stamp}-${cid} (the same report twice is one incident)"
+    echo "Host: $(hostname)"
+    echo "Container: ${name} (${cid}), started ${started}"
+    echo "Detected: ${stamp}, after ${streak} failed checks of /up in a row, the last with ${failure}"
+    echo "Outcome: ${outcome}"
+    echo "Restarts in the last $((RESTART_WINDOW / 3600)) hours before this one: ${recent} (limit ${MAX_RESTARTS})"
+    echo "--- evidence ---"
+    cat "$evidence"
+  } >"${report}.new" && mv "${report}.new" "$report"
+}
+page=1
 
 outcome=""
 if probe "$ip"; then
@@ -300,19 +332,29 @@ if probe "$ip"; then
   outcome="It started answering again while the evidence was collected, so it was not restarted."
   title="Web process stopped answering, then recovered while it was being examined"
   rm -f "$STATE_FILE"
+  # A process that keeps doing this would otherwise page every few minutes.
+  if [ $((now - $(number "$(cat "$RECOVERED_FILE" 2>/dev/null)"))) -lt "$REALERT_INTERVAL" ]; then
+    page=0
+  else
+    printf '%s\n' "$now" >"$RECOVERED_FILE"
+  fi
 elif [ -n "$refusal" ]; then
   outcome="Not restarted: ${refusal}. Web is still down."
   title="Web process is not answering and was NOT restarted"
   write_state "$key" "$streak" "$now"
 else
-  ruby_evidence "$cid" "$full" >>"$evidence" 2>&1
+  ruby_evidence "$cid" "$full" 2>&1 | capped >>"$evidence"
   # The evidence took a while. A deploy may have replaced the container in the meantime, and
   # restarting one that Kamal has stopped would bring it back.
   if [ "$(newest_container web)" != "$cid" ]; then
-    outcome="Not restarted: another web container replaced it while the evidence was collected."
-    title="Web process stopped answering and was replaced"
+    outcome="Not restarted: while the evidence was collected it was stopped, or a newer web container started."
+    title="Web process stopped answering, and its container was stopped or replaced"
   else
     printf '%s\n' "$now" >>"$RESTARTS_FILE"
+    # Written before the restart, so that a run cut short here still pages, on a later tick.
+    title="Web process was frozen; restarting it, and the outcome is unknown"
+    outcome="The watchdog was interrupted during the restart."
+    write_report
     err "${name} (${cid}): restarting it"
     restart_out=$(timeout 90 docker restart -t 10 "$cid" 2>&1) || err "docker restart: ${restart_out}"
     deadline=$(($(date +%s) + RECOVERY_WAIT))
@@ -323,6 +365,8 @@ else
       if [ -n "$ip" ] && probe "$ip"; then
         title="Web process was frozen; restarted and answering again"
         outcome="Restarted. /up answered again $(($(date +%s) - now))s after the last failed check."
+        # It has answered, so a second freeze must not be taken for a slow boot.
+        printf '%s@%s\n' "$full" "$(dk inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null)" >"$ARMED_FILE"
         break
       fi
       sleep 2
@@ -330,20 +374,13 @@ else
   fi
 fi
 
-report="${PENDING_DIR}/${stamp}-${cid}.txt"
-{
-  echo "$title"
-  echo "Host: $(hostname)"
-  echo "Container: ${name} (${cid}), started ${started}"
-  echo "Detected: ${stamp}, after ${streak} failed checks of /up in a row, the last with ${failure}"
-  echo "Outcome: ${outcome}"
-  echo "Restarts in the last $((RESTART_WINDOW / 3600)) hours before this one: ${recent} (limit ${MAX_RESTARTS})"
-  echo "--- evidence ---"
-  head -c "$MAX_EVIDENCE_BYTES" "$evidence"
-} >"$report"
-
+write_report
 err "${title}. ${outcome}"
-sed 's/^/evidence: /' "$evidence" | head -c "$MAX_EVIDENCE_BYTES"
-echo
-deliver "$report" || err "the report is kept and will be tried again"
+sed 's/^/evidence: /' "$evidence"
+if [ "$page" = 1 ]; then
+  deliver "$report" || err "the report is kept and will be tried again"
+else
+  mv "$report" "$INCIDENT_DIR/"
+  log "already paged about this in the last $((REALERT_INTERVAL / 60)) minutes, so not paged again"
+fi
 exit 0
