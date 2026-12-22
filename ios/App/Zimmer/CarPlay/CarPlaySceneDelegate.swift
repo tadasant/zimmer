@@ -44,6 +44,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         // After the tear-down, which leaves any call to the phone: the car has it again.
         LiveCall.shared.carCameBack()
         log.notice("carplay scene connected")
+        #if DEBUG
+        CarPlayDrillRecord.note("the car connected")
+        #endif
         LiveTelemetry.shared.track(.carPlay("scene_connected"))
         // Standby: holds a connection ready for Continue and one for New.
         LiveWarmKeeper.shared.carConnected()
