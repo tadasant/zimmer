@@ -67,6 +67,7 @@ Rails.application.routes.draw do
     # if nothing but the workflow's #plan wrote them. A run goes away with its
     # session.
     resources :workflow_runs, only: [ :index, :show ]
+    resources :script_runs, only: [ :index, :show ]
     resources :logs
     # Read-only: live conversations are driven from /live and the API, whose
     # rules (one open per mode, the tool bridge) an edit form would bypass.

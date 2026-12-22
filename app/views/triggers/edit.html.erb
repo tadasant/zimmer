@@ -14,7 +14,7 @@
 
     <!-- Form -->
     <div class="bg-white shadow rounded-lg">
-      <%= render "form", trigger: @trigger %>
+      <%= render(@script_mode ? "script_form" : "form", trigger: @trigger) %>
     </div>
   </div>
 </div>

@@ -38,7 +38,17 @@ module Triggers
     #                       or is no longer reusable. `session` is that target
     #                       when the row still exists, and nil when it does not;
     #                       either way nothing was fired
-    Result = Data.define(:trigger, :session, :outcome, :message) do
+    #
+    # A script trigger (Trigger#script_backed?) never spawns, so it lands one of two
+    # other ways, through ScriptRuns::Start:
+    #
+    #   :script_queued     — the script run was written and its job enqueued;
+    #                        `script_run` is it, and `session` is nil
+    #   :invalid_variables — a variable the script does not declare, a missing
+    #                        required one, or a value that is too long
+    #
+    # and `:burst_suppressed`, which means the same thing it means for a session.
+    Result = Data.define(:trigger, :session, :outcome, :message, :script_run) do
       def fired?
         outcome == :fired
       end
@@ -53,18 +63,25 @@ module Triggers
     # `session_metadata` is stamped on a session this fire creates — who fired it,
     # when that is more than the genesis says. A Zimmer plugin passes
     # ExternalApp#session_metadata; see Trigger#create_session!.
-    def self.call(trigger:, genesis:, variables: {}, session_metadata: {})
-      new(trigger: trigger, genesis: genesis, variables: variables, session_metadata: session_metadata).call
+    #
+    # `external_app` is the Zimmer plugin firing it, recorded on a script run the
+    # way `session_metadata` records it on a session.
+    def self.call(trigger:, genesis:, variables: {}, session_metadata: {}, external_app: nil)
+      new(trigger: trigger, genesis: genesis, variables: variables, session_metadata: session_metadata,
+          external_app: external_app).call
     end
 
-    def initialize(trigger:, genesis:, variables: {}, session_metadata: {})
+    def initialize(trigger:, genesis:, variables: {}, session_metadata: {}, external_app: nil)
       @trigger = trigger
       @genesis = genesis
       @variables = variables
       @session_metadata = session_metadata
+      @external_app = external_app
     end
 
     def call
+      return run_script if @trigger.script_backed?
+
       prompt = @trigger.interpolate_prompt(**permitted_variables)
       fired_at_before = @trigger.last_triggered_at
       session = @trigger.create_session!(prompt: prompt, genesis: @genesis, session_metadata: @session_metadata)
@@ -92,6 +109,15 @@ module Triggers
 
     private
 
+    # The variables go through unsliced: a script's params are its own names, and
+    # TriggerScript#check_variables refuses an unknown one rather than dropping it.
+    def run_script
+      started = ScriptRuns::Start.call(trigger: @trigger, genesis: @genesis, variables: @variables,
+                                       external_app: @external_app)
+      Result.new(trigger: @trigger, session: nil, outcome: started.outcome, message: started.message,
+                 script_run: started.script_run)
+    end
+
     # Only what the template can actually name. Anything else would reach
     # Trigger#interpolate_prompt as an unknown keyword; the web form's
     # `params.permit` had the same job.
@@ -101,7 +127,7 @@ module Triggers
     end
 
     def result(session, outcome)
-      Result.new(trigger: @trigger, session: session, outcome: outcome, message: message_for(outcome))
+      Result.new(trigger: @trigger, session: session, outcome: outcome, message: message_for(outcome), script_run: nil)
     end
 
     def message_for(outcome)

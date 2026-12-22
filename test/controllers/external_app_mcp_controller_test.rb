@@ -7,6 +7,7 @@ require "mocha/minitest"
 # proxying one) drives it: JSON-RPC over POST /mcp/external_app.
 class ExternalAppMcpControllerTest < ActionDispatch::IntegrationTest
   include ExternalAppTestHelpers
+  include ActiveJob::TestHelper
 
   setup do
     @full_api_key = "test_api_key_12345"
@@ -80,7 +81,7 @@ class ExternalAppMcpControllerTest < ActionDispatch::IntegrationTest
     json = tool_json(call_tool("list_triggers"))
 
     assert_equal "Housing search", json["external_app"]["name"]
-    assert_equal [ { "id" => @trigger.id, "name" => @trigger.name, "variables" => [ "text" ], "max_sessions_per_minute" => 30 } ],
+    assert_equal [ { "id" => @trigger.id, "name" => @trigger.name, "runs" => "session", "variables" => [ "text" ], "required_variables" => [], "max_sessions_per_minute" => 30 } ],
                  json["triggers"]
   end
 
@@ -143,5 +144,72 @@ class ExternalAppMcpControllerTest < ActionDispatch::IntegrationTest
     result = Mcp::Tools::ExternalAppInvokeTrigger.call(server_context: Mcp::Context.new(tool_groups: "triggers"), trigger_id: @trigger.id)
     assert result.error?
     assert_includes result.content.first[:text], "only available on a Zimmer plugin's connection"
+  end
+  # --- Script triggers: an RSVP-to-Slack shape ---
+
+  def rsvp_script_trigger
+    Trigger.create!(
+      name: "Post an RSVP", agent_root_name: "zimmer", max_sessions_per_minute: 10,
+      script: {
+        "params" => [ { "name" => "text", "required" => true } ],
+        "steps" => [ { "server" => "zimmer", "tool" => "slack_post_message",
+                       "arguments" => { "channel_id" => "C0RSVPS", "text" => "{{text|slack}}" } } ]
+      }
+    )
+  end
+
+  test "list_triggers says a script trigger runs a script and which variables it requires" do
+    script_trigger = rsvp_script_trigger
+    @app.replace_triggers!([ @trigger.id, script_trigger.id ])
+
+    listed = tool_json(call_tool("list_triggers"))["triggers"].find { |t| t["id"] == script_trigger.id }
+
+    assert_equal({ "id" => script_trigger.id, "name" => "Post an RSVP", "runs" => "script", "variables" => [ "text" ],
+                   "required_variables" => [ "text" ], "max_sessions_per_minute" => 10 }, listed)
+  end
+
+  test "invoke_trigger on a script trigger queues a run, spawns no session, and runs the tool call" do
+    script_trigger = rsvp_script_trigger
+    @app.replace_triggers!([ script_trigger.id ])
+    McpServerEndpoint.any_instance.stubs(:url).returns("https://strad.example/mcp?servers=zimmer")
+    McpServerEndpoint.any_instance.stubs(:headers).returns({})
+    McpApps::Client.any_instance.expects(:call_tool)
+      .with("slack_post_message", { "channel_id" => "C0RSVPS", "text" => "Guest1 &lt;!channel&gt; is coming" })
+      .returns({ "content" => [ { "type" => "text", "text" => "ok" } ] })
+
+    body = nil
+    assert_no_difference("Session.count") do
+      perform_enqueued_jobs(only: ScriptRunJob) do
+        body = call_tool("invoke_trigger", { trigger_id: script_trigger.id, variables: { text: "Guest1 <!channel> is coming" } })
+      end
+    end
+
+    assert_not body["result"]["isError"], body.inspect
+    json = tool_json(body)
+    run = ScriptRun.order(:id).last
+    assert_equal "script_queued", json["outcome"]
+    assert_equal true, json["fired"]
+    assert_nil json["session"]
+    # Only the id and status: the steps are the trigger's configuration, not the plugin's business.
+    assert_equal({ "id" => run.id, "status" => "queued" }, json["script_run"])
+    assert_equal "succeeded", run.reload.status
+    assert_equal @app.id, run.external_app_id
+    assert_equal "Housing search", run.external_app_name
+    assert_equal "api", run.genesis
+  end
+
+  test "a script trigger refuses an undeclared variable — it cannot pick a channel" do
+    script_trigger = rsvp_script_trigger
+    @app.replace_triggers!([ script_trigger.id ])
+
+    body = nil
+    assert_no_difference("ScriptRun.count") do
+      body = call_tool("invoke_trigger", { trigger_id: script_trigger.id, variables: { text: "hi", channel_id: "C0OTHER" } })
+    end
+
+    assert body["result"]["isError"]
+    json = tool_json(body)
+    assert_equal "invalid_variables", json["outcome"]
+    assert_match(/Unknown variable\(s\): channel_id/, json["message"])
   end
 end

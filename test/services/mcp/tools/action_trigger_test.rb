@@ -1779,4 +1779,100 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     assert_includes output, "skills: (agent root defaults)"
     refute_includes output, "skills: (none)"
   end
+  # --- Script triggers ------------------------------------------------------
+
+  SCRIPT = { "params" => [ { "name" => "guest_name", "required" => true } ],
+      "steps" => [ { "server" => "zimmer", "tool" => "post", "arguments" => { "text" => "Hi {{guest_name|slack}}" } } ] }.freeze
+
+  test "create with a script makes a script trigger with no template and no conditions" do
+    output = @tool.call("action" => "create", "name" => "RSVP to Slack", "agent_root_name" => "zimmer",
+                        "script" => SCRIPT, "max_sessions_per_minute" => 5)
+
+    trigger = Trigger.order(:id).last
+    assert trigger.script_backed?
+    assert_empty trigger.trigger_conditions
+    assert_equal 5, trigger.max_sessions_per_minute
+    assert_includes output, "## Script Trigger Created"
+    assert_includes output, "1. zimmer → post"
+    assert_includes output, "guest_name (required)"
+  end
+
+  test "create refuses a script beside a template or a condition, by name" do
+    error = assert_raises(Mcp::ToolError) do
+      @tool.call("action" => "create", "name" => "x", "agent_root_name" => "zimmer", "script" => SCRIPT,
+                 "prompt_template" => "Hi", "trigger_type" => "schedule")
+    end
+    assert_match(/takes no prompt_template, trigger_type/, error.message)
+  end
+
+  test "create with an invalid script reports the script's own errors" do
+    error = assert_raises(ActiveRecord::RecordInvalid) do
+      @tool.call("action" => "create", "name" => "x", "agent_root_name" => "zimmer",
+                 "script" => { "steps" => [ { "server" => "{{guest_name}}", "tool" => "t" } ] })
+    end
+    assert_match(/not an MCP server name/, error.message)
+  end
+
+  test "a restricted connection cannot create a script trigger outside its roots" do
+    assert_raises(Mcp::ToolError) do
+      restricted_tool("general-agent").call("action" => "create", "name" => "x", "agent_root_name" => "zimmer", "script" => SCRIPT)
+    end
+  end
+
+  test "update replaces a script trigger's script, and refuses to add one to a session trigger" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+    new_script = SCRIPT.merge("steps" => [ { "server" => "zimmer", "tool" => "other", "arguments" => {} } ])
+
+    @tool.call("action" => "update", "id" => trigger.id, "script" => new_script)
+    assert_equal "other", trigger.reload.script["steps"].first["tool"]
+
+    error = assert_raises(Mcp::ToolError) do
+      @tool.call("action" => "update", "id" => triggers(:enabled_slack_trigger).id, "script" => SCRIPT)
+    end
+    assert_match(/stays the kind it was created as/, error.message)
+  end
+
+  test "invoke on a script trigger queues a run and names it" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+
+    output = nil
+    assert_no_difference("Session.count") do
+      output = @tool.call("action" => "invoke", "id" => trigger.id, "variables" => { "guest_name" => "Guest1" })
+    end
+
+    run = ScriptRun.order(:id).last
+    assert_includes output, "## Script Run Queued"
+    assert_includes output, "**Script Run:** #{run.id} (queued)"
+    assert_includes output, "#script-run-#{run.id}"
+
+    refused = @tool.call("action" => "invoke", "id" => trigger.id, "variables" => {})
+    assert_includes refused, "## Script Not Run"
+    assert_includes refused, "Missing required variable(s): guest_name"
+  end
+
+  test "search_triggers shows a script trigger's script and its runs" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+    ScriptRun.create!(trigger: trigger, trigger_name: trigger.name, genesis: "api", status: "failed",
+                      variables: { "guest_name" => "Guest1" }, error: "step 1 failed: channel_not_found",
+                      steps: [ { "server" => "zimmer", "tool" => "post", "status" => "failed", "error" => "channel_not_found" } ])
+
+    output = Mcp::Tools::SearchTriggers.new(context: Mcp::Context.new(tool_groups: "triggers")).call("id" => trigger.id)
+
+    assert_includes output, "### Script (runs only when invoked — no session)"
+    assert_includes output, "\"tool\": \"post\""
+    assert_includes output, "### Recent Script Runs"
+    assert_includes output, "step 1 zimmer → post: failed: channel_not_found"
+    assert_not_includes output, "### Prompt Template"
+  end
+  test "a restricted connection cannot write a script, even under its own root" do
+    error = assert_raises(Mcp::ToolError) do
+      restricted_tool("zimmer").call("action" => "create", "name" => "x", "agent_root_name" => "zimmer", "script" => SCRIPT)
+    end
+    assert_match(/cannot be set when this connection is restricted/, error.message)
+
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+    assert_raises(Mcp::ToolError) do
+      restricted_tool("zimmer").call("action" => "update", "id" => trigger.id, "script" => SCRIPT)
+    end
+  end
 end

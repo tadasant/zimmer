@@ -31,7 +31,7 @@ class Api::V1::ExternalAppTriggersControllerTest < ActionDispatch::IntegrationTe
     assert_response :success
     json = JSON.parse(response.body)
     assert_equal({ "id" => @app.id, "name" => "Housing search", "description" => "Kicks off vetting" }, json["external_app"])
-    assert_equal [ { "id" => @trigger.id, "name" => @trigger.name, "variables" => [ "text" ], "max_sessions_per_minute" => nil } ],
+    assert_equal [ { "id" => @trigger.id, "name" => @trigger.name, "runs" => "session", "variables" => [ "text" ], "required_variables" => [], "max_sessions_per_minute" => nil } ],
                  json["triggers"]
     assert_not_includes response.body, "Vet the listing"
   end
@@ -60,6 +60,32 @@ class Api::V1::ExternalAppTriggersControllerTest < ActionDispatch::IntegrationTe
     assert_equal "Housing search", session.metadata["external_app_name"]
     assert_equal @trigger.id.to_s, session.metadata["trigger_id"].to_s
     assert_not_nil @app.reload.last_invoked_at
+  end
+
+  test "invoking a script trigger is 202 with the queued run and no session" do
+    script_trigger = Trigger.create!(
+      name: "Post an RSVP", agent_root_name: "zimmer",
+      script: { "params" => [ "text" ], "steps" => [ { "server" => "zimmer", "tool" => "post", "arguments" => { "text" => "{{text}}" } } ] }
+    )
+    @app.replace_triggers!([ script_trigger.id ])
+
+    assert_no_difference("Session.count") do
+      assert_difference("ScriptRun.count", 1) do
+        post api_v1_external_app_invoke_trigger_path(script_trigger), params: { variables: { text: "Guest1" } }.to_json,
+             headers: @headers.merge("Content-Type" => "application/json")
+      end
+    end
+
+    assert_response :accepted
+    json = JSON.parse(response.body)
+    assert_equal "script_queued", json["outcome"]
+    assert_nil json["session"]
+    assert_equal ScriptRun.last.id, json["script_run"]["id"]
+
+    post api_v1_external_app_invoke_trigger_path(script_trigger), params: { variables: { nope: "x" } }.to_json,
+         headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+    assert_equal "invalid_variables", JSON.parse(response.body)["outcome"]
   end
 
   test "a batch of invokes each fires, while the trigger's cap allows" do

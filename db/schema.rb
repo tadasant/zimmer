@@ -1379,6 +1379,26 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
     t.index ["status"], name: "index_runtime_login_attempts_on_status"
   end
 
+  create_table "script_runs", force: :cascade do |t|
+    t.bigint "trigger_id"
+    t.bigint "external_app_id"
+    t.string "trigger_name", null: false
+    t.string "external_app_name"
+    t.string "genesis", null: false
+    t.string "status", default: "queued", null: false
+    t.jsonb "script", default: {}, null: false
+    t.jsonb "variables", default: {}, null: false
+    t.jsonb "steps", default: [], null: false
+    t.text "error"
+    t.datetime "started_at"
+    t.datetime "finished_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["external_app_id"], name: "index_script_runs_on_external_app_id"
+    t.index ["status"], name: "index_script_runs_on_status"
+    t.index ["trigger_id", "created_at"], name: "index_script_runs_on_trigger_id_and_created_at"
+  end
+
   create_table "session_conversation_texts", force: :cascade do |t|
     t.bigint "session_id", null: false
     t.text "content", null: false
@@ -1839,9 +1859,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
     t.integer "coalesce_window_seconds"
     t.jsonb "unresolved_catalog_references", default: {}, null: false
     t.string "workflow_id"
+    t.jsonb "script"
     t.index ["last_session_id"], name: "index_triggers_on_last_session_id"
     t.index ["status"], name: "index_triggers_on_status"
-    t.check_constraint "num_nonnulls(prompt_template, workflow_id) = 1", name: "triggers_prompt_template_xor_workflow_id"
+    t.check_constraint "num_nonnulls(prompt_template, workflow_id, script) = 1", name: "triggers_exactly_one_of_template_workflow_script"
+    t.check_constraint "script IS NULL OR reuse_session = false", name: "triggers_script_trigger_never_reuses_session"
     t.check_constraint "workflow_id IS NULL OR reuse_session = false", name: "triggers_workflow_trigger_never_reuses_session"
   end
 
@@ -2049,6 +2071,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
   add_foreign_key "outcome_analysis_batch_items", "sessions", on_delete: :cascade
   add_foreign_key "outcome_analysis_batches", "sessions", column: "started_by_session_id", on_delete: :nullify
   add_foreign_key "runtime_login_attempts", "claude_accounts", on_delete: :nullify
+  add_foreign_key "script_runs", "external_apps", on_delete: :nullify
+  add_foreign_key "script_runs", "triggers", on_delete: :nullify
   add_foreign_key "session_conversation_texts", "sessions", on_delete: :cascade
   add_foreign_key "session_event_subscriptions", "sessions", on_delete: :cascade
   add_foreign_key "session_events", "sessions", on_delete: :cascade

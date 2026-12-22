@@ -13,7 +13,12 @@ Conditions on a trigger are ORed. Any one firing fires the trigger.
 Every trigger on this page renders a **prompt template**. A trigger can instead name a
 [workflow](/sessions/workflows/) — a class in this repo with a validated input contract — in
 `workflow_id`, and then it has no template at all. Nothing in production fires a workflow trigger
-yet, and no surface can create one, so everything below describes every trigger you will meet.
+yet, and no surface can create one.
+
+A [script trigger](/sessions/script-triggers/) is the third kind. It has a `script` instead of a
+template, and no conditions at all. When it is invoked, Zimmer makes a fixed list of MCP tool calls
+itself, and no session starts. Everything else on this page describes triggers that start or resume
+sessions.
 
 ## The seven condition types
 
@@ -2931,6 +2936,10 @@ counts toward its fire counter, reconciles the catalog references (the [agent ro
 actually used](#the-agent-root-is-resolved-only-where-it-is-used)), reuses the target session if the
 trigger is a reuse trigger, and is subject to the [burst cap](#burst-control) — over it, you get a
 burst-notice session or nothing at all, and each surface says which.
+
+A [script trigger](/sessions/script-triggers/#invoking-one) takes the same four routes, but none of
+the above applies to it: `ManualFire` hands it to `ScriptRuns::Start`, which queues a script run
+instead of spawning, and each surface answers with that run.
 
 A **disabled** trigger can still be invoked by hand, from any of the three. `status` governs whether
 the trigger's own conditions fire it, not whether a person or an agent may; invoking one is how you

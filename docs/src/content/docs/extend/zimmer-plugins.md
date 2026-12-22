@@ -10,6 +10,11 @@ register the app, tick the triggers it may invoke, and mint it a key. With that 
 those triggers and invoke one with [template variables](/sessions/triggers/#prompt-template-variables).
 It cannot do anything else.
 
+A trigger on the allowlist can be a [script trigger](/sessions/script-triggers/). Invoking one starts
+no session: Zimmer makes the script's fixed MCP tool calls itself, with the plugin's variables filled
+into their arguments. That is how a plugin gets a deterministic action, such as posting a Slack
+message, without holding a credential for the service.
+
 The first one is a housing-search MCP app. Its listings have a **Kick off vetting** button, and
 pressing it invokes the vetting trigger with the listing in `{{text}}`. The trigger spawns a Zimmer
 session that researches that listing. Selecting several listings fires one invoke each.
@@ -104,13 +109,17 @@ tools.
 {
   "external_app": { "id": 1, "name": "Housing search", "description": "Vets listings" },
   "triggers": [
-    { "id": 42, "name": "Vet a listing", "variables": ["text"], "max_sessions_per_minute": 40 }
+    { "id": 42, "name": "Vet a listing", "runs": "session", "variables": ["text"],
+      "required_variables": [], "max_sessions_per_minute": 40 }
   ]
 }
 ```
 
-`variables` are the placeholders the trigger's template uses. The template itself is never
-returned, and neither are the agent root and equipment. `max_sessions_per_minute` is `null` when the
+`runs` is `session`, or `script` for a [script trigger](/sessions/script-triggers/). `variables` are
+the placeholders the trigger's template uses, or a script trigger's declared params.
+`required_variables` is the subset a script trigger must be sent, and always empty for a session
+trigger. The template or script itself is never returned, and neither are the agent root and
+equipment. `max_sessions_per_minute` is `null` when the
 trigger has no cap.
 
 **`invoke_trigger`** — `trigger_id` (integer, required) and `variables` (object, optional). The
@@ -131,7 +140,14 @@ is refused. Returns:
 }
 ```
 
-Any outcome other than `fired` comes back as a tool error (`isError: true`) with the same JSON.
+A script trigger answers `"outcome": "script_queued"`, `"fired": true`, `"session": null` and
+`"script_run": {"id": 17, "status": "queued"}`. Its variables are exactly the script's params: any
+other name is refused, including the usual prompt variables, and so is a missing required one.
+`script_run` is null for every other outcome. A plugin is told the run's id and status and nothing
+else; the run's steps and results are on the trigger's page in Zimmer.
+
+Any outcome other than `fired` or `script_queued` comes back as a tool error (`isError: true`) with
+the same JSON.
 
 A variable is text from outside the deployment, and the session reads it as part of its prompt. Write
 it into the trigger's template as `{{text|untrusted}}`, so it is [fenced off as untrusted
@@ -156,12 +172,13 @@ A refusal also carries the API's usual `error` / `message` / `messages` keys.
 | `outcome` | REST | What happened |
 | --- | --- | --- |
 | `fired` | `201` | The session was created, or a reuse trigger's session followed up. `session` is it |
+| `script_queued` | `202` | A script trigger queued its run. `script_run` is it; its tool calls happen after the response |
 | `burst_notice` | `429` | The trigger went over its per-minute cap. `session` is the one burst-notice session it spawned instead; the session you asked for was **not** created |
-| `burst_suppressed` | `429` | The trigger is inside a burst. Nothing was created |
+| `burst_suppressed` | `429` | The trigger is inside a burst, or a script trigger has had its cap of runs in the last minute. Nothing was created |
 | `pending_session` | `409` | The trigger has `skip_if_pending_session` on and a session it spawned is still pending. `session` is that one |
 | `not_reusable` | `422` | A one-time reuse trigger whose target session is gone. Nothing fired |
 | `not_found` | `404` | No trigger with that id is on this plugin's allowlist |
-| `invalid_variables` | `422` | An unknown variable name, or a value that is too long |
+| `invalid_variables` | `422` | An unknown variable name, or a value that is too long. For a script trigger, also a missing required param, or a value that is not a string, number or boolean |
 | `not_invokable` | `422` | The trigger runs a workflow, so it takes no variables |
 | `error` | `422` | Firing failed on the Zimmer side, such as an agent root the catalog cannot resolve. The plugin gets a generic message and the detail goes to the WARN log. `session` is null unless the session was created before the failure |
 
