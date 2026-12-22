@@ -14,8 +14,10 @@
 #   [WorkerCpu] window=300s total=78% AgentSessionJob=41% SlackTriggerPollerJob=9% …
 #   [WorkerCpuCode] window=300s app/services/transcript_redactor.rb:redact=12% …
 #
-# Percentages are of one core. The code record is a sample: the stack is read at the end of
-# each look, so it is right on average and wrong for any one look.
+# Percentages are of one core. The code record is a sample. Only a thread that is running, or
+# waiting for its turn to, has its stack read: one that worked and then slept would blame the
+# line it sleeps on. What such threads used is listed as `asleep-by-then`, so the named lines
+# are to be compared with each other rather than added up.
 class WorkerCpuSampler
   LOOK_EVERY = 0.5
   REPORT_EVERY = 300
@@ -108,6 +110,8 @@ class WorkerCpuSampler
   end
 
   def code(thread)
+    return "asleep-by-then" unless thread.status == "run"
+
     thread.backtrace_locations(0, STACK_DEPTH)&.each do |frame|
       file = frame.path&.match(APP_CODE)&.[](1)
       return "#{file}:#{frame.base_label}" if file && !file.end_with?("worker_cpu_sampler.rb")

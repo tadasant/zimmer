@@ -71,6 +71,18 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     assert_match(%r{app/services/transcript_redactor\.rb:\w+=\d+}, @records.last[:body])
   end
 
+  test "a thread that is asleep when looked at does not blame the line it sleeps on" do
+    WorkerCpuSampler.unstub(:now)
+    @spun = Thread.new { sleep }
+    sleep 0.05
+    used = 0
+    sampler = WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { [ @spun ] }, cpu_time: ->(_thread) { used += 50 * MS })
+    3.times { sampler.look }
+    sampler.report
+
+    assert_match(/asleep-by-then=/, @records.last[:body])
+  end
+
   test "a look that fails is swallowed" do
     sampler = WorkerCpuSampler.new(exporter: -> { @exporter }, threads: -> { raise "boom" })
     assert_nothing_raised { sampler.look }
@@ -100,6 +112,7 @@ class WorkerCpuSamplerTest < ActiveSupport::TestCase
     thread = Object.new
     thread.define_singleton_method(:[]) { |_key| job }
     thread.define_singleton_method(:name) { name }
+    thread.define_singleton_method(:status) { "run" }
     thread.define_singleton_method(:backtrace_locations) { |*| nil }
     thread
   end
