@@ -55,6 +55,14 @@ module Mcp
       error_response("Not found: #{e.message}")
     rescue AASM::InvalidTransition => e
       error_response("Invalid state transition: #{e.message}")
+    rescue MCP::Server::RequestHandlerError, MCP::CancelledError
+      raise
+    rescue StandardError => e
+      # Left to itself the SDK answers "Internal error calling tool X" and drops the
+      # reason. Every caller here is authenticated and inside the operator's circle of
+      # trust, and an agent can only correct a call it can see the failure of.
+      raise MCP::Server::RequestHandlerError.new("Internal error calling tool #{tool_name}: #{e.message}", nil,
+        error_type: :internal_error, original_error: e)
     end
 
     def self.format_content(result)
