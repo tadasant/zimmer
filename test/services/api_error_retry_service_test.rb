@@ -407,7 +407,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :success, service.attempt_retry("/tmp/test-clone")
     assert_equal 1, resume_count
@@ -421,7 +420,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
     service.attempt_retry("/tmp/test-clone")
 
     assert_empty @mock_rate_limit_tracker.recorded_events,
@@ -442,7 +440,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { false }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :exhausted, service.attempt_retry("/tmp/test-clone")
     assert_equal ApiErrorRetryService::BUDGET.max, resume_count,
@@ -458,7 +455,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
     service.attempt_retry("/tmp/test-clone")
     @log_buffer.flush
 
@@ -532,7 +528,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { false }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     assert_equal :exhausted, service.attempt_retry("/tmp/test-clone")
     @log_buffer.flush
@@ -549,7 +544,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(_pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
     service.attempt_retry("/tmp/test-clone")
     @log_buffer.flush
 
@@ -760,8 +754,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    # Skip actual sleeps
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -796,7 +788,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -849,7 +840,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { pid == 103 }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -870,7 +860,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -921,7 +910,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -937,7 +925,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     end
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -955,7 +942,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -975,7 +961,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1030,7 +1015,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     setup_transcript_with_api_error("Internal server error", error_type: "api_error")
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     # Simulate the race condition: session changes to needs_input AFTER
     # wait_with_status_checks but BEFORE spawn
@@ -1126,7 +1110,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1143,7 +1126,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1162,7 +1144,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1187,7 +1168,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1214,7 +1194,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1238,7 +1217,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1260,7 +1238,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     service.attempt_retry("/tmp/test-clone")
 
@@ -1300,7 +1277,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     end
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1316,7 +1292,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     )
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1330,7 +1305,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     )
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1365,7 +1339,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     end
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1381,7 +1354,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     )
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1400,7 +1372,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1421,7 +1392,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 
@@ -1561,7 +1531,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service2 = create_service
-    service2.define_singleton_method(:sleep) { |_| }
 
     result2 = service2.attempt_retry("/tmp/test-clone")
 
@@ -1601,7 +1570,6 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     @mock_process_manager.running_hook = ->(pid) { true }
 
     service = create_service
-    service.define_singleton_method(:sleep) { |_| }
 
     result = service.attempt_retry("/tmp/test-clone")
 

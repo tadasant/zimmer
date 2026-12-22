@@ -759,7 +759,9 @@ class AuthRecoveryCoordinatorTest < ActiveSupport::TestCase
   test "rotate! reports rotation_in_flight rather than racing a rotation another process holds" do
     hold_pool_lock_elsewhere
 
-    result = AccountRotationService.new.rotate!(reason: "quota_exceeded", triggered_by: "session:1")
+    result = stub_const(ClaudeAccount, :POOL_LOCK_WAIT, 0.5.seconds) do
+      AccountRotationService.new.rotate!(reason: "quota_exceeded", triggered_by: "session:1")
+    end
 
     assert_not result[:success]
     assert_equal "rotation_in_flight", result[:reason]

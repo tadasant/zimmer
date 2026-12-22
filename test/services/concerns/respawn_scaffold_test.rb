@@ -16,13 +16,12 @@ class RespawnScaffoldTest < ActiveJob::TestCase
 
     attr_accessor :attempt_limit
 
-    def initialize(session, process_manager, log_buffer, on_sleep: nil, cli_adapter: nil, file_system: nil)
+    def initialize(session, process_manager, log_buffer, cli_adapter: nil, file_system: nil)
       @session = session
       @process_manager = process_manager
       @log_buffer = log_buffer
       @cli_adapter = cli_adapter
       @file_system = file_system
-      @on_sleep = on_sleep
       @slept = []
       @next_attempts = []
       @attempt_limit = 3
@@ -50,10 +49,10 @@ class RespawnScaffoldTest < ActiveJob::TestCase
       :retried
     end
 
-    # Record rather than actually sleep, so the tests run in milliseconds.
+    # Recorded on the way to VirtualWaits, which moves the clock instead of waiting.
     def sleep(seconds)
       @slept << seconds
-      @on_sleep&.call(seconds)
+      super
     end
   end
 
@@ -118,16 +117,10 @@ class RespawnScaffoldTest < ActiveJob::TestCase
   test "verify_process_running returns true once the process has been up for the threshold" do
     @process_manager.running_hook = ->(_pid) { true }
 
-    # The loop measures wall-clock elapsed time, so the stubbed sleep advances the
-    # clock instead of burning SUCCESS_THRESHOLD seconds of real time.
-    travel_to Time.current
-    host = TestHost.new(@session, @process_manager, @log_buffer,
-                        on_sleep: ->(seconds) { travel_to(Time.current + seconds, with_usec: true) })
-
-    assert host.verify(4242, 1)
+    assert @host.verify(4242, 1)
     # Ten half-second checks, not one early return: success is only declared after the
     # full stretch. Literals rather than the constant, so a broken threshold fails here.
-    assert_equal [ 0.5 ] * 10, host.slept
+    assert_equal [ 0.5 ] * 10, @host.slept
     assert_empty logged
   end
 
@@ -281,13 +274,10 @@ class RespawnScaffoldTest < ActiveJob::TestCase
   # respawn_and_verify — the loop all four services run once they decide to act
   # ============================================================================
 
-  # A host whose verification always succeeds without burning five real seconds.
+  # A host whose verification always succeeds.
   def verifying_host(cli_adapter: nil, file_system: nil)
     @process_manager.running_hook = ->(_pid) { true }
-    travel_to Time.current
-    TestHost.new(@session, @process_manager, @log_buffer,
-                 on_sleep: ->(seconds) { travel_to(Time.current + seconds, with_usec: true) },
-                 cli_adapter: cli_adapter, file_system: file_system)
+    TestHost.new(@session, @process_manager, @log_buffer, cli_adapter: cli_adapter, file_system: file_system)
   end
 
   test "respawn_and_verify records the process and reports success with the shared sentence" do

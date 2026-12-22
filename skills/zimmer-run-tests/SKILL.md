@@ -26,8 +26,8 @@ A PR is red if **any** job fails:
 | `lint` | `bin/rubocop -f github --parallel` | `rubocop-rails-omakase` |
 | `security` | `bin/brakeman --no-pager -q` | |
 | `verify_lockfile` | `bundle lock && git diff --exit-code Gemfile.lock` | Fails if `Gemfile.lock` is stale |
-| `test-unit` | `bin/rails db:test:prepare && bin/rails test` | Unit + integration. Postgres 16 + Redis 7 services |
-| `test-system` | `bin/rails test:system` | Capybara + headless Chrome. `PARALLEL_WORKERS=1` |
+| `test-unit` | `bin/rails db:test:prepare && bin/rails test` | Unit + integration, in four shards (`test/support/test_shard.rb`). Postgres 16 + Redis 7 services |
+| `test-system` | `bin/rails test:system` | Capybara + headless Chrome, in three shards. `PARALLEL_WORKERS=1` |
 | `schema_verify` | `bin/rails db:schema:verify` | Round-trips `db/schema.rb` against `db/migrate/`. Its own scratch Postgres 16 — it drops and recreates databases |
 | `retention_logic` | `ruby scripts/ghcr_retention_test.rb` | Pure Ruby, no Rails boot |
 | `docs_site` | `npm run build` in `docs/` | Astro Starlight build |

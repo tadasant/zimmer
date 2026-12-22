@@ -145,8 +145,8 @@ class ProcessDiagnosticsTest < ActiveSupport::TestCase
     diagnostics = ProcessDiagnostics.new(Process.pid)
     description = diagnostics.state_description
 
-    # Current process could be running (R) or sleeping (S)
-    assert_includes %w[running sleeping idle], description
+    # This process, or a thread of it, can be on the CPU (R), sleeping (S) or in a disk wait (D).
+    assert_includes [ "running", "sleeping", "idle", "uninterruptible sleep" ], description
   end
 
   # === Tests for process_tree method ===
