@@ -361,7 +361,7 @@ The iOS app decodes a board-visibility value it does not know as `visible`. A bu
 locally, and offers *Snooze* rather than *Put back on the board*. The server still filters the On
 board list, so a fresh load is right. Updating the app fixes it; nothing on the server can.
 
-### A row's long press in the iOS UI tests absorbs one accessibility timeout
+### A long press or an account-test drag in the iOS UI tests absorbs one accessibility timeout
 
 Before XCUITest presses anything, it asks SpringBoard which applications are focused, to check
 for a system alert in the way. On a loaded CI simulator that one call has hung for its full

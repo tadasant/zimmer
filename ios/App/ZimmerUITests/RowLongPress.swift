@@ -167,6 +167,13 @@ final class RowLongPressUITests: XCTestCase {
         })
     }
 
+    func test_a_query_of_the_app_that_times_out_still_fails() {
+        // The app not answering may be the app's fault, so only the question to SpringBoard counts.
+        XCTExpectFailure("a timeout that is not SpringBoard's is not absorbed") {
+            _ = absorbingAXIPCTimeout { XCTFail("Failed to get matching snapshots: Timed out while fetching attributes 'XC_kAXXCAttributeLabel'") }
+        }
+    }
+
     func test_an_action_that_records_nothing_is_clean() {
         XCTAssertTrue(absorbingAXIPCTimeout {}, "nothing recorded, nothing absorbed")
     }
