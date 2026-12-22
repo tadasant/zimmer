@@ -167,6 +167,23 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_empty requests
   end
 
+  test "shadow: a Slack that is briefly down is asked again, and given up on in the end" do
+    fast_route("shadow")
+    stub_fast_model(answer: { session_id: @worker.id, confidence: 0.9 })
+    SlackService.stubs(:get_message).raises(SlackService::TransientError.new("ratelimited"))
+    reply
+    decision = SlackFastRouteDecision.sole
+
+    assert_enqueued_with(job: SlackFastRouteDecisionJob) { SlackFastRouteDecisionJob.perform_now(decision.id) }
+    assert_equal "pending", decision.reload.outcome
+
+    job = SlackFastRouteDecisionJob.new(decision.id)
+    job.exception_executions = { "[SlackService::TransientError]" => 5 }
+    job.perform_now
+    assert_equal "unreadable", decision.reload.outcome
+    assert_match(/ratelimited/, decision.error)
+  end
+
   test "off, or a top-level message: no decision at all" do
     requests = stub_fast_model(answer: { session_id: @worker.id, confidence: 0.95 })
 

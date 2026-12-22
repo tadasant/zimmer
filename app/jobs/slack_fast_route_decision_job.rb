@@ -18,6 +18,13 @@ class SlackFastRouteDecisionJob < ApplicationJob
   # A message the job could not read back. Its own outcome, so it is not counted as an abstention.
   UNREADABLE = "the message could not be read, from the router's record or from Slack"
 
+  # Slack rate limiting or briefly down is worth waiting out: an unreadable row is final, and each one is
+  # a reply the measurement loses.
+  retry_on SlackService::TransientError, wait: :polynomially_longer, attempts: 6 do |job, error|
+    SlackFastRouteDecision.where(id: job.arguments.first, outcome: "pending")
+      .update_all(outcome: "unreadable", error: "#{UNREADABLE}: #{error.message}".truncate(500), updated_at: Time.current)
+  end
+
   def perform(decision_id)
     decision = SlackFastRouteDecision.find_by(id: decision_id)
     return if decision.nil? || decision.decided?
@@ -59,6 +66,8 @@ class SlackFastRouteDecisionJob < ApplicationJob
 
     author_id = raw.user.presence
     message(decision, text: raw.text.to_s, author_id: author_id, author_name: author_name(author_id))
+  rescue SlackService::TransientError
+    raise
   rescue SlackService::SlackError => e
     Rails.logger.warn("[SlackFastRouteDecisionJob] Could not read #{decision.channel_id}/#{decision.message_ts} from Slack: #{e.message}")
     nil
