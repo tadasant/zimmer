@@ -1773,14 +1773,14 @@ prove the build is unchanged. Three are in place:
 | `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^6`; the newest `svgo` still stops at `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
 
 **Override the package that asks for the vulnerable version when a newer major of it accepts the
-patched one.** The `domutils` advisory is patched through `css-select`, not through `domutils`.
+patched one.** The `domutils` advisories are patched through `css-select`, not through `domutils`.
 `domutils` 4 no longer exports `isTag` and its siblings, which `css-select` 5 calls through its
 default adapter, so forcing `domutils` alone makes those calls throw. The docs build stays green
 anyway, because `svgo` passes its own adapter. A passing build is not enough: call the overridden
 package directly.
 
 `css-select` 7 and `css-what` 8 are ESM-only. Astro imports them as ESM; loading `svgo` with `require`
-needs Node 22.12 or later, which is already what Astro 7 requires. Remove an override once the
+needs a Node that can `require` ESM, which the 22.12 minimum in Astro 7 already guarantees. Remove an override once the
 parent's own range allows the patched version.
 
 **A transitive gem Dependabot cannot patch is fixed with a conservative lock update.** Dependabot's
