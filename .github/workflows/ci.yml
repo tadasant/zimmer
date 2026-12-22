@@ -699,9 +699,9 @@ jobs:
 
   # The app, built for the simulator, launched and driven: the per-PR half of the UI suite.
   # Fork-guarded and path-filtered exactly like `ios`, and like it holds no credential.
-  # On pull requests only. On `main`, `ios-ui-tests.yml` runs every one of these tests on the same
-  # commit, and the hosted macOS runners are five for the whole account: a second copy here only
-  # keeps a pull request waiting for one.
+  # On pull requests only. On `main`, `ios-ui-tests.yml` runs every one of these tests after each
+  # merge that changes the app or its UI tests, and the hosted macOS runners are five for the whole
+  # account: a second copy here only keeps a pull request waiting for one.
   ios_smoke:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.ios-changes.outputs.ios == 'true' }}
     needs: ios-changes
@@ -713,8 +713,7 @@ jobs:
     # The headroom is for a pull request that touches several UI test files, whose classes the
     # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. So
     # this is the budget of `ios-ui-tests.yml`, which runs the same classes. A job cut off here
-    # fails `all-checks-pass`, but the run concludes `cancelled`, so on `main` it pages nobody
-    # (see Known limitations).
+    # fails `all-checks-pass`, though the run concludes `cancelled` (see Known limitations).
     timeout-minutes: 75
 
     steps:

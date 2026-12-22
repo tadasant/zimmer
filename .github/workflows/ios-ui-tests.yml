@@ -139,8 +139,9 @@ jobs:
       fail-fast: false
       # GitHub gives the whole account five macOS runners at a time. All four shards at once, with
       # the CarPlay drill beside them, held every one for some 40 minutes after each iOS merge, and
-      # pull requests waited that long for a Mac. Two at a time leaves runners for them; the suite
-      # takes longer to finish, and nobody is waiting on it.
+      # pull requests waited that long for a Mac. Two at a time leaves three, one of them the drill's
+      # and two for `ios` and TestFlight until those finish. The suite takes longer, and nobody is
+      # waiting on it.
       max-parallel: 2
       matrix:
         shard:
