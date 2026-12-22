@@ -106,8 +106,7 @@ module DecisionModels
     queue_challenger(record) if record && setting.challenger?
     response.with(call: record)
   rescue StandardError => e
-    Rails.logger.warn("[DecisionModels] #{feature} could not ask: #{e.class}: #{e.message}")
-    failed(setting&.provider, setting&.model, "#{e.class}: #{e.message}")
+    failed(setting&.provider, setting&.model, "#{feature}: #{e.class}: #{e.message}")
   end
 
   # Names the challenger the input was prepared for, so changing the setting before the job runs cannot
