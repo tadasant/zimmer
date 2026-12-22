@@ -62,6 +62,11 @@ TurnSource = Data.define(:surface, :modality, :client_version, :live_conversatio
   # follow-up or a scheduled prompt as a person waiting on the other end.
   const_set(:MACHINE_SURFACES, %w[trigger agent].freeze)
 
+  # Surfaces a person writes into and then waits on. Narrower than "not a machine":
+  # `api`, `mcp` and `unknown` are as likely to be a script as a person. Orders the
+  # `agents` queue (AgentSessionJob::PERSON_JOB_PRIORITY) and gates nothing.
+  const_set(:PERSON_SURFACES, %w[web ios carplay browser_extension slack].freeze)
+
   modality_labels = {
     "text" => "typed",
     "voice_dictation" => "voice dictation",
@@ -299,6 +304,8 @@ TurnSource = Data.define(:surface, :modality, :client_version, :live_conversatio
   end
 
   def machine? = TurnSource::MACHINE_SURFACES.include?(surface)
+
+  def person? = TurnSource::PERSON_SURFACES.include?(surface)
 
   # The stored shape — the `source_context` columns and metadata["last_turn_source"]
   # — and the order a note writes its attributes in.
