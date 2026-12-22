@@ -6,7 +6,7 @@
       "description": "Advance every running Outcomes Analyze All batch: reconcile in-flight analyses, spawn the next wave"
     },
     "cleanup_orphaned_sessions": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "CleanupOrphanedSessionsJob",
       "description": "Cleanup orphaned sessions every 5 minutes"
     },
@@ -21,7 +21,7 @@
       "description": "Poll GitHub PR status, CI, merge conflicts and comments for sessions with PR URLs"
     },
     "github_orphaned_pr_conflict_sweep": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "GithubOrphanedPrConflictSweepJob",
       "description": "Revive archived or failed sessions whose open PR has a merge conflict"
     },
@@ -31,52 +31,52 @@
       "description": "Clean up stale clone directories from archived sessions"
     },
     "elicitation_endpoint_health_check": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "ElicitationEndpointHealthCheckJob",
       "description": "Probe the MCP approval (elicitation) endpoint agents are pointed at"
     },
     "token_usage_ingestion": {
-      "cron": "*/10 * * * *",
+      "cron": "30 4-59/10 * * * *",
       "class": "TokenUsageIngestionJob",
       "description": "Sweep recent transcripts into the token-spend ledger"
     },
     "cycle_time_sweep": {
-      "cron": "*/15 * * * *",
+      "cron": "30 3-59/15 * * * *",
       "class": "CycleTimeSweepJob",
       "description": "Compute the Cycle Time row of every settled session hierarchy the archive hook missed, and backfill the last 60 days"
     },
     "pi_provider_key_sweep": {
-      "cron": "*/15 * * * *",
+      "cron": "30 4-59/15 * * * *",
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
     },
     "github_app_session_token_refresh": {
-      "cron": "*/10 * * * *",
+      "cron": "30 6-59/10 * * * *",
       "class": "GithubAppSessionTokenRefreshJob",
       "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     },
     "token_usage_backfill": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "TokenUsageBackfillJob",
       "description": "Sweep the whole transcript corpus into the ledger once, a slice at a time, so history needs no shell on the box"
     },
     "post_deploy_tasks": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "PostDeployTaskJob",
       "description": "Run the one-time post-deploy tasks in db/post_deploy, so an ops step ships with the deploy instead of needing a shell"
     },
     "experimental_flag_backfill": {
-      "cron": "*/15 * * * *",
+      "cron": "30 7-59/15 * * * *",
       "class": "ExperimentalFlagBackfillJob",
       "description": "Label pre-tracking sessions with what each experimental setting was, so the Costs experiment report has history"
     },
     "cli_status_refresh": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "CliStatusRefreshJob",
       "description": "Refresh CLI tool status cache (gh, claude, fly)"
     },
     "catalog_refresh": {
-      "cron": "*/15 * * * *",
+      "cron": "30 6-59/15 * * * *",
       "class": "CatalogRefreshJob",
       "description": "Refresh catalog repo (skills, servers, agent roots) from tadasant/zimmer-catalog"
     },
@@ -149,7 +149,7 @@
       "description": "Detect GitHub trigger conditions that have silently stopped keeping up and alert"
     },
     "trigger_poller_liveness_check": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "TriggerPollerLivenessCheckJob",
       "description": "Alert when the Slack or GitHub trigger poller has silently stopped polling"
     },
@@ -159,22 +159,22 @@
       "description": "Check schedule triggers and create sessions when due"
     },
     "refresh_mcp_oauth_tokens": {
-      "cron": "*/30 * * * *",
+      "cron": "30 13-59/30 * * * *",
       "class": "RefreshMcpOauthTokensJob",
       "description": "Proactively refresh MCP OAuth tokens before they expire"
     },
     "token_broker_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "TokenBrokerSweepJob",
       "description": "Revoke brokered session tokens left live at rest, retry failed revocations, expire the rest"
     },
     "refresh_x_oauth_tokens": {
-      "cron": "*/15 * * * *",
+      "cron": "30 8-59/15 * * * *",
       "class": "RefreshXOauthTokensJob",
       "description": "Proactively refresh X (Twitter) OAuth access tokens before they expire"
     },
     "transcript_archive": {
-      "cron": "*/10 * * * *",
+      "cron": "30 2-59/10 * * * *",
       "class": "TranscriptArchiveJob",
       "description": "Incrementally build/update transcript archive zip file"
     },
@@ -184,32 +184,32 @@
       "description": "Warm the Claude skills cache for follow-up prompt slash command typeahead"
     },
     "cleanup_expired_elicitations": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "CleanupExpiredElicitationsJob",
       "description": "Expire pending elicitations past their expiration time"
     },
     "cleanup_runtime_login_attempts": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "CleanupRuntimeLoginAttemptsJob",
       "description": "Reap orphaned UI login attempts and prune old terminal rows"
     },
     "log_retention": {
-      "cron": "*/10 * * * *",
+      "cron": "30 7-59/10 * * * *",
       "class": "LogRetentionJob",
       "description": "Delete log rows past their retention window, so the logs table is bounded by time rather than by fleet activity"
     },
     "transcript_purge": {
-      "cron": "8-59/10 * * * *",
+      "cron": "30 8-59/10 * * * *",
       "class": "TranscriptPurgeJob",
       "description": "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true"
     },
     "text_removal_sweep": {
-      "cron": "3-59/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "TextRemovalSweepJob",
       "description": "Restart a confirmed text removal whose job was lost, and expire previews nobody confirmed"
     },
     "transcript_copy": {
-      "cron": "5-59/10 * * * *",
+      "cron": "30 5-59/10 * * * *",
       "class": "TranscriptCopyJob",
       "description": "Copy transcripts of sessions archived a week ago to object storage, verified; deletes nothing and is off until a bucket is configured"
     },
@@ -234,7 +234,7 @@
       "description": "Update Claude Code CLI to the latest version"
     },
     "status_summary_backstop": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "StatusSummaryBackstopJob",
       "description": "Re-run a status-summary generation that never landed, for sessions already at rest"
     },
@@ -244,7 +244,7 @@
       "description": "Archive status-summary forks that were created and never given their summary prompt"
     },
     "quota_reset_checker": {
-      "cron": "*/15 * * * *",
+      "cron": "30 9-59/15 * * * *",
       "class": "QuotaResetCheckerJob",
       "description": "Check if quota-exceeded accounts have reset and restore them to active"
     },
@@ -269,27 +269,27 @@
       "description": "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot"
     },
     "slack_fast_route_scoring": {
-      "cron": "*/10 * * * *",
+      "cron": "30 9-59/10 * * * *",
       "class": "SlackFastRouteScoringJob",
       "description": "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message"
     },
     "spot_ceiling_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "SpotCeilingSweepJob",
       "description": "Pause running spot sessions when a quota window reaches its target, and resume them when it falls"
     },
     "spot_hold_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "SpotHoldSweepJob",
       "description": "Put held spot sessions back on the re-check ladder when their re-check never fired"
     },
     "stalled_start_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "StalledStartSweepJob",
       "description": "Re-enqueue the first turn of a session that has been waiting to start with no job behind it"
     },
     "stranded_sleep_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "StrandedSleepSweepJob",
       "description": "Resume a session asleep in waiting on a wake-up that can never fire"
     },
@@ -304,7 +304,7 @@
       "description": "Push the decisions the work backlog is waiting on to their owner, and renew the holds that reached them"
     },
     "burn_rate_recompute": {
-      "cron": "*/20 * * * *",
+      "cron": "30 17-59/20 * * * *",
       "class": "BurnRateRecomputeJob",
       "description": "Recompute the $/min burn rate of every harness+model combination from the token ledger"
     },
@@ -314,22 +314,22 @@
       "description": "Derive operating costs from Zimmer's own ledgers, rebuild the daily cost series and re-split the month"
     },
     "quota_capacity_calibration": {
-      "cron": "*/15 * * * *",
+      "cron": "30 14-59/15 * * * *",
       "class": "QuotaCapacityCalibrationJob",
       "description": "Re-estimate what each Claude quota window is worth in Opus dollars, from spend over that window"
     },
     "account_rebalance": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "AccountRebalanceJob",
       "description": "Move an idle Claude Code pool onto its best-scoring account once the prompt cache has expired"
     },
     "claude_usage_sampler": {
-      "cron": "*/15 * * * *",
+      "cron": "30 12-59/15 * * * *",
       "class": "ClaudeUsageSamplerJob",
       "description": "Sample the serving Claude account's quota, plus any spare whose reading has gone stale, so the pool average the spot gate decides on is fresh"
     },
     "refresh_runtime_auth_tokens": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "RefreshRuntimeAuthTokensJob",
       "description": "Proactively refresh runtime login-credential tokens before they expire (fans out per runtime)"
     },
@@ -364,12 +364,12 @@
       "description": "Apply, ratchet and undo one-off session memory boosts in the worker's cgroups (SessionMemoryBoost)"
     },
     "zombie_reaper": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "ZombieReaperJob",
       "description": "Reap zombie subprocesses left by agent sessions (defense in depth alongside tini init shim)"
     },
     "testflight_feedback_poll": {
-      "cron": "*/15 * * * *",
+      "cron": "30 13-59/15 * * * *",
       "class": "TestflightFeedbackPollJob",
       "description": "Pull new TestFlight crash (with crash logs) and screenshot feedback for the iOS app from App Store Connect"
     },
@@ -379,7 +379,7 @@
       "description": "Check public TLS certs (ao/obs hosts) and alert when expiry nears — catches broken auto-renewal"
     },
     "system_health_monitor": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "SystemHealthMonitorJob",
       "description": "Alert when the GoodJob queue backlog is critical, or a cron key has stopped producing jobs (sustained across checks)"
     },
@@ -416,7 +416,7 @@
       "description": "Advance every running Outcomes Analyze All batch: reconcile in-flight analyses, spawn the next wave"
     },
     "cleanup_orphaned_sessions": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "CleanupOrphanedSessionsJob",
       "description": "Cleanup orphaned sessions every 5 minutes"
     },
@@ -431,7 +431,7 @@
       "description": "Poll GitHub PR status, CI, merge conflicts and comments for sessions with PR URLs"
     },
     "github_orphaned_pr_conflict_sweep": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "GithubOrphanedPrConflictSweepJob",
       "description": "Revive archived or failed sessions whose open PR has a merge conflict"
     },
@@ -441,52 +441,52 @@
       "description": "Clean up stale clone directories from archived sessions"
     },
     "elicitation_endpoint_health_check": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "ElicitationEndpointHealthCheckJob",
       "description": "Probe the MCP approval (elicitation) endpoint agents are pointed at"
     },
     "token_usage_ingestion": {
-      "cron": "*/10 * * * *",
+      "cron": "30 4-59/10 * * * *",
       "class": "TokenUsageIngestionJob",
       "description": "Sweep recent transcripts into the token-spend ledger"
     },
     "cycle_time_sweep": {
-      "cron": "*/15 * * * *",
+      "cron": "30 3-59/15 * * * *",
       "class": "CycleTimeSweepJob",
       "description": "Compute the Cycle Time row of every settled session hierarchy the archive hook missed, and backfill the last 60 days"
     },
     "pi_provider_key_sweep": {
-      "cron": "*/15 * * * *",
+      "cron": "30 4-59/15 * * * *",
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
     },
     "github_app_session_token_refresh": {
-      "cron": "*/10 * * * *",
+      "cron": "30 6-59/10 * * * *",
       "class": "GithubAppSessionTokenRefreshJob",
       "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     },
     "token_usage_backfill": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "TokenUsageBackfillJob",
       "description": "Sweep the whole transcript corpus into the ledger once, a slice at a time, so history needs no shell on the box"
     },
     "post_deploy_tasks": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "PostDeployTaskJob",
       "description": "Run the one-time post-deploy tasks in db/post_deploy, so an ops step ships with the deploy instead of needing a shell"
     },
     "experimental_flag_backfill": {
-      "cron": "*/15 * * * *",
+      "cron": "30 7-59/15 * * * *",
       "class": "ExperimentalFlagBackfillJob",
       "description": "Label pre-tracking sessions with what each experimental setting was, so the Costs experiment report has history"
     },
     "cli_status_refresh": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "CliStatusRefreshJob",
       "description": "Refresh CLI tool status cache (gh, claude, fly)"
     },
     "catalog_refresh": {
-      "cron": "*/15 * * * *",
+      "cron": "30 6-59/15 * * * *",
       "class": "CatalogRefreshJob",
       "description": "Refresh catalog repo (skills, servers, agent roots) from tadasant/zimmer-catalog"
     },
@@ -559,7 +559,7 @@
       "description": "Detect GitHub trigger conditions that have silently stopped keeping up and alert"
     },
     "trigger_poller_liveness_check": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "TriggerPollerLivenessCheckJob",
       "description": "Alert when the Slack or GitHub trigger poller has silently stopped polling"
     },
@@ -569,22 +569,22 @@
       "description": "Check schedule triggers and create sessions when due"
     },
     "refresh_mcp_oauth_tokens": {
-      "cron": "*/30 * * * *",
+      "cron": "30 13-59/30 * * * *",
       "class": "RefreshMcpOauthTokensJob",
       "description": "Proactively refresh MCP OAuth tokens before they expire"
     },
     "token_broker_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "TokenBrokerSweepJob",
       "description": "Revoke brokered session tokens left live at rest, retry failed revocations, expire the rest"
     },
     "refresh_x_oauth_tokens": {
-      "cron": "*/15 * * * *",
+      "cron": "30 8-59/15 * * * *",
       "class": "RefreshXOauthTokensJob",
       "description": "Proactively refresh X (Twitter) OAuth access tokens before they expire"
     },
     "transcript_archive": {
-      "cron": "*/10 * * * *",
+      "cron": "30 2-59/10 * * * *",
       "class": "TranscriptArchiveJob",
       "description": "Incrementally build/update transcript archive zip file"
     },
@@ -594,32 +594,32 @@
       "description": "Warm the Claude skills cache for follow-up prompt slash command typeahead"
     },
     "cleanup_expired_elicitations": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "CleanupExpiredElicitationsJob",
       "description": "Expire pending elicitations past their expiration time"
     },
     "cleanup_runtime_login_attempts": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "CleanupRuntimeLoginAttemptsJob",
       "description": "Reap orphaned UI login attempts and prune old terminal rows"
     },
     "log_retention": {
-      "cron": "*/10 * * * *",
+      "cron": "30 7-59/10 * * * *",
       "class": "LogRetentionJob",
       "description": "Delete log rows past their retention window, so the logs table is bounded by time rather than by fleet activity"
     },
     "transcript_purge": {
-      "cron": "8-59/10 * * * *",
+      "cron": "30 8-59/10 * * * *",
       "class": "TranscriptPurgeJob",
       "description": "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true"
     },
     "text_removal_sweep": {
-      "cron": "3-59/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "TextRemovalSweepJob",
       "description": "Restart a confirmed text removal whose job was lost, and expire previews nobody confirmed"
     },
     "transcript_copy": {
-      "cron": "5-59/10 * * * *",
+      "cron": "30 5-59/10 * * * *",
       "class": "TranscriptCopyJob",
       "description": "Copy transcripts of sessions archived a week ago to object storage, verified; deletes nothing and is off until a bucket is configured"
     },
@@ -644,7 +644,7 @@
       "description": "Update Claude Code CLI to the latest version"
     },
     "status_summary_backstop": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "StatusSummaryBackstopJob",
       "description": "Re-run a status-summary generation that never landed, for sessions already at rest"
     },
@@ -654,7 +654,7 @@
       "description": "Archive status-summary forks that were created and never given their summary prompt"
     },
     "quota_reset_checker": {
-      "cron": "*/15 * * * *",
+      "cron": "30 9-59/15 * * * *",
       "class": "QuotaResetCheckerJob",
       "description": "Check if quota-exceeded accounts have reset and restore them to active"
     },
@@ -679,27 +679,27 @@
       "description": "Keep an idle Claude Code process booted for each router configuration in use (when Settings → Experimental turns it on) so a starting router session skips process boot"
     },
     "slack_fast_route_scoring": {
-      "cron": "*/10 * * * *",
+      "cron": "30 9-59/10 * * * *",
       "class": "SlackFastRouteScoringJob",
       "description": "Judge Slack fast-route choices the router did not judge itself, from where the router actually sent the message"
     },
     "spot_ceiling_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "SpotCeilingSweepJob",
       "description": "Pause running spot sessions when a quota window reaches its target, and resume them when it falls"
     },
     "spot_hold_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "SpotHoldSweepJob",
       "description": "Put held spot sessions back on the re-check ladder when their re-check never fired"
     },
     "stalled_start_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "StalledStartSweepJob",
       "description": "Re-enqueue the first turn of a session that has been waiting to start with no job behind it"
     },
     "stranded_sleep_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "StrandedSleepSweepJob",
       "description": "Resume a session asleep in waiting on a wake-up that can never fire"
     },
@@ -714,7 +714,7 @@
       "description": "Push the decisions the work backlog is waiting on to their owner, and renew the holds that reached them"
     },
     "burn_rate_recompute": {
-      "cron": "*/20 * * * *",
+      "cron": "30 17-59/20 * * * *",
       "class": "BurnRateRecomputeJob",
       "description": "Recompute the $/min burn rate of every harness+model combination from the token ledger"
     },
@@ -724,22 +724,22 @@
       "description": "Derive operating costs from Zimmer's own ledgers, rebuild the daily cost series and re-split the month"
     },
     "quota_capacity_calibration": {
-      "cron": "*/15 * * * *",
+      "cron": "30 14-59/15 * * * *",
       "class": "QuotaCapacityCalibrationJob",
       "description": "Re-estimate what each Claude quota window is worth in Opus dollars, from spend over that window"
     },
     "account_rebalance": {
-      "cron": "*/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "AccountRebalanceJob",
       "description": "Move an idle Claude Code pool onto its best-scoring account once the prompt cache has expired"
     },
     "claude_usage_sampler": {
-      "cron": "*/15 * * * *",
+      "cron": "30 12-59/15 * * * *",
       "class": "ClaudeUsageSamplerJob",
       "description": "Sample the serving Claude account's quota, plus any spare whose reading has gone stale, so the pool average the spot gate decides on is fresh"
     },
     "refresh_runtime_auth_tokens": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "RefreshRuntimeAuthTokensJob",
       "description": "Proactively refresh runtime login-credential tokens before they expire (fans out per runtime)"
     },
@@ -774,12 +774,12 @@
       "description": "Apply, ratchet and undo one-off session memory boosts in the worker's cgroups (SessionMemoryBoost)"
     },
     "zombie_reaper": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "ZombieReaperJob",
       "description": "Reap zombie subprocesses left by agent sessions (defense in depth alongside tini init shim)"
     },
     "testflight_feedback_poll": {
-      "cron": "*/15 * * * *",
+      "cron": "30 13-59/15 * * * *",
       "class": "TestflightFeedbackPollJob",
       "description": "Pull new TestFlight crash (with crash logs) and screenshot feedback for the iOS app from App Store Connect"
     },
@@ -789,7 +789,7 @@
       "description": "Check public TLS certs (ao/obs hosts) and alert when expiry nears — catches broken auto-renewal"
     },
     "system_health_monitor": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "SystemHealthMonitorJob",
       "description": "Alert when the GoodJob queue backlog is critical, or a cron key has stopped producing jobs (sustained across checks)"
     },
@@ -826,7 +826,7 @@
       "description": "Advance every running Outcomes Analyze All batch: reconcile in-flight analyses, spawn the next wave"
     },
     "cleanup_orphaned_sessions": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "CleanupOrphanedSessionsJob",
       "description": "Cleanup orphaned sessions every 5 minutes"
     },
@@ -841,7 +841,7 @@
       "description": "Poll GitHub PR status, CI, merge conflicts and comments for sessions with PR URLs"
     },
     "github_orphaned_pr_conflict_sweep": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "GithubOrphanedPrConflictSweepJob",
       "description": "Revive archived or failed sessions whose open PR has a merge conflict"
     },
@@ -851,37 +851,37 @@
       "description": "Clean up stale clone directories from archived sessions"
     },
     "cycle_time_sweep": {
-      "cron": "*/15 * * * *",
+      "cron": "30 3-59/15 * * * *",
       "class": "CycleTimeSweepJob",
       "description": "Compute the Cycle Time row of every settled session hierarchy the archive hook missed, and backfill the last 60 days"
     },
     "pi_provider_key_sweep": {
-      "cron": "*/15 * * * *",
+      "cron": "30 4-59/15 * * * *",
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
     },
     "github_app_session_token_refresh": {
-      "cron": "*/10 * * * *",
+      "cron": "30 6-59/10 * * * *",
       "class": "GithubAppSessionTokenRefreshJob",
       "description": "Refresh live sessions' GitHub App installation tokens before they expire; revoke those of sessions at rest or gone"
     },
     "post_deploy_tasks": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "PostDeployTaskJob",
       "description": "Run the one-time post-deploy tasks in db/post_deploy, so an ops step ships with the deploy instead of needing a shell"
     },
     "experimental_flag_backfill": {
-      "cron": "*/15 * * * *",
+      "cron": "30 7-59/15 * * * *",
       "class": "ExperimentalFlagBackfillJob",
       "description": "Label pre-tracking sessions with what each experimental setting was, so the Costs experiment report has history"
     },
     "cli_status_refresh": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "CliStatusRefreshJob",
       "description": "Refresh CLI tool status cache (gh, claude, fly)"
     },
     "catalog_refresh": {
-      "cron": "*/15 * * * *",
+      "cron": "30 6-59/15 * * * *",
       "class": "CatalogRefreshJob",
       "description": "Refresh catalog repo (skills, servers, agent roots) from tadasant/zimmer-catalog"
     },
@@ -944,22 +944,22 @@
       "description": "Check schedule triggers and create sessions when due"
     },
     "refresh_mcp_oauth_tokens": {
-      "cron": "*/30 * * * *",
+      "cron": "30 13-59/30 * * * *",
       "class": "RefreshMcpOauthTokensJob",
       "description": "Proactively refresh MCP OAuth tokens before they expire"
     },
     "token_broker_sweep": {
-      "cron": "*/5 * * * *",
+      "cron": "30 1-59/5 * * * *",
       "class": "TokenBrokerSweepJob",
       "description": "Revoke brokered session tokens left live at rest, retry failed revocations, expire the rest"
     },
     "refresh_x_oauth_tokens": {
-      "cron": "*/15 * * * *",
+      "cron": "30 8-59/15 * * * *",
       "class": "RefreshXOauthTokensJob",
       "description": "Proactively refresh X (Twitter) OAuth access tokens before they expire"
     },
     "transcript_archive": {
-      "cron": "*/10 * * * *",
+      "cron": "30 2-59/10 * * * *",
       "class": "TranscriptArchiveJob",
       "description": "Incrementally build/update transcript archive zip file"
     },
@@ -969,27 +969,27 @@
       "description": "Warm the Claude skills cache for follow-up prompt slash command typeahead"
     },
     "cleanup_expired_elicitations": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "CleanupExpiredElicitationsJob",
       "description": "Expire pending elicitations past their expiration time"
     },
     "log_retention": {
-      "cron": "*/10 * * * *",
+      "cron": "30 7-59/10 * * * *",
       "class": "LogRetentionJob",
       "description": "Delete log rows past their retention window, so the logs table is bounded by time rather than by fleet activity"
     },
     "transcript_purge": {
-      "cron": "8-59/10 * * * *",
+      "cron": "30 8-59/10 * * * *",
       "class": "TranscriptPurgeJob",
       "description": "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true"
     },
     "text_removal_sweep": {
-      "cron": "3-59/5 * * * *",
+      "cron": "30 3-59/5 * * * *",
       "class": "TextRemovalSweepJob",
       "description": "Restart a confirmed text removal whose job was lost, and expire previews nobody confirmed"
     },
     "transcript_copy": {
-      "cron": "5-59/10 * * * *",
+      "cron": "30 5-59/10 * * * *",
       "class": "TranscriptCopyJob",
       "description": "Copy transcripts of sessions archived a week ago to object storage, verified; deletes nothing and is off until a bucket is configured"
     },
@@ -1014,7 +1014,7 @@
       "description": "Update Claude Code CLI to the latest version"
     },
     "refresh_runtime_auth_tokens": {
-      "cron": "*/5 * * * *",
+      "cron": "30 4-59/5 * * * *",
       "class": "RefreshRuntimeAuthTokensJob",
       "description": "Proactively refresh runtime login-credential tokens before they expire (fans out per runtime)"
     },
@@ -1029,12 +1029,12 @@
       "description": "Destroy dead one-time wake-up triggers (archived target session, consumed-without-firing wake, or lapsed schedule)"
     },
     "zombie_reaper": {
-      "cron": "*/5 * * * *",
+      "cron": "30 2-59/5 * * * *",
       "class": "ZombieReaperJob",
       "description": "Reap zombie subprocesses left by agent sessions (defense in depth alongside tini init shim)"
     },
     "system_health_monitor": {
-      "cron": "*/2 * * * *",
+      "cron": "30 1-59/2 * * * *",
       "class": "SystemHealthMonitorJob",
       "description": "Alert when the GoodJob queue backlog is critical, or a cron key has stopped producing jobs (sustained across checks)"
     }

@@ -33,7 +33,7 @@
 # and photographs every key screen in both appearances: some 110 tests driven one at a time
 # and some 90 screenshots with a settle wait each, which outgrew a single hosted runner's
 # job. So `ios-ui-tests.yml`, on every merge to `main` that touches `ios/**` and on demand,
-# runs it as four shards and the CarPlay drill, on five simulators at once: each `--only` a comma-separated list
+# runs it as four shards and the CarPlay drill, a few at a time: each `--only` a comma-separated list
 # of `ZimmerUITests` classes, and all but one `--no-photos`, so the `simctl` photograph pass
 # that follows the tests runs once. test/config/ios_ui_test_shards_test.rb holds every class
 # to exactly one shard, and every class named is checked against the sources before the
