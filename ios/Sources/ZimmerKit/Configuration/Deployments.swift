@@ -76,6 +76,9 @@ public struct Deployment: Codable, Hashable, Sendable, Identifiable {
         id == Self.migratedID ? "zimmer.edge-access-token" : "zimmer.edge-access-token.\(id)"
     }
 
+    /// The notification that reminds the person to renew its edge login (`EdgeRenewalReminder`).
+    public var edgeReminderID: String { "edge-renewal.\(id)" }
+
     /// The prefix every UserDefaults key of this deployment's carries: none for the migrated one,
     /// whose keys are the ones the single-deployment app wrote.
     public var defaultsPrefix: String {

@@ -1,23 +1,37 @@
 import Foundation
 
+/// A renewal that gained nothing: the handoff brought back a token that ends no later than the one before.
+public struct FutileRenewal: Codable, Equatable, Sendable {
+    /// When the token it left the phone with ends.
+    public let expiry: Date
+    /// Whether the session is long enough to remind about (`EdgeRenewalReminder`). Kept here because a
+    /// token re-issued with the same expiry looks short-lived itself.
+    public let isLongLived: Bool
+
+    public init(expiry: Date, isLongLived: Bool) {
+        self.expiry = expiry
+        self.isLongLived = isLongLived
+    }
+}
+
 /// Where the edge's JWT lives between launches. The app's is the Keychain.
 public protocol EdgeTokenStore: Sendable {
     func load() -> String?
     func save(_ token: String?)
-    /// The expiry of a token that renewing ahead of time did not move on; nil when there is none.
-    func loadFutileRenewal() -> Date?
-    func saveFutileRenewal(_ expiry: Date?)
+    /// The last renewal, if it gained nothing.
+    func loadFutileRenewal() -> FutileRenewal?
+    func saveFutileRenewal(_ renewal: FutileRenewal?)
 }
 
 public final class InMemoryEdgeTokenStore: EdgeTokenStore, @unchecked Sendable {
     private let lock = NSLock()
     private var value: String?
-    private var futileRenewal: Date?
+    private var futileRenewal: FutileRenewal?
     public init(_ value: String? = nil) { self.value = value }
     public func load() -> String? { lock.withLock { value } }
     public func save(_ token: String?) { lock.withLock { value = token } }
-    public func loadFutileRenewal() -> Date? { lock.withLock { futileRenewal } }
-    public func saveFutileRenewal(_ expiry: Date?) { lock.withLock { futileRenewal = expiry } }
+    public func loadFutileRenewal() -> FutileRenewal? { lock.withLock { futileRenewal } }
+    public func saveFutileRenewal(_ renewal: FutileRenewal?) { lock.withLock { futileRenewal = renewal } }
 }
 
 /// The edge login: the phone's own Cloudflare Access credential for the app host.
@@ -42,7 +56,7 @@ public final class InMemoryEdgeTokenStore: EdgeTokenStore, @unchecked Sendable {
 /// Access may answer an early handoff with the JWT the phone already holds, or one that ends no later:
 /// it documents issuing a new one when the old one expires. Asking again would only open the sheet for
 /// nothing on every visit, so once a renewal gains nothing the next waits until the JWT has expired or is
-/// refused (`renewalIsHeld`). `EdgeRenewalReminder` then speaks at the expiry instead of ahead of it.
+/// refused (`futileRenewal`). `EdgeRenewalReminder` then speaks at the expiry instead of ahead of it.
 public actor CloudflareAccessCredential: EdgeCredential {
     public static let callbackScheme = "com.tadasant.zimmer"
     public static let callbackPath = "/access/callback"
@@ -86,13 +100,14 @@ public actor CloudflareAccessCredential: EdgeCredential {
     public func needsLogin() -> Bool {
         let now = now()
         guard let token = store.load(), let expiry = Self.expiry(of: token), expiry > now else { return true }
-        return Self.isDue(token, now: now) && !renewalIsHeld()
+        return Self.isDue(token, now: now) && futileRenewal() == nil
     }
 
-    /// Whether renewing the stored JWT ahead of its expiry has already been tried and gained nothing.
-    public func renewalIsHeld() -> Bool {
-        guard let expiry = store.load().flatMap(Self.expiry(of:)) else { return false }
-        return store.loadFutileRenewal() == expiry
+    /// The renewal that left the phone with the stored JWT, if it gained nothing.
+    public func futileRenewal() -> FutileRenewal? {
+        guard let renewal = store.loadFutileRenewal(),
+              renewal.expiry == store.load().flatMap(Self.expiry(of:)) else { return nil }
+        return renewal
     }
 
     /// How long before its expiry a JWT is due for renewal: a quarter of its life (`exp` − `iat`), a week
@@ -102,12 +117,20 @@ public actor CloudflareAccessCredential: EdgeCredential {
         return min(refreshWindow, max(0, expiry.timeIntervalSince(issued)) * refreshFraction)
     }
 
-    /// Whether a handoff moved the renewal on: its JWT is not itself due, and when it replaces one that
-    /// was due, it ends later than that one.
-    private static func gained(_ jwt: String, over old: String?, now: Date) -> Bool {
-        if isDue(jwt, now: now) { return false }
-        guard let old, isDue(old, now: now), let oldExpiry = expiry(of: old), let newExpiry = expiry(of: jwt) else { return true }
-        return newExpiry > oldExpiry
+    /// What to remember of a handoff that brought back `new`: nil when it moved the renewal on, which is a
+    /// JWT that is not itself due and ends later than the one it replaces.
+    private func futileRenewal(leaving new: String) -> FutileRenewal? {
+        guard let expiry = Self.expiry(of: new) else { return nil }
+        let old = store.load()
+        let endsLater = old.flatMap(Self.expiry(of:)).map { expiry > $0 } ?? true
+        if endsLater, !Self.isDue(new, now: now()) { return nil }
+        let isLongLived = Self.isLongLived(new) || old.map(Self.isLongLived) == true || futileRenewal()?.isLongLived == true
+        return FutileRenewal(expiry: expiry, isLongLived: isLongLived)
+    }
+
+    /// Whether a JWT gets the full week's window: one that lives 28 days or more.
+    static func isLongLived(_ jwt: String) -> Bool {
+        renewalWindow(of: jwt) == refreshWindow
     }
 
     private static func isDue(_ jwt: String, now: Date) -> Bool {
@@ -136,9 +159,9 @@ public actor CloudflareAccessCredential: EdgeCredential {
         inFlight = task
         defer { inFlight = nil }
         let token = try await task.value
-        let gained = Self.gained(token, over: store.load(), now: now())
+        let futile = futileRenewal(leaving: token)
         store.save(token)
-        store.saveFutileRenewal(gained ? nil : Self.expiry(of: token))
+        store.saveFutileRenewal(futile)
         return token
     }
 
@@ -185,7 +208,7 @@ public actor CloudflareAccessCredential: EdgeCredential {
 
 /// When the phone reminds its person to open Zimmer, so the edge credential is renewed for the car, which
 /// cannot renew it: an hour into the renewal window, by which time any open of the phone's screen asks to
-/// renew it. When that has been tried and gained nothing (`CloudflareAccessCredential.renewalIsHeld`),
+/// renew it. When that has been tried and gained nothing (`FutileRenewal`),
 /// opening Zimmer early does not help, so the reminder comes just after the expiry, when it does.
 /// The date follows from the credential alone, so scheduling it again after every read changes nothing, and
 /// a renewal moves it to the new credential's.
@@ -211,11 +234,11 @@ public struct EdgeRenewalReminder: Equatable, Sendable {
 
     /// Nil with no credential or a short-lived one, or once the moment has passed: the car says to sign in
     /// on the phone if it is refused.
-    public static func next(token: String?, renewalIsHeld: Bool, now: Date = Date()) -> EdgeRenewalReminder? {
+    public static func next(token: String?, futileRenewal: FutileRenewal?, now: Date = Date()) -> EdgeRenewalReminder? {
         guard let token, let expiry = CloudflareAccessCredential.expiry(of: token),
-              CloudflareAccessCredential.renewalWindow(of: token) == CloudflareAccessCredential.refreshWindow
+              futileRenewal?.isLongLived ?? CloudflareAccessCredential.isLongLived(token)
         else { return nil }
-        let reminder = renewalIsHeld
+        let reminder = futileRenewal != nil
             ? EdgeRenewalReminder(date: expiry.addingTimeInterval(afterExpiry), reason: .ended)
             : EdgeRenewalReminder(date: expiry.addingTimeInterval(into - CloudflareAccessCredential.refreshWindow), reason: .endsInAWeek)
         return reminder.date > now ? reminder : nil

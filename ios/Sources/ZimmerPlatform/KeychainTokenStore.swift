@@ -64,7 +64,7 @@ public final class KeychainTokenStore: TokenStore, @unchecked Sendable {
 }
 
 /// One deployment's Cloudflare Access JWT, kept apart from Zimmer's own tokens, under that
-/// deployment's own account (`Deployment.edgeAccount`), with the expiry renewing early did not move beside it.
+/// deployment's own account (`Deployment.edgeAccount`), with the last renewal beside it if it gained nothing.
 public final class KeychainEdgeTokenStore: EdgeTokenStore, @unchecked Sendable {
     private let item: KeychainItem
     private let futileRenewal: KeychainItem
@@ -82,12 +82,12 @@ public final class KeychainEdgeTokenStore: EdgeTokenStore, @unchecked Sendable {
         item.write(token.map { Data($0.utf8) })
     }
 
-    public func loadFutileRenewal() -> Date? {
-        futileRenewal.read().flatMap { try? JSONDecoder().decode(Date.self, from: $0) }
+    public func loadFutileRenewal() -> FutileRenewal? {
+        futileRenewal.read().flatMap { try? JSONDecoder().decode(FutileRenewal.self, from: $0) }
     }
 
-    public func saveFutileRenewal(_ expiry: Date?) {
-        futileRenewal.write(expiry.flatMap { try? JSONEncoder().encode($0) })
+    public func saveFutileRenewal(_ renewal: FutileRenewal?) {
+        futileRenewal.write(renewal.flatMap { try? JSONEncoder().encode($0) })
     }
 }
 #endif

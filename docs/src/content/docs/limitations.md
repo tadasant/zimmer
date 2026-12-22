@@ -330,8 +330,9 @@ phone. A phone that never shows Zimmer's screen for the last week of those 30 da
 refused at the edge, before Rails or its logs see it, and the call log the app would send about it is
 refused too. The app schedules a notification for an hour into that last week to say so, which helps only if
 notifications are allowed for Zimmer, and only for the deployment in front on the phone. The phone
-asks for the renewal once each time Zimmer comes to the front, so a sheet closed unfinished is asked
-for again on the next visit, not at once. The car says *Sign in on your phone* rather than retrying, and
+asks to renew early once each time Zimmer comes to the front, so a sheet closed unfinished is asked
+for again on the next visit. Once the credential has lapsed there is no such limit: closing the sheet
+lets the next refused request open it again. The car says *Sign in on your phone* rather than retrying, and
 opening Zimmer on the phone renews it. The *Ask Zimmer* shortcut is refused the same way, and says to
 open the app and sign in.
 
@@ -347,7 +348,7 @@ car is refused from then until Zimmer is next opened on the phone. The notificat
 after the expiry to say so. Ending the Access session first might force a new credential; that is
 untested, and could bring back the Google login.
 
-This is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
+A lapsed credential is the inferred cause of the CarPlay Live Mode outage of 2026-11-26: no request from that attempt
 reached production, and two code reads found nothing in the Live changes of the days before that could
 stop a call. It is inferred, not observed, because nothing outside the phone records an edge refusal of
 the app host. Cloudflare's Access logs would, and they are not readable from this repository.

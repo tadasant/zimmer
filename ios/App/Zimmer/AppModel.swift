@@ -1385,7 +1385,7 @@ final class AppModel: ObservableObject {
         guard let edge = connection.edge else { edgeExpiry = nil; return }
         let token = await edge.headers()["cf-access-token"]
         edgeExpiry = token.flatMap(CloudflareAccessCredential.expiry(of:))
-        remindToRenewEdge(EdgeRenewalReminder.next(token: token, renewalIsHeld: await edge.renewalIsHeld()))
+        remindToRenewEdge(EdgeRenewalReminder.next(token: token, futileRenewal: await edge.futileRenewal()))
     }
 
     /// The reminder for this deployment's edge credential, when it is not the one already asked for.
@@ -1398,7 +1398,7 @@ final class AppModel: ObservableObject {
         guard edgeReminder != .some(reminder) else { return }
         edgeReminder = .some(reminder)
         let center = UNUserNotificationCenter.current()
-        let id = "edge-renewal.\(deployment.id)"
+        let id = deployment.edgeReminderID
         center.removePendingNotificationRequests(withIdentifiers: [id])
         guard let reminder else { return }
         let content = UNMutableNotificationContent()

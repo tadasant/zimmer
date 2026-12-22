@@ -95,7 +95,7 @@ struct SettingsView: View {
                             } header: {
                                 Text("Edge sign-in")
                             } footer: {
-                                Text("The app host sits behind an access proxy with its own sign-in. It renews itself a day before it expires.")
+                                Text("The app host sits behind an access proxy with its own sign-in. Zimmer asks you to renew it before it expires, or once it has expired if renewing early gains nothing.")
                             }
                         }
                         serverSettings

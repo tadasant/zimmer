@@ -283,11 +283,11 @@ final class CloudflareAccessCredentialTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let expiry = now.addingTimeInterval(30 * 86_400)
         let token = Fixtures.jwt(exp: expiry, issued: now)
-        let date = EdgeRenewalReminder.next(token: token, renewalIsHeld: false, now: now)
+        let date = EdgeRenewalReminder.next(token: token, futileRenewal: nil, now: now)
         XCTAssertEqual(date, EdgeRenewalReminder(date: expiry.addingTimeInterval(-7 * 86_400 + 3_600), reason: .endsInAWeek))
-        XCTAssertEqual(EdgeRenewalReminder.next(token: token, renewalIsHeld: false, now: now.addingTimeInterval(86_400)), date, "the same moment, asked later")
-        XCTAssertNil(EdgeRenewalReminder.next(token: token, renewalIsHeld: false, now: expiry.addingTimeInterval(-6 * 86_400)), "inside the window, past the moment")
-        XCTAssertNil(EdgeRenewalReminder.next(token: nil, renewalIsHeld: false, now: now))
+        XCTAssertEqual(EdgeRenewalReminder.next(token: token, futileRenewal: nil, now: now.addingTimeInterval(86_400)), date, "the same moment, asked later")
+        XCTAssertNil(EdgeRenewalReminder.next(token: token, futileRenewal: nil, now: expiry.addingTimeInterval(-6 * 86_400)), "inside the window, past the moment")
+        XCTAssertNil(EdgeRenewalReminder.next(token: nil, futileRenewal: nil, now: now))
     }
 
     /// Once renewing early has gained nothing, opening Zimmer helps only after the expiry, so that is when
@@ -296,18 +296,54 @@ final class CloudflareAccessCredentialTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let expiry = now.addingTimeInterval(6 * 86_400)
         let token = Fixtures.jwt(exp: expiry, issued: expiry.addingTimeInterval(-30 * 86_400))
-        XCTAssertEqual(EdgeRenewalReminder.next(token: token, renewalIsHeld: true, now: now),
+        XCTAssertEqual(EdgeRenewalReminder.next(token: token, futileRenewal: FutileRenewal(expiry: expiry, isLongLived: true), now: now),
                        EdgeRenewalReminder(date: expiry.addingTimeInterval(60), reason: .ended))
-        XCTAssertNil(EdgeRenewalReminder.next(token: token, renewalIsHeld: true, now: expiry.addingTimeInterval(61)))
+        XCTAssertNil(EdgeRenewalReminder.next(token: token, futileRenewal: FutileRenewal(expiry: expiry, isLongLived: true), now: expiry.addingTimeInterval(61)))
+    }
+
+    /// Access re-issues the token with the same expiry: the new one looks short-lived, and the reminder
+    /// still comes. A second handoff that gains nothing changes neither the hold nor the reminder.
+    func testAReissuedTokenWithTheSameExpiryKeepsTheHoldAndTheReminder() async throws {
+        let access = FakeAccess(lifetime: 30 * day, early: .newTokenSameExpiry)
+        let store = InMemoryEdgeTokenStore()
+        let edge = CloudflareAccessCredential(apiBaseURL: Fixtures.appHost, store: store,
+                                              presenter: { access.present($0) }, now: { access.now })
+        try await edge.login()
+        let expiry = access.start.addingTimeInterval(30 * day)
+        for moment in [24 * day, 25 * day] {
+            access.advance(to: moment)
+            try await edge.login()
+            let futile = await edge.futileRenewal()
+            XCTAssertEqual(futile, FutileRenewal(expiry: expiry, isLongLived: true))
+            XCTAssertEqual(EdgeRenewalReminder.next(token: store.load(), futileRenewal: futile, now: access.now),
+                           EdgeRenewalReminder(date: expiry.addingTimeInterval(60), reason: .ended))
+        }
+        access.advance(to: 29.9 * day)
+        let asksAgain = await edge.needsLogin()
+        XCTAssertFalse(asksAgain)
+    }
+
+    /// A short session's hold does not bring a daily reminder with it.
+    func testAShortLivedCredentialIsNotRemindedAboutOnceRenewingEarlyGainedNothing() async throws {
+        let access = FakeAccess(lifetime: 24 * hour)
+        let store = InMemoryEdgeTokenStore()
+        let edge = CloudflareAccessCredential(apiBaseURL: Fixtures.appHost, store: store,
+                                              presenter: { access.present($0) }, now: { access.now })
+        try await edge.login()
+        access.advance(to: 20 * hour)
+        try await edge.login()
+        let futile = await edge.futileRenewal()
+        XCTAssertEqual(futile?.isLongLived, false)
+        XCTAssertNil(EdgeRenewalReminder.next(token: store.load(), futileRenewal: futile, now: access.now))
     }
 
     /// A deployment with short sessions would otherwise be reminded every day or every few.
     func testAShortLivedCredentialIsNotRemindedAbout() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         for days in [1.0, 7, 14] {
-            XCTAssertNil(EdgeRenewalReminder.next(token: Fixtures.jwt(exp: now.addingTimeInterval(days * 86_400), issued: now), renewalIsHeld: false, now: now))
+            XCTAssertNil(EdgeRenewalReminder.next(token: Fixtures.jwt(exp: now.addingTimeInterval(days * 86_400), issued: now), futileRenewal: nil, now: now))
         }
-        XCTAssertNil(EdgeRenewalReminder.next(token: Fixtures.jwt(exp: now.addingTimeInterval(30 * 86_400)), renewalIsHeld: false, now: now), "no iat")
+        XCTAssertNil(EdgeRenewalReminder.next(token: Fixtures.jwt(exp: now.addingTimeInterval(30 * 86_400)), futileRenewal: nil, now: now), "no iat")
     }
 
     /// Removing a deployment forgets the held-back renewal with the token.
@@ -327,7 +363,7 @@ final class CloudflareAccessCredentialTests: XCTestCase {
     func testARefusalStillSignsInWhileARenewalIsHeldBack() async {
         let due = Fixtures.jwt(exp: Date().addingTimeInterval(3_600), issued: Date().addingTimeInterval(-23 * 3_600))
         let store = InMemoryEdgeTokenStore(due)
-        store.saveFutileRenewal(CloudflareAccessCredential.expiry(of: due))
+        store.saveFutileRenewal(CloudflareAccessCredential.expiry(of: due).map { FutileRenewal(expiry: $0, isLongLived: false) })
         let edge = credential(store: store, presenter: handoffPresenter(token: goodJWT, opened: OpenedURLs()))
         let heldBack = await edge.needsLogin()
         XCTAssertFalse(heldBack)

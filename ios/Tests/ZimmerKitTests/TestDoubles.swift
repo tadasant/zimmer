@@ -57,8 +57,8 @@ enum Fixtures {
         ]
     )
 
-    /// A JWT-shaped string with the given `exp` (unsigned; the app never checks signatures).
-    /// An Access JWT. `issued` is its `iat`, which Access always sends; nil leaves the claim out.
+    /// An Access JWT ending at `exp` (unsigned; the app never checks signatures). `issued` is its `iat`,
+    /// which Access always sends; nil leaves the claim out.
     static func jwt(exp: Date, issued: Date? = nil) -> String {
         func b64(_ object: [String: Any]) -> String {
             try! JSONSerialization.data(withJSONObject: object).base64EncodedString()
