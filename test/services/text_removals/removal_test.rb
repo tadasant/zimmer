@@ -106,6 +106,8 @@ class TextRemovals::RemovalTest < ActiveSupport::TestCase
     removal.confirm!(by: "test", expected_count: removal.match_count)
     TextRemovalJob.perform_now(removal.id)
     assert_equal [], removal.reload.locators
+    assert removal.finished?
+    assert_not_leaked(/4111|731/, removal.attributes.to_json, ids: [ removal.id, @session.id ])
   end
 
   test "nothing about the value reaches the log or the job" do

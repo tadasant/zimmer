@@ -18,9 +18,14 @@ module TextRemovalLeakAssertions
   # @param pattern [Regexp] the value, or any part of it
   # @param text [String] a record as JSON, a page, a log
   # @param ids [Array<Integer>] the database ids that belong in +text+
-  # @param paths [Array<String>] temporary directories that belong in it
+  # @param paths [Array<String>] temporary directories that belong in it, as they are or
+  #   as the dashed name Claude Code gives a project directory
   def assert_not_leaked(pattern, text, ids:, paths: [])
-    searched = paths.reduce(text) { |rest, path| rest.gsub(path, "<path>") }.gsub(MACHINE_MADE, "<machine-made>")
+    raise ArgumentError, "name the ids that belong in the text" if ids.empty?
+    raise ArgumentError, "a path cannot be blank" if paths.any?(&:blank?)
+
+    searched = paths.flat_map { |path| [ path, path.gsub(/[^a-zA-Z0-9]/, "-") ] }.reduce(text) { |rest, path| rest.gsub(path, "<path>") }
+    searched = searched.gsub(MACHINE_MADE, "<machine-made>")
     searched = searched.gsub(/(?<!\d)(?:#{ids.map { |id| Integer(id) }.join("|")})(?!\d)/, "<id>")
     assert_no_match(pattern, searched)
   end

@@ -27,10 +27,15 @@ class TextRemovalLeakAssertionsTest < ActiveSupport::TestCase
   end
 
   test "nor are the other tokens Zimmer makes up" do
-    [ "job_id: 20f63a1e-cab6-4a07-966c-741353b22731", %("digest":"#{"4111" * 16}"), "/assets/turbo.min-8a731f53.js", "/tmp/d20261222-7315-x/clone" ].each do |text|
+    [ "job_id: 20f63a1e-cab6-4a07-966c-741353b22731", %("digest":"#{"4111" * 16}"), "/assets/turbo.min-8a731f53.js", "/tmp/d20261222-7315-x/clone", "projects/-tmp-d20261222-7315-x-clone/a.jsonl" ].each do |text|
       assert_match(VALUE, text)
       check(text)
     end
+  end
+
+  test "it refuses to search with nothing to blank by, which would break up the text" do
+    assert_raises(ArgumentError) { assert_not_leaked(VALUE, "731", ids: []) }
+    assert_raises(ArgumentError) { assert_not_leaked(VALUE, "731", ids: [ SESSION_ID ], paths: [ "" ]) }
   end
 
   test "the value is found in every field that could hold it, beside ids and times that contain it" do
