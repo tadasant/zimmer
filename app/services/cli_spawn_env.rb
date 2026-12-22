@@ -458,10 +458,36 @@ module CliSpawnEnv
   # @param working_dir [String] the session's working directory
   # @return [Array<String>] argv to hand Process.spawn
   # @raise [SessionUid::Unavailable] when the session is in scope and cannot be isolated
+  # @raise [NoBuiltinTools::Refused] when the session must have no built-in tools and this
+  #   runtime cannot be started without them
   def confine_session_command(command, working_dir)
+    session = session_without_builtin_tools
+    command = without_builtin_tools(command, working_dir, session) if session
     context = take_session_uid_context(working_dir)
     inner = context ? SessionUid.wrap(command, uid: context.uid) : SessionUid.strip_capabilities(command)
     apply_session_memory_cgroup(inner)
+  end
+
+  # The session this adapter is spawning for, when it is on a root whose sessions get no
+  # built-in tools (NoBuiltinTools). Nil otherwise, without a query when no root is named.
+  #
+  # `@spawn_session` is for a caller with no row to look up: WarmProcessPool's template.
+  #
+  # @return [Session, nil]
+  # @raise [NoBuiltinTools::Refused] when there is no telling which root this is for, or
+  #   the adapter cannot start its runtime without tools
+  def session_without_builtin_tools
+    return nil unless NoBuiltinTools.configured?
+
+    session = @spawn_session || Session.find_by(id: @zimmer_session_id.to_s[/\A\d+\z/])
+    if session.nil?
+      raise NoBuiltinTools::Refused, "no session row for #{@zimmer_session_id.inspect}, so there is no telling whether " \
+        "#{NoBuiltinTools::ROOTS} names its agent root"
+    end
+    return nil unless NoBuiltinTools.applies_to?(session)
+    raise NoBuiltinTools::Refused, NoBuiltinTools.refusal_message(session) unless self.class.can_disable_builtin_tools?
+
+    session
   end
 
   # Give an isolated session its own HOME (and the rest of SessionUid.apply_env), after

@@ -492,7 +492,8 @@ module WarmProcessPool
         model: template.config&.dig("model"),
         stdout_path: stdout_path,
         env_file: env_file,
-        auto_compact_window: template.auto_compact_window
+        auto_compact_window: template.auto_compact_window,
+        template: template
       )
 
       entry = Entry.new(
@@ -617,7 +618,10 @@ module WarmProcessPool
         "hooks" => Array(session.catalog_hooks).map(&:to_s).sort,
         "plugins" => Array(session.catalog_plugins).map(&:to_s).sort,
         "effort" => session.effort_override.presence,
-        "auto_compact_window" => session.auto_compact_window
+        "auto_compact_window" => session.auto_compact_window,
+        # Fixed by the argv, so a process with built-in tools must never serve a session
+        # that is to have none.
+        "no_builtin_tools" => NoBuiltinTools.applies_to?(session)
       }
     end
 

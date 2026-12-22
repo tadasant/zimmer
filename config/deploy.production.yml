@@ -187,6 +187,12 @@ env:
     # above). The entrypoint reads it to decide whether to start an inner dockerd,
     # and refuses if the container turns out not to be user-namespaced.
     ZIMMER_NESTED_DOCKER: "<%= nested_docker ? "1" : "0" %>"
+<% no_builtin_tools_roots = ENV.fetch("ZIMMER_NO_BUILTIN_TOOLS_ROOTS", "").strip %>
+<% unless no_builtin_tools_roots.empty? %>
+    # Agent roots whose sessions start with no shell, file or web tools (NoBuiltinTools).
+    # Both roles: web refuses an unsupported runtime at creation, the worker spawns.
+    ZIMMER_NO_BUILTIN_TOOLS_ROOTS: <%= no_builtin_tools_roots.to_json %>
+<% end %>
 <% if session_uid_root %>
     # See the header. ROOTS limits isolation to the listed agent roots (a canary);
     # DOCKER hands isolated sessions the nested Docker socket, which voids the boundary.

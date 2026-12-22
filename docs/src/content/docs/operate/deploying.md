@@ -558,6 +558,34 @@ The modes the worker tightened (and web, the first time it runs git in an isolat
 as when it prepares an unarchive) — `/home/rails` at 0711, the app's files at 0700 or 0600 — all still
 let uid 1000 in, so nothing else needs undoing.
 
+## Agent roots without built-in tools
+
+Some agent roots only read and report through MCP servers. `ZIMMER_NO_BUILTIN_TOOLS_ROOTS` names
+them, comma-separated, and their sessions start with no shell, no file access and no web tools. They
+get the MCP servers attached to the session and the ones Zimmer injects, and no others: a server in
+the repository's own `.mcp.json` is dropped.
+
+It is **unset by default**, and unset changes nothing. `config/deploy.production.yml` and
+`config/deploy.staging.yml` pass it to both roles when the deploy environment sets it; staging's
+workflow takes it from the `STAGING_NO_BUILTIN_TOOLS_ROOTS` repository variable. It is an environment
+variable so that no session can change it through Zimmer's API.
+
+It holds for every process Zimmer starts for the session: the first one, every resume, retry and
+restart, a fork, and the [warm router process](/sessions/spawning/#the-warm-router-process). Only
+Claude Code can be started this way. On a named root, Codex and Pi are refused, both when a session
+is created and when one that already exists tries to start.
+
+To turn it on:
+
+1. Deploy with the variable set to the root's name as the catalog has it. A name that matches no root
+   is not reported, so check the next step.
+2. Start a session on the root and read its timeline. The `Command:` line has
+   `--tools "" --strict-mcp-config` when the setting applies.
+
+A process already running when you deploy keeps its tools until it exits. How it works is in
+[Spawning](/sessions/spawning/#a-root-can-go-without-built-in-tools), and what it does not cover is in
+[Limitations](/limitations/#a-root-without-built-in-tools-is-not-a-sandbox).
+
 ## Closing the app's Redis to sessions
 
 Agent sessions share a container network with the Redis that backs `Rails.cache`. Two things keep

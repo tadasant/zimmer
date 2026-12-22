@@ -118,6 +118,7 @@ class RuntimeConfigPostProcessor
   def post_process!
     config = read_or_synthesize_config
     servers = servers_map(config)
+    drop_unattached_servers!(servers)
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
@@ -153,6 +154,7 @@ class RuntimeConfigPostProcessor
   def ensure_baseline!
     config = read_or_synthesize_config
     servers = servers_map(config)
+    dropped = drop_unattached_servers!(servers)
 
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
@@ -170,7 +172,7 @@ class RuntimeConfigPostProcessor
     # post_process! branch) can be present for inject_subagent_server! to skip over.
     # A catalog entry that DID reach here would be left un-retargeted by this early
     # return — but by construction one cannot.
-    if injected_mcp_servers.empty? && !removed
+    if injected_mcp_servers.empty? && !removed && !dropped
       forget_brokered_entries!
       return
     end
@@ -404,6 +406,20 @@ class RuntimeConfigPostProcessor
   end
 
   # --- Shared, format-agnostic logic. ---
+
+  # A session with no built-in tools gets only the servers attached to it and the ones
+  # Zimmer injects (NoBuiltinTools), so anything else goes: a repository's own committed
+  # config is merged into this file. Before the injections, so an entry of the
+  # repository's never stands in for one of Zimmer's.
+  #
+  # @return [Boolean] whether anything was dropped
+  def drop_unattached_servers!(servers)
+    return false unless NoBuiltinTools.applies_to?(session)
+
+    before = servers.size
+    servers.select! { |name, _| selected_config_keys.include?(name.to_s) }
+    servers.size < before
+  end
 
   # When the root declares default_subagent_roots, inject Zimmer's MCP server
   # scoped to those roots (allowed_agent_roots), so parent roots can spawn
