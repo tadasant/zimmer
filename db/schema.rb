@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -180,6 +180,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000000) do
     t.integer "warm_router_processes"
     t.integer "warm_clone_pool_size"
     t.integer "warm_clone_pool_max_clones"
+    t.boolean "mcp_server_prediction_enabled", default: false, null: false
   end
 
   create_table "board_categories", force: :cascade do |t|
@@ -940,6 +941,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000000) do
     t.datetime "updated_at", null: false
     t.index ["credential_key"], name: "index_mcp_server_oauth_requirements_on_credential_key", unique: true
     t.index ["server_name"], name: "index_mcp_server_oauth_requirements_on_server_name"
+  end
+
+  create_table "mcp_server_predictions", force: :cascade do |t|
+    t.bigint "session_id", null: false
+    t.jsonb "given_servers", default: [], null: false
+    t.jsonb "added_servers", default: [], null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_mcp_server_predictions_on_created_at"
+    t.index ["session_id"], name: "index_mcp_server_predictions_on_session_id", unique: true
   end
 
   create_table "merge_attestations", force: :cascade do |t|
@@ -2016,6 +2027,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000000) do
   add_foreign_key "mcp_brokered_tokens", "sessions", on_delete: :nullify
   add_foreign_key "mcp_event_webhook_subscriptions", "trigger_conditions", on_delete: :nullify
   add_foreign_key "mcp_oauth_pending_flows", "sessions", on_delete: :cascade
+  add_foreign_key "mcp_server_predictions", "sessions", on_delete: :cascade
   add_foreign_key "merge_attestations", "human_messages", on_delete: :nullify
   add_foreign_key "merge_attestations", "sessions", on_delete: :nullify
   add_foreign_key "notifications", "sessions", on_delete: :cascade

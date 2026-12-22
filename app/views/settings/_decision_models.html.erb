@@ -2,7 +2,6 @@
     (DecisionModels::FEATURES), and which, if any, is asked the same questions afterwards as a
     challenger. One form per feature; DecisionModelSetting.apply! is the write, shared with
     `action_app_settings`. %>
-<% providers = DecisionModels.providers %>
 <div id="decision-models-settings" class="bg-white shadow-sm rounded-lg border border-gray-200">
   <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
     <h2 class="text-lg font-medium text-gray-900">Decision models</h2>
@@ -16,6 +15,7 @@
   <div class="divide-y divide-gray-200">
     <% settings.each do |setting| %>
       <% feature = DecisionModels::FEATURES.fetch(setting.feature) %>
+      <% providers = DecisionModels.providers_for(setting.feature) %>
       <div class="px-4 py-5 sm:px-6">
         <h3 class="text-sm font-medium text-gray-900"><%= feature[:title] %></h3>
         <p class="mt-1 text-sm text-gray-500 break-words"><%= feature[:description] %></p>

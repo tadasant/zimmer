@@ -44,6 +44,7 @@ class AppSettingDashboard < Administrate::BaseDashboard
     warm_clone_pool_max_clones: Field::Number,
     # Settings → Experimental: the two Slack fast route switches (SlackFastRoute).
     slack_fast_route_shadow_enabled: Field::Boolean,
+    mcp_server_prediction_enabled: Field::Boolean,
     slack_fast_route_deliver_enabled: Field::Boolean,
     # The MCP Apps trust boundary: the master switch, and the JSONB list of MCP
     # servers whose `ui://` fragments may be rendered. /settings is the

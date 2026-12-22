@@ -207,7 +207,7 @@ class Api::V1::AppSettingsController < Api::BaseController
         features: DecisionModels::FEATURES.map do |key, feature|
           choice = DecisionModelSetting.for(key)
           { feature: key, title: feature[:title], description: feature[:description],
-            provider: choice.provider, model: choice.model, floor: choice.floor_for,
+            providers: DecisionModels.providers_for(key).keys, provider: choice.provider, model: choice.model, floor: choice.floor_for,
             challenger_provider: choice.challenger_provider, challenger_model: choice.challenger_model,
             overridden: choice.persisted?, updated_by: choice.updated_by }
         end

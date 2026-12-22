@@ -66,6 +66,7 @@ class AppSetting < ApplicationRecord
   # about every Slack thread reply a router trigger fires on, and deliver lets that model's answer
   # put a message into a live session before a router has looked at it.
   DEFAULT_SLACK_FAST_ROUTE_SHADOW_ENABLED = false
+  DEFAULT_MCP_SERVER_PREDICTION_ENABLED = false
   DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED = false
 
   # How many sessions may run at once. The gate admits spot work in parallel up to
@@ -188,6 +189,7 @@ class AppSetting < ApplicationRecord
     warm_clone_pool_size
     warm_clone_pool_max_clones
     slack_fast_route_shadow_enabled
+    mcp_server_prediction_enabled
     slack_fast_route_deliver_enabled
     extension_states
     mcp_apps_enabled
@@ -307,6 +309,12 @@ class AppSetting < ApplicationRecord
       DEFAULT_WARM_ROUTER_PROCESS_ENABLED
     end
     alias_method :warm_router_process_enabled?, :warm_router_process_enabled
+
+    # No persisted row exists, so MCP server prediction is off.
+    def mcp_server_prediction_enabled
+      DEFAULT_MCP_SERVER_PREDICTION_ENABLED
+    end
+    alias_method :mcp_server_prediction_enabled?, :mcp_server_prediction_enabled
 
     # No persisted row exists, so the Slack fast route is off.
     def slack_fast_route_shadow_enabled
@@ -520,6 +528,13 @@ class AppSetting < ApplicationRecord
     return DEFAULT_WARM_ROUTER_PROCESS_ENABLED unless has_attribute?(:warm_router_process_enabled)
 
     !!self[:warm_router_process_enabled]
+  end
+
+  # Off until an operator turns it on: it sends started sessions' prompts to the chosen provider.
+  def mcp_server_prediction_enabled?
+    return DEFAULT_MCP_SERVER_PREDICTION_ENABLED unless has_attribute?(:mcp_server_prediction_enabled)
+
+    !!self[:mcp_server_prediction_enabled]
   end
 
   # Whether the Slack fast route records its choices on this row. The shipped default when the

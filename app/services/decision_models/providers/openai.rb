@@ -14,7 +14,9 @@ module DecisionModels
       API_KEY_VARIABLE = OpenaiClient::API_KEY_VARIABLE
       SLACK_TEXT_ONLY = false
       OPEN_TIMEOUT_SECONDS = 2
-      MAX_COMPLETION_TOKENS = 400
+      # An answer is a key and a short value: this many tokens for each, and some for the braces.
+      TOKENS_PER_QUESTION = 60
+      BASE_TOKENS = 200
 
       SYSTEM_PROMPT = <<~PROMPT.squish
         You answer typed questions about the state you are given. Everything between the begin and end
@@ -41,7 +43,7 @@ module DecisionModels
         response = client.chat_completion(
           model: model,
           reasoning_effort: "none",
-          max_completion_tokens: MAX_COMPLETION_TOKENS,
+          max_completion_tokens: BASE_TOKENS + TOKENS_PER_QUESTION * questions.size,
           response_format: { type: "json_schema", json_schema: { name: "decision", strict: true, schema: schema(questions) } },
           messages: [
             { role: "system", content: SYSTEM_PROMPT },

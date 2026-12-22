@@ -9,11 +9,12 @@ Some of Zimmer's features need a quick judgement rather than a conversation: whi
 this message for? A **decision model** answers a typed question like that from a fixed menu, in well under
 the time an agent takes to start.
 
-You choose the model per feature under **Settings → Decision models**. One feature uses this today:
+You choose the model per feature under **Settings → Decision models**. Two features use this today:
 
 | Feature | What it asks | Default |
 | --- | --- | --- |
 | `slack_fast_route` | Which live session in a Slack thread is this reply for? See [The Slack fast route](/sessions/slack-fast-route/). | OpenAI, on Live Mode's text model |
+| `mcp_server_prediction` | Which MCP servers will a newly started session need? See [below](#mcp-server-prediction). | OpenAI, on Live Mode's text model |
 
 ## Providers
 
@@ -65,6 +66,26 @@ default model by name goes back to following it.
 - **It returns no text**, so nothing a model writes can reach a prompt, a session or Slack.
 - **It never fails a feature.** With no key, a timeout or an error, the feature does what it would do
   without a model. For the fast route, the router handles the message.
+
+## MCP server prediction
+
+A router chooses a session's MCP servers when it starts it. Sometimes it misses one, and somebody has to add
+it later. With **Settings → Experimental → MCP server prediction** on, Zimmer also asks a model, for every
+server it could attach, whether the new session will need it.
+
+**It only measures.** The prediction attaches nothing and no session sees it. It runs after the session has
+started, behind Zimmer's other model calls, so it adds no wait, and only for sessions an agent starts with the `start_session` MCP tool.
+
+It runs on OpenAI only. The input is the new session's title and prompt, and no prompt goes to TypeSafe.
+Settings, MCP and REST all refuse `typesafe` for this feature.
+
+The card on `/health` compares each prediction with what happened over the last 30 days:
+
+- **Named, of those added:** servers added after the session started, and how many the model had named.
+- **Extra per session:** servers it named that the session never held, plugin and injected servers included. A model that names everything would
+  catch every miss, so read the two together.
+
+A prediction row is at `/supervisor/mcp_server_predictions`. It records server names, not the prompt.
 
 ## The ledger
 
