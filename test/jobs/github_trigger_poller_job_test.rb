@@ -445,6 +445,7 @@ class GithubTriggerPollerJobTest < ActiveJob::TestCase
     # path — a SearchError the rescue turns into one alert and a retry next tick — and never
     # touch the condition's seen-set.
     BoundedSubprocess.stubs(:run).returns([ "", "", nil ])
+    GithubSearchService.stubs(:sleep)
 
     # The gh failure rides as the reported exception, so GlitchTip gets its class,
     # message and backtrace rather than a hand-copied string.
