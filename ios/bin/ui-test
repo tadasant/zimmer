@@ -278,8 +278,8 @@ xcodebuild build-for-testing \
 
 # Booted here (`-b`) and not alongside the build, which it starves. On runner image 20261216.0451,
 # with the boot beside it, the build took four and a half minutes just to start resolving
-# packages, and the smoke run hit its job's 75-minute limit in this script. On `macos-26` the same
-# order made the smoke job two minutes longer and the CarPlay drill five.
+# packages, and the smoke run hit its job's 75-minute limit in this script. On `macos-26`, one
+# run of each with the boot beside the build was slower too: smoke by two minutes, CarPlay by five.
 xcrun simctl bootstatus "$udid" -b
 
 # ---------------------------------------------------------------------------------------

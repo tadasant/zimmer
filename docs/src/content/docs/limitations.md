@@ -1493,8 +1493,7 @@ The app and its UI tests must also compile with the iOS 26 SDK. An iOS 27-only s
 
 To go back once GitHub ships a fixed image, change `runs-on` in `ios_smoke` and in the `ui-test`
 shards to `xcode-27`, and dispatch `ios-ui-tests.yml` on the branch more than once: the stall is
-intermittent. `ios/bin/ui-test` boots the simulator beside the build, which starved the build on image
-`20261216.0451`; if the new image does the same, boot it after the build instead.
+intermittent.
 
 ### The trigger-poll liveness alarm depends on Redis, and fails quiet
 
