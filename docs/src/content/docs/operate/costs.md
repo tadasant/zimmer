@@ -705,6 +705,10 @@ ship off with no `landed_at`. Neither spends Claude quota: each makes one OpenAI
 thread reply a router trigger fires on, billed to Live Mode's OpenAI key. Their report is the Slack
 Fast Route card on `/health`, not the cost cohorts.
 
+`mcp_server_prediction` ([MCP server prediction](/sessions/decision-models/#mcp-server-prediction)) ships off
+with no `landed_at`. It makes one decision-model call per session another session starts, billed to that
+model's provider, and spends no Claude quota.
+
 ### Retiring a setting
 
 When the question a setting was asking has been answered and the losing branch is deleted, its

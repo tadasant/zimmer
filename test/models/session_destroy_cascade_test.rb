@@ -45,6 +45,7 @@ class SessionDestroyCascadeTest < ActiveSupport::TestCase
     # needs the token, and the sweep revokes a session-less child too.
     [ "mcp_brokered_tokens", "session_id", :nullify ],
     [ "mcp_oauth_pending_flows", "session_id", :cascade ],
+    [ "mcp_server_predictions", "session_id", :cascade ],
     # A signed merge approval outlives the session it was recorded on: it is
     # the record that a person approved a merge (MergeAttestation).
     [ "merge_attestations", "session_id", :nullify ],

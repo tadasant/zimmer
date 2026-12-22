@@ -139,6 +139,15 @@ class ExperimentalSettingsRegistry
                    "for passive replies, which are never delivered.",
       attribute: :slack_fast_route_deliver_enabled,
       default_on: -> { AppSetting::DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED }
+    ),
+    Setting.new(
+      key: "mcp_server_prediction",
+      title: "MCP server prediction (measure only)",
+      description: "When a session starts another, ask a model (Settings → Decision models) which MCP servers " \
+                   "the new one will need, and record the answer. Attaches nothing and tells nobody. Sends the " \
+                   "new session's prompt to that model's provider. See /health → MCP server prediction.",
+      attribute: :mcp_server_prediction_enabled,
+      default_on: -> { AppSetting::DEFAULT_MCP_SERVER_PREDICTION_ENABLED }
     )
   ].freeze
 

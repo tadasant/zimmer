@@ -10,7 +10,9 @@ module Supervisor
         answers: { "route" => { "choice" => "s_1" } }, replay: { "state" => "the words someone wrote" })
       challenger = DecisionModelCall.create!(feature: "slack_fast_route", role: "challenger", provider: "typesafe", model: "jev-1.16.0", primary_call: primary)
 
-      [ supervisor_decision_model_settings_url, supervisor_decision_model_setting_url(setting),
+      prediction = McpServerPrediction.create!(session: sessions(:running), given_servers: [ "notion" ])
+
+      [ supervisor_mcp_server_predictions_url, supervisor_mcp_server_prediction_url(prediction), supervisor_decision_model_settings_url, supervisor_decision_model_setting_url(setting),
         supervisor_decision_model_calls_url, supervisor_decision_model_call_url(primary), supervisor_decision_model_call_url(challenger) ].each do |url|
         get url
         assert_response :success, url

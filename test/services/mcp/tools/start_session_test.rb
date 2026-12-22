@@ -55,6 +55,17 @@ class Mcp::Tools::StartSessionTest < ActiveSupport::TestCase
     assert parent.reload.priority?, "and no other slack session moved"
   end
 
+  test "with MCP server prediction on, a started session is recorded with the servers it was given" do
+    parent = sessions(:running)
+    call = -> { @tool.call("agent_root" => "zimmer", "prompt" => "Go", "title" => "Go", "parent_session_id" => parent.id) }
+
+    assert_no_difference(-> { McpServerPrediction.count }, &call)
+    AppSetting.editable.update!(mcp_server_prediction_enabled: true)
+    assert_difference(-> { McpServerPrediction.count }, 1, &call)
+    prediction = McpServerPrediction.sole
+    assert_equal prediction.session.all_mcp_servers, prediction.given_servers
+  end
+
   test "omitting scheduling_class leaves the session deriving from its genesis" do
     parent = Session.create!(git_root: "https://github.com/t/r.git", prompt: "x", genesis: SessionGenesis::SLACK)
 

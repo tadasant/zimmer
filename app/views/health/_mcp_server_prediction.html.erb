@@ -1,0 +1,44 @@
+<%# McpServerPrediction.summary. Shown once it is on, or has something to show. %>
+<% prediction = health_report[:mcp_server_prediction_health] %>
+<% if prediction && (prediction[:enabled] || prediction[:sessions].positive?) %>
+<div class="mt-6 bg-white rounded-lg shadow" id="mcp-server-prediction">
+  <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
+    <h3 class="text-lg font-medium text-gray-900">MCP Server Prediction</h3>
+    <p class="mt-1 text-sm text-gray-500">
+      When one session starts another, a model says which MCP servers the new one will need. Nothing acts on
+      it: this measures whether servers added later could have been attached at the start.
+    </p>
+  </div>
+  <div class="px-4 py-5 sm:p-6">
+    <p class="text-sm text-gray-600 mb-4 break-words">
+      <%= prediction[:enabled] ? "On." : "Off." %>
+      <%= prediction[:sessions_changed] %> of <%= pluralize(prediction[:sessions], "session") %> in
+      <%= prediction[:window_days] %> days had a server added after starting.
+    </p>
+    <% if prediction[:models].any? %>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead>
+            <tr class="text-left text-gray-500">
+              <% [ "Model", "Named, of those added", "Extra per session", "Errors", "Median" ].each do |heading| %>
+                <th class="pr-4 py-1 font-medium"><%= heading %></th>
+              <% end %>
+            </tr>
+          </thead>
+          <tbody>
+            <% prediction[:models].each do |row| %>
+              <tr class="text-gray-700">
+                <td class="pr-4 py-1"><code class="font-mono text-xs"><%= row[:model] %></code> <span class="text-gray-500"><%= row[:role] %></span></td>
+                <td class="pr-4 py-1"><%= row[:caught] %> of <%= row[:added] %></td>
+                <td class="pr-4 py-1"><%= row[:extras_per_session] || "—" %></td>
+                <td class="pr-4 py-1"><%= row[:errors] %> of <%= row[:calls] %></td>
+                <td class="py-1"><%= row[:median_latency_ms] ? "#{row[:median_latency_ms]}ms" : "—" %></td>
+              </tr>
+            <% end %>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+</div>
+<% end %>

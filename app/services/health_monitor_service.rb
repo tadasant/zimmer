@@ -367,7 +367,7 @@ class HealthMonitorService
     post_deploy_task_health cron_health log_retention_health transcript_storage_health
     database_size_health inbound_event_health root_data_health operating_costs_health
     redis_password_health process_hiding_health
-    warm_clone_pool_health warm_process_pool_health slack_fast_route_health trigger_poller_health push_health security_health
+    warm_clone_pool_health warm_process_pool_health slack_fast_route_health mcp_server_prediction_health trigger_poller_health push_health security_health
   ].freeze
 
   # The sections `overall_status` summarizes. The others are absent on purpose, each for
@@ -799,6 +799,17 @@ class HealthMonitorService
       mode: "unknown", window_days: 0, total: 0, outcomes: {}, verdicts: {}, median_latency_ms: nil, models: [],
       status: HealthStatus.new(status: :warning, message: "Slack fast route status could not be read: #{e.message}")
     }
+  end
+
+  # Whether a model could have named the servers sessions were missing (McpServerPrediction). A
+  # measurement, so never part of `overall_status`.
+  def mcp_server_prediction_health
+    McpServerPrediction.summary
+  rescue StandardError => e
+    raise if @raise_unreadable
+
+    @logger.warn("MCP server prediction health could not be read", error: e.message)
+    nil
   end
 
   def slack_fast_route_status(mode, summary)

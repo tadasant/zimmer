@@ -127,6 +127,7 @@ module Sessions
       return invalid_error(invalid) if invalid.any?
 
       old_values = @session.public_send(@attribute) || []
+      old_servers = @session.user_selected_mcp_servers if OAUTH_PROBED_ATTRIBUTES.include?(@attribute)
 
       # The write is retried the way the web copies always retried it, and the
       # REST and MCP copies did not. A dropped PG connection is a transport
@@ -158,6 +159,8 @@ module Sessions
       # A deliberate removal is not an unexplained loss — forget its status so
       # later config regenerations don't report it as one.
       @session.forget_mcp_server_status!(removed) if @attribute == :mcp_servers
+
+      McpServerPrediction.note_change!(@session, before: old_servers) if old_servers
 
       log_change(added, removed)
 
