@@ -2005,10 +2005,13 @@ that makes round trips to a socket that answers at once:
 | 6 | 1,247 ms | 130 ms |
 
 A starting session makes hundreds of those trips, so three sessions starting together could take 25
-seconds on a host that was mostly idle. `bin/docker-entrypoint` sets `RUBY_THREAD_TIMESLICE=10` for the
-web and worker containers, and agent sessions inherit it. The cost is more switching. On four threads
-of pure JSON parsing it added 2% CPU time and 19% wall time (three runs on a shared host, so the wall
-figure is noisy). Set the variable in the container's environment to override it.
+seconds on a host that was mostly idle. The remedy is less Ruby work in the worker, which is what
+`TranscriptPollGate` is for ([Spawning](/sessions/spawning/)).
+
+`RUBY_THREAD_TIMESLICE` is left at Ruby's default. A 10 ms slice ran in the web and worker containers on
+the evening of 2026-12-21. Session starts did not get measurably faster, because the lock was fully used
+either way, and the web process stopped answering for about six minutes during that time. The slice was
+not shown to be the cause.
 
 A burst of `[DatabaseSlow]` lines for trivial queries (`SELECT 1`) all taking about a second is this
 lock or a saturated host, not the database.
