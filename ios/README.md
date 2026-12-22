@@ -145,15 +145,17 @@ On Linux: `ZIMMER_SWIFT_SHIM=$(ios/bin/install-swift-toolchain)/swift ios/bin/ci
 
 CI (`.github/workflows/ci.yml`): `ios-changes` (no checkout, `ubuntu-latest`) decides whether
 anything under `ios/**` or the three iOS workflows moved, and fails open to "build". `ios`
-(GitHub-hosted `xcode-27`, free on a public repo) runs `testflight check`, `ci-swift` and
+(GitHub-hosted `xcode-27`, free on a public repo) runs `testflight check` and `ci-swift`, and boots
+no simulator. `ios_smoke` (`macos-26`, because a booted simulator overloads the `xcode-27` image,
+[runner-images#15553](https://github.com/actions/runner-images/issues/15553)) runs
 `ui-test --smoke --configuration Staging --api-base-url https://ui-test.invalid`, adding an
 `--also` for each UI test file the change touches, and keeps the `ios-ui-test` artifact (video,
 result bundle, and the app's crash reports in `crashes/`, whose crashed thread is also printed in
 the job's log). It does not run `build-app`: `ui-test` builds the same app for the simulator it runs on.
-`ios_carplay` (`macos-26`, since Xcode 27 has no Simulator app to show CarPlay, in parallel with `ios`) runs `ui-test --carplay --only
+`ios_carplay` (`macos-26`, since Xcode 27 has no Simulator app to show CarPlay, in parallel with `ios_smoke`) runs `ui-test --carplay --only
 CarPlayDrillUITests`: Zimmer in the Simulator's CarPlay window, through a Live call that cannot
 connect, its retries and giving up, and a tap that tries again, failing on any crash. It keeps the
-`ios-carplay-drill` artifact. `ios_swift_linux` (`ubuntu-24.04`) runs `ci-swift` on Linux. All four
+`ios-carplay-drill` artifact. `ios_swift_linux` (`ubuntu-24.04`) runs `ci-swift` on Linux. All five
 carry the fork-PR guard and are in `all-checks-pass`. `ios-ui-tests.yml` is the full run, every UI test and every screenshot, as
 four shards and the CarPlay drill on five simulators (`--only` a share of the classes each, the `photos` shard taking
 the screenshots, the `carplay` job running the drill with `--carplay`; `test/config/ios_ui_test_shards_test.rb` holds every class to one of them), on

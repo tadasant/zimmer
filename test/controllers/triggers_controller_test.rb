@@ -1691,4 +1691,66 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     get trigger_path(triggers(:github_label_trigger))
     assert_select "[data-testid=github-rate-limit]", 0
   end
+  # --- Script triggers ------------------------------------------------------
+
+  SCRIPT = { "params" => [ { "name" => "guest_name", "required" => true } ],
+      "steps" => [ { "server" => "zimmer", "tool" => "post", "arguments" => { "text" => "Hi {{guest_name|slack}}" } } ] }.freeze
+
+  test "the new script trigger form has no conditions and starts from the example" do
+    get new_trigger_path(type: "script")
+
+    assert_response :success
+    assert_select "input[name='trigger[runs]'][value='script']"
+    assert_select "textarea[name='trigger[script]']", text: /slack-zimmer__slack_post_message/
+    assert_select "[data-trigger-form-target='conditionsContainer']", count: 0
+  end
+
+  test "creating a script trigger from the form, and a blank script re-renders the script form" do
+    assert_difference("Trigger.count", 1) do
+      post triggers_path, params: { trigger: { runs: "script", name: "RSVP", agent_root_name: "zimmer", script: SCRIPT.to_json } }
+    end
+    trigger = Trigger.order(:id).last
+    assert_redirected_to trigger_path(trigger)
+    assert trigger.script_backed?
+
+    assert_no_difference("Trigger.count") do
+      post triggers_path, params: { trigger: { runs: "script", name: "RSVP", agent_root_name: "zimmer", script: "" } }
+    end
+    assert_response :unprocessable_entity
+    assert_select "input[name='trigger[runs]'][value='script']"
+    assert_includes response.body, "Script can&#39;t be blank"
+  end
+
+  test "editing a script trigger shows its script, and an invalid one is refused" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+
+    get edit_trigger_path(trigger)
+    assert_response :success
+    assert_select "textarea[name='trigger[script]']", text: /Hi \{\{guest_name\|slack\}\}/
+
+    patch trigger_path(trigger), params: { trigger: { runs: "script", name: "RSVP", agent_root_name: "zimmer", script: "{ nope" } }
+    assert_response :unprocessable_entity
+    assert_includes response.body, "not valid JSON"
+  end
+
+  test "the show page lists the script and its runs, and Run queues one with the params" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+
+    assert_difference("ScriptRun.count", 1) do
+      post invoke_trigger_path(trigger), params: { script_var_guest_name: "Guest1", text: "ignored" }
+    end
+    run = ScriptRun.order(:id).last
+    assert_redirected_to trigger_path(trigger, anchor: "script-run-#{run.id}")
+    assert_equal({ "guest_name" => "Guest1" }, run.variables)
+
+    get trigger_path(trigger)
+    assert_response :success
+    assert_select "input[name='script_var_guest_name']"
+    assert_select "#script-run-#{run.id}"
+    assert_includes response.body, "Recent Script Runs"
+
+    post invoke_trigger_path(trigger), params: {}
+    assert_redirected_to trigger_path(trigger)
+    assert_match(/Missing required variable/, flash[:alert])
+  end
 end

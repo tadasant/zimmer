@@ -73,7 +73,10 @@ module Mcp
         Create, update, delete, toggle, or invoke automation triggers.
 
         **Actions:**
-        - **create**: Create a new trigger (requires name, trigger_type, agent_root_name, prompt_template)
+        - **create**: Create a new trigger (requires name, trigger_type, agent_root_name, prompt_template).
+          Or a **script trigger**: send `script` instead of prompt_template and conditions (requires name,
+          agent_root_name, script). It runs fixed MCP tool calls from Zimmer's backend when invoked, with no
+          session and no model, and never fires on its own.
         - **update**: Update an existing trigger (requires "id")
         - **delete**: Delete a trigger (requires "id")
         - **toggle**: Enable/disable a trigger (requires "id"). A trigger in the `failed` status —
@@ -89,7 +92,9 @@ module Mcp
           `{{...}}` placeholders. Status is not consulted: a `disabled` trigger can still be
           invoked, which is how you test one before enabling it. The trigger's burst cap still
           applies — over it, the fire produces a burst-notice session or nothing at all, and the
-          result says which.
+          result says which. On a script trigger, `invoke` queues one script run instead: `variables`
+          must be the script's declared params, and the result names the run, which `search_triggers`
+          with this `id` lists under recent script runs.
 
         **Conditions (OR semantics):** a trigger fires when ANY of its conditions matches.
         Two ways to say so:
@@ -288,6 +293,20 @@ module Mcp
                          "unless the template writes that field's own variable bare. See " \
                          "https://docs.zimmer.tadasant.com/sessions/triggers/#prompt-template-variables"
           },
+          script: {
+            type: "object",
+            description: "Makes this a script trigger: {\"params\": [{\"name\": \"guest_name\", \"required\": true}], " \
+                         "\"steps\": [{\"server\": \"slack-zimmer\", \"tool\": \"slack-zimmer__slack_post_message\", " \
+                         "\"arguments\": {\"channel_id\": \"C0123ABCD\", \"text\": \"RSVP: {{guest_name|slack}}\"}}]}. " \
+                         "Each step calls one tool on a remote catalog MCP server, in order, stopping at the first " \
+                         "failure. {{param}} placeholders may appear only inside argument string values; servers, " \
+                         "tools and argument keys are literal. {{param|slack}} escapes & < > for Slack. A script " \
+                         "trigger takes no prompt_template, conditions, reuse_session, mcp_servers, catalog lists " \
+                         "or goal. On update, `script` replaces a script trigger's script; a trigger stays the kind it was " \
+                         "created as, so it cannot be added to or removed from an existing trigger. " \
+                         "See https://docs.zimmer.tadasant.com/sessions/script-triggers/",
+            additionalProperties: true
+          },
           status: { type: "string", enum: STATUSES, description: "Trigger status." },
           goal: { type: "string", description: "Goal for triggered sessions." },
           reuse_session: { type: "boolean", description: "Whether to reuse existing sessions." },
@@ -423,6 +442,8 @@ module Mcp
       private
 
       def create(args)
+        return create_script_trigger(args) if args.key?("script") && !args["script"].nil?
+
         # trigger_type describes the trigger's ONE condition, so it is required only
         # when the caller is using the flat single-condition contract; a conditions
         # array carries a type per element instead.
@@ -488,6 +509,68 @@ module Mcp
         TEXT
       end
 
+      # A script trigger: name, root, script and the cap. Everything that shapes a
+      # session or a condition is refused by name rather than dropped, so a caller
+      # who sent a template too learns it was not used.
+      def create_script_trigger(args)
+        if args["name"].blank? || args["agent_root_name"].blank?
+          raise ToolError, '"name" and "agent_root_name" are required to create a script trigger.'
+        end
+        sent = SCRIPT_TRIGGER_REFUSED_ARGS.select { |key| args.key?(key) && !args[key].nil? && args[key] != [] && args[key] != false }
+        if sent.any?
+          raise ToolError, "A script trigger takes no #{sent.join(', ')} — it runs its script when invoked, " \
+                           "with no session and no conditions. Drop #{sent.size == 1 ? 'it' : 'them'}, or drop \"script\"."
+        end
+
+        enforce_allowed_root!(args["agent_root_name"])
+        reject_restricted_script!
+
+        trigger = Trigger.new(
+          name: args["name"],
+          agent_root_name: args["agent_root_name"],
+          script: args["script"],
+          status: args["status"].presence || "enabled",
+          max_sessions_per_minute: args["max_sessions_per_minute"].presence
+        )
+        trigger.save!
+
+        <<~TEXT.strip
+          ## Script Trigger Created
+
+          - **ID:** #{trigger.id}
+          - **Name:** #{trigger.name}
+          - **Agent Root:** #{trigger.agent_root_name}
+          - **Max Runs/Minute:** #{ScriptRuns::Start.effective_cap(trigger)}#{' (the default)' unless trigger.max_sessions_per_minute}
+          #{agent_root_warning_line(trigger)}
+          #{script_detail(trigger)}
+        TEXT
+      end
+
+      # A script names the MCP servers it calls, and runs them with Zimmer's own
+      # credentials. The owning root decides nothing about that, so a connection
+      # locked to some roots' default servers would otherwise reach every remote
+      # server in the catalog. Refused outright, the way catalog_plugins is.
+      def reject_restricted_script!
+        return unless context.restricted?
+
+        raise ToolError, "\"script\" cannot be set when this connection is restricted to specific agent roots. " \
+                         "A script calls MCP servers with Zimmer's credentials, and this connection's servers are " \
+                         "locked to the defaults configured for each allowed agent root."
+      end
+
+      SCRIPT_TRIGGER_REFUSED_ARGS = %w[
+        prompt_template trigger_type configuration conditions goal reuse_session enqueue_messages
+        resuscitate_archived last_session_id skip_if_pending_session coalesce_window_seconds
+        scheduling_class precedence mcp_servers catalog_skills catalog_hooks catalog_plugins
+      ].freeze
+
+      def script_detail(trigger)
+        script = trigger.trigger_script
+        params = script.params.map { |p| p.required ? "#{p.name} (required)" : p.name }
+        steps = script.steps.each_with_index.map { |step, i| "#{i + 1}. #{step.server} → #{step.tool}" }
+        "**Params:** #{params.presence&.join(', ') || '(none)'}\n\n**Steps:**\n#{steps.join("\n")}"
+      end
+
       # The one condition `action_trigger` stores rather than refuses: a root the
       # catalog does not carry. Creating a trigger ahead of the catalog entry
       # that defines its root is allowed, so the model saves it — and this is
@@ -542,6 +625,15 @@ module Mcp
         attributes[:name] = args["name"] if args["name"].present?
         attributes[:agent_root_name] = args["agent_root_name"] if args["agent_root_name"].present?
         attributes[:prompt_template] = args["prompt_template"] if args["prompt_template"].present?
+        if args.key?("script")
+          unless trigger.script_backed? && !args["script"].nil?
+            raise ToolError, "\"script\" can only be changed on a script trigger, and not removed: a trigger stays " \
+                             "the kind it was created as. Create a new trigger instead."
+          end
+
+          reject_restricted_script!
+          attributes[:script] = args["script"]
+        end
         attributes[:status] = args["status"] if args["status"].present?
         attributes[:goal] = args["goal"] if args.key?("goal")
         attributes[:reuse_session] = args["reuse_session"] if args.key?("reuse_session")
@@ -642,6 +734,7 @@ module Mcp
 
         variables = args["variables"].is_a?(Hash) ? args["variables"] : {}
         result = Triggers::ManualFire.call(trigger: trigger, genesis: SessionGenesis::API, variables: variables)
+        return script_invoke_text(trigger, result) if trigger.script_backed?
 
         session = result.session
 
@@ -670,6 +763,21 @@ module Mcp
         # tool error it can act on; an unresolvable agent root must too, rather
         # than escaping as a protocol-level error the model never sees.
         raise ToolError, "Invalid agent_root: #{e.message}"
+      end
+
+      def script_invoke_text(trigger, result)
+        run = result.script_run
+        return [ "## Script Not Run", "", "Outcome: #{result.outcome}", "", result.message ].join("\n") unless run
+
+        <<~TEXT.strip
+          ## Script Run Queued
+
+          - **Trigger:** #{trigger.id} — #{trigger.name}
+          - **Script Run:** #{run.id} (#{run.status})
+          - **Run URL:** #{context.base_url.to_s.chomp("/")}/triggers/#{trigger.id}#script-run-#{run.id}
+
+          #{result.message} Its result is on the run: `search_triggers` with `id: #{trigger.id}` lists recent runs.
+        TEXT
       end
 
       # `enqueue_messages` and `resuscitate_archived` only mean anything on a

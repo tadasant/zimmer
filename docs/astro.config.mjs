@@ -94,6 +94,7 @@ export default defineConfig({
             { label: "Decision models", slug: "sessions/decision-models" },
             { label: "MCP Events spec pin", slug: "sessions/mcp-events-spec-pin" },
             { label: "Workflows", slug: "sessions/workflows" },
+            { label: "Script triggers", slug: "sessions/script-triggers" },
             { label: "Root data", slug: "sessions/root-data" },
             { label: "Elicitation", slug: "sessions/elicitation" },
             { label: "Live Mode", slug: "sessions/live" },

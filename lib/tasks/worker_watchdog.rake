@@ -18,4 +18,12 @@ namespace :zimmer do
     WorkerWedgeAlert.report(payload)
     puts "worker wedge incident recorded (ERROR log record + GlitchTip event)"
   end
+
+  desc "Page about a frozen web process and ship its thread dump, from the web watchdog's report on stdin"
+  # Run by scripts/web-watchdog.sh inside the worker, or the web container if that fails.
+  # Exits non-zero when the obs stack did not take it, and the watchdog tries again.
+  task web_freeze_report: :environment do
+    WebFreezeReport.deliver($stdin.read)
+    puts "web freeze report delivered"
+  end
 end

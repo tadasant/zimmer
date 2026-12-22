@@ -87,6 +87,19 @@ Only a first turn has `clone=`, and only a later one has `resume=`, which includ
 cloning again when its clone is gone. A slow start with little `cpu` was waiting. See
 [Threads share one interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
 
+### What the worker spends its CPU on
+
+Every five minutes the worker sends one INFO record, `[WorkerCpu]`: the total and the share of each job
+class, in shares of one core (`WorkerCpuSampler`). `AgentSessionJob` is a session starting, or a job taking
+one over; `AgentSessionJob/monitor` is watching one that runs, its recovery included; and
+`AgentSessionJob/logs` is reading its output. A total near 100% means a session that is starting is
+probably waiting for the
+[interpreter lock](/operate/background-jobs/#threads-share-one-interpreter-lock).
+
+```text
+deployment.environment:production "[WorkerCpu]" | fields _time, _msg
+```
+
 ### The iOS app's call log
 
 A third kind of record comes from the phone. The iOS app logs every step of its Live voice calls

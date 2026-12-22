@@ -106,8 +106,7 @@ module DecisionModels
     queue_challenger(record) if record && setting.challenger?
     response.with(call: record)
   rescue StandardError => e
-    Rails.logger.warn("[DecisionModels] #{feature} could not ask: #{e.class}: #{e.message}")
-    failed(setting&.provider, setting&.model, "#{e.class}: #{e.message}")
+    failed(setting&.provider, setting&.model, "#{feature}: #{e.class}: #{e.message}")
   end
 
   # Names the challenger the input was prepared for, so changing the setting before the job runs cannot
@@ -136,12 +135,12 @@ module DecisionModels
     answers = validate(raw[:answers], questions)
     # An error rather than an abstention: a model that says nothing usable has not declined to choose.
     unusable = "the model gave no usable answer" if answers.empty?
+    Rails.logger.warn("[DecisionModels] #{provider_name}/#{model}: #{unusable}") if unusable
     Response.new(provider: provider_name, model: model, resolved_model: raw[:model].presence, answers: answers,
       latency_ms: monotonic_ms - started, input_tokens: raw[:input_tokens], error: unusable, call: nil)
   rescue Error => e
     failed(provider_name, model, e.message, latency_ms: started && (monotonic_ms - started))
   rescue StandardError => e
-    Rails.logger.warn("[DecisionModels] #{provider_name}/#{model} failed: #{e.class}: #{e.message}")
     failed(provider_name, model, "#{e.class}: #{e.message}", latency_ms: started && (monotonic_ms - started))
   end
 
@@ -188,7 +187,9 @@ module DecisionModels
     nil
   end
 
+  # Warned about, so the reason reaches the logs: production ships WARN and above.
   def failed(provider_name, model, message, latency_ms: nil)
+    Rails.logger.warn("[DecisionModels] #{provider_name}/#{model} did not answer: #{message.to_s.truncate(500)}")
     Response.new(provider: provider_name, model: model, resolved_model: nil, answers: {}, latency_ms: latency_ms, input_tokens: nil,
       error: message.to_s.truncate(500), call: nil)
   end

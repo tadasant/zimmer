@@ -4,9 +4,9 @@ name: CI
 # is free and unmetered on a public repository. The Ruby jobs pin `ubuntu-24.04` rather
 # than `ubuntu-latest`: ruby/setup-ruby builds only the then-newest patch of each Ruby
 # series for a newly added image, so older patches never exist on ubuntu-26.04 and a pin
-# it lacks fails in setup. The macOS jobs use `xcode-27`, the standard hosted image that carries
-# Xcode 27 (`macos-latest` has none), except the CarPlay drill, which needs the Simulator app
-# Xcode 27 dropped and so pins `macos-26`. `runs-on` is hard-coded, never switched by a variable: a fork PR must
+# it lacks fails in setup. The iOS archives use `xcode-27`, the standard hosted image that carries
+# Xcode 27 (`macos-latest` has none). The two jobs that boot a simulator, `ios_smoke` and
+# `ios_carplay`, pin `macos-26`; each says why. `runs-on` is hard-coded, never switched by a variable: a fork PR must
 # never be able to reach a self-hosted runner. Postgres + Redis come up as service
 # containers on dynamic host ports, and ruby/setup-ruby installs Ruby and caches the bundle
 # (`bundler-cache: true`) — no job relies on anything left on a runner by an earlier run.
@@ -113,20 +113,20 @@ jobs:
   # descend into test/system; the Chrome-driven suite runs in the separate `test-system`
   # job below). PARALLEL_WORKERS matches the 4 vCPUs of a standard hosted Linux runner.
   #
-  # Split across a matrix, which costs nothing on a public repo: on one 4-vCPU runner the
-  # suite takes about ten minutes, twice what it did on the old 32-core box. Each shard runs
-  # every SHARD_TOTAL-th file of the list `bin/rails test` would load by default (same glob,
-  # same exclusions), so the shards cover the suite exactly once between them. `all-checks-pass`
-  # needs `test-unit`, which means every shard.
+  # Split across a matrix, which costs nothing on a public repo. Each shard runs its share of
+  # every class's tests (test/support/test_shard.rb, driven by SHARD_INDEX and SHARD_TOTAL), so
+  # the shards cover the suite exactly once between them and finish together however large one
+  # file grows. `all-checks-pass` needs `test-unit`, which means every shard. SHARD_TOTAL comes
+  # from the matrix itself, so adding a shard is a one-word change.
   test-unit:
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
-      # One shard failing must not cancel the other: its own failures are the ones you need next.
+      # One shard failing must not cancel the others: their failures are the ones you need next.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
 
     services:
       postgres:
@@ -139,18 +139,18 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
       redis:
         image: redis:7
         ports:
           - 6379/tcp
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     env:
       RAILS_ENV: test
@@ -164,7 +164,7 @@ jobs:
       DATABASE_PASSWORD: postgres
       PARALLEL_WORKERS: 4
       SHARD_INDEX: ${{ matrix.shard }}
-      SHARD_TOTAL: 2
+      SHARD_TOTAL: ${{ strategy.job-total }}
 
     steps:
       - uses: actions/checkout@v4
@@ -178,35 +178,18 @@ jobs:
           bundler-cache: true
       - name: Prepare test database
         run: bin/rails db:test:prepare
-      # `bin/rails test` with explicit files skips `test:prepare`, and tailwindcss-rails
-      # builds the stylesheet every rendered page links as part of it. Run it here, so a
-      # shard prepares exactly what an unsharded `bin/rails test` would.
-      - name: Prepare test assets (test:prepare)
-        run: bin/rails test:prepare
+      # With no paths, `bin/rails test` runs `test:prepare` itself, which builds the Tailwind
+      # stylesheet every rendered page links.
       - name: Run this shard's tests (unit + integration; system tests excluded)
-        run: |
-          set -euo pipefail
-          # The default glob and exclusions of Rails::TestUnit::Runner, sorted, then every
-          # SHARD_TOTAL-th file starting at this shard's offset.
-          mapfile -t files < <(ruby -rrake -e '
-            files = Rake::FileList["test/**/*_test.rb"].exclude("test/{system,dummy,fixtures}/**/*_test.rb").to_a.sort
-            index, total = Integer(ENV.fetch("SHARD_INDEX")), Integer(ENV.fetch("SHARD_TOTAL"))
-            puts files.select.with_index { |_, i| i % total == index - 1 }')
-          # An empty shard would run `bin/rails test` with no arguments, which is the WHOLE suite
-          # — or, if that ever changed, nothing at all and a green job.
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::Shard ${SHARD_INDEX}/${SHARD_TOTAL} selected no test files."
-            exit 1
-          fi
-          echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL}: ${#files[@]} test files"
-          bin/rails test "${files[@]}"
+        run: bin/rails test --profile 40
 
   # Chrome-driven system tests (test/system/*.rb), the browser suite `bin/rails test`
   # never descends into. Ported from the AO parent's `test-system` job. Kept a SEPARATE
   # job (not folded into test-unit) because `PARALLEL_WORKERS` is pinned to 1 here — the
   # persistent per-worker `--user-data-dir` in test/application_system_test_case.rb does not
   # tolerate concurrent Chrome instances (higher worker counts fail with "Chrome instance
-  # exited") — and running beside test-unit costs no wall-clock.
+  # exited") — and running beside test-unit costs no wall-clock. It is sharded across runners
+  # instead, by the same test/support/test_shard.rb as test-unit.
   #
   # The browser is the Google Chrome the hosted ubuntu image ships, named through CHROME_BIN
   # (application_system_test_case.rb runs it with --no-sandbox under CI). Selenium Manager
@@ -220,6 +203,10 @@ jobs:
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     services:
       postgres:
@@ -232,18 +219,18 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
       redis:
         image: redis:7
         ports:
           - 6379/tcp
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     env:
       RAILS_ENV: test
@@ -257,6 +244,8 @@ jobs:
       # The persistent per-worker Chrome profile does not survive concurrent workers;
       # pin to 1 so the suite runs effectively serial. See the job comment above.
       PARALLEL_WORKERS: 1
+      SHARD_INDEX: ${{ matrix.shard }}
+      SHARD_TOTAL: ${{ strategy.job-total }}
 
     steps:
       - uses: actions/checkout@v4
@@ -274,8 +263,8 @@ jobs:
       # app/assets/builds (git-ignored) before the suite drives a browser against it.
       - name: Build Tailwind CSS
         run: bin/rails tailwindcss:build
-      - name: Run system tests
-        run: bin/rails test:system
+      - name: Run this shard's system tests
+        run: bin/rails test:system --profile 40
       # Rails writes a PNG per failing system test to `Capybara.save_path`, which
       # `capybara/rails` points at tmp/capybara (it falls back to tmp/screenshots only
       # when save_path is unset, which `require "capybara/rails"` never leaves it).
@@ -289,7 +278,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: system-test-screenshots
+          name: system-test-screenshots-${{ matrix.shard }}
           path: |
             tmp/capybara/
             tmp/screenshots/
@@ -333,9 +322,9 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 25
 
     env:
       RAILS_ENV: test
@@ -451,6 +440,18 @@ jobs:
           sudo modprobe fuse || true
           sudo timeout 240 python3 scripts/worker-watchdog-fuse_test.py
 
+  # The web watchdog against a Ruby process that is really frozen, in a real container.
+  web-watchdog-freeze:
+    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restart a frozen web process and keep its stacks
+        run: |
+          command -v gdb >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
+          sudo timeout 300 scripts/web-watchdog-freeze_test.sh
+
   # ShellCheck over every tracked *.sh file.
   #
   # The scripts under scripts/ are not conveniences: clear-root-password-expiry.sh rewrites
@@ -527,6 +528,8 @@ jobs:
             scripts/tailnet-reap-node.sh \
             scripts/worker-watchdog.sh \
             scripts/install-worker-watchdog.sh \
+            scripts/web-watchdog.sh \
+            scripts/install-web-watchdog.sh \
             scripts/install-needrestart-sysbox-dropin.sh \
             scripts/install-cloudflared.sh; do
             case " ${files[*]} " in
@@ -582,7 +585,7 @@ jobs:
       pull-requests: read
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
-      # The UI test files this change touches, space-separated, so the `ios` job's smoke run
+      # The UI test files this change touches, space-separated, so the `ios_smoke` job's run
       # also runs the classes they declare. Empty whenever the answer above was a guess.
       ui_tests: ${{ steps.filter.outputs.ui_tests }}
     steps:
@@ -632,14 +635,16 @@ jobs:
             echo "ios=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The iOS app, compiled by Xcode for the simulator. Mirrors tadasant/motet's `ios` job.
+  # The iOS app, archived for a device with the SDK that ships. Mirrors tadasant/motet's `ios` job.
   #
   # `xcodebuild` needs a Mac, and GitHub's hosted macOS runners are free on a public repo,
   # which is what makes the app buildable in CI with nobody having to own a Mac.
   #
-  # NOTHING HERE SIGNS WITH AN IDENTITY, and that is the property to preserve. A simulator
-  # build and an ad hoc signed device archive need no certificate, no provisioning profile
-  # and no App Store Connect key, so this job holds no credential and needs no human in the
+  # NOTHING HERE BOOTS A SIMULATOR. That is `ios_smoke`, on another image.
+  #
+  # NOTHING HERE SIGNS WITH AN IDENTITY, and that is the property to preserve. An ad hoc
+  # signed device archive needs no certificate, no provisioning profile and no App Store
+  # Connect key, so this job holds no credential and needs no human in the
   # loop — which is the only reason it can run on every PR. Real signing and the TestFlight
   # upload live in `testflight.yml`, behind a `main`-only environment; do not add them here.
   # Which entitlements are signed in is decided by `ios/bin/testflight`'s guard, not here.
@@ -647,13 +652,8 @@ jobs:
     if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && needs.ios-changes.outputs.ios == 'true' }}
     needs: ios-changes
     runs-on: xcode-27
-    # About 25 minutes: an archive, the ZimmerKit tests, one simulator build and the smoke
-    # run, most of them before the first UI test on a hosted runner. The headroom is for a pull
-    # request that touches several UI test files, whose classes the smoke run adds whole: six of
-    # them did not fit in 45 minutes, twice, with no test failed. So this is the budget of
-    # `ios-ui-tests.yml`, which runs the same classes. A job cut off here fails `all-checks-pass`,
-    # but the run concludes `cancelled`, so on `main` it pages nobody (see Known limitations).
-    timeout-minutes: 75
+    # Two archives and the ZimmerKit tests.
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -696,6 +696,31 @@ jobs:
         # also builds `ZimmerPlatform` for macOS, the only place outside the app target that
         # a compiler is pointed at the AVFoundation half.
         run: ios/bin/ci-swift
+
+  # The app, built for the simulator, launched and driven: the per-PR half of the UI suite.
+  # Gated, fork-guarded and path-filtered exactly like `ios`, and like it holds no credential.
+  ios_smoke:
+    if: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && needs.ios-changes.outputs.ios == 'true' }}
+    needs: ios-changes
+    # Not `xcode-27`: on its image 20261216.0451 a booted simulator keeps the runner overloaded
+    # until the job times out or GitHub loses the runner (actions/runner-images#15553). So the
+    # tests drive an iOS 26 SDK build, while `ios` compiles the app against the iOS 27 SDK that
+    # ships (see Known limitations).
+    runs-on: macos-26
+    # The headroom is for a pull request that touches several UI test files, whose classes the
+    # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. So
+    # this is the budget of `ios-ui-tests.yml`, which runs the same classes. A job cut off here
+    # fails `all-checks-pass`, but the run concludes `cancelled`, so on `main` it pages nobody
+    # (see Known limitations).
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
 
       - name: Build the app for the simulator and smoke-test it
         # THE ONLY STEP THAT RUNS THE APP, and the simulator build of record: there is no
@@ -749,7 +774,7 @@ jobs:
   # putting the call screen up and down, giving up with no call screen left behind, a tap
   # that tries again — failing on any crash. XCUITest cannot reach a real head unit, but it can
   # reach the Simulator's CarPlay window, which `ios/bin/ui-test --carplay` opens from the
-  # Simulator's own menu. A job of its own rather than a step in `ios`, because the drill's
+  # Simulator's own menu. A job of its own rather than a step in `ios_smoke`, because the drill's
   # build is signed ad hoc with the CarPlay entitlement (the CarPlay window lists no app
   # without one) and so cannot share the smoke run's unsigned build; in parallel, it costs
   # no wall-clock. Gated, fork-guarded and path-filtered exactly like `ios`.
@@ -851,10 +876,12 @@ jobs:
       - retention_logic
       - shellcheck
       - watchdog-fuse-hang
+      - web-watchdog-freeze
       # The iOS jobs skip on a change that does not touch ios/**; a skip is a non-answer,
       # not a pass, which is the property described above.
       - ios-changes
       - ios
+      - ios_smoke
       - ios_carplay
       - ios_swift_linux
     steps:

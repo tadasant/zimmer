@@ -15,6 +15,8 @@ class Api::V1::ExternalAppTriggersController < Api::BaseController
   # session, but not the one that was asked for.
   STATUSES = {
     fired: :created,
+    # Accepted, not created: the run is queued, and its MCP calls have not happened yet.
+    script_queued: :accepted,
     burst_notice: :too_many_requests,
     burst_suppressed: :too_many_requests,
     pending_session: :conflict,
@@ -38,7 +40,7 @@ class Api::V1::ExternalAppTriggersController < Api::BaseController
     body = ExternalApps::Presenter.invocation_json(result, base_url: AppUrl.link_base_url(request.base_url))
     status = STATUSES.fetch(result.outcome)
 
-    if result.fired?
+    if result.accepted?
       render json: body, status: status
     else
       # The API's one error envelope, with the invocation's fields beside it.

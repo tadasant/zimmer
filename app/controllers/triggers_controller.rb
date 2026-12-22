@@ -25,19 +25,28 @@ class TriggersController < ApplicationController
       .order(created_at: :desc)
       .limit(10)
     @github_rate_limit = github_rate_limit_for([ @trigger ])
+    @script_runs = @trigger.script_runs.limit(20) if @trigger.script_backed?
   end
 
   def new
     @trigger = Trigger.new(status: "enabled")
+    if params[:type] == "script"
+      # A script trigger has no conditions, so none is built.
+      @script_mode = true
+      @script_text = TriggerScript.example_json
+      return
+    end
+
     # Add a default condition based on type param
     condition_type = TriggerCondition::CONDITION_TYPES.include?(params[:type]) ? params[:type] : "slack"
     @trigger.trigger_conditions.build(condition_type: condition_type, configuration: {})
   end
 
   def create
-    @trigger = Trigger.new(trigger_params)
+    @script_mode = script_form_submitted?
+    @trigger = Trigger.new(@script_mode ? script_trigger_params : trigger_params)
 
-    if @trigger.save
+    if save_trigger(@trigger)
       # The warning rides on the success notice rather than replacing it: the
       # trigger really was created, and the catalog gap is the second half of
       # that sentence, not a contradiction of it. See zimmer#448.
@@ -49,10 +58,14 @@ class TriggersController < ApplicationController
   end
 
   def edit
+    @script_mode = @trigger.script_backed?
+    @script_text = JSON.pretty_generate(@trigger.script) if @script_mode
   end
 
   def update
-    if @trigger.update(trigger_params)
+    @script_mode = @trigger.script_backed?
+    @trigger.assign_attributes(@script_mode ? script_trigger_params : trigger_params)
+    if save_trigger(@trigger)
       # A scheduling-class change carries onto this trigger's already-spawned
       # waiting sessions, so the notice says how many it moved — the operator
       # flipping a trigger during a backlog is asking about those sessions.
@@ -121,13 +134,28 @@ class TriggersController < ApplicationController
     # The manual-run form renders an input per variable the template uses; anything
     # outside Trigger::USER_INPUT_VARIABLES is dropped by Triggers::ManualFire and
     # interpolated as an empty string.
-    variables = params.permit(*Trigger::USER_INPUT_VARIABLES.map(&:to_sym))
+    #
+    # A script trigger's form renders an input per declared param instead, and
+    # its variables go through as strings; blank fields are left out, so an
+    # optional param left empty is "not sent" rather than "sent empty".
+    variables = if @trigger.script_backed?
+      params.permit(*@trigger.trigger_script.param_names.map { |name| :"script_var_#{name}" })
+        .to_h.transform_keys { |key| key.delete_prefix("script_var_") }.compact_blank
+    else
+      params.permit(*Trigger::USER_INPUT_VARIABLES.map(&:to_sym))
+    end
 
     # A human clicked Invoke in the web app, so this fire is web_ui regardless of
     # what the trigger's own conditions would derive.
     result = Triggers::ManualFire.call(trigger: @trigger, genesis: SessionGenesis::WEB_UI, variables: variables)
 
-    if result.session?
+    if @trigger.script_backed?
+      if result.script_run
+        redirect_to trigger_path(@trigger, anchor: "script-run-#{result.script_run.id}"), notice: result.message
+      else
+        redirect_to trigger_path(@trigger), alert: result.message
+      end
+    elsif result.session?
       if result.fired?
         redirect_to session_path(result.session), notice: result.message
       else
@@ -171,6 +199,32 @@ class TriggersController < ApplicationController
   end
 
   private
+
+  # The script form posts `trigger[runs]=script`, so a submission whose script is
+  # blank still re-renders as the script form rather than the session one.
+  def script_form_submitted?
+    params.dig(:trigger, :runs) == "script"
+  end
+
+  # What a script trigger's form edits: no conditions, no template, no equipment.
+  def script_trigger_params
+    @script_text = params.dig(:trigger, :script).to_s
+    params.require(:trigger).permit(:name, :agent_root_name, :max_sessions_per_minute, :script).tap do |p|
+      p[:max_sessions_per_minute] = nil if p.key?(:max_sessions_per_minute) && p[:max_sessions_per_minute].blank?
+    end
+  end
+
+  # A blank script on the script form is an error of its own: assigning it would
+  # turn the trigger into a session trigger with no template and no conditions,
+  # and the errors for THAT would describe a form the operator is not looking at.
+  def save_trigger(trigger)
+    if @script_mode && @script_text.to_s.strip.empty?
+      trigger.errors.add(:script, "can't be blank")
+      return false
+    end
+
+    trigger.save
+  end
 
   # Spent GitHub budgets, for the banner on a page that shows a GitHub condition. Read from
   # GithubRateLimitReport's cache, never from GitHub; empty when no trigger shown polls GitHub.

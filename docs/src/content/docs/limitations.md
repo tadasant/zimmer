@@ -441,7 +441,7 @@ uses them.
 Seventeen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
 are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
 time because a pull request runs every UI test class it touches, and all of them do not fit in the
-`ios` job's budget.
+`ios_smoke` job's budget.
 
 `BoardStaysCurrentUITests` waits with no late look, because there the clock is part of what is tested:
 it gives a row five seconds to go, to tell a read on return from the fifteen-second poll, and a late
@@ -497,7 +497,9 @@ On GitHub's macOS runners, CarPlay's host process (`CarPlayTemplateUIHost`) some
 
 The host can also drop a tap without stalling. In [run 44225446120](https://github.com/tadasant/zimmer/actions/runs/44225446120) on New, and in [run 45551203903, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45551203903/attempts/1) on Voice settings, its window got the touch down and up, but the host never logged its `button selected`, so Zimmer's handler never ran. In the second the touch down took 450 ms to reach the window and the up came 7 ms after it, where a tap that works takes about 2 ms and 70 ms. So the drill's build of Zimmer writes a line to `carplay-drill-record.txt` for each handler CarPlay runs and each redraw of the tiles or the voice settings (`CarPlayDrillRecord`, compiled under `DEBUG`, as the drill's Staging build is). A tap on a tile or a row that has changed nothing after 15 seconds is made again, up to three taps, if that record shows Zimmer did nothing since the first. Any line there means the tap is Zimmer's to answer: it gets 45 seconds more, for a stalled host, and then the drill fails. The record cannot see a tap the host selected and CarPlay's code in the app then lost before any handler ran; `button selected` in the host's log is what tells that apart, and `carplay-host-log.txt` keeps it. Each tap that went unanswered is kept in the result bundle with what Zimmer did.
 
-A stall can also make a tap Zimmer took look lost. In [run 45543521487, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45543521487/attempts/1) the host selected Continue, the app's next redraw reached it 17 seconds later, and the drill's second tap found the tile gone and failed. Why that took 17 seconds is not known. The drill waits for both the host and the app to answer XCUITest, and then up to 5 seconds for a line in the record, before it taps again. A tap held up for longer than that between the two, while both still answer XCUITest, can still fail the drill. A host that drops the same tap three times still fails the drill, and so does a drop of a tap the drill makes on the car's dashboard or the phone, which have no such record.
+A stall can also make a tap Zimmer took look lost. In [run 45543521487, attempt 1](https://github.com/tadasant/zimmer/actions/runs/45543521487/attempts/1) the host selected Continue, the app's next redraw reached it 17 seconds later, and the drill's second tap found the tile gone and failed. Why that took 17 seconds is not known. The drill waits for both the host and the app to answer XCUITest, and then up to 5 seconds for a line in the record, before it taps again. A tap held up for longer than that between the two, while both still answer XCUITest, can still fail the drill. A host that drops the same tap three times still fails the drill, and so does a drop of a tap the drill makes on the phone, which has no such record.
+
+A tap on Zimmer's icon on the car's home screen can be lost too. In [run 50988224580, attempt 1](https://github.com/tadasant/zimmer/actions/runs/50988224580/attempts/1), on `macos-26`, XCUITest spent 76 seconds checking for interrupting elements before it sent the tap, where it takes about one. The app never logged `carplay scene connected`, the host logged nothing, and the icon was still on screen when the drill failed. Why the runner stalled is not known. Zimmer's scene connects at that tap, so the drill's build writes `the car connected` to the same record, and a tap with no connect after 15 seconds, and 5 more once the car and the phone answer XCUITest, is made again, up to three taps. An icon that never connects Zimmer still fails the drill, and so does a connect seen more than 45 seconds after its tap. The record cannot tell a lost tap from a Zimmer too stalled to run its connect, so a connect delayed by less than that passes, with its delay kept in the result bundle. One delayed past the second tap can put that tap on whatever Zimmer has drawn there.
 
 The car's dashboard can take Zimmer's icon away after the drill has found it. In [run 48184539800, attempt 1](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/1), at launch, the drill's press of Home waited 7.7 seconds for the dashboard to idle, and a look that took 3.8 seconds found the icon. Half a second later the tap could not find it: the app grid had left the tree, and the windows left behind were empty, with no labels in them. What replaced the grid, and why, is not known. One suspect is Home itself, which switches between the app grid and the Dashboard, so a press over the grid takes the icon away. So the drill presses Home only when the icon is not up, and taps the icon only if it is still there 3 seconds after it was found. An icon that leaves in that time is photographed (`carplay-dashboard-icon-left-N`), the dashboard's tree is kept with the run, and the drill looks again, pressing Home at most three times in five looks. An icon that goes away after that second look and before the tap still fails the drill.
 
@@ -1430,7 +1432,7 @@ silently stop firing forever. A loud failure beats a silent one.)
 
 `timed_out` in `alert-ci-failure.yml`'s allowlist does not catch a job that hits its own `timeout-minutes`. GitHub concluded such a run `cancelled`, twice, on [run 41991046159](https://github.com/tadasant/zimmer/actions/runs/41991046159), even though `all-checks-pass` failed. That was a pull request. On `main` the same cut-off would page nobody and would not reach the re-run script, which is inferred, because no such run on `main` has been seen. `ios-ui-tests.yml` records the same thing costing four days of post-merge coverage.
 
-The `ios` job is the likely place for it, because its smoke run grows with every UI test file a pull request touches, and nothing bounds that. Six files needed more than 45 minutes, so its budget is 75, but a wider change can still pass that.
+The `ios_smoke` job is the likely place for it, because its smoke run grows with every UI test file a pull request touches, and nothing bounds that. Six files needed more than 45 minutes, so its budget is 75, but a wider change can still pass that.
 
 ### A queued run that never starts is never alerted on
 
@@ -1447,8 +1449,8 @@ job.
 
 ### A hosted macOS runner shortage reddens `main` for up to three hours
 
-The `ios` job, the `ios-ui-tests.yml` shards and TestFlight's `upload` run on GitHub-hosted
-`xcode-27`, and the CarPlay drill on `macos-26` (both macOS arm64), and GitHub is sometimes short of macOS arm64 capacity. A job that
+The `ios` job and TestFlight's `upload` run on GitHub-hosted `xcode-27`, and every job that boots a
+simulator (`ios_smoke`, the `ios-ui-tests.yml` shards, the CarPlay drill) on `macos-26`. Both are macOS arm64, and GitHub is sometimes short of macOS arm64 capacity. A job that
 waits about 15 minutes without a runner is given up by GitHub, and nothing in this repo can change
 that wait. The run concludes `failure` even though no code is wrong. The job itself shows as
 `cancelled`, like a superseded one; the annotation "The job was not acquired by Runner of type
@@ -1473,14 +1475,24 @@ re-runs it once; a second loss pages without saying why either. GitHub's annotat
 whether its host failed or the job starved the runner of memory or CPU, so a change that makes a job
 starve its runner only some of the time gets the same free retry and may never page.
 
-### An `xcode-27` image can lose its simulator runtime
+### The UI tests run on iOS 26, and TestFlight ships an iOS 27 SDK build
 
-Image `20261112.0361` unmounted the iOS simulator runtime while a simulator booted
-([runner-images#15334](https://github.com/actions/runner-images/issues/15334)); GitHub rolled it back
-on 2026-11-16. The same host OS is back in `20261119.0378`, which GitHub expects to be fixed. For an
-`ios` job or UI shard that dies at boot with a missing runtime, check the `Image:` version in its log
-first: `alert-ci-failure.yml` re-runs only jobs that never got a runner, or whose runner GitHub lost
-mid-job.
+Every job that boots a simulator runs on `macos-26`, with Xcode 26 and an iOS 26 simulator. On the
+`xcode-27` image `20261216.0451` a booted simulator keeps the runner overloaded
+([runner-images#15553](https://github.com/actions/runner-images/issues/15553)): in
+[run 50970064981](https://github.com/tadasant/zimmer/actions/runs/50970064981) every UI shard ran out
+its time or lost its runner, twice. The `ios` job still archives the app with the iOS 27 SDK on every
+pull request, and `testflight.yml` uploads that build, so it is compiled and never driven. A layout or
+behavior that iOS 27, or linking against its SDK, changes is first seen on a phone. One such crash,
+in the deployment switcher, was caught by a UI shard while the shards ran on iOS 27
+([#1680](https://github.com/tadasant/zimmer/pull/1680)); on iOS 26 they would not have seen it.
+
+The app and its UI tests must also compile with the iOS 26 SDK. An iOS 27-only symbol, even behind
+`if #available`, fails these jobs unless a compile-time check keeps it out.
+
+To go back once GitHub ships a fixed image, change `runs-on` in `ios_smoke` and in the `ui-test`
+shards to `xcode-27`, and dispatch `ios-ui-tests.yml` on the branch more than once: the stall is
+intermittent.
 
 ### The trigger-poll liveness alarm depends on Redis, and fails quiet
 
@@ -9167,6 +9179,20 @@ cgroup-scoped one — the incident is still written to
 
 ---
 
+## A frozen web process is restarted, and why it froze is unknown
+
+On 2026-12-21 production's web process stayed alive and answered nothing for six minutes
+([#1818](https://github.com/tadasant/zimmer/issues/1818)). No thread dump was taken, so the cause is
+not known. The [web watchdog](/operate/deploying/#the-web-watchdog-travels-with-it) restarts such a
+process and keeps its stacks, which bounds the outage and does not prevent it: detection takes two to
+three minutes, and the evidence and the boot add to that.
+
+It asks `/up`, which touches neither the database nor Redis. A web process that answers `/up` while
+its pages fail is not caught here. And the page goes out through the worker or web container, so if
+neither can run Rails the report waits on the host until one can.
+
+---
+
 ## A hung start is ended, not prevented, and not every hang is covered
 
 `AgentFirstOutput` ends a turn whose process writes nothing for five minutes, and the host watchdog
@@ -10148,7 +10174,7 @@ replaced it, [does not support CarPlay with simulators](https://developer.apple.
 So the CarPlay code is compiled against the iOS 27 SDK on every pull request and driven only under the
 iOS 26 one: a behaviour CarPlay changes for apps linked against iOS 27 is first seen in a car.
 The drill's build also means the app must still compile with the iOS 26 SDK: an iOS 27-only symbol,
-even behind `if #available`, fails `ios_carplay` unless a compile-time check keeps it out.
+even behind `if #available`, fails `ios_carplay` and `ios_smoke` unless a compile-time check keeps it out.
 
 The car's home reads what is open when it connects and when you end a call, not while it sits there. A
 conversation started on the phone meanwhile leaves the home showing New alone until the next read,
@@ -10509,6 +10535,8 @@ has run. Other edges:
 - **MCP server prediction sees only what was added.** A session that went without a server it needed, or was
   replaced by a new one with different servers, does not count as a miss. A server added for
   a later, unrelated request does. Nor can it tell that a server the router attached went unused.
+- **Removing a challenger leaves the model it was compared with unscored.** That model still counts only in
+  pairs until its last compared call leaves the window: 7 days for the fast route, 30 for MCP server prediction.
 - **The comparison needs shadow.** Delivered messages are not scored for a challenger, because the router
   was told the first model's pick before judging it.
 
@@ -10912,6 +10940,22 @@ the oldest archived sessions, whose rows predate `archived_at`.
 ### A restore from an unreachable store takes longer to say so
 
 Unarchiving a purged session restores its transcript inline, on the web or API request. `GcsClient` tries each call three times when the connection fails before anything was sent. Against a store whose connects time out, one call therefore takes about 3 × 10 s plus up to 2.25 s of backoff, about 32 s, where it used to take 10 s, and a restore makes several calls. A refused connection fails in milliseconds, so this only applies to a store that stops answering the TCP handshake. Restores use the same retry budget as the background jobs.
+
+## A script run is never retried, and an interrupted one ends with its outcome unknown
+
+A [script trigger](/sessions/script-triggers/)'s run makes real side effects, such as a Slack post,
+so `ScriptRunJob` never retries one. A failed step fails the run and reports it, and another attempt
+is another invoke. If the worker is killed while a run is in flight (a deploy's SIGKILL, an OOM), the
+run sits `running` until `SweepStrandedScriptRunsJob` (hourly, after 30 minutes) marks it `failed`,
+*outcome unknown*. Whether the in-flight call landed cannot be known from Zimmer's side, so the run
+is not re-run; its last recorded step says how far it got.
+
+## A script trigger sends only strings, and keeps every run
+
+A script's `{{param}}` placeholders fill string values only. A tool that wants a number or a boolean
+from the invoker cannot get one, so the number has to be written into the script itself. `script_runs`
+rows are never pruned, and each keeps the rendered arguments, invoker's values included. A plugin
+learns only its run's id and status when it invokes, and has no call to look the run up afterwards.
 
 ## Open questions
 

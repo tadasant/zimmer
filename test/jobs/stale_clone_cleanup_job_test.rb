@@ -76,6 +76,52 @@ class StaleCloneCleanupJobTest < ActiveJob::TestCase
     assert_not File.directory?(@clone_path), "the level-triggered next run picks up what the budget deferred"
   end
 
+  # Every archived session keeps its clone_path, so this is what nearly all of them look like.
+  test "a session with nothing left on disk is never loaded, and the phases after it get their turn" do
+    3.times { |n| archived_session("/tmp/no-such-parent-#{SecureRandom.hex(4)}/clone-#{n}") }
+    archived_session(File.join(File.dirname(@clone_path), "gone-#{SecureRandom.hex(4)}"))
+    job = StaleCloneCleanupJob.new
+    looked_at = []
+    job.define_singleton_method(:cleanup_session_clone) { |session| looked_at << session.id; super(session) }
+    job.expects(:sweep_orphaned_session_directories).returns({ cleaned: 0, errors: 0, deferred: 0, deferred_phases: 0 })
+
+    job.perform
+
+    assert_equal [ @session.id ], looked_at
+    assert_not File.directory?(@clone_path)
+  end
+
+  test "a session whose clone is gone is still looked at while any directory of its own is left" do
+    Dir.mktmpdir("stale-roots") do |base|
+      job = StaleCloneCleanupJob.new
+      roots = Array.new(6) { |n| File.join(base, n.to_s).tap { |root| FileUtils.mkdir_p(root) } }
+      job.stubs(:session_storage_roots).returns(roots)
+      roots.each do |root|
+        session = archived_session("/tmp/no-such-parent/clone")
+        FileUtils.mkdir_p(File.join(root, session.id.to_s))
+        job.instance_variable_set(:@listings, nil)
+        assert_equal [ session.id ], job.send(:ids_with_something_on_disk, Session.where(id: session.id)), root
+      end
+    end
+  end
+
+  test "every directory the cleanup removes is in a root it looks under" do
+    id = @session.id
+    removed = [
+      SessionScratchDirectory.path_for(id), ClaudeSessionConfigDirectory.path_for(id), SessionSecretsDirectory.path_for(id),
+      FileStorageService.new(session_id: id).session_dir, ImageStorageService.new(session_id: id).session_dir,
+      CloneArtifactService.new.artifacts_path_for(id)
+    ].map(&:to_s)
+
+    assert_equal StaleCloneCleanupJob.new.send(:session_storage_roots).map { |root| File.join(root, id.to_s) }.sort, removed.sort
+  end
+
+  test "a directory that cannot be listed hides nothing" do
+    job = StaleCloneCleanupJob.new
+    Dir.stubs(:children).raises(Errno::EACCES)
+    assert_equal [ @session.id ], job.send(:ids_with_something_on_disk, Session.where(id: @session.id))
+  end
+
   test "cleans up stale clones from archived sessions" do
     assert File.directory?(@clone_path), "Clone should exist before cleanup"
 
@@ -518,6 +564,13 @@ class StaleCloneCleanupJobTest < ActiveJob::TestCase
     assert_not File.directory?(@clone_path)
   end
   private
+
+  def archived_session(clone_path)
+    Session.create!(
+      prompt: "x", agent_runtime: "claude_code", status: :archived, archived_at: 2.hours.ago,
+      git_root: "https://github.com/a/b.git", branch: "main", metadata: { "clone_path" => clone_path }
+    )
+  end
 
   # Replace a job's monotonic clock with one that advances `by` seconds on every
   # read. The first read opens the budget, so a budget of B seconds is spent on

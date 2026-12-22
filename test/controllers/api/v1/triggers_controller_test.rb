@@ -1141,4 +1141,60 @@ class Api::V1::TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_match(/invalid skill/i, response.body)
     assert_equal before, Trigger.count
   end
+  # --- Script triggers ------------------------------------------------------
+
+  SCRIPT = {
+    "params" => [ { "name" => "guest_name", "required" => true } ],
+    "steps" => [ { "server" => "zimmer", "tool" => "post", "arguments" => { "text" => "Hi {{guest_name}}" } } ]
+  }.freeze
+
+  test "create a script trigger, read it back, invoke it (202), and see the run" do
+    post api_v1_triggers_path, params: { name: "RSVP", agent_root_name: "zimmer", script: SCRIPT }.to_json,
+         headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :created
+    json = JSON.parse(response.body)["trigger"]
+    assert_equal "script", json["runs"]
+    assert_equal SCRIPT["steps"], json["script"]["steps"]
+    assert_nil json["prompt_template"]
+    trigger = Trigger.find(json["id"])
+
+    assert_no_difference("Session.count") do
+      post invoke_api_v1_trigger_path(trigger), params: { variables: { guest_name: "Guest1" } }.to_json,
+           headers: @headers.merge("Content-Type" => "application/json")
+    end
+    assert_response :accepted
+    body = JSON.parse(response.body)
+    assert_nil body["session"]
+    run_id = body["script_run"]["id"]
+    assert_equal "queued", body["script_run"]["status"]
+    assert_equal({ "guest_name" => "Guest1" }, body["script_run"]["variables"])
+
+    get api_v1_trigger_path(trigger), headers: @headers
+    assert_equal [ run_id ], JSON.parse(response.body)["recent_script_runs"].map { |r| r["id"] }
+
+    post invoke_api_v1_trigger_path(trigger), params: { variables: { other: "x" } }.to_json,
+         headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+  end
+
+  test "a script beside a template is a 422" do
+    post api_v1_triggers_path, params: { name: "RSVP", agent_root_name: "zimmer", script: SCRIPT, prompt_template: "Hi" }.to_json,
+         headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+    assert_match(/must be blank when the trigger runs a script/, response.body)
+  end
+  test "REST cannot turn a script trigger into a session trigger, and an invalid stored script is a 422, not a 500" do
+    trigger = Trigger.create!(name: "RSVP", agent_root_name: "zimmer", script: SCRIPT)
+
+    patch api_v1_trigger_path(trigger), params: { script: nil, prompt_template: "Hi" }.to_json,
+          headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+    assert trigger.reload.script_backed?
+
+    trigger.update_column(:script, { "steps" => [] })
+    post invoke_api_v1_trigger_path(trigger), params: { variables: {} }.to_json,
+         headers: @headers.merge("Content-Type" => "application/json")
+    assert_response :unprocessable_entity
+    assert_equal "Script invalid", JSON.parse(response.body)["error"]
+  end
 end

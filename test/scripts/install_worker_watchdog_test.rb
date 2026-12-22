@@ -70,6 +70,7 @@ class InstallWorkerWatchdogTest < ActiveSupport::TestCase
       stub("ssh", SSH_STUB)
       stub("systemctl", SYSTEMCTL_STUB)
       stub("journalctl", JOURNALCTL_STUB)
+      stub("gdb", "exit 0")
     end
 
     def stub(name, body)
@@ -125,7 +126,8 @@ class InstallWorkerWatchdogTest < ActiveSupport::TestCase
       # An exact count, not a lower bound: dropping one of these -- the first run that
       # proves the probe can execute, the timer's is-active check -- is a regression the
       # converge would otherwise report as success.
-      assert_equal 8, option_lists.length, "the installer's conversation with the host changed"
+      # Eight for the worker's, then seven for the web watchdog's.
+      assert_equal 15, option_lists.length, "the installer's conversation with the host changed"
       option_lists.each do |opts|
         # `run_q` closes stdin with -n; everything else is the pinned list, unchanged.
         assert_equal BASE_SSH_OPTS, opts.reject { |arg| arg == "-n" }
@@ -142,6 +144,32 @@ class InstallWorkerWatchdogTest < ActiveSupport::TestCase
       assert_match(%r{ExecStart=/usr/local/sbin/zimmer-worker-watchdog}, host.read(SERVICE_PATH))
       assert_match(/EnvironmentFile=-#{Regexp.escape(DEFAULTS_PATH)}/, host.read(SERVICE_PATH))
       assert_match(/OnUnitActiveSec=60s/, host.read(TIMER_PATH))
+    end
+  end
+
+  test "installs the web watchdog with it, over the same connection" do
+    with_host do |host|
+      code, out = host.converge(env: { "ZIMMER_WATCHDOG_SSH_EXTRA" => "-F /tmp/cfg" })
+      assert_equal 0, code, out
+
+      assert_match(/Web watchdog armed on testhost/, out)
+      assert_equal File.read(Rails.root.join("scripts/web-watchdog.sh")), host.read("/usr/local/sbin/zimmer-web-watchdog")
+      service = host.read("/etc/systemd/system/zimmer-web-watchdog.service")
+      assert_match(%r{ExecStart=/usr/local/sbin/zimmer-web-watchdog$}, service)
+      assert_match(/ZIMMER_WEB_WATCHDOG_RESTART=1$/, service)
+      assert_match(/OnUnitActiveSec=30s/, host.read("/etc/systemd/system/zimmer-web-watchdog.timer"))
+      host.ssh_option_lists.each { |opts| assert_equal [ "-F", "/tmp/cfg" ], opts.reject { |arg| arg == "-n" }.first(2) }
+    end
+  end
+
+  test "the web watchdog can be installed without restarts, and is installed without gdb" do
+    with_host do |host|
+      FileUtils.rm(File.join(host.bin, "gdb"))
+      host.stub("timeout", "exit 100")
+      code, out = host.converge(env: { "ZIMMER_WEB_WATCHDOG_RESTART" => "0" })
+      assert_equal 0, code, out
+      assert_match(/::warning::gdb could not be installed/, out)
+      assert_match(/ZIMMER_WEB_WATCHDOG_RESTART=0$/, host.read("/etc/systemd/system/zimmer-web-watchdog.service"))
     end
   end
 

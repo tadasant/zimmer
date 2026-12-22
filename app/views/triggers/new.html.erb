@@ -8,13 +8,13 @@
         </svg>
         Back to Triggers
       <% end %>
-      <h1 class="text-3xl font-bold text-gray-900">New Trigger</h1>
-      <p class="mt-2 text-sm text-gray-600">Create an automated trigger to spawn agent sessions based on external events</p>
+      <h1 class="text-3xl font-bold text-gray-900"><%= @script_mode ? "New Script Trigger" : "New Trigger" %></h1>
+      <p class="mt-2 text-sm text-gray-600"><%= @script_mode ? "Make fixed MCP tool calls, with no agent, whenever this trigger is invoked" : "Create an automated trigger to spawn agent sessions based on external events" %></p>
     </div>
 
     <!-- Form -->
     <div class="bg-white shadow rounded-lg">
-      <%= render "form", trigger: @trigger %>
+      <%= render(@script_mode ? "script_form" : "form", trigger: @trigger) %>
     </div>
   </div>
 </div>

@@ -68,6 +68,34 @@ class McpServerPredictionTest < ActiveSupport::TestCase
     assert_equal [ "openai/gpt-6-luna", "typesafe/jev-1.16.0" ], McpServerPrediction.summary[:models].pluck(:model)
   end
 
+  test "a model chosen after a comparison ended is scored on its own" do
+    turn_on
+    compared = McpServerPrediction.record!(@session)
+    call = ->(subject, role, provider, **rest) do
+      DecisionModelCall.create!(feature: "mcp_server_prediction", subject: subject, role: role, provider: provider, model: "m",
+        questions: { "gmail-ro" => {} }, answers: { "gmail-ro" => { "noul" => 0.9 } }, **rest)
+    end
+    failed = call.(compared, "primary", "openai", error: "no credits")
+    call.(compared, "challenger", "typesafe", primary_call: failed)
+    later = McpServerPrediction.create!(session: sessions(:waiting), given_servers: [])
+    call.(later, "primary", "typesafe")
+
+    extras = McpServerPrediction.summary[:models].to_h { |row| [ row.values_at(:role, :model), row[:extras_per_session] ] }
+    assert_equal 1.0, extras[[ "primary", "typesafe/m" ]]
+    assert_nil extras[[ "challenger", "typesafe/m" ]], "nothing to compare it with"
+  end
+
+  test "the health report says why a model failed" do
+    turn_on
+    prediction = McpServerPrediction.record!(@session)
+    OpenaiClient.any_instance.stubs(:chat_completion).raises(OpenaiClient::Error.new("OpenAI answered 400: no such thing"))
+    prediction.predict!(servers: SERVERS)
+
+    assert_equal "OpenAI answered 400: no such thing", McpServerPrediction.summary[:models].sole[:last_error]
+    assert_match(/1 errors in 1 calls \(last: OpenAI answered 400: no such thing\)/,
+      Mcp::Tools::GetSystemHealth.new(context: Mcp::Context.new(base_url: "http://test.host")).call({}))
+  end
+
   test "a session given another prompt before the job ran is not asked about" do
     turn_on
     prediction = McpServerPrediction.record!(@session)

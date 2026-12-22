@@ -128,7 +128,6 @@ class AgentSessionJobDatabaseOutageTest < ActiveJob::TestCase
     @processes.kill_hook = ->(signal, pid) { killed << pid unless signal == 0 }
     @processes.kill_group_hook = ->(_signal, pgid) { killed << pgid }
     @processes.running_hook = ->(pid) { killed.exclude?(pid.abs) }
-    ProcessTerminationService.any_instance.stubs(:sleep)
 
     on_pass(2 => -> { DatabaseOutage.start(1.hour.to_i) })
     assert_raises(ActiveRecord::ConnectionNotEstablished) { run_turn }

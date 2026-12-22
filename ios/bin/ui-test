@@ -9,7 +9,7 @@
 #
 # Its own script rather than YAML, for the reason every other check here is a script: a
 # check that exists only in a workflow cannot be run by hand and will rot. The
-# `ios-ui-tests.yml` workflow's whole body is a call to this, and the `ios` job in `ci.yml`
+# `ios-ui-tests.yml` workflow's whole body is a call to this, and the `ios_smoke` job in `ci.yml`
 # calls exactly the same line.
 #
 # NOTHING HERE SIGNS ANYTHING and nothing here holds a credential: a simulator build needs
@@ -225,11 +225,6 @@ udid="${picked%% *}"
 [ -n "$udid" ] || fail "no available iPhone simulator at or below iOS $sdk; see \`xcrun simctl list devices available\`"
 printf '    simulator %s (iOS Simulator SDK %s)\n' "$picked" "$sdk"
 
-# Booted in the background, and waited for only after the build: a boot is about two and a
-# half minutes on a hosted runner that would otherwise sit in front of a build that does not
-# need the device running. `bootstatus -b` below boots it itself if this did not.
-xcrun simctl boot "$udid" >/dev/null 2>&1 &
-
 recorder=""
 plug=""
 cleanup() {
@@ -276,6 +271,9 @@ xcodebuild build-for-testing \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
   "${signing[@]}"
 
+# Booted here (`-b`) and not alongside the build. On runner image 20261216.0451, with the boot
+# beside it, the build took four and a half minutes just to start resolving packages, and the
+# smoke run hit its job's 75-minute limit in this script.
 xcrun simctl bootstatus "$udid" -b
 
 # ---------------------------------------------------------------------------------------

@@ -1696,8 +1696,8 @@ wedging the worker.
 
 Every job runs on a **GitHub-hosted runner**: `ubuntu-24.04` for almost every Linux job,
 `ubuntu-latest` for the three that install no toolchain, `xcode-27` for the iOS
-jobs (macOS with the Xcode that has the iOS 27 SDK; `macos-latest` has no Xcode 27), and `macos-26` for the CarPlay drill
-(Xcode 27 has no Simulator app). Hosted runners are free and unmetered on a public repository, and nobody has to
+archives (macOS with the Xcode that has the iOS 27 SDK; `macos-latest` has no Xcode 27), and `macos-26` for the jobs that
+boot a simulator ([why](/limitations/#the-ui-tests-run-on-ios-26-and-testflight-ships-an-ios-27-sdk-build)). Hosted runners are free and unmetered on a public repository, and nobody has to
 keep a runner box alive for CI to run. See [Where CI runs](#where-ci-runs) for what that
 means for a job.
 
@@ -1873,12 +1873,12 @@ needs in-job:
 - **Postgres and Redis are service containers on dynamic host ports.** They declare
   `- 5432/tcp` / `- 6379/tcp`, and a step resolves the assigned port via
   `${{ job.services.postgres.ports[5432] }}` into `DATABASE_PORT` / `REDIS_URL`.
-- **`test-unit` is two matrix shards, each `PARALLEL_WORKERS=4`**, the vCPU count of a
-  standard hosted Linux runner. On one such runner the suite takes about ten minutes; each
-  shard runs every second file of the list `bin/rails test` would load by default, so the
-  two cover it exactly once. `test-system` pins it to 1, because its persistent per-worker Chrome profile does
-  not tolerate concurrent browser instances. Its browser is the Google Chrome the hosted
-  image ships, named through `CHROME_BIN`.
+- **`test-unit` is four matrix shards, each `PARALLEL_WORKERS=4`**, the vCPU count of a
+  standard hosted Linux runner, and **`test-system` is three, each `PARALLEL_WORKERS=1`**,
+  because its persistent per-worker Chrome profile does not tolerate concurrent browser
+  instances. How a shard picks its tests is on
+  [Testing philosophy](/operate/testing/#the-suites-are-sharded-by-test). The browser is the
+  Google Chrome the hosted image ships, named through `CHROME_BIN`.
 - **Deploy jobs bring their own access.** SSH keys are written from secrets into `~/.ssh`
   in the job, Terraform comes from `hashicorp/setup-terraform`, Kamal is `gem install`ed at
   the locked version, and the tailnet is joined with `tailscale/github-action` and a
@@ -2472,6 +2472,44 @@ ZIMMER_WATCHDOG_SSH_EXTRA="-F ${SSH_CONFIG}" \
   ZIMMER_WATCHDOG_RECOVER=0 \
   bash scripts/install-worker-watchdog.sh "$PROD_HOST"
 ```
+
+### The web watchdog travels with it
+
+The same installer puts a second watchdog on the host, for the web container:
+`scripts/install-web-watchdog.sh` drops `scripts/web-watchdog.sh` as
+`/usr/local/sbin/zimmer-web-watchdog` and runs it from a 30-second systemd timer. A deploy path that
+converges the worker watchdog needs no extra step.
+
+It exists because a web process can stay alive and stop answering
+([#1818](https://github.com/tadasant/zimmer/issues/1818)). Docker's restart policy acts on a
+container that exits, and kamal-proxy does not restart an unhealthy one. After five failed checks of
+`/up` in a row, about two to three minutes, the watchdog:
+
+1. **Collects evidence from outside the process.** It records every thread's kernel state from
+   `/proc`, then the native stacks with `gdb`, then the Ruby stacks, by having `gdb` call the
+   function Ruby prints them with when it crashes. Stack arguments and command lines are left out,
+   because they can hold request data or secrets.
+2. **Restarts the container** and waits for `/up`.
+3. **Pages.** `bin/rails zimmer:web_freeze_report` runs in the worker, or in web if that fails. It
+   sends one ERROR record, which pages, and the evidence as WARN records from `zimmer-web-watchdog`
+   in the log store. An undelivered report is kept on the host and tried again every five minutes.
+
+When it holds back:
+
+| Situation | What it does |
+| --- | --- |
+| A container is booting | Not counted until it has answered `/up` once, or has been up for 15 minutes without answering |
+| A deploy cutover | Only the newest web container is checked, and a new container starts its own count. If the container is replaced or restarted while evidence is collected, the watchdog does not restart it |
+| One slow request | Any answer resets the count, and a 500 from Rails is an answer. A 502, 503 or 504 is not: that is Thruster saying Puma did not answer |
+| The process wakes up while it is examined | Paged at most hourly, not restarted |
+| Three restarts in six hours on this host | Evidence and a page, repeated hourly, and no restart |
+
+`ZIMMER_WEB_WATCHDOG_RESTART=0`, set where the installer runs, turns restarts off and keeps the
+evidence and the page. The installer also installs `gdb` on the host. If that fails the deploy
+warns, and a freeze is still recovered, with only the `/proc` evidence.
+
+The `web-watchdog-freeze` CI job runs the script against a real Ruby process frozen while it holds
+the interpreter lock.
 
 ### What changed, and why
 

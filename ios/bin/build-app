@@ -5,8 +5,8 @@
 # It needs Xcode, which exists on no machine in this project except a GitHub-hosted macOS
 # runner, so the self-hosted Linux CI jobs never call it.
 #
-# It is a script rather than YAML, so that the check the `ios` job runs is a check
-# anyone with a Mac can run by hand, unchanged. See ios/README.md.
+# It is a script rather than YAML, so that anyone with a Mac can run it by hand. No CI
+# job calls it: `ios/bin/ui-test` builds the same app for the simulator it runs on. See ios/README.md.
 #
 # NOTHING HERE SIGNS ANYTHING, and that is the property to preserve: a simulator build
 # needs no identity, no certificate, no provisioning profile and no App Store Connect key,
