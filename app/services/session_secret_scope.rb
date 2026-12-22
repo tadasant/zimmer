@@ -92,6 +92,13 @@ class SessionSecretScope
   MAX_FILES_PER_ARTIFACT = 32
   MAX_BYTES_PER_FILE = 1.megabyte
 
+  # How long one artifact's scan is reused. It is dropped sooner when the catalog
+  # loads again; this bounds what a file changed on disk without a load can cost.
+  SCAN_TTL = 10.minutes
+
+  Scan = Data.define(:names, :generation, :scanned_at)
+  @scans = Concurrent::Map.new
+
   class << self
     # The subset of `available_keys` this session's clone may hold.
     #
@@ -108,6 +115,11 @@ class SessionSecretScope
         extra_keys(env: env)
 
       named.select { |name| available.include?(name) }.uniq.sort
+    end
+
+    # Forget every cached scan.
+    def reset_scans!
+      @scans.clear
     end
 
     # True when this deployment has opted out of scoping entirely.
@@ -171,18 +183,44 @@ class SessionSecretScope
         hooks.filter_map { |id| HooksConfig.find(id)&.absolute_path }
     end
 
+    # The names one artifact mentions, scanned once per catalog load.
+    #
+    # Every start runs this over every skill the session carries, and it is a dozen
+    # small file operations per skill. Each one gives up the interpreter lock and has
+    # to win it back, so on a busy worker the wait is per operation, not per byte: ten
+    # skills took 5 ms in a quiet process and 38 seconds beside three busy threads.
+    #
+    # A scan that could not read a file is used and not kept, so a passing read error
+    # does not withhold a credential from every session until the next load.
     def variables_in_directory(path)
-      return [] if path.blank? || !File.directory?(path)
+      return [] if path.blank?
+
+      generation = AirCatalogService.last_known_good_at
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      cached = @scans[path]
+      return cached.names if cached && cached.generation == generation && now - cached.scanned_at < SCAN_TTL
+
+      names, complete = scan_directory(path)
+      @scans[path] = Scan.new(names: names, generation: generation, scanned_at: now) if complete && generation
+      names
+    end
+
+    # @return [Array(Array<String>, Boolean)] the names, and whether every file was read
+    def scan_directory(path)
+      return [ [], false ] unless File.directory?(path)
 
       # Symlinks are skipped: a link inside a skill directory could otherwise put
       # an arbitrary file outside it in front of the scan.
-      Dir.glob(File.join(path, "**", "*"))
+      found = Dir.glob(File.join(path, "**", "*"))
         .select { |entry| File.file?(entry) && !File.symlink?(entry) }
         .sort
         .first(MAX_FILES_PER_ARTIFACT)
-        .flat_map { |entry| variables_in_file(entry) }
+        .map { |entry| variables_in_file(entry) }
+
+      [ found.compact.flatten.uniq.freeze, found.none?(&:nil?) ]
     end
 
+    # nil when the file could not be read.
     def variables_in_file(entry)
       return [] if File.size(entry) > MAX_BYTES_PER_FILE
 
@@ -191,7 +229,7 @@ class SessionSecretScope
 
       content.scan(ARTIFACT_REFERENCE_PATTERN).flatten
     rescue SystemCallError
-      []
+      nil
     end
 
     def extra_keys(env:)

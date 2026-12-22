@@ -30,6 +30,10 @@ So the store is not a source for anything an agent can read:
 | `${VAR}`s Zimmer resolves after AIR (injected Zimmer servers, anything AIR left) | `SecretsInterpolator.for_agent_surface`: X tokens, encrypted `mcp_secrets`, then `ENV` without those names (no store link) |
 | The clone's `.env` | encrypted `mcp_secrets` only, narrowed by `SessionSecretScope` |
 
+`SessionSecretScope` reads the files of every skill and hook a session carries, looking for the
+variables they use. Each artifact is read once per catalog load and at most every 10 minutes, so a
+`$VAR` added to a skill already on disk can take that long to reach a session's environment.
+
 The backend chain below keeps the store first. Connector status, readiness probes, Slack,
 Live Mode and Zimmer's own settings all read it there. A catalog `${VAR}` kept **only** in
 the store therefore fails a session with `air_secret_unresolvable`, by design. Route that server
