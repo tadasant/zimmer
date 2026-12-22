@@ -12,10 +12,13 @@
 class TranscriptHooks::Executor
   attr_reader :session, :transcript_content, :new_messages
 
-  def initialize(session:, transcript_content:, new_messages:)
+  # @param parsed_transcript [Array<Hash>, nil] `transcript_content` already parsed, handed
+  #   to every hook so that none parses it again
+  def initialize(session:, transcript_content:, new_messages:, parsed_transcript: nil)
     @session = session
     @transcript_content = transcript_content
     @new_messages = new_messages
+    @parsed_transcript = parsed_transcript
   end
 
   # Run all registered hooks
@@ -38,7 +41,8 @@ class TranscriptHooks::Executor
     hook = hook_class.new(
       session: session,
       transcript_content: transcript_content,
-      new_messages: new_messages
+      new_messages: new_messages,
+      parsed_transcript: @parsed_transcript
     )
 
     hook.call

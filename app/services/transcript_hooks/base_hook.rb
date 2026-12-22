@@ -22,10 +22,13 @@ class TranscriptHooks::BaseHook
 
   attr_reader :session, :transcript_content, :new_messages
 
-  def initialize(session:, transcript_content:, new_messages:)
+  # @param parsed_transcript [Array<Hash>, nil] `transcript_content` already parsed, which
+  #   every hook of a run shares; nil to parse it here. Read it, never change it.
+  def initialize(session:, transcript_content:, new_messages:, parsed_transcript: nil)
     @session = session
     @transcript_content = transcript_content
     @new_messages = new_messages
+    @parsed_transcript = parsed_transcript
   end
 
   # Override this method in subclasses to implement hook logic
@@ -66,9 +69,7 @@ class TranscriptHooks::BaseHook
   # Parse the transcript content into message objects
   # @return [Array<Hash>] Parsed messages
   def parsed_transcript
-    return [] unless transcript_content.present?
-
-    transcript_content.lines.filter_map do |line|
+    @parsed_transcript ||= transcript_content.to_s.lines.filter_map do |line|
       JSON.parse(line.strip)
     rescue JSON::ParserError
       nil

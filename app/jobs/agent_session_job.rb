@@ -5044,17 +5044,10 @@ class AgentSessionJob < ApplicationJob
     return unless session.running?
     return unless process_pid
 
-    # Get messages from transcript. parsed_transcript routes through the
-    # session's runtime transcript source, so turn detection stays
-    # runtime-agnostic alongside the rest of the transcript pipeline.
-    messages = session.parsed_transcript
-    return if messages.empty?
-
-    # Find the last assistant message in the transcript.
     # Claude CLI may append non-assistant entries (e.g., queue-operation/dequeue)
-    # after the final assistant message, so checking only messages.last would miss
+    # after the final assistant message, so checking only the last event would miss
     # completed turns and leave sessions stuck in "running".
-    last_assistant = messages.reverse_each.find { |m| m["type"] == "assistant" }
+    last_assistant = session.last_assistant_event
     return unless last_assistant
 
     # Check if the last assistant message completed its turn
