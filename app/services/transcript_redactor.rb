@@ -683,8 +683,9 @@ module TranscriptRedactor
     # from the stored one in the middle rather than extending it, so the write
     # takes the replace path and every chunk is rewritten. Redaction is
     # line-preserving, so the regression guard does not stand in its way.
-    # TranscriptRedactionCache stamps its cached prefix with this and re-scans
-    # from scratch when it changes, so that self-healing survives prefix reuse.
+    # TranscriptRedactionCache stamps its cached prefix with this. When it changes,
+    # the prefix is re-scanned if anything that joined or left the set occurs in it,
+    # so that self-healing survives prefix reuse.
     #
     # @return [String] a digest of the values and labels in force right now
     def known_secrets_fingerprint
@@ -819,6 +820,8 @@ module TranscriptRedactor
         body: "[TranscriptRedactor] known secrets changed added=#{added} removed=#{removed} total=#{now.size}",
         attributes: {}
       )
+    rescue StandardError
+      nil # The exporter's queue is closed while the process exits, and a read must still finish.
     end
 
     def allowlist_from_env(variable)

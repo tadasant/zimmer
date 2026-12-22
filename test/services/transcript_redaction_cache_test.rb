@@ -168,13 +168,35 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
     end
   end
 
-  test "a secret that leaves the known set stays redacted where it was" do
-    gone = "gone-value-with-no-shape"
-    content = transcript(extra_line: %({"role":"user","content":"it was #{gone}"}))
-    with_known(gone) { refute_includes TranscriptRedactionCache.redact(PATH, content), gone }
+  test "a secret that leaves the known set gives what a full redaction gives, its neighbours included" do
+    gone = "basepassword"
+    content = transcript(extra_line: %({"role":"user","content":"export DB_PASSWORD=#{gone}-Zq81xLmT0pWk93sR"}))
+    with_known(gone) { assert_includes TranscriptRedactionCache.redact(PATH, content), "-Zq81xLmT0pWk93sR" }
 
     with_known("other-value-with-no-shape") do
-      refute_includes TranscriptRedactionCache.redact(PATH, content + %({"role":"user","content":"more"}\n)), gone
+      result = TranscriptRedactionCache.redact(PATH, content)
+      assert_equal TranscriptRedactor.redact(content), result
+      refute_includes result, "-Zq81xLmT0pWk93sR"
+    end
+  end
+
+  test "whatever joins and leaves the set, every read equals a full redaction" do
+    random = Random.new(20261222)
+    values = Array.new(8) { |n| "value-#{n}-#{'q' * n}-with-no-shape" } + [ "value-3", %(quo"ted-value-with-no-shape) ]
+    content = transcript
+
+    40.times do |n|
+      content += %({"role":"user","content":"#{values.sample(random: random)} and #{n}"}\n)
+      set = values.sample(random.rand(0..values.size), random: random)
+      with_known(*set) { assert_equal TranscriptRedactor.redact(content), TranscriptRedactionCache.redact(PATH, content) }
+    end
+  end
+
+  test "a closed exporter queue does not fail a read" do
+    exporter = Object.new
+    exporter.define_singleton_method(:enqueue) { |_record| raise ClosedQueueError }
+    OtelLogsExporter.stub(:instance, exporter) do
+      assert_nil TranscriptRedactor.send(:record_known_secrets_change, [ [ "a", "T" ] ], [ [ "b", "T" ] ])
     end
   end
 

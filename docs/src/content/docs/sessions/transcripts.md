@@ -514,9 +514,9 @@ now**, and 16 KB fingerprints of the file's head and of the bytes just before th
 match. Any mismatch falls back to a full re-scan.
 
 The set of known secrets changes too, whenever any session's token is minted, refreshed or expires. The
-prefix is kept when no value that joined the set occurs in the raw text: known secrets are found by exact
-match, so a re-scan would find nothing new. When one does occur, the whole transcript is re-scanned. A
-value that leaves the set stays redacted where it already was. Without this, one new token anywhere cost
+prefix is kept when no value that joined or left the set occurs in its raw text: known secrets are found
+by exact match, so a re-scan would give the same bytes. When one does occur, the whole transcript is
+re-scanned. Without this, one new token anywhere cost
 a full re-scan of every live transcript, 1.7 s of CPU for a 7.7 MB one. Each change of the set is logged
 as `[TranscriptRedactor] known secrets changed`, with counts only.
 

@@ -84,11 +84,10 @@ require "digest"
 #     rather than raising. The full re-scan used to give that back for free: a
 #     credential that entered the set late was scrubbed out of every earlier line
 #     on the next poll. `#reusable?` keeps that property: a prefix is reused under
-#     a changed set only when no value ADDED to the set occurs in the raw text.
-#     The known-secret pass is an exact string search, so over such text the new
-#     set finds what the old one found and the prefix is already what a re-scan
-#     would give. A value that LEFT the set stays redacted where it was, which a
-#     re-scan would have undone. The set changes whenever any session's token is
+#     a changed set only when nothing that joined or left the set occurs in its
+#     raw text. The known-secret pass is an exact string search, so over such text
+#     both sets find the same things and the prefix is, byte for byte, what a
+#     re-scan would give. The set changes whenever any session's token is
 #     minted, refreshed or expires, and re-scanning every live transcript in full
 #     each time cost 1.7 s of CPU for a 7.7 MB one.
 #   * **The prefix's bytes having changed unseen.** The fingerprints below sample
@@ -162,7 +161,7 @@ class TranscriptRedactionCache
     :touched_at,
     keyword_init: true
   ) do
-    # It holds the set of known secrets, and text redacted under it.
+    # It holds the set of known secrets its text was redacted under.
     include RedactedInspect
   end
 
@@ -191,8 +190,8 @@ class TranscriptRedactionCache
       # Read ONCE and threaded through, so the entry is stamped with the same
       # generation of the known-credential set the tail is redacted against. If
       # the set rebuilds in the microseconds between, the stamp is the older one
-      # and the next poll re-scans in full — an unnecessary re-scan, never a
-      # missed one.
+      # and the next poll compares the two sets — an unnecessary comparison, never
+      # a missed one.
       #
       # A text removal rewrites the middle of a transcript on disk, which the sampled
       # fingerprints can miss, and the reused prefix would then bring the text back. So
@@ -382,12 +381,18 @@ class TranscriptRedactionCache
     end
 
     # Whether a prefix redacted under an older set of known secrets is what the current
-    # set would give: the same text removals have finished, and nothing that has joined the
-    # set since occurs in the text. Asked of the raw text, where a value is still whole.
+    # set would give: the same text removals have finished, and nothing that has joined or
+    # left the set since occurs in it. What left counts too: its marker may have broken up a
+    # match for one of the patterns, which run after it. Asked of the raw text, where a value
+    # is still whole.
     def still_redacted?(entry, content, secrets, known)
       return false unless entry.secrets_fingerprint.last == secrets.last
 
-      (known.map(&:first) - entry.known_secrets.map(&:first)).none? { |value| content.include?(value) }
+      changed = (known - entry.known_secrets) + (entry.known_secrets - known)
+      return true if changed.empty?
+
+      prefix = content.byteslice(0, entry.raw_committed_size)
+      changed.none? { |value, _label| prefix.include?(value) }
     end
 
     # Fingerprint of the last FINGERPRINT_WINDOW bytes before the commit point.
