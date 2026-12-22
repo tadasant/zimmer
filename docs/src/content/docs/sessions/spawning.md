@@ -1334,9 +1334,9 @@ that may not rewrite the file, and they join `air prepare`'s environment. A name
 under its own spelling is not restored from the record; the off path inlines it fresh from
 `SecretsLoader`. A forked session resolves its parent's placeholders the same way.
 
-The [warm router process](#the-warm-router-process) stands down while the switch is on. Its
-environment is fixed before the session it serves exists, and that environment is now where the
-session's MCP credentials live.
+The [warm router process](#the-warm-router-process) keeps running while the switch is on. Its
+environment is fixed before the session it serves exists, so the session's MCP credentials reach it on
+its stdin instead.
 
 What this does not close is in [Secrets outside the clone are still in the agent's
 environment](/limitations/#secrets-outside-the-clone-are-still-in-the-agents-environment).

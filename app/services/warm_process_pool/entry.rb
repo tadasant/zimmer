@@ -61,6 +61,11 @@ module WarmProcessPool
       @catalog_digest = catalog_digest
       @head = head
       @stdout_path = stdout_path
+      # The CLI writes to this file and only this object reads it, so it needs no name. It
+      # loses it here, before anything is asked: the answer to `mcp_status` holds every
+      # server's config with its credentials filled in.
+      @stdout = File.open(stdout_path, "rb")
+      File.delete(stdout_path)
       @stderr_log_path = stderr_log_path
       @created_at = created_at
       @identity = AgentProcessLiveness.identity_for(pid)
@@ -160,6 +165,11 @@ module WarmProcessPool
       nil
     end
 
+    # Nothing more will be asked of the process. Its output is freed when it exits.
+    def close_stdout
+      @stdout.close
+    end
+
     def env_file_path
       File.join(dir, "session.env")
     end
@@ -210,10 +220,8 @@ module WarmProcessPool
     # Complete lines appended to stdout since the last read, parsed. A partial
     # last line waits for the next read.
     def read_stdout_lines
-      chunk = File.open(stdout_path, "rb") do |file|
-        file.seek(@stdout_offset)
-        file.read
-      end
+      @stdout.seek(@stdout_offset)
+      chunk = @stdout.read
       return [] if chunk.blank?
 
       complete = chunk.rpartition("\n")

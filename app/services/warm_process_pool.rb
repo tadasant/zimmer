@@ -480,6 +480,7 @@ module WarmProcessPool
 
       claude_session_id = SecureRandom.uuid
       stdout_path = File.join(dir, "stdout.jsonl")
+      File.open(stdout_path, File::WRONLY | File::CREAT | File::EXCL, 0o600).close
       env_file = File.join(dir, "session.env")
       File.write(env_file, "")
       adapter = ClaudeCliAdapter.new
@@ -786,6 +787,7 @@ module WarmProcessPool
     end
 
     def forget(entry)
+      entry.close_stdout
       @mutex.synchronize { @known_ids.delete(entry.id) }
     end
 

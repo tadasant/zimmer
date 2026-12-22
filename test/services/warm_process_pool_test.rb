@@ -96,7 +96,7 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
 
       on_disk = Dir.glob(File.join(entry.working_directory, "**", "*"), File::FNM_DOTMATCH).select { |path| File.file?(path) }
       assert_empty on_disk.select { |path| File.binread(path).match?(/value-[ab]/) }, "a credential reached the clone"
-      assert_no_match(/value-[ab]/, File.read(entry.env_file_path))
+      assert_no_secret_in(entry.dir, /value-[ab]/)
     end
   end
 
@@ -132,7 +132,7 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
       prepared_for = nil
       AirPrepareService.stubs(:new).with do |session:, **|
         prepared_for = SessionSecretsDirectory.owner_id(session)
-        record_secrets(prepared_for, scoped: "TOKEN=same\n", mcp: {})
+        record_secrets(prepared_for, scoped: "TOKEN=same\n", mcp: { "ZIMMER_MCP_A" => "value-of-boot" })
         true
       end.returns(stub(prepare!: nil, ensure_baseline_mcp_config!: nil, injected_mcp_servers: []))
       template = WarmProcessPool.template_session.tap { |session| session.assign_attributes(git_root: @origin, branch: "main", subdirectory: nil) }
@@ -146,6 +146,10 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
       assert_equal Digest::SHA256.hexdigest("TOKEN=same\n"), entry.secrets_digest
       assert_not File.exist?(SessionSecretsDirectory.path_for(entry.id))
       assert_nil template.metadata[SessionSecretsDirectory::WARM_PROCESS_KEY], "the caller's template is left alone"
+
+      # The status it was asked for at boot, and at every refill since, names what is in its environment.
+      assert_includes entry.send(:request!, "mcp_status", {}, timeout: 5).to_json, "value-of-boot"
+      assert_no_secret_in(entry.dir, /value-of-boot/)
     end
   end
 
@@ -701,12 +705,19 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     SessionSecretsDirectory.write_mcp_env!(id, mcp)
   end
 
+  # received.jsonl is the fake CLI's own record of what it was sent, for these tests.
+  def assert_no_secret_in(dir, pattern)
+    files = Dir.glob(File.join(dir, "**", "*"), File::FNM_DOTMATCH).select { |path| File.file?(path) } - [ File.join(dir, "received.jsonl") ]
+    assert_empty files.select { |path| File.binread(path).match?(pattern) }, "a credential was written to disk"
+  end
+
   # What ClaudeCliAdapter#spawn_warm returns, for the fake CLI.
   def spawn_fake_cli(options)
     reader, writer = IO.pipe
     out = File.open(options[:stdout_path], "w")
     received = File.join(File.dirname(options[:stdout_path]), "received.jsonl")
-    pid = Process.spawn(RbConfig.ruby, FAKE_CLI, received, in: reader, out: out, pgroup: true)
+    env = SessionSecretsDirectory.spawn_env(File.basename(File.dirname(options[:stdout_path])))
+    pid = Process.spawn(env, RbConfig.ruby, FAKE_CLI, received, in: reader, out: out, pgroup: true)
     [ reader, out ].each(&:close)
     { pid: pid, stdin: writer, stderr_log_path: File.join(options[:working_dir], "claude_stderr.log"), account: nil }
   end
