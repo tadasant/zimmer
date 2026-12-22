@@ -15,7 +15,7 @@ sidebar:
 | `security` | `bin/brakeman --no-pager -q` |
 | `verify_lockfile` | `bundle lock` then `git diff --exit-code Gemfile.lock` |
 | `test-unit` | `bin/rails test` — unit + integration, in four shards; Postgres 16 + Redis 7 service containers |
-| `test-system` | `bin/rails test:system` — the Chrome-driven browser suite, in three shards; `PARALLEL_WORKERS=1` |
+| `test-system` | `bin/rails test:system` — the Chrome-driven browser suite, in five shards; `PARALLEL_WORKERS=1` |
 | `schema_verify` | `bin/rails db:schema:verify` — round-trips `db/schema.rb` against `db/migrate/`, the dump and a catalog of what the dump cannot describe, on a scratch Postgres 16 container |
 | `retention_logic` | `ruby scripts/ghcr_retention_test.rb` (pure Ruby, no Rails boot) |
 | `docs_site` | Builds this documentation site |

@@ -525,6 +525,8 @@ Apart from a tap's wait for its answer, above, and the retries' 30 and 90, the o
 
 A Back on the phone can leave no mark at all. In [run 48184539800, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48184539800/attempts/2) the drill's Back on Live's thread came about two seconds after the thread had followed New's conversation, by an animated push. The screen recording shows no pop from the tap to the failure 22 seconds later, and the tree XCUITest read for the tap still held the thread that had been replaced. That fits UIKit dropping a Back while a push is still finishing, but nothing logged the push's end, so it is not proven. A thread that is replaced (New conversation, its call moving, or its conversation ending) is replaced in place, with no push. Live's screen writes each move of its path to the app log and the drill's record (`live path [old] -> [new]`), and the drill makes its Back again only when Live never went to its list.
 
+With ZimmerKit built unoptimised the drill failed two of its first four runs, on the same commit. In [run 51066700156](https://github.com/tadasant/zimmer/actions/runs/51066700156) Zimmer on the phone stopped answering XCUITest four seconds after the car was unplugged, for over 90 seconds. In [run 51066698502](https://github.com/tadasant/zimmer/actions/runs/51066698502) the scene connected 35 seconds after the tap on the icon, and by the second tap the icon was gone. Across the drills compared, the app answered XCUITest as fast in either build, so the build is a suspect and not a known cause. The drill's build keeps the package optimised, which costs it about two minutes. If the drill keeps failing this way, the debug build is not the whole reason.
+
 ### Send now in the car has never ended a real turn
 
 CarPlay's **Send now** ends a turn OpenAI's turn detection has not ended, by committing the audio buffer and asking for the reply. Its rules are unit-tested (`LiveSendNowTests`), and the CarPlay drill shows its button and runs its handler, but no call in CI connects, so it has never run against OpenAI or in a car. OpenAI documents a commit under server turn detection as allowed. What turn detection does with the rest of the same speech after one is not documented: if it ends that speech again, a short second line can follow the first. `turn.send_now_followup` in the call log says which happens. CarPlay labels its action buttons for VoiceOver by their symbol alone, ignoring any label Zimmer sets, so Send now reads as whatever words iOS gives a paper plane symbol, which the CarPlay drill records.
@@ -1502,8 +1504,8 @@ in the deployment switcher, was caught by a UI shard while the shards ran on iOS
 ([#1680](https://github.com/tadasant/zimmer/pull/1680)); on iOS 26 they would not have seen it.
 
 The UI tests drive a debug build: `ios/bin/ui-test` builds the ZimmerKit package unoptimised, like the
-app that links it. CI compiles the optimised release build in the `ios` job but never runs it, so a bug
-that only optimisation exposes would first show in TestFlight.
+app that links it, for every run but the CarPlay drill. CI compiles the optimised release build in the `ios` job but never runs it, so a bug
+that only optimisation exposes, outside what the drill drives, would first show in TestFlight.
 
 The app and its UI tests must also compile with the iOS 26 SDK. An iOS 27-only symbol, even behind
 `if #available`, fails these jobs unless a compile-time check keeps it out.
@@ -10216,7 +10218,8 @@ so a conversation's own states (listening, hearing you, replying) are not driven
 (the window stays blank), so the drill runs in one process; whether a car does the same after
 Zimmer crashes or is killed is untested. Opening the CarPlay window needs the Simulator app's GUI and a System Events click, which
 GitHub's hosted macOS runners allow; a runner that refuses Accessibility fails the drill rather
-than skipping it. The app ships no crash reporter, so a crash in the car reaches nobody unless
+than skipping it. Sometimes the Simulator app stops answering at that click and never shows the car;
+`ios/bin/ui-test` then kills it and opens it again, up to twice, before any test has started. The app ships no crash reporter, so a crash in the car reaches nobody unless
 TestFlight's crash feedback is read in App Store Connect.
 
 The call's connect deadline, its dropped-socket and lost-microphone rules are tested on Linux as

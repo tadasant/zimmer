@@ -1874,7 +1874,7 @@ needs in-job:
   `- 5432/tcp` / `- 6379/tcp`, and a step resolves the assigned port via
   `${{ job.services.postgres.ports[5432] }}` into `DATABASE_PORT` / `REDIS_URL`.
 - **`test-unit` is four matrix shards, each `PARALLEL_WORKERS=4`**, the vCPU count of a
-  standard hosted Linux runner, and **`test-system` is three, each `PARALLEL_WORKERS=1`**,
+  standard hosted Linux runner, and **`test-system` is five, each `PARALLEL_WORKERS=1`**,
   because its persistent per-worker Chrome profile does not tolerate concurrent browser
   instances. How a shard picks its tests is on
   [Testing philosophy](/operate/testing/#the-suites-are-sharded-by-test). The browser is the
