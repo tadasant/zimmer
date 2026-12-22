@@ -271,9 +271,9 @@ xcodebuild build-for-testing \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
   "${signing[@]}"
 
-# Booted here (`-b`) and not alongside the build. On runner image 20261216.0451 the two starve
-# each other: resolving one cached package took four and a half minutes, and the `ios` job ran
-# out its 75 minutes in the build.
+# Booted here (`-b`) and not alongside the build. On runner image 20261216.0451, with the boot
+# beside it, the build took four and a half minutes just to start resolving packages, and the
+# `ios` job hit its 75-minute limit in this script.
 xcrun simctl bootstatus "$udid" -b
 
 # ---------------------------------------------------------------------------------------
