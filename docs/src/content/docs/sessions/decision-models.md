@@ -41,8 +41,8 @@ input, so the comparison stays fair. OpenAI on its own also sees each candidate'
 ## Challengers
 
 A feature can also have a **challenger**: a second model asked the same question about the same input,
-after the first has answered. Nothing acts on its answer. `DecisionModelChallengerJob` runs on a background
-queue, so it adds no time to the path a person is waiting on.
+after the first has answered. Nothing acts on its answer. `DecisionModelChallengerJob` runs on the
+`inference` queue, so it adds no time to the path a person is waiting on.
 
 Both models are then judged against the same outcome. For the fast route that is where the router
 really sent the message, and the **Slack Fast Route** card on `/health` shows, for each model and kind of reply, how often it
@@ -74,7 +74,7 @@ it later. With **Settings → Experimental → MCP server prediction** on, Zimme
 server it could attach, whether the new session will need it.
 
 **It only measures.** The prediction attaches nothing and no session sees it. It runs after the session has
-started, so it adds no wait, and only for sessions an agent starts with the `start_session` MCP tool.
+started, behind Zimmer's other model calls, so it adds no wait, and only for sessions an agent starts with the `start_session` MCP tool.
 
 It runs on OpenAI only. The input is the new session's title and prompt, and no prompt goes to TypeSafe.
 Settings, MCP and REST all refuse `typesafe` for this feature.

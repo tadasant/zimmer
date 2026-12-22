@@ -4,7 +4,7 @@
 # state, and records the answer (DecisionModels). Nothing acts on it: the pair of rows is the
 # comparison, scored later against whatever the feature's outcome turned out to be.
 #
-# After the fire, on `inference` unless the feature names another queue, so a challenger adds nothing to the path a person is waiting on.
+# After the fire, on `inference`, so a challenger adds nothing to the path a person is waiting on.
 # Idempotent: a primary call that already has a challenger answer is left alone. The replayed input
 # is dropped from the primary row once the challenger has answered, so message text is kept no longer
 # than the comparison needs.

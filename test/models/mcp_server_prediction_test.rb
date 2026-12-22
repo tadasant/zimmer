@@ -37,7 +37,7 @@ class McpServerPredictionTest < ActiveSupport::TestCase
   test "it asks about every attachable server after the spawn, and changes nothing on the session" do
     turn_on
     prediction = nil
-    assert_enqueued_with(job: McpServerPredictionJob) { prediction = McpServerPrediction.record!(@session) }
+    assert_enqueued_with(job: McpServerPredictionJob, queue: "inference", priority: DecisionModels::BACKGROUND_PRIORITY) { prediction = McpServerPrediction.record!(@session) }
     assert_equal %w[notion zimmer-self-session], prediction.given_servers.sort
 
     requests = stub_answers("notion" => 0.1, "gmail-ro" => 0.9, "grafana" => 0.6)

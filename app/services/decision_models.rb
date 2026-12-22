@@ -29,6 +29,9 @@
 module DecisionModels
   QUESTION_TYPES = %w[choice noul].freeze
 
+  # Behind the default of 0 on its queue: GoodJob runs the smaller number first.
+  BACKGROUND_PRIORITY = 10
+
   Question = Data.define(:key, :type, :instructions, :options) do
     def self.choice(key, instructions, options) = new(key: key.to_s, type: "choice", instructions: instructions, options: options.transform_keys(&:to_s))
     def self.noul(key, instructions) = new(key: key.to_s, type: "noul", instructions: instructions, options: nil)
@@ -74,10 +77,10 @@ module DecisionModels
       # Its input is a session's whole prompt, which is more than the operator approved sending to
       # TypeSafe (Slack text and session summaries). Adding it here is that approval's next step.
       providers: %w[openai],
-      # Where its challenger runs. See McpServerPredictionJob.
-      queue: :maintenance,
+      # Its challenger waits behind other model calls too. See McpServerPredictionJob.
+      priority: BACKGROUND_PRIORITY,
       # Asks about every attachable server at once, in a job nobody waits on.
-      deadline_seconds: 60
+      deadline_seconds: 30
     }
   }.freeze
 
@@ -123,7 +126,7 @@ module DecisionModels
 
   # On its own rescue: a comparison that could not be queued must not cost the feature its answer.
   def queue_challenger(record)
-    DecisionModelChallengerJob.set(queue: FEATURES.dig(record.feature, :queue) || :inference).perform_later(record.id)
+    DecisionModelChallengerJob.set(priority: FEATURES.dig(record.feature, :priority)).perform_later(record.id)
   rescue StandardError => e
     Rails.logger.warn("[DecisionModels] could not queue the #{record.feature} challenger: #{e.class}: #{e.message}")
   end
