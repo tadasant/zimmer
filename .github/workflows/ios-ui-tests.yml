@@ -60,7 +60,7 @@ name: iOS UI tests
 #
 # THE COST. It runs on GitHub-hosted macOS runners, which GitHub bills at roughly ten
 # times the Linux multiplier — free on a public repository, which this is, and not free on
-# a private one. A run is five jobs of 25 to 45 minutes each, in parallel: an Xcode build
+# a private one. A run is five jobs of 15 to 45 minutes each, three at a time: an Xcode build
 # apiece, then a quarter of the UI tests or the CarPlay drill, and on one of them the photographs.
 
 on:
@@ -137,6 +137,12 @@ jobs:
       # One shard's red must not cancel the other three: their artifacts are the evidence for
       # the tests THEY ran, and nobody here has a Mac to reproduce a cancelled one on.
       fail-fast: false
+      # GitHub gives the whole account five macOS runners at a time. All four shards at once, with
+      # the CarPlay drill beside them, held every one for some 40 minutes after each iOS merge, and
+      # pull requests waited that long for a Mac. Two at a time leaves three, one of them the drill's
+      # and two for `ios` and TestFlight until those finish. The suite takes longer, and nobody is
+      # waiting on it.
+      max-parallel: 2
       matrix:
         shard:
           - name: operations

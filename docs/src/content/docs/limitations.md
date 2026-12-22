@@ -1446,7 +1446,7 @@ silently stop firing forever. A loud failure beats a silent one.)
 
 `timed_out` in `alert-ci-failure.yml`'s allowlist does not catch a job that hits its own `timeout-minutes`. GitHub concluded such a run `cancelled`, twice, on [run 41991046159](https://github.com/tadasant/zimmer/actions/runs/41991046159), even though `all-checks-pass` failed. That was a pull request. On `main` the same cut-off would page nobody and would not reach the re-run script, which is inferred, because no such run on `main` has been seen. `ios-ui-tests.yml` records the same thing costing four days of post-merge coverage.
 
-The `ios_smoke` job is the likely place for it, because its smoke run grows with every UI test file a pull request touches, and nothing bounds that. Six files needed more than 45 minutes, so its budget is 75, but a wider change can still pass that.
+The `ios-ui-tests.yml` shards are the likely place for it: each grows with every UI test class added to it, up to a budget of 75 minutes. The `ios_smoke` job grows with every UI test file a pull request touches, but it runs on pull requests only, where the failed check is seen.
 
 ### A queued run that never starts is never alerted on
 
