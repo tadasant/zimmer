@@ -260,10 +260,12 @@ fi
 # ---------------------------------------------------------------------------------------
 # Build, then check the built bundle before running anything.
 # ---------------------------------------------------------------------------------------
-# ONLY_ACTIVE_ARCH on the command line, where it reaches every target. The project sets it, but
-# not for the ZimmerKit package: SwiftPM builds a configuration not named Debug as a release, for
-# every architecture, so the package's one long compile ran twice, once for an Intel simulator
-# that this Mac never starts.
+#
+# The last three settings make the ZimmerKit package a debug build, like the app that links it.
+# The project sets them for Staging, but not for the package: SwiftPM builds any configuration
+# not named Debug as a release, so the package was optimised as one whole module, for arm64 and
+# for an Intel simulator that this Mac never starts, and that was half of the build. On the
+# command line they reach every target. The archive that ships is built by `ios/bin/testflight`.
 printf '==> building for testing\n'
 xcodebuild build-for-testing \
   -project App/Zimmer.xcodeproj \
@@ -274,6 +276,8 @@ xcodebuild build-for-testing \
   -derivedDataPath "$derived" \
   ZIMMER_DEFAULT_API_BASE_URL="$base_url" \
   ONLY_ACTIVE_ARCH=YES \
+  SWIFT_OPTIMIZATION_LEVEL=-Onone \
+  SWIFT_COMPILATION_MODE=singlefile \
   "${signing[@]}"
 
 # Booted here (`-b`) and not alongside the build, which it starves. On runner image 20261216.0451,
