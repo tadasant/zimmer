@@ -609,7 +609,8 @@ class HealthMonitorService
 
   # Security counts for the monitoring plane, over SecurityTelemetry::WINDOW:
   # authentication failures by kind and reason, web sign-ins started and
-  # completed, responses by surface and status, and what was created — sessions
+  # completed, responses by surface and status, the most networks and the most
+  # calls of any one accepted credential, and what was created — sessions
   # by genesis, OAuth grants and clients, API keys. A burst of any of these is
   # the rate an alert rule thresholds; none of it is a judgement this report can
   # make for itself, so the section carries no status and is absent from

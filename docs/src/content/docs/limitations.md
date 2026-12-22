@@ -1810,6 +1810,16 @@ whatever it had not flushed, which on a deploy is at most ten seconds of counts.
 zeros for what it lost, and an alert on a rise in failures stays quiet for that stretch. That is
 the trade for never putting Redis in front of a request.
 
+`max_networks_per_credential` and `max_calls_per_credential` survive a short outage, because a process
+retries what it could not write, but they are maxima and say nothing about the credentials below the
+top one. The `API_KEYS` entry every agent session shares usually makes the most calls, so a copied
+key that stays quieter than that does not move the call count. The same holds for networks: a copy
+shows only once its credential passes the most widely used one. A thief on the owner's own network adds
+no network, and a phone moving between networks adds several. The report cannot name the credential
+either, so the next step is the request log, which prints each accepted key's name and grant's id. The
+network count stops at 64, and a process that sees more than 256 credentials in one five-minute bucket
+leaves the rest out.
+
 `web_sign_ins_by_stage` is a pair of totals, not a record of each sign-in. `completed` counts the
 sign-in cookies Zimmer sent, and nothing records whether the browser kept one, so one person signing in
 on several browsers reads the same as one browser that keeps losing its cookie. `started` is not proof

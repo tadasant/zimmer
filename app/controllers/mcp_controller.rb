@@ -109,6 +109,7 @@ class McpController < Api::BaseController
 
     if lookup.ok?
       @oauth_grant = lookup.grant
+      record_credential_use(@oauth_grant)
       Rails.logger.info("[oauth_server] #{request.request_method} #{request.path} authenticated as grant #{@oauth_grant.id} " \
         "(#{@oauth_grant.user_email}, client #{@oauth_grant.client.client_id.inspect})")
     else
