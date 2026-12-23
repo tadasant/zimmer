@@ -141,7 +141,8 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
 
     if result.success?
       record_uncle_edge(@session, "api_v1:enqueued_messages.interrupt")
-      render json: { session: session_json(@session.reload), message: "Message sent as interrupt" }
+      render json: { session: session_json(@session.reload), message: "Message sent as interrupt",
+                     delivery: result.delivery.to_s }
     else
       # Sessions::Result error codes are already valid Rails status symbols
       # (:not_found, :conflict, :unprocessable_entity, :internal_server_error).

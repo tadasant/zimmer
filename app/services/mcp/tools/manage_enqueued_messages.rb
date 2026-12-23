@@ -246,7 +246,7 @@ module Mcp
           "",
           "- **Session ID:** #{session.id}",
           "- **Session Status:** #{session.status}",
-          "- **Message:** Message sent as interrupt"
+          "- **Message:** Message sent as interrupt#{". #{UPCOMING_TURN_NOTE}" if result.joined_upcoming_turn?}"
         ].join("\n")
       end
 
@@ -286,7 +286,7 @@ module Mcp
         [
           "## Message Sent Immediately",
           "",
-          "The session was interrupted and the message was delivered.",
+          (result.joined_upcoming_turn? ? UPCOMING_TURN_NOTE : "The message starts the session's next turn, as soon as a worker is free."),
           "",
           "- **Session ID:** #{session.id}",
           "- **Session Status:** #{session.status}",

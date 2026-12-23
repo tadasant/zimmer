@@ -43,9 +43,15 @@ module Sessions
   # re-checks under its lock. It does not record the uncle edge, user activity
   # or attachments in the log, and renders nothing.
   class InterruptWithFollowUp
-    Result = Struct.new(:success, :error, :error_code, :enqueued_message, :withdrawn, keyword_init: true) do
+    Result = Struct.new(:success, :error, :error_code, :enqueued_message, :withdrawn, :joined_upcoming_turn,
+                        keyword_init: true) do
       def success?
         success
+      end
+
+      # See Sessions::Result#joined_upcoming_turn?.
+      def joined_upcoming_turn?
+        joined_upcoming_turn
       end
 
       # True when this call destroyed the staged message after a failure. False
@@ -104,7 +110,8 @@ module Sessions
       end
 
       if result.success?
-        Result.new(success: true, enqueued_message: enqueued_message, withdrawn: false)
+        Result.new(success: true, enqueued_message: enqueued_message, withdrawn: false,
+                   joined_upcoming_turn: result.joined_upcoming_turn?)
       else
         Result.new(
           success: false,

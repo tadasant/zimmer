@@ -106,8 +106,11 @@ module Mcp
     #
     # Emitted only when something is actually pending, so the ordinary
     # send-to-an-empty-queue receipt is unchanged.
-    def queue_depth_lines(session, queued_message: nil)
-      depth = session.enqueued_messages.pending.count
+    #
+    # `ahead_of_turn` is the caller's own message when it is still a row but goes
+    # ahead of a turn that is about to start: it is not counted as one behind itself.
+    def queue_depth_lines(session, queued_message: nil, ahead_of_turn: nil)
+      depth = session.enqueued_messages.pending.where.not(id: ahead_of_turn&.id).count
       return [] if depth.zero?
 
       return delivered_ahead_lines(depth) if queued_message.nil?

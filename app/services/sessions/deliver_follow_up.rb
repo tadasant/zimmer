@@ -24,8 +24,11 @@ module Sessions
   # must already see — the uncle edge, the human message — and where a failed
   # delivery rolls them back with it.
   #
-  # Scope: it does not check the session's state (each surface words its own
-  # refusal, and REST discards staged attachments on it), does not decide
+  # A session that has never run keeps its own prompt in the column: it is the task,
+  # and AgentSessionJob#fresh_start_prompt adds this message to it.
+  #
+  # Scope: each surface checks the state first and words its own refusal (REST
+  # discards staged attachments on it). This does not decide
   # between delivering, queueing and interrupting, and renders nothing.
   class DeliverFollowUp
     # @param session [Session] an idle session (`waiting` or `needs_input`)
@@ -36,6 +39,7 @@ module Sessions
     # @param files [Array, nil] file paths forwarded to the job
     # @yield inside the transaction, before the job is enqueued
     # @return [ActiveJob::Base] the enqueued job
+    # @raise [Session::ArchivedBeforeDelivery] when the session was archived meanwhile
     # @raise [ActiveRecord::RecordInvalid] when the goal or prompt fails a validation
     def self.call(session:, prompt:, goal:, source:, images: nil, files: nil, &before_enqueue)
       ActiveRecord::Base.transaction do
@@ -43,7 +47,7 @@ module Sessions
           session: session,
           goal: goal,
           source: :follow_up,
-          also_update: { prompt: prompt }
+          also_update: session.never_ran? && session.prompt.present? ? {} : { prompt: prompt }
         )
         before_enqueue&.call
         session.deliver_follow_up!(

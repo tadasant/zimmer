@@ -245,7 +245,14 @@ and the model refuses to write one, answering `422`.
 `force_immediate: true` on `follow_up` interrupts a running session and delivers the prompt now,
 through the same race-free interrupt backend as the web UI's "Send Now" — exactly-once and
 FIFO-ordered. When the interrupt can't be dispatched the staged message is discarded rather than
-left half-queued, and the call answers 404, 409, 422, or 500.
+left half-queued, and the call answers 404, 409, 422, or 500. A session archived during the call is
+a 409.
+
+`delivery` in the response says what happened. `own_turn`: the message starts the session's next
+turn. `upcoming_turn`: the session already had a turn waiting to start, so the message is queued
+ahead of it and the agent reads it before, or together with, that turn's own prompt.
+`POST /enqueued_messages/:id/interrupt` answers with the same field. See [the
+lifecycle](/sessions/lifecycle/).
 
 `goal` on `follow_up` lands on every path — see
 [Following up, and the `goal` that rides along](#following-up-and-the-goal-that-rides-along) below.
@@ -769,7 +776,9 @@ on its `EnqueuedMessage` queue (202), and a `waiting` or `needs_input` one takes
 including a parent asleep on a wake, which is woken, since that is exactly the parent that would
 otherwise never learn. **Queuing is the default rather than interrupting**: the parent of a stuck
 child is usually a router mid-delegation, and ending that turn to say "child #N cannot do this"
-costs the other delegations in flight while the news itself keeps a few minutes.
+costs the other delegations in flight while the news itself keeps a few minutes. With
+`force_immediate`, a parent whose turn is waiting to start gets the report ahead of that turn, and
+`delivery` reads `upcoming_turn` instead of `interrupted`.
 
 The report is also published as a `session.message` MCP event, in the same transaction as the delivery
 (after it, for `force_immediate`): a refused report is not published. See [MCP

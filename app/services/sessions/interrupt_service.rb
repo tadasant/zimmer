@@ -1,7 +1,14 @@
 module Sessions
-  Result = Struct.new(:success, :error, :error_code, keyword_init: true) do
+  Result = Struct.new(:success, :error, :error_code, :delivery, keyword_init: true) do
     def success?
       success
+    end
+
+    # True when the message was left at the head of the queue for a turn that was
+    # already on its way, which takes it before acting on its own prompt. False
+    # when the message was given a turn of its own.
+    def joined_upcoming_turn?
+      delivery == :upcoming_turn
     end
   end
 
@@ -42,6 +49,16 @@ module Sessions
   #
   # Together these guarantees mean: every EnqueuedMessage reaches the agent
   # exactly once, in FIFO order, even under concurrent interrupt traffic.
+  #
+  # A session whose turn is already on its way
+  # -----------------------------------------
+  # A `waiting` session often has a turn queued for a worker, or being set up by
+  # one. Dispatching a second turn there puts the message BEHIND the older one,
+  # which then acts first and can archive the session before the message runs
+  # (#1867). So nothing is dispatched: the row is promoted, marked
+  # `interrupt_requested_at` and left `pending`, and AgentSessionJob takes it
+  # just before it spawns. Until then it is an ordinary queued message, so the
+  # archive guard, the recovery sweeps and the end-of-turn drain all see it.
   #
   # The advisory lock is held across process termination (SIGTERM + reap),
   # which can take a few seconds. This is a deliberate trade — concurrent
@@ -114,6 +131,12 @@ module Sessions
           )
         end
 
+        if hand_to_upcoming_turn
+          log_interrupt("Enqueued message will go ahead of the turn about to start")
+          return Result.new(success: true, delivery: :upcoming_turn)
+        end
+        @session.reload
+
         # Pause + terminate the running turn (if any). Held inside the lock so
         # a concurrent interrupt can't transition the session back to running
         # between our terminate and our dispatch. Idempotent — safe to re-run.
@@ -146,6 +169,9 @@ module Sessions
         # 500, since the system is functioning correctly and the caller's
         # request is simply stale.
         unless processor_service.process_next_message
+          @session.reload
+          return closed_result unless @session.accepts_follow_up?
+
           return Result.new(
             success: false,
             error: "Message could not be claimed — likely already dispatched by a concurrent interrupt",
@@ -154,16 +180,13 @@ module Sessions
         end
       end
 
-      truncated = @enqueued_message.content.to_s
-      truncated = "#{truncated[0..197]}..." if truncated.length > 200
-      with_db_retry_safe do
-        @session.logs.create!(
-          content: "Enqueued message sent as interrupt via #{@actor}: #{truncated}",
-          level: "info"
-        )
-      end
+      log_interrupt("Enqueued message sent as interrupt")
 
-      Result.new(success: true)
+      # An archive that lands now ends the turn just queued before it starts.
+      @session.reload
+      return closed_result unless @session.accepts_follow_up?
+
+      Result.new(success: true, delivery: :own_turn)
     rescue ActiveRecord::RecordNotFound => e
       Rails.logger.warn "[Sessions::InterruptService] Record not found: #{e.message}"
       Result.new(success: false, error: "Message no longer exists", error_code: :not_found)
@@ -189,6 +212,53 @@ module Sessions
     end
 
     private
+
+    # Leave the message for the turn that is already on its way, if there is one.
+    #
+    # The row lock orders this against AgentSessionJob's `start!`, which writes
+    # the same row: either the mark commits first and the job sees it when it
+    # re-checks after `start!`, or the session is `running` here and the ordinary
+    # interrupt applies.
+    #
+    # @return [Boolean]
+    def hand_to_upcoming_turn
+      return false if Sessions::LiveTurn.upcoming_turns(@session).empty?
+
+      handed = false
+      Session.transaction(requires_new: true) do
+        @session.reload
+        @session.lock!
+        turns = Sessions::LiveTurn.upcoming_turns(@session)
+        # Rolled back so the row lock is not held across a process termination.
+        raise ActiveRecord::Rollback if turns.empty?
+
+        @enqueued_message.reorder_to(1)
+        @enqueued_message.update_columns(interrupt_requested_at: Time.current, updated_at: Time.current)
+        # "Now" means now: a turn parked on a timer is asked again at once.
+        GoodJob::Job.where(id: turns.map(&:id), finished_at: nil, performed_at: nil, locked_by_id: nil)
+                    .where("scheduled_at > ?", Time.current)
+                    .update_all(scheduled_at: Time.current)
+        handed = true
+      end
+      handed
+    end
+
+    def closed_result
+      Result.new(
+        success: false,
+        error: "Session was #{@session.status} while the message was being sent, so it was not delivered.",
+        error_code: :conflict
+      )
+    end
+
+    def log_interrupt(what)
+      with_db_retry_safe do
+        @session.logs.create!(
+          content: "#{what} via #{@actor}: #{@enqueued_message.content.to_s.truncate(200)}",
+          level: "info"
+        )
+      end
+    end
 
     # revalidate: false — this service has already decided which message to
     # deliver. It validated that row as `pending` under the lock, promoted it to

@@ -45,7 +45,7 @@ class Sessions::DeliverFollowUpTest < ActiveSupport::TestCase
   end
 
   test "writes the goal and prompt, stamps the tagged prompt and records the job" do
-    session = make_session(goal: "old goal")
+    session = make_session(goal: "old goal", session_id: SecureRandom.uuid)
     job = stub(job_id: "job-2")
     AgentSessionJob.expects(:enqueue_with_prompt)
       .with(session.id, regexp_matches(/\ADo the thing/), images: nil, files: nil)
@@ -61,6 +61,18 @@ class Sessions::DeliverFollowUpTest < ActiveSupport::TestCase
     assert session.waiting?, "expected the turn queued for a worker, was #{session.status}"
     assert_match(/\ADo the thing/, session.metadata["pending_follow_up_prompt"])
     assert_equal "api", session.metadata.dig(Session::LAST_TURN_SOURCE_KEY, "surface")
+  end
+
+  # The column is that session's task, and AgentSessionJob adds the follow-up to it.
+  test "leaves the prompt of a session that has never run in place" do
+    session = make_session
+    AgentSessionJob.stubs(:enqueue_with_prompt).returns(stub(job_id: "job-3"))
+
+    Sessions::DeliverFollowUp.call(session: session, prompt: "One more thing", goal: nil,
+                                   source: TurnSource.new(surface: "api"))
+
+    assert_equal "original", session.reload.prompt
+    assert_match(/\AOne more thing/, session.metadata["pending_follow_up_prompt"])
   end
 
   # The web form clears Session::STALE_RETRY_METADATA_KEYS before it delivers.

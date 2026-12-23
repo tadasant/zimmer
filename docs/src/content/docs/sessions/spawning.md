@@ -271,7 +271,7 @@ naming no work at all — the same emptiness the nudge downgrade below exists to
 
 Two populations arrive here and the block says something different to each, because one sentence
 would be false for the other. A session that **never ran** has not done the prompt above either, so
-both halves are new work. A session that has a **transcript** but whose runtime session id was
+both halves are new work, and where the two disagree the message wins, because it is newer. A session that has a **transcript** but whose runtime session id was
 released — `ProcessLifecycleManager#release_stale_runtime_session_id!` and the failed-resume
 recovery both write `session_id = nil` over a full transcript — has done work; what it lost is the
 conversation, not the history. That one is told to check the working tree and the git log before

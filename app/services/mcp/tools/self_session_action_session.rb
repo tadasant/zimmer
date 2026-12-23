@@ -234,6 +234,7 @@ module Mcp
         parent = result.parent
         headline = case result.delivery
         when :queued then "queued for your parent — it will read it when its current turn ends"
+        when :upcoming_turn then "queued ahead of the turn your parent has waiting to start"
         when :interrupted then "delivered to your parent immediately, ending the turn it was in"
         else "delivered to your parent now"
         end

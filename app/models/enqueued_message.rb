@@ -118,6 +118,10 @@ class EnqueuedMessage < ApplicationRecord
   scope :pending, -> { where(status: "pending") }
   scope :undelivered, -> { where(status: "undelivered") }
   scope :ordered, -> { order(position: :asc) }
+  # Messages to deliver before the turn that is about to start acts on its own
+  # prompt. Sessions::InterruptService marks them; AgentSessionJob takes them
+  # just before it spawns.
+  scope :interrupting, -> { pending.where.not(interrupt_requested_at: nil) }
   scope :staleness_checked, -> { where(origin: STALENESS_CHECKED_ORIGINS) }
 
   # Who wrote a prompt that is being put BACK into the durable queue after a

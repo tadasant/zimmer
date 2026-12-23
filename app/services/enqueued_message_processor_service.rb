@@ -151,6 +151,10 @@ class EnqueuedMessageProcessorService
         # - Stale UI elapsed-time: without resetting last_timeline_entry_at,
         #   the "time since" indicator keeps counting from the previous turn.
         handoff_from_running = session.running?
+        outgoing_job_id = session.running_job_id
+        handoff_streak = next_handoff_streak(outgoing_job_id)
+
+        status_before = session.status
 
         # Atomically claim the next pending enqueued message
         # process_next_enqueued_message! uses FOR UPDATE SKIP LOCKED to prevent
@@ -300,13 +304,11 @@ class EnqueuedMessageProcessorService
           # `running` on purpose (see Session#claim_system_recovery_turn!), and
           # SpotSessionHold#return_to_queue! already returns a running session to
           # the queue the same way.
-          outgoing_job_id = session.running_job_id
           session.update!(
             status: :waiting,
             running_job_id: nil,
             last_timeline_entry_at: Time.current
           )
-          handoff_streak = next_handoff_streak(outgoing_job_id)
         end
 
         # Log the message being sent
@@ -345,7 +347,9 @@ class EnqueuedMessageProcessorService
         #
         # A handoff keeps the worker thread the outgoing turn is about to release
         # (see HANDOFF_JOB_PRIORITY), until the streak cap sends one turn to the back.
-        prioritize = releasing_agents_thread && handoff_from_running
+        # A turn that gave way before it spawned (AgentSessionJob#give_way_to_interrupt)
+        # releases its thread from `waiting`, not `running`.
+        prioritize = releasing_agents_thread && (handoff_from_running || status_before == "waiting")
         keep_thread = prioritize && handoff_streak <= MAX_CONSECUTIVE_PRIORITY_HANDOFFS
         job = AgentSessionJob.enqueue_with_prompt(
           session.id,
@@ -355,6 +359,13 @@ class EnqueuedMessageProcessorService
           priority: keep_thread ? HANDOFF_JOB_PRIORITY : nil
         )
         record_handoff_streak(keep_thread ? handoff_streak : nil, job) if prioritize
+
+        # Name the new turn as the session's, as Session#deliver_follow_up! does. An
+        # older job still in the queue then defers to it and puts its own prompt back
+        # (Sessions::RequeueSkippedPrompt) instead of running ahead of this message.
+        # The running handoff above leaves it blank: the outgoing job is still winding down.
+        new_job_id = job.try(:job_id)
+        session.update!(running_job_id: new_job_id) if new_job_id.present? && !handoff_from_running
       end
 
       flush_log_buffer

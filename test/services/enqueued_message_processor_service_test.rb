@@ -264,11 +264,9 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
       "last_timeline_entry_at should be refreshed for the new turn"
   end
 
-  test "process_next_message post-pause path does NOT touch running_job_id manually" do
-    # Sanity check: the post-pause path relies on pause!'s cleanup_running_job
-    # callback (which has already cleared it before the service is called) and
-    # resume!'s reset_elapsed_time_counter callback. The handoff-only manual
-    # updates must NOT override running_job_id when entering from needs_input.
+  # An older job still in the queue reads this and defers to the message's turn
+  # instead of running ahead of it (#1867). Session#deliver_follow_up! does the same.
+  test "process_next_message post-pause path names the turn it enqueued as the session's job" do
     @session.update!(status: :needs_input, running_job_id: nil)
     @session.enqueued_messages.create!(
       content: "Follow up prompt",
@@ -283,7 +281,8 @@ class EnqueuedMessageProcessorServiceTest < ActiveJob::TestCase
 
     @session.reload
     assert_equal "waiting", @session.status
-    assert_nil @session.running_job_id
+    enqueued = enqueued_jobs.reverse.find { |job| job["job_class"] == "AgentSessionJob" }
+    assert_equal enqueued["job_id"], @session.running_job_id
   end
 
   # https://github.com/tadasant/zimmer/issues/1172. The post-pause path consumes
