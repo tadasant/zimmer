@@ -151,6 +151,10 @@ class McpController < Api::BaseController
       # answers — is bounded by Sessions::SyncReply::MAX_TIMEOUT_SECONDS, under
       # every proxy timeout in front of this, and answers in one JSON body too.
       enable_json_response: true,
+      # `#handle` renders one JSON body, so it cannot carry the open stream that
+      # `subscriptions/listen` answers with. This refuses the method and keeps
+      # `server/discover` from advertising the change notifications it would carry.
+      serve_subscriptions_listen: false,
       # The SDK's Host/Origin check defends a locally-bound server against DNS
       # rebinding by a browser. Zimmer is a deployed Rails app: Rails' own
       # `config.hosts` validates Host, requests carry no ambient credential (the
