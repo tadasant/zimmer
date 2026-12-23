@@ -300,6 +300,71 @@ class Sessions::ForceTurnStartTest < ActiveSupport::TestCase
     end
   end
 
+  # --- threads reserved for people ----------------------------------------------
+
+  # A pool of three with one thread kept for people, so a machine turn can use two.
+  def with_reservation(&block)
+    RunningTurns.stub(:worker_slots, 3) { ConnectionBudget.stub(:agents_reserved_threads, 1, &block) }
+  end
+
+  def label_as_person(session)
+    GoodJob::Job.where("serialized_params->'arguments'->>0 = ?", session.id.to_s)
+                .update_all(labels: [ ConnectionBudget::PERSON_TURN_LABEL ])
+  end
+
+  test "a machine turn can be forced while only the reserved threads are idle" do
+    _older, newest = saturate(count: 2)
+    session = forcing_session
+
+    with_reservation do
+      preview = Sessions::ForceTurnStart.preview(session)
+      assert preview.available?, preview.message
+      assert_equal 2, preview.slots
+      assert_match(/1 of the 3 threads is kept for turns a person is waiting on.*one of the other 2/, preview.reservation_note)
+
+      assert_equal newest.id, Sessions::ForceTurnStart.call(session).victim&.id
+    end
+  end
+
+  test "a person's turn is not stopped for a machine turn, which could not use a reserved thread" do
+    older, newest = saturate(count: 2)
+    label_as_person(newest)
+    session = forcing_session
+
+    with_reservation { assert_equal older.id, Sessions::ForceTurnStart.call(session).victim&.id }
+    assert newest.reload.running?
+  end
+
+  test "with only people's turns to stop, a machine turn is told why it cannot be forced" do
+    saturate(count: 3).each { |victim| label_as_person(victim) }
+
+    with_reservation do
+      result = Sessions::ForceTurnStart.call(forcing_session)
+
+      assert result.no_victim?, result.message
+      assert_match(/all 2 worker threads are busy/, result.message)
+      assert_match(/a person's and so possibly on a reserved thread/, result.message)
+    end
+  end
+
+  test "a person's turn is measured against the whole pool and may stop any turn" do
+    saturate(count: 2)
+    session = forcing_session
+    label_as_person(session)
+
+    with_reservation do
+      preview = Sessions::ForceTurnStart.preview(session)
+      refute preview.available?, "the reserved thread is free, and this turn can use it"
+      assert_match(/2 of Zimmer's 3 worker threads are busy/, preview.message)
+      assert_nil preview.reservation_note
+
+      newest = session_in(:running)
+      turn_on_a_worker(newest, started: 1.second.ago)
+      label_as_person(newest)
+      assert_equal newest.id, Sessions::ForceTurnStart.call(session).victim&.id
+    end
+  end
+
   # --- the confirmed victim ----------------------------------------------------
 
   test "a pick that differs from the one the caller confirmed is refused, and nothing is touched" do

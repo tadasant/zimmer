@@ -1656,7 +1656,10 @@ Most short jobs run on `default`. Six kinds of work are deliberately isolated:
   cgroup in a pool with its own `memory.max` and left the Rails worker in a sibling outside it, so
   overshoot costs one session rather than the worker and all of them. That arithmetic still holds
   at 12; it was never checked against CPU, and CPU is what bound. Excess turns stay as durable
-  queued rows and start as slots finish. See `agents:` in `config/connection_budget.rb` for both
+  queued rows and start as slots finish. `GOOD_JOB_AGENTS_RESERVED_THREADS` splits the lane's threads
+  over two GoodJob pools that read this one queue, the second taking only rows labelled as a
+  person's turn ([Threads kept for people](/sessions/lifecycle/#threads-kept-for-people)); GoodJob's
+  dashboard lists it as `agents+person_turn`, and it is not a queue. See `agents:` in `config/connection_budget.rb` for both
   sets of measurements.
 
 - **`:triggers`** — `AoEventTriggerJob`, `ScheduleTriggerJob`, and `SessionStateEventJob`, which publishes

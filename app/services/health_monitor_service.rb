@@ -2585,6 +2585,8 @@ class HealthMonitorService
     message = "Agents lane not starting work: #{ready} turn(s) waiting, the oldest for #{format_wait(waiting)}, and " \
               "none has started or ended in #{format_wait(AGENTS_IDLE_START_AGE)}; #{held} running"
     message += ", the newest for #{format_wait(youngest)}" if youngest
+    reserved = ConnectionBudget.agents_reserved_threads
+    message += "; #{reserved} of its #{self.class.lane_thread_counts[AGENTS_LANE]} threads run only people's turns" if reserved.positive?
     depth = queue_stats[:ready_count].to_i
     message += ". Queue backlog elevated: #{depth} jobs ready" if depth >= QUEUE_DEPTH_WARNING_THRESHOLD
     message += ". Halted on purpose: agents is paused" if paused_queues.include?(AGENTS_LANE)

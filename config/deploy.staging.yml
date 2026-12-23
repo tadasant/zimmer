@@ -186,6 +186,9 @@ env:
     # bounds above make: a box that can never reach its own caps never exercises them
     # before production does.
     GOOD_JOB_AGENTS_THREADS: "<%= ENV.fetch("GOOD_JOB_AGENTS_THREADS", "8") %>"
+    # How many of the `agents` threads run only turns a person is waiting on, out of the
+    # same total (ConnectionBudget.agents_reserved_threads). 0 reserves none.
+    GOOD_JOB_AGENTS_RESERVED_THREADS: "<%= ENV.fetch("GOOD_JOB_AGENTS_RESERVED_THREADS", "0") %>"
     # PARALLEL_WORKERS for every agent session. Same value as production: the number is
     # about how many sessions share the droplet's vCPUs, not about the memory cap.
     ZIMMER_SESSION_PARALLEL_WORKERS: "<%= ENV.fetch("ZIMMER_SESSION_PARALLEL_WORKERS", "2") %>"

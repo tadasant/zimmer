@@ -203,7 +203,7 @@ class SessionWaitingReason
         # banner as well as by `get_session`'s markdown, and a literal backtick in
         # the browser reads as a typo. The markdown surface names the queue in
         # code style in its own sentence.
-        "a place in the agents queue, behind the #{RunningTurns.worker_slots} worker threads " \
+        "a place in the agents queue, behind the #{RunningTurns.slots_open_to(job)} worker threads " \
         "that run turns"
       end
 

@@ -3469,6 +3469,10 @@ that does it has known limits:
   `get_spot_policy` say so. The top-up ceiling's default of 3 binds. A deployment that had *raised*
   its ceilings to work around an earlier pool of 8 — Tadasant production ran 15 — keeps the
   unreachable-ceiling behaviour this bullet describes until it brings them back under the pool.
+- **`GOOD_JOB_AGENTS_RESERVED_THREADS` lowers what machine-written turns can fill, and neither card
+  says so.** With 2 of 14 threads kept for people, spot and top-up work alone reaches 12, so a ceiling
+  of 13 or 14 is met only while people's turns hold the rest. `/inference` and `get_spot_policy` still
+  compare the ceiling with 14. Keep both ceilings at or below the unreserved count.
 - **The pool is bounded by the droplet's CPU, and that was found the hard way.** The `agents`
   lane ran 12 threads from 2026-09-05 to 2026-09-20, sized by the memory arithmetic below — and
   that arithmetic holds at 12. What nobody sized it against was CPU. Each thread runs a Claude Code

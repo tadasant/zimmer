@@ -31,7 +31,25 @@ class AgentSessionJob < ApplicationJob
   # It is only ever a queue when every thread is taken, and then a Slack message or a
   # follow-up from the app would otherwise wait behind every scheduled wake and poller
   # notice that got there first. It takes the next free thread and interrupts nothing.
+  # GOOD_JOB_AGENTS_RESERVED_THREADS is what keeps a thread free for it: see .good_job_labels
+  # below.
   PERSON_JOB_PRIORITY = -5
+
+  # Marks a turn a person is waiting on, which is what lets it use the `agents` threads
+  # GOOD_JOB_AGENTS_RESERVED_THREADS reserves (ConnectionBudget.agents_reserved_threads).
+  #
+  # Not read off the priority, which says something else: a queued message's handoff and a
+  # reattach to a running process both go ahead of machine-written turns, and either can
+  # be one. Worked out from the job's own arguments, so every path that enqueues a turn is
+  # covered, including the ones that re-enqueue a job's arguments as they are. Written
+  # whatever the reservation is, so a row already queued when it changes is still right.
+  self.good_job_labels = [ -> { ConnectionBudget::PERSON_TURN_LABEL if person_turn? } ]
+
+  # @param job [GoodJob::Job]
+  # @return [Boolean] whether a queued or running row is a turn a person is waiting on
+  def self.person_turn_row?(job)
+    Array(job&.labels).include?(ConnectionBudget::PERSON_TURN_LABEL)
+  end
 
   # Which priority a turn from `source` queues at; nil is GoodJob's default.
   #
@@ -39,6 +57,23 @@ class AgentSessionJob < ApplicationJob
   # @return [Integer, nil]
   def self.priority_for(source)
     PERSON_JOB_PRIORITY if source&.person?
+  end
+
+  # Whether this job delivers a turn a person is waiting on, by the same reading
+  # .priority_for's callers take: the signed note on a prompt, and the session's own source
+  # for a first turn. A reattach and a clone deliver no turn.
+  #
+  # @return [Boolean]
+  def person_turn?
+    session_id, prompt, options = arguments
+    return false if options.is_a?(Hash) && (options[:resume_monitoring] || options[:clone_only])
+
+    source = if prompt.is_a?(String)
+      TurnSource.extract(prompt).last
+    elsif session_id
+      TurnSource.from_h(Session.where(id: session_id).pick(:source_context))
+    end
+    source&.person? || false
   end
 
   # Enqueue a job to start a new session with its initial prompt

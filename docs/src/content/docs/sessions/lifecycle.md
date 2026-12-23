@@ -76,10 +76,42 @@ too close to the length limit to be given one. Reattaching to a process that is 
 at −5, because that turn has started and nothing is reading its output. The REST API and MCP clients queue at 0, because either is as likely to be a script.
 
 It takes the next thread that comes free and interrupts nothing: a full lane of long turns still makes
-a person wait for one of them to end. [Force](#force-taking-a-thread-off-somebody-elses-turn) is the
+a person wait for one of them to end, unless [some threads are kept for
+people](#threads-kept-for-people). [Force](#force-taking-a-thread-off-somebody-elses-turn) is the
 way to take a thread now. A Slack trigger's turn counts as a person's even when the message it fired
 on was posted by a bot, and a session that a Slack-started router spawns is another agent's turn, so
 it queues at 0.
+
+### Threads kept for people
+
+`GOOD_JOB_AGENTS_RESERVED_THREADS` keeps that many of the `agents` threads free of machine-written
+turns. It is `0` by default, which reserves nothing. With `GOOD_JOB_AGENTS_THREADS=14` and `2`
+reserved, scheduled wakes, agents' messages and spawned sessions run at most twelve turns at once,
+and a person's message can start while all twelve are busy. The total stays 14, so the memory
+arithmetic and the database connection budget do not move.
+
+A person's turn can use any of the 14. It takes an unreserved thread when one is free, which leaves
+the reserved ones for the next person, and machine-written turns then have fewer than twelve.
+
+"A person's turn" is the reading above, written on the job as a GoodJob label
+(`ConnectionBudget::PERSON_TURN_LABEL`) when it is enqueued. It is not the priority: a machine's
+queued message handed off at −10 and a reattach at −5 both go ahead of other turns, and neither can
+take a reserved thread. After a deploy, the reattach to a person's running turn therefore needs an
+unreserved thread. The label is written whatever the setting is, and both pools read the one `agents`
+queue, so turns already queued when the setting changes still run. A person's turn queued by a build
+from before the label existed has none and uses the unreserved threads.
+
+It shortens the wait and does not remove it:
+
+- **A person's long turn holds a reserved thread for as long as it runs.** Once every thread is held,
+  the next person waits as before. Reserve for how many people's turns overlap.
+- **Machine-written turns wait longer.** They have fewer threads, and one can queue while a reserved
+  thread is idle. The queued-for-a-worker banner says so when that is why.
+- **Work a person's turn starts is not a person's.** A session that a Slack-started router spawns
+  queues with the machine-written turns.
+- **A ceiling above the unreserved threads stops binding on machine work alone.** The spot cap and
+  the fleet top-up ceiling count turns on a worker, so keep both at or below
+  `GOOD_JOB_AGENTS_THREADS` minus the reservation.
 
 ### A queued message keeps the thread it was handed off on
 
@@ -297,6 +329,11 @@ somebody else owns:
 | A session carrying a spot pause or preempt record | Its slot is already coming back, and `SpotSessionPause`'s sweep is keyed on that record |
 | A status-summary fork | It takes exactly one turn; there is no conversation to put back |
 | A job that only re-attached to a process (`resume_monitoring`) | It holds a thread and counts toward the pool being full, but its `performed_at` is the adoption's start, not the turn's — it would read as the newest turn while being the oldest |
+
+With [threads kept for people](#threads-kept-for-people), forcing a machine-written turn also skips
+people's turns: one may be on a reserved thread, which the forced turn could not use. "Full" is then
+asked of the unreserved threads. A person's turn is measured against the whole pool and may stop any
+turn.
 
 Plus a five-minute cooldown on a session that was already forced out, which is what stops the second
 click in a row from killing the session the first click just re-queued.

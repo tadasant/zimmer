@@ -305,6 +305,23 @@ class Sessions::WaitingExplanationTest < ActionView::TestCase
     end
   end
 
+  test "a machine turn waiting beside reserved threads is told which threads it can use" do
+    session = queued_session
+    SLOTS.times { |i| turn_on_a_worker(session_in(:running), started: (i + 1).minutes.ago) }
+
+    RunningTurns.stub(:worker_slots, SLOTS + 1) do
+      ConnectionBudget.stub(:agents_reserved_threads, 1) do
+        queued = banner(session, "queued_turn")
+
+        assert_includes queued[:body].first, "behind the #{SLOTS} worker threads"
+        assert_includes queued[:body].join(" "), "1 of the #{SLOTS + 1} threads is kept for turns a person is waiting on."
+        assert_includes queued[:body].last, "All #{SLOTS} threads are busy."
+        assert_equal "force_start", queued[:action][:kind]
+        assert_partial_says queued, "sessions/queued_turn_banner", agent_session: session
+      end
+    end
+  end
+
   test "a hold beside a queued turn says the queued turn is the reason" do
     session = queued_session
     session.update!(scheduling_class: SessionGenesis::SPOT, metadata: hold_metadata(held_at: 5.minutes.ago))

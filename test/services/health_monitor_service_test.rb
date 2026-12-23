@@ -2057,6 +2057,17 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_includes status.message, "8 running"
   end
 
+  test "an agents lane that is not starting names the threads kept for people" do
+    register_workers
+    enqueue_lane("agents", 4, head_waiting_for: 20.minutes)
+    claim_lane("agents", 6, running_for: 25.minutes, job_class: "AgentSessionJob")
+
+    refute_includes @service.system_health[:status].message, "run only people's turns"
+    ConnectionBudget.stub(:agents_reserved_threads, 2) do
+      assert_includes @service.system_health[:status].message, "2 of its 8 threads run only people's turns"
+    end
+  end
+
   test "an agents lane nobody is claiming from is named too" do
     register_workers
     enqueue_lane("agents", 1, head_waiting_for: 16.minutes)

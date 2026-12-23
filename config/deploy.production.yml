@@ -302,6 +302,9 @@ env:
     #
     # 0 means no cap of its own; the pool's still applies.
     ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB: "<%= ENV.fetch("ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB", "3072") %>"
+    # How many of the `agents` threads run only turns a person is waiting on, out of the
+    # same total (ConnectionBudget.agents_reserved_threads). 0 reserves none.
+    GOOD_JOB_AGENTS_RESERVED_THREADS: "<%= ENV.fetch("GOOD_JOB_AGENTS_RESERVED_THREADS", "0") %>"
     # PARALLEL_WORKERS for every agent session, capping the test workers a session's Rails
     # suite forks. 41 `ruby` processes at 215-350 MB apiece were 8.7 of the 9.5 GB anon at
     # #981's kill: each session sizes `parallelize(workers: :number_of_processors)` off the

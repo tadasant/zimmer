@@ -54,6 +54,9 @@
             is full, and THIS is the turn that would be stopped) have to come from
             one snapshot. See Sessions::ForceTurnStart. %>
         <% force = Sessions::ForceTurnStart.preview(agent_session) %>
+        <% if force&.reservation_note %>
+          <p class="mt-2 text-xs text-sky-700" data-queued-turn-reservation><%= force.reservation_note %></p>
+        <% end %>
         <% if force&.available? %>
           <%# The victim by name and by age, before the click rather than after
               it. Zimmer cannot tell what another session is in the middle of —
@@ -63,7 +66,7 @@
           <% victim = force.victim %>
           <% age = force.victim_age ? "#{distance_of_time_in_words(force.victim_age)} ago" : "an unknown time ago" %>
           <p class="mt-2 text-xs text-sky-700" data-queued-turn-force-cost>
-            All <%= RunningTurns.worker_slots %> threads are busy. <span class="font-medium">Force</span>
+            All <%= force.slots %> threads are busy. <span class="font-medium">Force</span>
             takes one by stopping the turn that started most recently —
             <%= link_to "session ##{victim.id}", session_path(victim), class: "font-medium underline" %>,
             <%= victim.priority_class %>, started <%= age %>. That turn is not cancelled: it is put

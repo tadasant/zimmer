@@ -156,6 +156,27 @@ module RunningTurns
   # gate's hold detail and the /inference cards cannot drift apart.
   def self.worker_slots = ConnectionBudget.good_job_queue_threads[:agents]
 
+  # How many of those a given turn can run on. A machine-written one cannot use the
+  # threads GOOD_JOB_AGENTS_RESERVED_THREADS keeps for people.
+  #
+  # @param job [GoodJob::Job, nil] the turn's row in the `agents` lane
+  def self.slots_open_to(job)
+    return worker_slots if AgentSessionJob.person_turn_row?(job)
+
+    worker_slots - ConnectionBudget.agents_reserved_threads
+  end
+
+  # Why a machine-written turn may be waiting while a thread stands idle, or nil when
+  # every thread is open to it.
+  def self.reservation_note(job)
+    open = slots_open_to(job)
+    reserved = worker_slots - open
+    return nil unless reserved.positive?
+
+    "#{reserved} of the #{worker_slots} threads #{reserved == 1 ? "is" : "are"} kept for turns a person is " \
+    "waiting on. This turn was not sent by a person, so it waits for one of the other #{open}."
+  end
+
   # The ceiling that is actually in force for a configured one. Since the
   # ceilings count `on_a_worker` and the pool runs .worker_slots of those, a
   # policy number above the pool is a number the fleet can never reach: the spot
