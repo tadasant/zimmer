@@ -650,7 +650,7 @@ export default class extends Controller {
             <label class="block text-sm font-medium text-gray-700 mb-1">Acknowledge with a reaction <span class="text-gray-400 font-normal">(optional)</span></label>
             <input type="text" name="${name}[configuration][ack_reaction]" placeholder="eyes" autocomplete="off" autocapitalize="none" disabled
                    class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2">
-            <p class="mt-1 text-xs text-gray-500">For Slack message events only: Zimmer adds this emoji to each message the moment the trigger fires on it, before the session starts. Leave blank for none. It stays on the message, even when the session decides not to reply. With &ldquo;Serves&rdquo; set, choose it on the passive-listening Slack condition instead.</p>
+            <p class="mt-1 text-xs text-gray-500">For Slack message events only, from a server named in <code>MCP_EVENT_SLACK_SERVERS</code>: Zimmer adds this emoji to each message the moment the trigger fires on it, before the session starts. Leave blank for none. It stays on the message, even when the session decides not to reply. With &ldquo;Serves&rdquo; set, choose it on the passive-listening Slack condition instead.</p>
           </div>
         </div>
 

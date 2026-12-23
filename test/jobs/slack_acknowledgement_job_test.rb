@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "mocha/minitest"
+require "ostruct"
 
 # A condition's opt-in `ack_reaction`: which messages of a fire get it, on the poll and webhook paths,
 # and that nothing Slack answers reaches the fire. The pushed-event paths are covered beside their own
@@ -142,10 +143,12 @@ class SlackAcknowledgementJobTest < ActiveJob::TestCase
   # ── what Slack answers ─────────────────────────────────────────────────────
 
   test "an enqueue that fails is logged and the session starts anyway" do
-    SlackAcknowledgementJob.stubs(:perform_later).raises(ActiveJob::EnqueueError, "queue down")
+    SlackAcknowledgementJob.stubs(:perform_later).raises(ActiveRecord::ConnectionNotEstablished, "queue down").then.returns(false)
 
-    log = warnings { assert_difference([ "Session.count", "TriggerEventClaim.count" ], 1) { deliver(FIRST) } }
-    assert_match(/Could not enqueue :eyes:.*queue down/, log)
+    [ [ FIRST, /Could not enqueue :eyes:.*queue down/ ], [ "1756509000.000100", /Could not enqueue :eyes:.*not enqueued/ ] ].each do |ts, expected|
+      log = warnings { assert_difference([ "Session.count", "TriggerEventClaim.count" ], 1) { deliver(ts) } }
+      assert_match expected, log
+    end
   end
 
   test "a refused or rate-limited reaction is logged and the session is there" do

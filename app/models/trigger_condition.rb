@@ -218,6 +218,7 @@ class TriggerCondition < ApplicationRecord
   # column means the same thing everywhere and no row is left with a null anchor;
   # refreshed thereafter only for a schedule whose slot actually moved.
   before_save :stamp_armed_at
+  before_save :drop_blank_ack_reaction
 
   scope :slack, -> { where(condition_type: "slack") }
   scope :schedule, -> { where(condition_type: "schedule") }
@@ -1359,13 +1360,21 @@ class TriggerCondition < ApplicationRecord
     configuration["ack_reaction"] = configuration_was["ack_reaction"]
   end
 
-  # ":eyes:" is how people write an emoji; Slack's API takes "eyes".
+  # ":eyes:" is how people write an emoji; Slack's API takes "eyes". A blank stays in place until the
+  # save (#drop_blank_ack_reaction): taken out here, a second validation would read the clear as an
+  # omission and put the old value back.
   def normalize_ack_reaction
     return unless configuration.is_a?(Hash) && configuration.key?("ack_reaction")
 
     name = configuration["ack_reaction"]
     name = name.strip.delete_prefix(":").delete_suffix(":") if name.is_a?(String)
-    name.blank? ? configuration.delete("ack_reaction") : configuration["ack_reaction"] = name
+    configuration["ack_reaction"] = name.presence || ""
+  end
+
+  def drop_blank_ack_reaction
+    return unless configuration.is_a?(Hash) && configuration.key?("ack_reaction")
+
+    configuration.delete("ack_reaction") if configuration["ack_reaction"].blank?
   end
 
   # Whether this `mcp_event` condition fires sessions on Slack messages.
@@ -1375,7 +1384,7 @@ class TriggerCondition < ApplicationRecord
 
   def validate_ack_reaction
     name = configuration["ack_reaction"]
-    return if name.nil?
+    return if name.blank?
 
     if !(name.is_a?(String) && name.match?(ACK_REACTION_FORMAT))
       errors.add(:configuration, "ack_reaction must be a Slack emoji name, such as eyes")

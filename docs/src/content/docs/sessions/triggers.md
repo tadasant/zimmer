@@ -634,7 +634,9 @@ since the outage marker below removes it.
 An update over the API or MCP that leaves `ack_reaction` out keeps it. Send `""` to turn it off.
 
 An `mcp_event` condition on a Slack `message_posted` event takes it too. It reacts only on messages
-Zimmer could read back from Slack, so the server must be named in `MCP_EVENT_SLACK_SERVERS`. A
+Zimmer could read back from Slack, so the server must be named in `MCP_EVENT_SLACK_SERVERS`. It holds
+an event where a Slack condition would drop the message, and retries it until it fires, so those
+messages get the reaction while they wait. A
 condition with `serves: slack_passive` refuses it: set it on the passive conditions it feeds.
 
 #### When the model is unreachable: the outage marker

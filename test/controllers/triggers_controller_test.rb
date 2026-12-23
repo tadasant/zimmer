@@ -303,6 +303,8 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     get edit_trigger_path(trigger)
     assert_select "input[name$='[ack_reaction]']:not([disabled])", 1
     assert_select "input[name$='[ack_reaction]']:not([disabled])[value=eyes]", 1
+    # Switched to MCP Event, both inputs post under one name and the last one wins.
+    assert_operator response.body.index('data-trigger-form-target="slackConfig"'), :<, response.body.index('data-trigger-form-target="mcpEventConfig"')
 
     save.call("")
     assert_nil condition.reload.ack_reaction

@@ -4,6 +4,7 @@ require "test_helper"
 require "mocha/minitest"
 
 class TriggerConditionTest < ActiveSupport::TestCase
+  include McpEventCatalogHelper
   setup do
     @slack_condition = trigger_conditions(:enabled_slack_condition)
     @schedule_condition = trigger_conditions(:enabled_schedule_condition)
@@ -2269,9 +2270,27 @@ class TriggerConditionTest < ActiveSupport::TestCase
     condition.update!(configuration: { "event_type" => "bot_mention", "channel_id" => "C1" })
     assert_equal "eyes", condition.reload.ack_reaction
 
-    condition.update!(configuration: { "event_type" => "bot_mention", "ack_reaction" => "" })
+    condition.configuration = { "event_type" => "bot_mention", "ack_reaction" => "" }
+    2.times { assert condition.valid? } # a second validation must not read the clear as an omission
+    condition.save!
     assert_nil condition.reload.ack_reaction
     assert_not condition.configuration.key?("ack_reaction")
+  end
+
+  test "an edit into a condition that cannot have ack_reaction, or into another type, does not carry it over" do
+    stub_events_catalog_server("http://127.0.0.1:9/mcp")
+    posted = { "server" => "slack-zimmer", "event_name" => "slack-zimmer__message_posted" }
+    condition = TriggerCondition.create!(trigger: triggers(:enabled_slack_trigger), condition_type: "mcp_event",
+                                         configuration: posted.merge("ack_reaction" => "eyes"))
+
+    condition.update!(configuration: posted.merge("payload_filters" => { "user_id" => [ "U0123ABCD" ] }))
+    assert_equal "eyes", condition.reload.ack_reaction
+    condition.update!(configuration: posted.merge("event_name" => "slack-zimmer__chat_created"))
+    assert_nil condition.reload.ack_reaction
+
+    slack = slack_condition("eyes").tap(&:save!)
+    slack.update!(condition_type: "mcp_event", configuration: posted)
+    assert_nil slack.reload.ack_reaction
   end
 
   test "an mcp_event condition takes ack_reaction only for Slack messages it fires on itself" do

@@ -4,8 +4,8 @@
 # who posted sees that Zimmer has the message before a session has started.
 #
 # Opt-in per condition (TriggerCondition#ack_reaction). A fire calls .acknowledge once it has settled
-# what happens to its messages; the reaction is then this job's, on another queue from the fire and
-# from the agent, so nothing Slack answers here can delay, block or undo either. Every failure is a
+# what happens to its messages; the reaction is then this job's, apart from the fire and from the
+# agent, so nothing Slack answers here can delay, block or undo either. Every failure is a
 # log line and nothing is retried after SlackService's own short retries: a late acknowledgement is
 # worth little, and the session is on its way regardless.
 #
@@ -30,7 +30,8 @@ class SlackAcknowledgementJob < ApplicationJob
 
     condition_id = condition.id
     ActiveRecord.after_all_transactions_commit do
-      perform_later(condition_id, channel_id, timestamps.map(&:to_s), name)
+      # perform_later answers false, rather than raising, for an ActiveJob::EnqueueError.
+      raise ActiveJob::EnqueueError, "not enqueued" unless perform_later(condition_id, channel_id, timestamps.map(&:to_s), name)
     rescue => e
       Rails.logger.warn "[SlackAcknowledgementJob] Could not enqueue :#{name}: for condition #{condition_id} " \
                         "in #{channel_id}: #{e.class}: #{e.message}"

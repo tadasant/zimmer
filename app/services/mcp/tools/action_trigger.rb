@@ -138,7 +138,8 @@ module Mcp
           held during one. It is never removed, even if the session stays silent, so on the passive
           types pick one that does not promise a reply. An update that omits it keeps it; send `""` to
           turn it off. Also accepted on an `mcp_event` condition for a Slack `message_posted` event
-          (not with `serves`: set it on the passive Slack conditions).
+          whose server the deployment names in MCP_EVENT_SLACK_SERVERS; from any other server no reaction is
+          added (not with `serves`: set it on the passive Slack conditions).
         - **mcp_event**: Triggered by an event a catalog MCP server publishes through the MCP Events
           extension, polled about once a minute with the credentials a session would get for that server.
           `{"server": "slack-zimmer", "event_name": "slack-zimmer__message_posted", "arguments": {...},

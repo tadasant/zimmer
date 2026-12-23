@@ -6527,6 +6527,8 @@ once per fire:
 - **A failure shows only in the worker's log.** A missing `reactions:write` scope, an emoji the
   workspace does not have, or a rate limit leaves the message without its reaction, and nothing on the
   trigger or the session says so. After a rate limit, the rest of that burst goes without too.
+- **A very large burst of MCP events is acknowledged in part.** Zimmer reads back at most 25 messages,
+  or 30 seconds' worth, per fire (`McpEvents::SlackMessage`), and reacts only on those.
 - **It is not removed.** A passive session that stays silent leaves the reaction on the message.
 - **The iPhone app does not show it.** Saving a trigger there keeps the setting. Change it on the web,
   over the API or over MCP.
