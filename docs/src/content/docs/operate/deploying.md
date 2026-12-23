@@ -1519,8 +1519,8 @@ that declaration built successfully and will not rebuild it, so an unverified im
 would be served to every app image until a repo input happened to change.
 
 The check itself (`.github/scripts/verify-base-image.sh`) runs inside the pulled image and asserts two
-things Dockerfile.base declares — that every `name@version` it pins resolves at that version, and that
-every path in its `test -f` smoke checks exists. `test -f` at build time says a layer was produced;
+things — that every `name@version` pinned in `Dockerfile.base` or `config/pi-extensions` resolves at
+that version, and that every path in the Dockerfile's `test -f` smoke checks exists. `test -f` at build time says a layer was produced;
 only this says the tag the release path resolves actually serves it. It refuses an empty expectation
 list, so it cannot pass by checking nothing.
 
@@ -1793,7 +1793,7 @@ prove the build is unchanged. Four are in place:
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
 | `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^6`, and `css-select` 6 wants `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
 | `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
-| `config/pi-extensions/` | `@modelcontextprotocol/client` and `core` `2.3.1` | `pi-mcp-adapter`, which pins `2.0.0` exactly. Releases up to 5.1.0 stay on a vulnerable client, so the parent fix is three majors away | `test/integration/pi_mcp_live_test.rb` passes against it, and shows the credential the old client sent to another origin staying put |
+| `config/pi-extensions/` | `@modelcontextprotocol/client` and `core` `2.3.1` | `pi-mcp-adapter`, which pins `2.0.0` exactly. Releases up to 5.1.0 stay on a vulnerable client, so the parent fix is three majors away | `test/integration/pi_mcp_live_test.rb` passes against it, and shows the credential the old client sent to another origin staying put. The adapter's own auth-start probe still follows redirects |
 
 **Override the package that asks for the vulnerable version when a newer major of it accepts the
 patched one.** The `domutils` advisories are patched through `css-select`, not through `domutils`.

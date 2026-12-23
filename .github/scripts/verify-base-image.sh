@@ -7,10 +7,11 @@
 # lines in Dockerfile.base check the same ground at build time and are not a substitute:
 # they say a layer was produced, not that the tag the release path resolves serves it.
 #
-# Both inputs are whitespace-separated lists extracted from Dockerfile.base by the
+# Both inputs are whitespace-separated lists extracted from the repo by the
 # caller, because the runner has the repo and the image does not:
-#   EXPECTED_PINS         `name@version` specs from its npm install lines
-#   EXPECTED_ENTRYPOINTS  absolute paths from its `test -f` smoke checks
+#   EXPECTED_PINS         `name@version` specs from Dockerfile.base's npm install lines and
+#                         config/pi-extensions/package.json
+#   EXPECTED_ENTRYPOINTS  absolute paths from Dockerfile.base's `test -f` smoke checks
 #
 # Invoked as `docker run --rm -i -e EXPECTED_PINS=… -e EXPECTED_ENTRYPOINTS=… \
 #   --entrypoint bash IMAGE -s` with this file on stdin — deliberately not a bind

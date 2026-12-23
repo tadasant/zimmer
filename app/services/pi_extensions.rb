@@ -42,7 +42,7 @@ module PiExtensions
   # `entrypoint` is relative to INSTALL_DIR/node_modules and is the file handed
   # to `pi -e`. `pending_publish` marks a package that is not on npm yet, so the
   # image cannot install it and its absence is expected rather than broken —
-  # `npm install` is all-or-nothing, and one 404 would fail the whole base image.
+  # `npm ci` is all-or-nothing, and one 404 would fail the whole base image.
   # Nothing carries the flag today; it exists so that adding an entry for a
   # package still in flight is a one-line change rather than a redesign.
   #
@@ -78,7 +78,7 @@ module PiExtensions
   end
 
   # The versions, from the manifest the base image installs with `npm ci`. Read rather than
-  # restated, so that a Dependabot bump of the manifest is a complete change on its own.
+  # restated, so that a bump of the manifest cannot leave this registry naming another version.
   VERSIONS = JSON.parse(Rails.root.join("config/pi-extensions/package.json").read).fetch("dependencies").freeze
 
   REGISTRY = [

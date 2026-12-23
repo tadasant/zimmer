@@ -6,9 +6,9 @@ name: Build base image
 # THIS IS NOT THE PATH A Dockerfile.base CHANGE TAKES TO PRODUCTION, and reading it
 # as though it were has cost a false alarm (#862). `release-image.yml`
 # content-addresses the base on every push to main: it hashes Dockerfile.base,
-# Gemfile, Gemfile.lock, mcp.json and bin/preinstall-mcp-packages, and builds and
-# pushes `zimmer-base:content-<key>` itself whenever that exact declaration has never
-# been published. A change to any of those five inputs rebuilds the base on the merge
+# Gemfile, Gemfile.lock, mcp.json, bin/preinstall-mcp-packages and config/pi-extensions,
+# and builds and pushes `zimmer-base:content-<key>` itself whenever that exact declaration has never
+# been published. A change to any of those six inputs rebuilds the base on the merge
 # that lands it, with nobody dispatching anything.
 #
 # This workflow covers the half release-image cannot see: fixes that move no repo

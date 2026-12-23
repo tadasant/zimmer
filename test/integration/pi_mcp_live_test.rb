@@ -4,6 +4,7 @@ require "test_helper"
 require "digest"
 require "json"
 require "socket"
+require "timeout"
 require "tmpdir"
 
 # Drives a REAL `pi` and the REAL extensions in PiExtensions::INSTALL_DIR against MCP
@@ -26,12 +27,12 @@ class PiMcpLiveTest < ActiveSupport::TestCase
     @clone = File.join(@root, "clone")
     @pi_home = File.join(@root, "pi-home")
     FileUtils.mkdir_p([ @clone, @pi_home ])
-    # PiRuntimeAdapter resolves the agent directory from here, as it does for a session.
-    File.write(File.join(@clone, ".env"), "PI_CODING_AGENT_DIR=#{@pi_home}\n")
+    # PiRuntimeAdapter resolves the agent directory from here, as it does for a session. The
+    # adapter's own credential store is the host's, shared with real sessions, so keep out of it.
+    File.write(File.join(@clone, ".env"), "PI_CODING_AGENT_DIR=#{@pi_home}\n" \
+      "PI_MCP_ADAPTER_TEST_AUTH_STORE=memory\n")
     @pids = []
-    # The adapter's credential store outlives the test and is shared with real sessions,
-    # keyed by server name alone.
-    @server = "probe#{SecureRandom.hex(4)}"
+    @server = "probe"
   end
 
   teardown do
@@ -41,7 +42,6 @@ class PiMcpLiveTest < ActiveSupport::TestCase
     rescue Errno::ESRCH, Errno::ECHILD
       nil
     end
-    writer.delete_credentials([ @server ]) if @server
     FileUtils.remove_entry(@root) if @root && File.exist?(@root)
   end
 
@@ -98,8 +98,6 @@ class PiMcpLiveTest < ActiveSupport::TestCase
 
   private
 
-  def writer = PiMcpCredentialWriter.new
-
   # What PiMcpCredentialWriter#write! stages, in this test's own agent directory.
   def write_pending_credential(url, access:, expires_at:, redirect_uris: nil)
     dir = File.join(@pi_home, "mcp-oauth", "sha256-#{Digest::SHA256.hexdigest(@server)}")
@@ -107,7 +105,7 @@ class PiMcpLiveTest < ActiveSupport::TestCase
       server_name: @server, server_url: url, access_token: access, refresh_token: "refresh-1",
       expires_at: expires_at, client_id: "probe-client", scope: nil, headers: {}, credential_key: @server
     )
-    entry = writer.send(:auth_entry, credential)
+    entry = PiMcpCredentialWriter.new.send(:auth_entry, credential)
     entry["clientInfo"]["redirectUris"] = redirect_uris if redirect_uris
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "tokens.json"), JSON.generate(entry))
@@ -125,7 +123,15 @@ class PiMcpLiveTest < ActiveSupport::TestCase
     result = PiRuntimeAdapter.new.execute(
       prompt: "call the tool", session_id: SecureRandom.uuid, working_dir: @clone, model: "sim/sim-model"
     )
-    Process.waitpid(result.fetch(:pid))
+    wait_for_exit(result.fetch(:pid))
+  end
+
+  def wait_for_exit(pid)
+    Timeout.timeout(90) { Process.waitpid(pid) }
+  rescue Timeout::Error
+    Process.kill("KILL", -Process.getpgid(pid))
+    Process.waitpid(pid)
+    flunk "pi did not finish its turn in 90 seconds"
   end
 
   def tool_results
