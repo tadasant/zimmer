@@ -710,6 +710,14 @@ ZIMMER_IOS_WEB_BASE_URL>` when the `testflight` environment's `ZIMMER_IOS_UNIVER
 variable is `1`. Set it only after Associated Domains is ticked on the App ID, because an
 entitlement the App ID lacks fails the build to sign.
 
+iOS reads the hosts from the signed build, so adding a deployment in the app does not make its links
+open there. To cover more deployments, set the `testflight` environment's
+`ZIMMER_IOS_EXTRA_UNIVERSAL_LINK_HOSTS` variable to their hosts, separated by commas or whitespace:
+`zimmer.example.org, zimmer.example.net`. Each gets its own `applinks:` entry after the first. A
+value with a scheme, port, path or wildcard fails the build before it archives. Unset, the build
+names the one host. It is read only while `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` is `1`. Each of those servers has to publish its own association file, with the Team ID
+that signs this build. The hosts are printed in the workflow's log, which is public on a public repo.
+
 The file claims the pages the app has a screen for: `/`, `/sessions`, `/sessions/<id or slug>`,
 `/sessions/new`, `/notifications`, `/triggers`, `/triggers/<id>`, `/token-spend`, `/health`,
 `/clis`, `/settings`, `/settings/api_keys` and `/live`. Everything else stays in the browser,
@@ -1214,7 +1222,7 @@ it, and `upload` fails afterwards if export's summary shows it was dropped. To u
 | `ios/bin/ui-test --smoke` | `ios_smoke` (GitHub-hosted `macos-26`: [a booted simulator overloads the `xcode-27` image](/limitations/#the-ui-tests-run-on-ios-26-and-testflight-ships-an-ios-27-sdk-build)), on every pull request | The app builds for the simulator, launches against its debug fixture, reports the server it was built with, and starts a session from a sentence in the Quick Router bar and opens it. Every class in a UI test file the pull request changed runs too, whole, so a pull request touching several can take most of the job's 75 minutes. A job [cut off there](/limitations/#a-job-cut-off-at-its-time-budget-is-never-alerted-on) fails `all-checks-pass` with no test failed |
 | `ios/bin/ui-test --carplay --only CarPlayDrillUITests` | `ios_carplay` (GitHub-hosted `macos-26`: Xcode 27 has no Simulator app), on every pull request, and the `carplay` job of `ios-ui-tests.yml` | Zimmer opens in the iOS Simulator's CarPlay window (a build signed ad hoc with the CarPlay entitlement; the window opened from the Simulator's I/O menu) and is driven through the car app: Continue, New and Voice settings, the panel opened from the home before any call; a true disconnect with a call up, the phone landing on it, and the reconnect; the gear, the voice settings and Reset to defaults; a Live call that cannot connect, its retries, giving up with no call screen left behind; New; and nothing to continue once the conversation has ended on the phone (Mute, End and the gear cannot be pressed by XCUITest). Any crash fails it; the artifact keeps the CarPlay window's screenshots |
 | `ios/bin/ui-test --only <classes>` | `ios-ui-tests.yml`, on push to `main` and on dispatch, as four shards, two at a time, and the CarPlay drill | Every UI test, a quarter of the classes per shard, and on the `photos` shard a photograph of every key screen in both appearances, kept as the `ios-ui-test-<configuration>-<shard>` artifacts (only the CarPlay drill's when the run is pointed at a real server) with the app's crash reports in `crashes/` and their crashed threads printed in the job's log |
-| `python3 -m unittest discover -s ios/tools` | `ios` | The export retry in `ios/tools/app_store_connect.py`: which failures are retried, that every other failure keeps xcodebuild's exit code, and that a build App Store Connect already has is never uploaded again |
+| `python3 -m unittest discover -s ios/tools` | `ios` | The export retry in `ios/tools/app_store_connect.py`: which failures are retried, that every other failure keeps xcodebuild's exit code, and that a build App Store Connect already has is never uploaded again. Also the universal-link hosts `ios/bin/testflight` writes into the entitlements, and the values it refuses |
 | `ios/bin/testflight upload` | `testflight.yml`, on push to `main` | Signs in Apple's cloud at export, uploads, checks export signed the entitlements in, and waits for processing |
 
 The full UI suite does not gate pull requests. It is some 110 tests driven one at a time plus some 90
@@ -1262,6 +1270,6 @@ create or reuse the Admin API key, and create the `testflight` environment with 
 set `ZIMMER_NATIVE_ACCESS_AUD` to the app host's Access audience tag. For
 [universal links](#deployments), tick Associated Domains on the App ID, set the
 `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` variable to `1`, and set `ZIMMER_IOS_APPLE_TEAM_ID` on the
-server. Both Kamal configs read `ZIMMER_NATIVE_ACCESS_AUD` and `ZIMMER_IOS_APPLE_TEAM_ID` from the
+server. `ZIMMER_IOS_EXTRA_UNIVERSAL_LINK_HOSTS` optionally names other deployments' hosts. Both Kamal configs read `ZIMMER_NATIVE_ACCESS_AUD` and `ZIMMER_IOS_APPLE_TEAM_ID` from the
 deploy's environment: `deploy-staging.yml` forwards the repository variables of the same names, and
 production's deploy workflow has to forward them the same way.

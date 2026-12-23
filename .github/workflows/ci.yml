@@ -666,9 +666,11 @@ jobs:
           swift --version
           ls /Applications | grep -i '^Xcode' || true
 
-      - name: Test the App Store Connect helper's export retry
+      - name: Test the App Store Connect helper's export retry, and the universal-link hosts
         # What `testflight.yml` retries and what it never does, against a stand-in
-        # xcodebuild and a stubbed App Store Connect. Stdlib only, no credential.
+        # xcodebuild and a stubbed App Store Connect. And which hosts `ios/bin/testflight`
+        # writes into the entitlements, and which it refuses, without an archive for each.
+        # Stdlib only, no credential.
         run: python3 -m unittest discover -s ios/tools -v
 
       - name: Archive the app for a device, signed ad hoc, and check it is uploadable in shape
@@ -680,13 +682,14 @@ jobs:
 
       - name: Archive it again with push and universal links on, and check every entitlement is signed in
         # The merged Push + CarPlay entitlements path, plus the associated-domains entitlement
-        # written for the web host, which no TestFlight run takes until
+        # written for the web host and one extra host, which no TestFlight run takes until
         # `ZIMMER_IOS_PUSH_ENABLED` / `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` are set. Proven here
         # first, so setting them is not the test.
         env:
           ZIMMER_IOS_PUSH_ENABLED: "1"
           ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED: "1"
           ZIMMER_IOS_WEB_BASE_URL: https://zimmer.example.com
+          ZIMMER_IOS_EXTRA_UNIVERSAL_LINK_HOSTS: zimmer.example.org
         run: ios/bin/testflight check
 
       - name: Run the ZimmerKit tests against Apple's toolchain
