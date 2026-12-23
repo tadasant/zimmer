@@ -534,10 +534,10 @@ on every session spawn:
 - [`openai/codex#15122`](https://github.com/openai/codex/issues/15122) — credentials from `codex mcp
   login` don't persist across restarts.
 - [`openai/codex#17265`](https://github.com/openai/codex/issues/17265) — Codex won't use the stored
-  refresh token, so MCP calls fail with "Authorization required."
+  refresh token, so MCP calls fail with "Authorization required." Codex 0.146.0 does use it.
 
-So Zimmer refreshes the tokens itself every 30 minutes and re-writes them at spawn, so Codex never has
-to. It's a workaround for someone else's bugs, and it will need to be removed when they're fixed.
+So Zimmer refreshes the tokens itself every 30 minutes and re-writes them at spawn, so a session starts
+with a current one. It's a workaround for someone else's bugs, and it will need to be removed when they're fixed.
 
 ### Pi is handed an access token, and Zimmer keeps the refresh token
 
@@ -555,9 +555,9 @@ synthesized.
 
 The handoff goes one way, and it carries the **access token only**. The refresh token stays in
 Zimmer, which is the only party that refreshes a Pi session's credential: at every spawn and
-follow-up for a token within fifteen minutes of expiry, and from the job below. Pi loses nothing by
-that. `pi-mcp-adapter` cannot refresh as the client Zimmer registered, and a provider binds a refresh
-token to the client it was issued to. It also means Pi cannot rotate the credential, so
+follow-up for a token within fifteen minutes of expiry, and from the job below. Pi could not
+use one dependably anyway: `pi-mcp-adapter` cannot refresh as the client Zimmer registered, and a
+provider that binds a refresh token to the client it was issued to refuses any other. It also means Pi cannot rotate the credential, so
 `PiMcpCredentialWriter#read_runtime_credentials` reads nothing back.
 
 The cost is that a token which expires **in the middle of a turn** is not replaced until the next
@@ -609,14 +609,15 @@ so a `429` or `5xx` there still logs at `ERROR` on the first attempt.
 ## Capturing the token the runtime rotates (write-back)
 
 Zimmer is not the only party that refreshes these tokens, and it cannot become the only one.
-**Claude Code ships its own MCP OAuth client**: when an access token lapses mid-session it refreshes
-it and writes the new pair back to the `.credentials.json` inside its session's `CLAUDE_CONFIG_DIR`.
+**Claude Code and Codex each ship their own MCP OAuth client**: when an access token lapses
+mid-session they refresh it and write the new pair back — Claude Code to the `.credentials.json` inside
+its session's `CLAUDE_CONFIG_DIR`, Codex to `~/.codex/.credentials.json` (observed on 0.146.0).
 Notion (and other OAuth 2.1 servers) **rotate**
 refresh tokens — every refresh mints a new refresh token and revokes the prior one — so once
-the runtime refreshes, the refresh token in Zimmer's DB is already dead.
+either runtime refreshes, the refresh token in Zimmer's DB is already dead.
 
-Claude Code has no switch that tells it to *stop*, so while it holds a refresh token, "Zimmer is the
-sole authority" is not a configuration that exists for it — **adopt-back is the design, not a
+Zimmer has no switch that tells either to *stop*, so while a runtime holds a refresh token, "Zimmer is the
+sole authority" is not a configuration that exists — **adopt-back is the design, not a
 workaround for one.** The ordering it needs is supplied by the adoption rule below rather than by a
 lock: only a strictly later access-token expiry is adopted, so the chain advances in one direction and
 a re-stamp of an older pair can never win. Pi is outside all of this, because it is

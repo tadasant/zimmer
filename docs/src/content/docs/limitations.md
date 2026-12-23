@@ -2751,7 +2751,7 @@ every server `pending` for that turn, correctly: nothing connected, because noth
 | MCP — `${VAR}` secret-injected stdio | ✅ works | 16 tools listed, `airtable_list_bases` returned 69 bases |
 | MCP — strad-proxied HTTP (bearer header) | ✅ works | `strad-fetch` scraped a page; `remote-fs-screenshots` listed 42 directories |
 | MCP — Zimmer's auto-injected `zimmer-self-session` | ✅ works | 7 tools listed, `get_session` returned the session |
-| MCP — OAuth-credentialed | ✅ works | Token verified on the wire as `Authorization: Bearer`. Pi is handed the access token only; Zimmer refreshes it at the next spawn. What does not work is pushing a refreshed token into an *already-running* session (below) |
+| MCP — OAuth-credentialed | ✅ works | Token verified on the wire as `Authorization: Bearer`. Pi is handed the access token only, and Zimmer refreshes it at the next spawn. What does not work is pushing a refreshed token into an *already-running* session (below) |
 | Per-server MCP status (`mcp_servers_status`) | ✅ works, green-or-grey | `PiMcpStatusDetector` mines the transcript; was permanently `pending` before it. Never reports red (below) |
 | Skills | ✅ works | `air prepare pi` installs them into `.pi/skills/` — the one artifact `adapter-pi` handles natively |
 | AIR hooks | ✅ works | Live `pi 0.84.4` + `@tadasant/pi-hooks@0.2.0`: the reminder hook rewrote a `bash` tool result the model then read, and so did a hook speaking only Claude Code's dialect (below) |
@@ -2834,7 +2834,7 @@ half nobody wrote:
   a private test knob to make a feature correct is a worse trade than not having the feature.)
 - **Adoption is therefore periodic, not instantaneous.** A rotation is captured at the next
   moment Zimmer looks: every spawn (`McpOauthCredentialInjector`) and every 30 minutes
-  (`RefreshMcpOauthTokensJob`, which reads *every* runtime's store because it has no session and
+  (`RefreshMcpOauthTokensJob`, which reads every host-global store because it has no session and
   so no runtime). That is early enough that nothing goes stale, because the cron never presents a
   rotated-away token — it is not early enough to call it a push.
 

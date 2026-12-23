@@ -9,14 +9,14 @@
 # Zimmer stores each MCP server's OAuth tokens in McpOauthCredential and, at every
 # spawn, writes them into the agent CLI's own credential store via a
 # RuntimeMcpCredentialWriter. But a runtime that is handed a refresh token has its
-# own MCP OAuth client: when an access token expires mid-session, Claude Code
-# refreshes it and writes the NEW pair back to its session's credential file.
+# own MCP OAuth client: when an access token expires mid-session, Claude Code and
+# Codex refresh it and write the NEW pair back to their credential files.
 # Providers that rotate refresh tokens (OAuth 2.1 reuse-detection: every refresh
 # mints a new refresh token and revokes the prior one) then leave Zimmer's DB
 # holding a refresh token that has already been rotated away.
 #
-# Claude Code exposes no way to turn that off, so while it holds a refresh token
-# "Zimmer is the sole authority" is not a configuration that exists for it.
+# Neither is told to stop, so while a runtime holds a refresh token "Zimmer is the
+# sole authority" is not a configuration that exists for it.
 # Adopting back is the design, and the ordering two writers would otherwise lack
 # is supplied by #adoptable? below: only a strictly later access-token expiry is
 # adopted, so the chain advances one way and a re-stamp of an older pair can never

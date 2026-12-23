@@ -16,10 +16,11 @@
 #   * openai/codex#15122 — credentials written by `codex mcp login` don't reliably
 #     persist / read back across restarts. Zimmer never relies on Codex's own login
 #     persistence: it writes the file itself before each spawn.
-#   * openai/codex#17265 — Codex doesn't use the stored refresh_token to refresh an
+#   * openai/codex#17265 — older Codex releases don't use the stored refresh_token to refresh an
 #     expired access_token, so MCP calls fail with "Authorization required". Zimmer
 #     refreshes tokens itself and writes fresh ones at every session start, so the
-#     access_token Codex reads is always current and Codex never has to refresh.
+#     access_token Codex reads is current when the session starts. 0.146.0 does
+#     refresh one that lapses later; McpOauthRuntimeReconciler adopts that pair back.
 #
 # When both issues are fixed upstream, this "rewrite on every spawn" behavior can
 # be relaxed — Codex's own login/refresh would suffice.
@@ -187,12 +188,10 @@ class CodexMcpCredentialWriter
   # Reads the token entries Codex currently has in ~/.codex/.credentials.json,
   # keyed by the same "<server_name>|<hash>" key #write! stores them under.
   #
-  # Zimmer writes Codex's store from the DB on every spawn and Codex does not
-  # refresh MCP tokens itself (see the class header — openai/codex#17265), so in
-  # practice this never surfaces a token newer than the DB. It is implemented for
-  # contract symmetry so McpOauthRuntimeReconciler can run uniformly across
-  # runtimes; the Keychain is not read here because the file is authoritative on
-  # Zimmer's Linux workers.
+  # Codex refreshes an access token that has passed its recorded expiry and writes
+  # the new pair back here (observed on 0.146.0), so this can surface a token newer
+  # than the DB's. The Keychain is not read here because the file is authoritative
+  # on Zimmer's Linux workers.
   #
   # `_credential_keys` is ignored: the store is one readable file, so listing it
   # is no more work than probing it (#enumerable_store? is the default true).

@@ -46,8 +46,9 @@ require "open3"
 #
 # The REFRESH TOKEN stays in Zimmer, as the client SECRET does. Pi gets the
 # credential it needs to call the server and not the one that mints more of them.
-# It loses nothing by that: the adapter cannot refresh as the client Zimmer
-# registered, and a provider binds a refresh token to the client it was issued to.
+# The adapter could not use it dependably anyway: it cannot refresh as the client
+# Zimmer registered, and a provider that binds a refresh token to the client it was
+# issued to refuses any other.
 #
 # Zimmer refreshes instead: at every spawn, for a token within fifteen minutes of
 # expiry (McpOauthCredentialInjector), and from RefreshMcpOauthTokensJob. A token
