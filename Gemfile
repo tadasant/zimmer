@@ -73,7 +73,7 @@ gem "thruster", require: false
 gem "administrate"
 
 # Markdown rendering for conversation transcripts
-gem "commonmarker", "~> 2.10"
+gem "commonmarker", "~> 3.0"
 
 # Syntax highlighting for code blocks
 gem "rouge", "~> 5.1"
