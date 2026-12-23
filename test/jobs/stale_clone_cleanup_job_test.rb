@@ -81,6 +81,9 @@ class StaleCloneCleanupJobTest < ActiveJob::TestCase
     3.times { |n| archived_session("/tmp/no-such-parent-#{SecureRandom.hex(4)}/clone-#{n}") }
     archived_session(File.join(File.dirname(@clone_path), "gone-#{SecureRandom.hex(4)}"))
     job = StaleCloneCleanupJob.new
+    # Every test worker shares these roots and hands out the same session ids, so a directory
+    # another test left there can belong to one of the sessions above.
+    job.stubs(:session_storage_roots).returns([])
     looked_at = []
     job.define_singleton_method(:cleanup_session_clone) { |session| looked_at << session.id; super(session) }
     job.expects(:sweep_orphaned_session_directories).returns({ cleaned: 0, errors: 0, deferred: 0, deferred_phases: 0 })
