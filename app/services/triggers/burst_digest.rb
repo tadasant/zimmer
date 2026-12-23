@@ -60,6 +60,9 @@ module Triggers
     # The session that took the held messages, or nil when there was nothing to do yet.
     def deliver
       session = nil
+      # Outside the transaction, because it reports a missing catalog name once and remembers that it
+      # did. #create_session! would do both inside, and a rollback would forget only the second.
+      Trigger.find_by(id: @trigger_id)&.heal_catalog_references!
 
       ActiveRecord::Base.transaction do
         # The spawn lock, then the re-used session's row, then the trigger's: the order any fire

@@ -343,6 +343,8 @@ module SlackTriggerFiring
         # against itself. Pointing the claims at the notice would make it the open group a later
         # message is folded into (TriggerEventClaim.open_group), and the notice answers no messages.
         burst_notice = session&.metadata.to_h["burst_notice"].present?
+        # A re-used session is returned even when it was too busy to take the message.
+        session = nil if turned_away_during_burst?(trigger)
         held = burst_notice || (session.nil? && held_by_burst?(trigger) && !releases_unspawned_claims?(via))
         hold_for_burst_digest!(condition, rendered, channel_id: channel_id, dm: dm) if held
 
@@ -444,13 +446,21 @@ module SlackTriggerFiring
     via == McpEvents::SlackPassive::CLAIM_VIA
   end
 
-  # Whether a fire that started nothing lost its message to a burst. `skip_if_pending_session` is
-  # asked before the cap, so during a burst it can be the reason given; the message is held all the
-  # same, because the burst notice has promised that every message in the burst is. Read fresh:
-  # another process may have opened the burst since this trigger was loaded.
+  # Whether a fire that delivered nothing did so during a burst, so its message is held. The cap is
+  # not always the reason given: `skip_if_pending_session` and a busy re-used session are both met
+  # before it. The message is held all the same, because the burst notice has promised that every
+  # message in the burst that got no session is.
   def held_by_burst?(trigger)
-    trigger.last_fire_burst_suppressed? || (trigger.last_fire_skipped_for_pending_session? && Trigger.find(trigger.id).bursting?)
+    trigger.last_fire_burst_suppressed? || turned_away_during_burst?(trigger) ||
+      (trigger.last_fire_skipped_for_pending_session? && burst_open?(trigger))
   end
+
+  def turned_away_during_burst?(trigger)
+    %i[dropped skipped_pending_exists].include?(trigger.last_follow_up_status) && burst_open?(trigger)
+  end
+
+  # Read fresh: another process may have opened the burst since this trigger was loaded.
+  def burst_open?(trigger) = Trigger.find(trigger.id).bursting?
 
   # Hold every message of a fire that burst control started no session for. In the fire's own
   # transaction, so the decision and the record of it commit together.

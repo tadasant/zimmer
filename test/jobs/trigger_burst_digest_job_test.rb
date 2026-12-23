@@ -254,6 +254,30 @@ class TriggerBurstDigestJobTest < ActiveJob::TestCase
     end
   end
 
+  test "during a burst, a message a busy re-used session turned away is held, not counted as delivered to it" do
+    poll(Array.new(3) { |i| msg(i) })
+    target = ordinary.first
+    target.update_columns(status: "running", session_id: SecureRandom.uuid)
+    @trigger.reload.update!(reuse_session: true, enqueue_messages: false, last_session_id: target.id)
+
+    travel(1.minute) { poll([ msg(60) ]) }
+    assert_equal [ msg(2).ts, msg(60).ts ], HeldSlackMessage.undelivered.oldest_first.pluck(:message_ts)
+    assert_not TriggerEventClaim.exists?(event_key: TriggerEventClaim.slack_event_key(@condition.channel_id, msg(60).ts), session: target)
+  end
+
+  test "a blocked digest reports a name missing from the catalog once, not on every retry" do
+    poll(Array.new(3) { |i| msg(i) })
+    @trigger.reload.update!(skip_if_pending_session: true)
+    @trigger.update_columns(catalog_skills: [ "no-such-skill" ], unresolved_catalog_references: {})
+
+    after_burst do
+      reports = 0
+      ErrorReporter.stubs(:report_message).with { reports += 1 }
+      assert_no_difference("Session.count") { 3.times { run_digest } }
+      assert_equal 1, reports
+    end
+  end
+
   test "the re-used session's row is locked before the trigger's, as a fire into it locks them" do
     poll(Array.new(3) { |i| msg(i) })
     @trigger.reload.update!(reuse_session: true, last_session_id: ordinary.first.id)
