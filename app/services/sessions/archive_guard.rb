@@ -119,7 +119,7 @@ module Sessions
     # position 0, ahead of everything still queued.
     def in_flight_messages(session)
       LiveTurn.undelivered_job_prompts(session).map do |prompt|
-        EnqueuedMessage.new(content: TurnSource.extract(prompt).first, position: 0)
+        EnqueuedMessage.new(**EnqueuedMessage.attributes_for_prompt(prompt), position: 0)
       end
     end
     private_class_method :in_flight_messages
