@@ -108,9 +108,9 @@ signing="${ZIMMER_SIGNING:-export}"
   fail "ZIMMER_IOS_WEB_BASE_URL must be an https origin (it is refused by the app otherwise)"
 [[ "$signing" == export || "$signing" == archive ]] || fail "ZIMMER_SIGNING must be 'export' or 'archive'"
 # Add a host to link_hosts, or fail naming the setting ($2) it came from. A name and nothing
-# else: Apple matches applinks by host alone outside developer mode, so a port cannot be named,
-# and a scheme, a path or a wildcard would be signed in and then silently never match. A host
-# already listed is not added twice.
+# else: Apple matches applinks by host alone outside developer mode, so a port cannot be named; a
+# scheme or a path would be signed in and then silently never match; and a wildcard would claim
+# hosts nobody listed. A host already listed is not added twice.
 add_link_host() {
   local LC_ALL=C host="$1" label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?' seen
   [[ "$host" =~ ^$label(\.$label)*$ ]] ||
