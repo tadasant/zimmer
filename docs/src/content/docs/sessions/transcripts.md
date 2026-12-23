@@ -664,7 +664,7 @@ wins:
 ```mermaid
 flowchart LR
   A["&lt;session_id&gt;.jsonl<br/>(recorded)"] --> C{newest write}
-  B["&lt;other-uuid&gt;.jsonl<br/>head declares OUR sessionId<br/>and no Session row owns that uuid"} --> C
+  B["&lt;other-uuid&gt;.jsonl<br/>head declares OUR sessionId<br/>and no Session row owns that uuid"] --> C
   C --> D["the conversation the agent is having"]
 ```
 

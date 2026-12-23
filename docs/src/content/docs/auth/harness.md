@@ -330,7 +330,7 @@ sequenceDiagram
         else the credential is dead<br/>(401, 404, expired, revoked)
             P->>DB: status = needs_reauth
         else the VALUE is stale<br/>(invalid_grant "not found or invalid",<br/>refresh_token_reused)
-            P->>DB: count a strike; condemn only on the<br/>third, spread over 30+ min. No retry —<br/>the same value would be rejected again
+            P->>DB: count a strike, and condemn only on the<br/>third, spread over 30+ min. No retry —<br/>the same value would be rejected again
         else transient
             P->>C: re-enqueue with backoff (2/4/8 min, max 3)
         end

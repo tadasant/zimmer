@@ -216,7 +216,7 @@ sequenceDiagram
     U->>Z: POST /mcp_oauth/initiate (server_name, session_id?)
     Note over U,Z: session_id is present from a session's OAuth banner and absent<br/>from the Connectors page Authorize button — that is the only difference
     alt a PreregisteredOauthConfig exists
-        Note over Z: Rails credentials: mcp_oauth_clients.{name}<br/>client_id, endpoints, scopes — wins outright<br/>client_secret optional (public client); a non-hosted redirect_uri (or manual: true) means paste-back<br/>client_identity: cimd swaps in Zimmer's own CIMD client (where configured)
+        Note over Z: Rails credentials: mcp_oauth_clients.{name}<br/>client_id, endpoints, scopes — wins outright<br/>client_secret optional (public client), a non-hosted redirect_uri (or manual: true) means paste-back<br/>client_identity: cimd swaps in Zimmer's own CIMD client (where configured)
     else discovery
         Z->>AS: GET /.well-known/oauth-protected-resource (RFC 9728)
         AS-->>Z: { resource, authorization_servers }
@@ -224,7 +224,7 @@ sequenceDiagram
         Note over Z,AS: falls back to /.well-known/openid-configuration,<br/>then to a bare GET looking for<br/>401 + WWW-Authenticate: Bearer resource_metadata=…
         AS-->>Z: { authorization_endpoint, token_endpoint,<br/>registration_endpoint?, scopes_supported }
         alt catalog oauth.clientIdentity "cimd", and the identity is configured
-            Note over Z: client_id = Zimmer's own CIMD URL — DCR skipped<br/>no secret; the token exchange signs a private_key_jwt assertion
+            Note over Z: client_id = Zimmer's own CIMD URL — DCR skipped<br/>no secret, the token exchange signs a private_key_jwt assertion
         else catalog oauth.clientId configured
             Note over Z: use the server's configured client_id<br/>(catalog oauth block) — DCR skipped<br/>oauth.redirectUri, when set, wins over the hosted callback
         else registration_endpoint advertised
@@ -243,7 +243,7 @@ sequenceDiagram
     Z->>AS: POST token endpoint (code + code_verifier + redirect_uri,<br/>plus client_secret, or a signed client_assertion for the hosted identity)
     AS-->>Z: { access_token, refresh_token?, expires_in }
     Z->>Z: upsert McpOauthCredential by credential_key
-    Z->>S: McpOauthResumeService — all servers satisfied?<br/>(skipped entirely when the flow has no session;<br/>Zimmer redirects back to /connectors instead)
+    Z->>S: McpOauthResumeService — all servers satisfied?<br/>(skipped entirely when the flow has no session,<br/>and Zimmer redirects back to /connectors instead)
     alt yes
         S->>S: status = waiting, clear oauth_required_servers
         S->>S: re-enqueue AgentSessionJob (replays the original prompt)

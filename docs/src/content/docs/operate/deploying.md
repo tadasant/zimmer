@@ -1790,8 +1790,8 @@ prove the build is unchanged. Three are in place:
 | Directory | Override | Pinned by | Proof it is safe |
 | --- | --- | --- | --- |
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
-| `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^5`; the newest `svgo` stops at `^6`, and both of those want `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
-| `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^6`; the newest `svgo` still stops at `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
+| `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^6`, and `css-select` 6 wants `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
+| `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
 
 **Override the package that asks for the vulnerable version when a newer major of it accepts the
 patched one.** The `domutils` advisories are patched through `css-select`, not through `domutils`.
@@ -1801,7 +1801,7 @@ anyway, because `svgo` passes its own adapter. A passing build is not enough: ca
 package directly.
 
 `css-select` 7 and `css-what` 8 are ESM-only. Astro imports them as ESM; loading `svgo` with `require`
-needs a Node that can `require` ESM, which the 22.12 minimum in Astro 7 already guarantees. Remove an override once the
+needs a Node that can `require` ESM, which the 22.23 minimum in Astro 7.5 already guarantees. Remove an override once the
 parent's own range allows the patched version.
 
 **A transitive gem Dependabot cannot patch is fixed with a conservative lock update.** Dependabot's

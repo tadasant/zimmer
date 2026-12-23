@@ -30,7 +30,7 @@ sequenceDiagram
     alt Dynamic Client Registration
         C->>Z: POST /oauth/register
     else Client ID Metadata Document
-        Note over C,Z: client_id is an https URL; Zimmer fetches it at /oauth/authorize
+        Note over C,Z: client_id is an https URL, which Zimmer fetches at /oauth/authorize
     end
     C->>H: open /oauth/authorize?client_id&redirect_uri&code_challenge(S256)&state&resource
     H->>Z: GET /oauth/authorize (signed in to the web UI)
