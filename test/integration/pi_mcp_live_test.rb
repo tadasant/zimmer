@@ -70,11 +70,12 @@ class PiMcpLiveTest < ActiveSupport::TestCase
   end
 
   # The adapter refreshes only for a client it holds registration details for, which it
-  # recognises by the redirect URI. A credential Zimmer stages carries none.
+  # recognises by the redirect URI. So this is an entry of the adapter's own making: the
+  # refresh token and the redirect URI are added here, not taken from what Zimmer stages.
   test "an expired credential of a client the adapter registered is refreshed and used" do
     port = start_node("oauth", REMOTE_SERVER, "ACCESS" => "fresh-token", "REFRESH" => "refresh-1")
     url = "http://127.0.0.1:#{port}/mcp"
-    write_pending_credential(url, access: "expired-token", expires_at: 1.hour.ago,
+    write_pending_credential(url, access: "expired-token", expires_at: 1.hour.ago, refresh: "refresh-1",
       redirect_uris: [ "http://localhost:19876/callback" ])
 
     call_echo("url" => url, "auth" => "oauth")
@@ -98,15 +99,17 @@ class PiMcpLiveTest < ActiveSupport::TestCase
 
   private
 
-  # What PiMcpCredentialWriter#write! stages, in this test's own agent directory.
-  def write_pending_credential(url, access:, expires_at:, redirect_uris: nil)
+  # What PiMcpCredentialWriter#write! stages, in this test's own agent directory, plus
+  # whatever a test adds to it.
+  def write_pending_credential(url, access:, expires_at:, refresh: nil, redirect_uris: nil)
     dir = File.join(@pi_home, "mcp-oauth", "sha256-#{Digest::SHA256.hexdigest(@server)}")
     credential = ResolvedMcpCredential.new(
-      server_name: @server, server_url: url, access_token: access, refresh_token: "refresh-1",
+      server_name: @server, server_url: url, access_token: access, refresh_token: nil,
       expires_at: expires_at, client_id: "probe-client", scope: nil, headers: {}, credential_key: @server
     )
     entry = PiMcpCredentialWriter.new.send(:auth_entry, credential)
     entry["clientInfo"]["redirectUris"] = redirect_uris if redirect_uris
+    entry["tokens"]["refreshToken"] = refresh if refresh
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "tokens.json"), JSON.generate(entry))
   end
