@@ -201,7 +201,7 @@ class NestedDockerRuncTest < ActiveSupport::TestCase
   test "the entrypoint starts the nested dockerd with the wrapper first on its PATH" do
     entrypoint = Rails.root.join("bin/docker-entrypoint").read
 
-    assert_match(%r{^\s*PATH="/rails/bin/nested-docker:\$PATH" dockerd "\$\{zimmer_dockerd_args\[@\]\}"}, entrypoint)
+    assert_match(%r{^\s*PATH="/rails/bin/nested-docker:\$PATH" dockerd --group 1000}, entrypoint)
     %w[runc defer-net-sysctls set-net-sysctls confine-cgroup].each do |name|
       assert File.executable?(DIR.join(name)), "#{name} must be executable or no nested container starts"
     end

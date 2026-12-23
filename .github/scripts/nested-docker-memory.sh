@@ -92,7 +92,15 @@ parallel_build() {
 
 for image in "$IMAGE" "$POSTGRES" "$REDIS"; do docker pull -q "$image" >/dev/null; done
 
+# The kernel's record of the kills since <time>: which limit ran out, and whose process died.
+# Container ids are shortened to <id>, so each path is counted once.
+kernel_kills() {
+  sudo journalctl -k --since "$1" --no-pager | grep -o 'oom_memcg=.*,task=[^,]*' |
+    sed -E 's/[0-9a-f]{64}/<id>/g; s#buildkit/[a-z0-9]+#buildkit/<id>#g' | sort | uniq -c
+}
+
 echo "--- control: the limit cannot be set up"
+kernel_from="$(date '+%Y-%m-%d %H:%M:%S')"
 boot control -e ZIMMER_SESSION_CGROUP_ROOT=/nonexistent/zimmer.sessions
 expect "the worker boots without the limit, and says so" 1 \
   "$(docker logs control 2>&1 | grep -c 'nested Docker has NO memory bound')"
@@ -100,14 +108,19 @@ parallel_build | nested control build --no-cache - >/tmp/control-build 2>&1 || t
 sleep 2
 expect "without the limit, the build takes the worker down" false \
   "$(docker inspect -f '{{.State.Running}}' control)"
+control_kills="$(kernel_kills "$kernel_from")"
+echo "$control_kills"
+expect_more "the kernel records the worker as a victim of the container's own cap" 0 \
+  "$(grep -c 'oom_memcg=/system.slice/docker-<id>.scope,.*task=ruby' <<<"$control_kills" || true)"
 docker rm -f control >/dev/null
+sleep 1
+kernel_from="$(date '+%Y-%m-%d %H:%M:%S')"
 
 echo "--- the limit in place"
 boot bounded
 docker logs bounded 2>&1 | grep -E 'memory (cap|bound)'
 worker_pid="$(inside bounded cat /tmp/ready)"
 dockerd_pid="$(inside bounded sh -c 'grep -lx dockerd /proc/[0-9]*/comm | cut -d/ -f3')"
-kernel_from="$(date '+%Y-%m-%d %H:%M:%S')"
 
 expect "the worker is outside the pool" "0::/zimmer.sessions/app" "$(inside bounded cat "/proc/$worker_pid/cgroup")"
 echo "dockerd's cgroup: $(inside bounded cat "/proc/$dockerd_pid/cgroup")"
@@ -180,7 +193,7 @@ docker exec -d bounded sh -c "echo \$\$ > $SHARED/session-1/cgroup.procs; $(hog 
 nested bounded run --rm "$IMAGE" sh -c "$(hog 340 15)" >/dev/null 2>&1 || true
 expect_more "the pool's cap fired" "$before" "$(event bounded "$POOL" oom memory.events.local)"
 survived "a full pool"
-inside bounded kill -USR1 "$worker_pid"
+inside bounded sh -c "kill -USR1 $worker_pid"
 sleep 5
 expect "the worker can still take 200 MB more" 0 "$(status inside bounded test -f /tmp/grown)"
 survived "growing"
@@ -191,7 +204,14 @@ expect "the runc wrapper logged no fallback" 0 \
   "$(inside bounded sh -c 'cat /run/zimmer-nested-runc.log 2>/dev/null | wc -l')"
 
 echo "--- the kernel's own lines for these kills"
-sudo journalctl -k --since "$kernel_from" --no-pager | grep -o 'oom-kill:.*' | sort -u -t, -k5,6 | head -20
+bounded_kills="$(kernel_kills "$kernel_from")"
+echo "$bounded_kills"
+nested_cap="oom_memcg=/system.slice/docker-<id>.scope/zimmer.sessions/sessions/shared/nested-docker,"
+expect_more "a container's kill names nested Docker's cgroup" 0 \
+  "$(grep -cE "${nested_cap}task_memcg=.*/nested-docker/<id>," <<<"$bounded_kills" || true)"
+expect_more "a build step's kill names nested Docker's cgroup" 0 \
+  "$(grep -cE "${nested_cap}task_memcg=.*/nested-docker/buildkit/" <<<"$bounded_kills" || true)"
+expect "the worker is never a victim" 0 "$(grep -c 'task=ruby' <<<"$bounded_kills" || true)"
 echo "--- controllers"
 for dir in zimmer.sessions zimmer.sessions/sessions zimmer.sessions/sessions/shared; do
   echo "$dir: $(inside bounded cat "$CGROUPS/$dir/cgroup.subtree_control")"

@@ -445,9 +445,9 @@ if [ "$(id -u)" = "0" ]; then
   fi
 
   if [ "${ZIMMER_NESTED_DOCKER:-0}" = "1" ] && [ "$zimmer_role" = worker ]; then
-    zimmer_dockerd_args=(--group 1000)
+    zimmer_dockerd_args=()
     if [ -n "$zimmer_cgroups_created" ] && zimmer_create_nested_docker_cgroup; then
-      zimmer_dockerd_args+=(--cgroup-parent "$zimmer_nested_cgroup")
+      zimmer_dockerd_args=(--cgroup-parent "$zimmer_nested_cgroup")
       # --cgroup-parent is only a default, which `docker run --cgroup-parent` and a compose
       # file's `cgroup_parent` override. bin/nested-docker/runc reads this and puts such a
       # container back.
@@ -465,7 +465,7 @@ if [ "$(id -u)" = "0" ]; then
     # The PATH is for dockerd alone: it finds `runc` there, and the one in this directory
     # keeps a container start from hanging the sysbox-fs that agent turns also depend on.
     # bin/nested-docker/runc says how.
-    PATH="/rails/bin/nested-docker:$PATH" dockerd "${zimmer_dockerd_args[@]}" >/tmp/dockerd.log 2>&1 &
+    PATH="/rails/bin/nested-docker:$PATH" dockerd --group 1000 "${zimmer_dockerd_args[@]}" >/tmp/dockerd.log 2>&1 &
     unset ZIMMER_NESTED_DOCKER_CGROUP
 
     # Wait, but never forever: a session that finds no daemon gets a clear error

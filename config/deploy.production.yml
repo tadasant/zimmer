@@ -166,12 +166,10 @@ servers:
       # only thing limiting how often the pool is exhausted is the `agents` lane's own
       # width: GOOD_JOB_AGENTS_THREADS (8) is the admission control.
       #
-      # It is also the ONLY bound on the one path the pool does not cover. The inner
-      # dockerd starts before the cgroup delegation, so it and the `.agent-containers` dev
-      # stacks it runs are charged to THIS cgroup rather than to the pool -- alongside the
-      # worker, in the victim set this cap selects from. See
-      # config/connection_budget.rb for the measurements and
-      # docs/operate/nested-docker.md for the dev-stack accounting.
+      # It is also the only bound on the inner dockerd and containerd processes, which stay
+      # outside the pool so that a full pool cannot kill them. The containers and image
+      # builds they run are inside it (ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB, below). See
+      # docs/operate/nested-docker.md.
       memory: 10g
 
 ssh:

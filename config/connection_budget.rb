@@ -231,13 +231,11 @@ module ConnectionBudget
       # its sibling. Overshoot costs one session, which GoodJob retries, instead
       # of every session on the box plus the worker.
       #
-      # READ THAT NARROWLY. It covers memory charged INSIDE the pool, which is the
-      # session process and its descendants -- SessionMemoryCgroup's `sh` wrapper
-      # puts them there. It does NOT cover what a session starts through the inner
-      # dockerd: bin/docker-entrypoint runs the delegation AFTER the dockerd block
-      # on purpose, so the daemon and the `.agent-containers` dev stacks it manages
-      # stay in the CONTAINER cgroup, alongside the worker. That path is bounded by
-      # this number and nothing else.
+      # It covers the session process and its descendants, which SessionMemoryCgroup's
+      # `sh` wrapper puts in the pool, and what a session starts through the inner
+      # dockerd: containers and `docker build` steps sit in the pool too, under a cap
+      # of their own (ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB, tadasant/zimmer#1899). So dev
+      # stacks and builds spend the headroom worked out below.
       #
       # THE POOL IS NOT SIZED FROM THIS NUMBER, which is the trap. It is sized from
       # what must survive a pile-up -- see config/deploy.production.yml. Raising

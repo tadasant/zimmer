@@ -446,6 +446,13 @@ fires *before* the container cap does, leaving 4096 MB for the worker and the in
 that sit outside it; a pool sized without that margin would be decorative. `0` means no
 aggregate cap, with per-session bounds left in force.
 
+Inside that pool, `ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB` caps **every nested container and
+`docker build` step together** — 3072 in production, 768 on staging. Being in the pool is what
+keeps a build from reaching the worker; this number keeps it from using up the whole pool
+([#1899](https://github.com/tadasant/zimmer/issues/1899)). `0` means no cap of its own, with the
+pool's still in force. See
+[Nested Docker's memory is capped inside the sessions pool](/operate/nested-docker/#nested-dockers-memory-is-capped-inside-the-sessions-pool).
+
 **The pool bounds the blast radius; it does not reduce the demand.** A pile-up still exhausts it,
 and a session still dies — what changes is that the victim is a session process rather than the
 GoodJob worker that runs all of them. The width of the `agents` lane
