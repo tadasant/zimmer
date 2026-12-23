@@ -121,6 +121,31 @@ class EmptyTrashJob < ApplicationJob
     cleaned_anything = false
     cleanup_details = []
 
+    # The clone first, if it somehow still exists. An isolated session's transcript is in
+    # its Claude config directory, which goes with the durable storage below, and
+    # CloneReaper is what stores it (FinalTranscriptCapture).
+    clone_path = session.clone_root
+    if clone_path && File.directory?(clone_path)
+      docker_cleaned = begin
+        DockerComposeCleanupService.cleanup(clone_path)
+      rescue => e
+        Rails.logger.error "[EmptyTrashJob] Docker cleanup raised for session #{session.id}: #{e.class} - #{e.message}"
+        false
+      end
+
+      # Through CloneReaper, which asks who owns this directory *after* the
+      # teardown above — bounded at 120s — rather than before it (#808).
+      outcome = GitCloneService.cleanup_clone(clone_path, reason: "EmptyTrashJob")
+      # Still trash, with its deadline in place, so the next run comes back for all of it.
+      return false if outcome == :uncaptured
+
+      unless outcome == :refused
+        cleaned_anything = true
+        cleanup_details << "clone deleted"
+        cleanup_details << "Docker resources removed" if docker_cleaned
+      end
+    end
+
     # Clean up artifacts if they exist
     artifact_service = CloneArtifactService.new
     if artifact_service.cleanup_artifacts(session.id)
@@ -136,25 +161,6 @@ class EmptyTrashJob < ApplicationJob
     if removed.any?
       cleaned_anything = true
       cleanup_details.concat(removed)
-    end
-
-    # Also clean up clone if it somehow still exists (belt-and-suspenders)
-    clone_path = session.clone_root
-    if clone_path && File.directory?(clone_path)
-      docker_cleaned = begin
-        DockerComposeCleanupService.cleanup(clone_path)
-      rescue => e
-        Rails.logger.error "[EmptyTrashJob] Docker cleanup raised for session #{session.id}: #{e.class} - #{e.message}"
-        false
-      end
-
-      # Through CloneReaper, which asks who owns this directory *after* the
-      # teardown above — bounded at 120s — rather than before it (#808).
-      if GitCloneService.cleanup_clone(clone_path, reason: "EmptyTrashJob") != :refused
-        cleaned_anything = true
-        cleanup_details << "clone deleted"
-        cleanup_details << "Docker resources removed" if docker_cleaned
-      end
     end
 
     # Only clear the deadline if it is still the one that selected this session.

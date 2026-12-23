@@ -66,6 +66,9 @@
 # path that stops existing the moment the clone does, and so it is only ever
 # deletable from here — see zimmer#434 and the reaper's own header.
 module CloneReaper
+  # The outcomes that leave the clone on disk.
+  KEPT = %i[refused uncaptured].freeze
+
   module_function
 
   # Delete a clone directory, unless a live session still owns it.
@@ -73,7 +76,8 @@ module CloneReaper
   # @param path [String, Pathname] the clone directory
   # @param reason [String] what asked for the deletion, for the refusal log
   # @param file_system [FileSystemAdapter] injected for the call sites that own one
-  # @return [Symbol] `:removed`, `:absent` (nothing at the path), or `:refused`
+  # @return [Symbol] `:removed`, `:absent` (nothing at the path), `:refused` (a protected
+  #   session owns it), or `:uncaptured` (a transcript written there could not be stored yet)
   def reap(path, reason:, file_system: RealFileSystemAdapter.new)
     return :absent if path.nil? || path.to_s.empty?
     # `exists?`, not `directory?`, matching AtomicCloneRemoval: a clone path can
@@ -84,6 +88,19 @@ module CloneReaper
     owner = live_owner(path)
 
     if owner
+      refuse(owner, path, reason)
+      return :refused
+    end
+
+    # Before the clone goes, because Pi keeps its transcript inside it. Kept rather than
+    # deleted on a failure: the transcript is the only copy, and every caller comes back.
+    unless FinalTranscriptCapture.before_deleting(path, file_system: file_system)
+      Rails.logger.warn "[CloneReaper] Kept #{path} (#{reason}): its session's transcript could not be stored yet"
+      return :uncaptured
+    end
+
+    # The capture reads and stores a whole conversation, so ownership is asked again.
+    if (owner = live_owner(path))
       refuse(owner, path, reason)
       return :refused
     end
@@ -104,7 +121,7 @@ module CloneReaper
     # OrphanTranscriptDirectoryCleanupJob rather than being deleted on the
     # strength of a path that was not there.
     #
-    # The ownership question is asked a SECOND time here, and the gap it closes is
+    # The ownership question is asked once more here, and the gap it closes is
     # the one the whole module is about. AtomicCloneRemoval renames the clone
     # aside and then deletes it, and that delete is an `rm -rf` of a whole working
     # tree — seconds normally, minutes on a loaded box. A session resumed inside

@@ -811,7 +811,7 @@ deletion** and refuses if a session that is live — or being unarchived — sti
   clone costs disk the next sweep reclaims; deleting a live one costs work that exists nowhere else.
 - A refusal logs at `.error` and writes a durable warning to the session. A refusal is never routine
   — it means a reaper's snapshot went stale and this guard caught it — so it is worth a page.
-- It asks **twice**. The second question is asked after the clone is gone and before
+- It asks again **after the delete**. That question is asked after the clone is gone and before
   `TranscriptDirectoryReaper` runs, and the gap it closes is much wider than the first one's: the
   delete in between is an `rm -rf` of a whole working tree. A session resumed inside that window
   re-clones at the same path ([a re-clone lands where the old one was](/sessions/transcripts/#a-re-clone-lands-where-the-old-one-was)),
@@ -827,6 +827,12 @@ none.
 `GitCloneService.cleanup_clone` routes through it, which covers `DeferredCloneCleanupJob`,
 `EmptyTrashJob` and both of `StaleCloneCleanupJob`'s sweeps at once;
 `OrphanCloneFilesystemCleanupJob` calls it directly.
+
+Before it deletes, it stores what the sessions that ran there wrote, and returns `:uncaptured`,
+leaving everything in place, if it cannot
+([Nothing deletes a transcript that is not stored](/sessions/transcripts/#nothing-deletes-a-transcript-that-is-not-stored)).
+Callers treat that like a refusal, except `DeferredCloneCleanupJob`, which raises so that its bounded
+retry runs. Ownership is asked again after the store, which can take seconds on a long conversation.
 
 It is also where the clone's transcript directory goes, after the removal succeeds and never when it
 is refused — see [The transcript directory outlives the

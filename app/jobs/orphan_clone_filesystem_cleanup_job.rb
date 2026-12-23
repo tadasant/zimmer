@@ -128,7 +128,7 @@ class OrphanCloneFilesystemCleanupJob < ApplicationJob
         next
       end
 
-      cleaned += 1 unless cleanup_orphan(dir_path) == :refused
+      cleaned += 1 unless CloneReaper::KEPT.include?(cleanup_orphan(dir_path))
     rescue StandardError => e
       Rails.logger.error "[OrphanCloneFilesystemCleanupJob] Failed to clean #{File.basename(dir_path)}: #{e.class} - #{e.message}"
     end
@@ -191,7 +191,7 @@ class OrphanCloneFilesystemCleanupJob < ApplicationJob
       end
 
       begin
-        cleaned += 1 unless cleanup_orphan(dir_path) == :refused
+        cleaned += 1 unless CloneReaper::KEPT.include?(cleanup_orphan(dir_path))
       rescue StandardError => e
         Rails.logger.error "[OrphanCloneFilesystemCleanupJob] Failed to clean #{File.basename(dir_path)}: #{e.class} - #{e.message}"
         next
@@ -346,7 +346,7 @@ class OrphanCloneFilesystemCleanupJob < ApplicationJob
     # this directory now rather than trusting the orphan snapshot taken before
     # the teardown above — which is bounded at 120s per directory (#808).
     outcome = CloneReaper.reap(dir_path, reason: "OrphanCloneFilesystemCleanupJob")
-    return outcome if outcome == :refused
+    return outcome if CloneReaper::KEPT.include?(outcome)
 
     Rails.logger.info "[OrphanCloneFilesystemCleanupJob] Removed orphan clone: #{File.basename(dir_path)}"
     outcome

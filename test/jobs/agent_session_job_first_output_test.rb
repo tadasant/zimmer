@@ -158,7 +158,9 @@ class AgentSessionJobFirstOutputTest < ActiveJob::TestCase
   end
 
   # #1855: a slow pass spanned the archive, the clone cleanup and the limit.
-  test "a turn that spoke, archived itself and lost its transcript mid-pass is not reported" do
+  # The transcript going unread is a loss, and is reported as that (#1868).
+  test "a turn that spoke, archived itself and lost its transcript mid-pass is not reported as hung" do
+    ErrorReporter.expects(:report_message).with(regexp_matches(/final content was never stored/), anything).once
     errors = run_turn_with_slow_poll do
       Session.find(@session.id).archive!
       @alive = false

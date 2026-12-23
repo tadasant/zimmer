@@ -38,8 +38,14 @@ class TranscriptPollerService
 
   attr_reader :file_system, :broadcast_service, :mcp_status_detector
 
-  def initialize(session, file_system: nil, broadcast_service: nil, mcp_status_detector: nil)
+  # What the last pass read and did not store, because the stored transcript is longer.
+  attr_reader :refused_transcript
+
+  # @param live [Boolean] false to store the transcript without broadcasting it or polling
+  #   MCP logs, for a pass nobody is watching (FinalTranscriptCapture)
+  def initialize(session, file_system: nil, broadcast_service: nil, mcp_status_detector: nil, live: true)
     @session = session
+    @live = live
     @file_system = file_system || RealFileSystemAdapter.new
     @broadcast_service = broadcast_service || BroadcastService.new
     # Resolve the runtime-specific transcript I/O (source) and semantics
@@ -88,6 +94,8 @@ class TranscriptPollerService
     metadata_updates = {}
 
     unless @file_system.directory?(transcript_dir)
+      return archived_transcript_missing if @session.archived?
+
       # Log only once when directory is missing
       unless @session.metadata&.dig("transcript_waiting_logged")
         with_db_retry do
@@ -114,6 +122,8 @@ class TranscriptPollerService
     main_transcript_file = find_main_transcript_file(transcript_dir)
 
     if main_transcript_file.nil?
+      return archived_transcript_missing if @session.archived?
+
       # Log only once when files are missing
       unless @session.metadata&.dig("transcript_files_waiting_logged")
         with_db_retry do
@@ -168,7 +178,7 @@ class TranscriptPollerService
     # Deliberately the LIVE content, not the carried-over transcript: MCP
     # connection state describes the process running now, and replaying a prior
     # rollout's connect/fail events would resurrect a dead run's status.
-    poll_mcp_logs(live_content)
+    poll_mcp_logs(live_content) if @live
 
     # Re-attach history when the runtime has rotated to a new transcript file, so
     # a fresh-started Codex turn continues the session instead of appearing to
@@ -269,6 +279,13 @@ class TranscriptPollerService
       # `pending_follow_up_prompt` losable on a live turn.
       with_db_retry do
         @session.reload
+        # A slow pass can outlive the cleanup that stored the end of an archived
+        # session's transcript. What this pass read is then the older copy.
+        if @session.archived? && @session.transcript_regression?(transcript_content)
+          @refused_transcript = transcript_content
+          next
+        end
+
         @session.merge_metadata!(metadata_updates)
         @session.update!(
           transcript: transcript_content,
@@ -299,6 +316,7 @@ class TranscriptPollerService
       # ChunkedTranscript#transcript_matches?.
       unless @session.transcript_matches?(transcript_content)
         if @session.transcript_regression?(transcript_content)
+          @refused_transcript = transcript_content
           # Log once per session so a recurring regression doesn't spam every poll.
           unless @session.metadata&.dig("transcript_regression_detected")
             @logger.warn(
@@ -324,14 +342,41 @@ class TranscriptPollerService
 
     # Return true on successful poll
     true
+  rescue Errno::ENOENT => e
+    # Deleted between being located and being read. Expected once it has been captured.
+    captured_before_deletion? ? nil : poll_failed(e)
   rescue => e
+    poll_failed(e)
+  end
+
+  private
+
+  # An archived session's transcript is not on its way, so its absence is not "waiting".
+  def archived_transcript_missing
+    FinalTranscriptCapture.report_if_lost(@session.reload)
+    nil
+  end
+
+  # Re-read, because the archive and the deletion both happened during this pass.
+  def captured_before_deletion?
+    @session.reload
+    @session.archived? && FinalTranscriptCapture.captured?(@session)
+  rescue ActiveRecord::ActiveRecordError
+    false
+  end
+
+  def poll_failed(e)
+    # FinalTranscriptCapture keeps the file and is asked again. Its callers report giving up.
+    unless @live
+      Rails.logger.warn "Could not read transcript for session #{@session.id}: #{e.class}: #{e.message}"
+      return false
+    end
+
     Rails.logger.error "Error polling transcript for session #{@session.id}: #{e.message}"
     ErrorReporter.report_exception(e, context: { session_id: @session.id, stage: "poll_and_broadcast" })
     # Return false to indicate polling failure
     false
   end
-
-  private
 
   # Parse transcript content into raw event hashes via the runtime source.
   def parse_transcript_lines(transcript_content)
@@ -693,6 +738,8 @@ class TranscriptPollerService
   # @param new_messages [Array] Messages to broadcast
   # @param is_first_broadcast [Boolean] Whether this is the first broadcast for the session
   def broadcast_new_messages(new_messages, is_first_broadcast: false)
+    return unless @live
+
     @logger.info("broadcast_new_messages called", message_count: new_messages.length)
 
     # Remove the empty timeline message placeholder only on the first broadcast
@@ -821,6 +868,8 @@ class TranscriptPollerService
 
     # Broadcast updates for all modified subagents
     updated_subagents.each do |subagent|
+      next unless @live
+
       @broadcast_service.subagent_messages(@session, subagent)
     end
 
@@ -1009,7 +1058,7 @@ class TranscriptPollerService
           )
 
           # Broadcast accordion update when status or metadata changes
-          if subagent.status != previous_status || subagent.saved_changes.any?
+          if @live && (subagent.status != previous_status || subagent.saved_changes.any?)
             @broadcast_service.subagent_accordion(@session, subagent)
           end
         end

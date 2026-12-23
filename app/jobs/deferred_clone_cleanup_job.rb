@@ -21,6 +21,8 @@
 #    the whole unarchive, so status alone cannot tell)
 # 2. The archived_at timestamp matches what was set when we scheduled the job
 #    (to prevent deleting a clone from a re-archived session that shouldn't be cleaned yet)
+# 3. The session's last turn has finished, for up to TURN_WAIT_LIMIT, because that turn
+#    stores the end of the transcript this cleanup deletes (FinalTranscriptCapture)
 #
 class DeferredCloneCleanupJob < ApplicationJob
   include DatabaseRetry
@@ -33,6 +35,22 @@ class DeferredCloneCleanupJob < ApplicationJob
   # that ran first would restore a session whose working tree is gone. The grace
   # covers the round trip of the click that lands on the last second of the window.
   CLEANUP_DELAY = SessionStateMachine::UNDO_ARCHIVE_WINDOW + 5.seconds
+
+  # How long after the archive this job waits for the turn's own AgentSessionJob to
+  # finish. That job stores the end of the transcript, but only once its monitoring loop
+  # notices the archive, and a slow pass has taken over seven minutes to get there
+  # (#1868). Past this the job is taken to be wedged, and this one ends the process and
+  # stores the transcript itself.
+  TURN_WAIT_LIMIT = 30.minutes
+
+  # How often it looks again while it waits.
+  TURN_RECHECK = 30.seconds
+
+  # The agent outlived every signal. Raised to come back through the retry below.
+  class ProcessStillRunning < StandardError; end
+
+  # The transcript is on disk and could not be stored. Likewise.
+  class TranscriptNotStored < StandardError; end
 
   # Total executions, including the first. This job is the ONLY thing that
   # reclaims an archived session's clone inside the reversible window, so a run
@@ -168,6 +186,21 @@ class DeferredCloneCleanupJob < ApplicationJob
       return
     end
 
+    # The end of the transcript is the turn's to store, and it is still running. A new
+    # job rather than a retry, so that waiting spends none of MAX_ATTEMPTS.
+    if current_archived_at > TURN_WAIT_LIMIT.ago && Sessions::LiveTurn.supervised?(session)
+      Rails.logger.info "[DeferredCloneCleanupJob] Session #{session_id}'s last turn is still finishing, " \
+        "checking again in #{TURN_RECHECK.to_i}s"
+      self.class.set(wait: TURN_RECHECK).perform_later(session_id, archived_at)
+      return
+    end
+
+    end_leftover_process(session)
+
+    # Before anything below can hold the clone for the whole retention window, or find it
+    # gone. CloneReaper asks again at the deletion, for every reaper.
+    raise TranscriptNotStored, "the transcript could not be stored" unless FinalTranscriptCapture.capture(session)
+
     # The scratch directory and prompt attachments are deliberately NOT touched
     # here. Only the clone is reconstructable at the end of the undo window;
     # that state is not, and unarchive has nothing to restore it from. It is
@@ -301,7 +334,10 @@ class DeferredCloneCleanupJob < ApplicationJob
     # teardown above. The `archived?` re-read a few lines up covers this session;
     # the guard covers the case where the path is owned by a *different*, live
     # session (#808).
-    if GitCloneService.cleanup_clone(clone_path, reason: "DeferredCloneCleanupJob") == :refused
+    outcome = GitCloneService.cleanup_clone(clone_path, reason: "DeferredCloneCleanupJob")
+    raise TranscriptNotStored, "the transcript could not be stored, so the clone was kept" if outcome == :uncaptured
+
+    if outcome == :refused
       Rails.logger.warn "[DeferredCloneCleanupJob] Clone for session #{session_id} was not deleted: a live " \
         "session still owns #{clone_path}"
       return
@@ -362,6 +398,17 @@ class DeferredCloneCleanupJob < ApplicationJob
   # is safe: a clean clone has nothing on it that the remote does not.
   def unarchive_in_flight?(session)
     Session.reap_protected?(session.id)
+  end
+
+  # Stop an agent nobody is supervising any more, so that the transcript stored below is
+  # the whole of it. The monitoring loop does this for an archived session; its job died.
+  def end_leftover_process(session)
+    return unless AgentProcessLiveness.status(session) == :alive
+
+    result = ProcessTerminationService.new(process_pid: session.metadata["process_pid"].to_i, session: session).terminate
+    return if result.success?
+
+    raise ProcessStillRunning, "the agent process of session #{session.id} is still running: #{result.message}"
   end
 
   # One CloneArtifactService per run. Memoized because two branches need it — the

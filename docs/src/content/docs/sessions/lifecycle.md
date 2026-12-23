@@ -2607,7 +2607,7 @@ window and then either deletes the clone (if it's clean) or preserves unpushed a
 
 **That job is the only thing that deletes an archived session's clone.** `AgentSessionJob` kills the
 agent process when it sees the archive and leaves the clone where it is, because a second deleter
-beats the preservation by about ten seconds and there is nothing left to preserve from a tree that
+beats the preservation and there is nothing left to preserve from a tree that
 is already being unlinked. [#653](https://github.com/tadasant/zimmer/issues/653) is what happens
 when that ordering is not respected, and it costs two things: the session's uncommitted work is
 destroyed rather than saved, and the preservation dies on `ENOENT` against a tree the other deleter
@@ -2615,6 +2615,11 @@ has already renamed out from under it (see
 [`AtomicCloneRemoval`](/operate/background-jobs/#both-clone-sweeps-reap-deletion-tombstones)), which
 pages. Nothing leaks by waiting: `StaleCloneCleanupJob` (archived with no trash deadline, one
 hour) and `EmptyTrashJob` (at the deadline) are the backstops if the deferred job never runs.
+
+The job also waits for the session's last turn. While that turn's `AgentSessionJob` is still running
+it looks again every 30 seconds, for up to `TURN_WAIT_LIMIT` (30 minutes) after the archive, because
+that job is what stores the end of the transcript. See
+[Nothing deletes a transcript that is not stored](/sessions/transcripts/#nothing-deletes-a-transcript-that-is-not-stored).
 
 Preservation is not instant on a large tree — a `git bundle create`, a `git add -A` and a
 `git diff --binary` over the whole working tree — so the job re-reads the session's status

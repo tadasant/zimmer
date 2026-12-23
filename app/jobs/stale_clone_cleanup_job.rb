@@ -292,7 +292,7 @@ class StaleCloneCleanupJob < ApplicationJob
 
     clone_path = session.clone_root
     if clone_path.present? && File.directory?(clone_path)
-      if GitCloneService.cleanup_clone(clone_path, reason: "StaleCloneCleanupJob stale-clone scope") == :refused
+      if CloneReaper::KEPT.include?(GitCloneService.cleanup_clone(clone_path, reason: "StaleCloneCleanupJob stale-clone scope"))
         return false
       end
 
