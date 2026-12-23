@@ -66,6 +66,35 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert(found.all? { |candidate| candidate.role == "worker" })
   end
 
+  test "a worker that finished lately is offered as finished, and choosing it is not a delivery" do
+    finished = thread_session(fixture: :archived, channel: CHANNEL, thread_ts: THREAD, title: "Find a flat")
+    finished.update_columns(archived_at: 1.hour.ago)
+    candidates = SlackFastRoute::Candidates.for(reply)
+    assert_equal [ finished.id ], candidates.map(&:id)
+
+    requests = stub_fast_model(answer: { session_id: finished.id, confidence: 0.95 })
+    result = SlackFastRoute::Decider.new.decide(reply, candidates)
+    assert_equal [ "chosen_finished", finished.id ], [ result.outcome, result.session_id ]
+    assert_includes requests.sole[:messages].last[:content], "Session #{finished.id} (worker, finished"
+
+    finished.update_columns(archived_at: 5.days.ago)
+    assert_empty SlackFastRoute::Candidates.for(reply), "too old to reopen"
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    finished.update_columns(archived_at: 1.hour.ago, metadata: { "agent_root_key" => "zimmer-orchestrator" })
+    assert_empty SlackFastRoute::Candidates.for(reply), "a finished router only passed the message on"
+  end
+
+  test "a lone router that is only passing through is not offered" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    passing = thread_session(fixture: :waiting, channel: CHANNEL, thread_ts: THREAD,
+      metadata: { "agent_root_key" => "zimmer-orchestrator", SlackOutageMarker::TS_KEY => "1799000050.000100" })
+    assert_empty SlackFastRoute::Candidates.for(reply)
+
+    child = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD)
+    child.update_columns(parent_session_id: passing.id)
+    assert_equal [ passing.id, child.id ].sort, SlackFastRoute::Candidates.for(reply).map(&:id).sort, "it started the work here, so it owns the thread"
+  end
+
   test "a thread named by its permalink counts, a number that merely shares the prefix does not" do
     by_url = sessions(:needs_input)
     by_url.update_columns(mcp_servers: [ "slack-zimmer" ],
@@ -79,7 +108,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   test "a router in the thread is offered as one, and excluded sessions are not offered" do
     router = thread_session(fixture: :needs_input, channel: CHANNEL, thread_ts: THREAD,
-      metadata: { "agent_root_key" => "zimmer-orchestrator" })
+      metadata: { "agent_root_key" => "zimmer-orchestrator", SlackOutageMarker::TS_KEY => THREAD })
     AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
     worker = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD)
 
@@ -421,6 +450,21 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     summary = SlackFastRouteDecision.summary
     assert_equal [ 1, { "right" => 1 } ], summary.values_at(:total, :verdicts), "the headline is what deliver could act on"
     assert_equal [ 1, { "no_route" => 1 } ], summary[:passive].values_at(:total, :verdicts)
+  end
+
+  test "a finished session's verdict is judged, and counted apart from the ones deliver would act on" do
+    finished = sessions(:needs_input)
+    router = router_at_rest
+    row = decision(outcome: "chosen_finished", chosen: finished, router: router)
+    ledger(row, "s_#{finished.id}")
+    SessionUncleLink.create!(session: finished, uncle_session: router, source: "follow_up")
+
+    SlackFastRoute::Scorer.run
+
+    assert_equal "right", row.reload.verdict
+    summary = SlackFastRouteDecision.summary
+    assert_equal [ {}, { "right" => 1 } ], summary.values_at(:verdicts, :finished_verdicts)
+    assert_equal 0, SlackFastRoute::ModelComparison.summary.sole[:judged]
   end
 
   test "the summary counts the week's outcomes and verdicts" do

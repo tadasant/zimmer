@@ -76,13 +76,24 @@ message for each candidate, so the model call is the only real cost.
 
 Every reply in a thread starts a router stamped with the thread, so a busy thread has several live
 routers at once. Only the thread's owner is offered: the router its root message started, or failing
-that the oldest. The others are passing through.
+that the oldest one that started a session in the thread. The others are passing through, even when one
+of them is the only router still live.
 
 The model is a setting: the `slack_fast_route` feature of [Decision models](/sessions/decision-models/).
 Unset, it is the OpenAI chat model Live Mode uses, with the same `LIVE_OPENAI_API_KEY`, or the one
 `SLACK_FAST_ROUTE_MODEL` names. TypeSafe's Jev is the alternative, and either can be the challenger to the
 other. The call gets 2 seconds to connect and 6 to answer, and no tools: a model talked into a wrong answer
 can only pick a wrong session from the list, never act.
+
+### Finished sessions
+
+Workers archive themselves when they are done, and the router reopens one when a reply continues its work. So
+the model is also offered up to three workers from the thread that finished in the last four days, marked as
+finished. Without them it would have to choose between the wrong sessions, or say none fits.
+
+The fast route never reopens a session. Picking a finished one delivers nothing, in either mode, and the
+router handles the message. Those picks are still judged, and counted apart from the ones deliver would
+act on, so the health card shows whether reopening would have been right.
 
 ## When the model is not sure, or nothing fits
 
@@ -152,6 +163,7 @@ confidence, how long the model took, and the outcome.
 | --- | --- |
 | `delivered` | Deliver mode: queued into the chosen session |
 | `chosen` | Shadow mode: the model picked a session; nothing was delivered |
+| `chosen_finished` | The model picked a session that has finished. The fast route does not reopen sessions, so the router handles the message |
 | `abstained` | No pick, or not confident enough |
 | `no_candidates` | No live session in the thread could take it; the model was not asked |
 | `model_unavailable` | The model could not be asked or did not answer |

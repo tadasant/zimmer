@@ -3,8 +3,11 @@
 module SlackFastRoute
   # The sessions a thread reply may be delivered to, with what the fast model reads about each.
   #
-  # A candidate is a live session (`accepts_follow_up?`) that names the thread in its metadata and
-  # has a Slack server attached. Routers record the thread on every child they start off Slack
+  # A candidate is a live session (`accepts_follow_up?`), or a worker that finished in the last few days,
+  # that names the thread in its metadata and has a Slack server attached. A finished worker is offered
+  # because it is where most replies belong: workers archive when they are done, and the router reopens
+  # the one a reply continues. Leaving it out would make the model choose between the wrong sessions.
+  # The fast route never reopens it (SlackFastRoute), so choosing one leaves the message to the router. Routers record the thread on every child they start off Slack
   # (`slack_channel_id` and `slack_thread_ts` in custom_metadata, sometimes the thread's URL), and a
   # router a Slack fire started carries it in its system metadata — the same keys the router's own
   # "search 0" finds a thread's owner by. The Slack-server rule is what keeps delivery to sessions
@@ -19,12 +22,17 @@ module SlackFastRoute
 
     LIVE_STATUSES = %i[running waiting needs_input].freeze
 
+    # A finished session can be reopened until its clone is deleted.
+    FINISHED_WITHIN = Session::TRASH_RETENTION_PERIOD
+    FINISHED_LIMIT = 3
+
     SUMMARY_EXCERPT = 600
     PROMPT_EXCERPT = 600
     HUMAN_EXCERPT = 300
 
     Candidate = Data.define(:session, :role, :summary, :last_prompt, :last_human_message, :last_human_channel) do
       def id = session.id
+      def finished? = session.archived?
 
       # What may go to a provider approved for Slack text and session summaries only. A prompt can
       # carry a trigger's instructions, and a message typed elsewhere is not Slack text.
@@ -66,7 +74,7 @@ module SlackFastRoute
 
     private
 
-    # Live sessions whose metadata names this thread. The SQL narrows by the thread's seconds prefix
+    # Sessions whose metadata names this thread, live ones first. The SQL narrows by the thread's seconds prefix
     # and the channel, which every recorded form of a thread contains (the dotted ts, the root URL,
     # a reply URL); the Ruby check then requires the thread itself, dotted or as it appears in a
     # permalink, so that a number that merely shares the prefix does not count.
@@ -74,8 +82,7 @@ module SlackFastRoute
       prefix = @message.thread_ts.split(".").first
       return [] if prefix.blank?
 
-      scope = Session.where(status: LIVE_STATUSES)
-        .where.not(id: @exclude_ids)
+      named = Session.where.not(id: @exclude_ids)
         .where(
           "(metadata::text ILIKE :prefix OR custom_metadata::text ILIKE :prefix) AND " \
           "(metadata::text ILIKE :channel OR custom_metadata::text ILIKE :channel)",
@@ -83,11 +90,12 @@ module SlackFastRoute
           channel: "%#{Session.sanitize_sql_like(@message.channel_id)}%"
         )
         .includes(:status_summary)
-        .order(:id)
-        .limit(LIMIT * 3)
+      live = named.where(status: LIVE_STATUSES).order(:id).limit(LIMIT * 3)
+        .select { |session| names_thread?(session) && slack_capable?(session) }
+      finished = named.where(status: :archived, archived_at: FINISHED_WITHIN.ago..).order(archived_at: :desc).limit(LIMIT * 3)
+        .select { |session| names_thread?(session) && slack_capable?(session) && !router?(session) }
 
-      found = scope.select { |session| names_thread?(session) && slack_capable?(session) }
-      without_passing_routers(found).first(LIMIT)
+      without_passing_routers(live).first(LIMIT) + finished.first(FINISHED_LIMIT)
     end
 
     def router?(session)
@@ -96,16 +104,20 @@ module SlackFastRoute
 
     # Every Slack fire starts a router stamped with the thread, so a busy thread has several live
     # routers: the one that owns it, and the ones later replies started, which hand their message on
-    # (or check a fast-route choice) and archive. Only the owner is a place to send a message. It is
-    # the router the thread's root message started, or failing that the oldest one (the routers'
-    # own "One Slack Thread, One Router" rule).
+    # (or check a fast-route choice) and archive. Only the owner is a place to send a message, even when
+    # a passing router is the only one live. The owner is the router the thread's root message started,
+    # or failing that the oldest one that started a session in the thread.
     def without_passing_routers(sessions)
       routers = sessions.select { |session| router?(session) }
-      return sessions if routers.size <= 1
+      return sessions if routers.empty?
 
       owner = routers.find { |session| session.metadata.to_h[SlackOutageMarker::TS_KEY] == @message.thread_ts } ||
-              routers.min_by(&:id)
+              routers.sort_by(&:id).find { |session| started_a_session_here?(session) }
       sessions - (routers - [ owner ])
+    end
+
+    def started_a_session_here?(router)
+      Session.where(parent_session_id: router.id).order(id: :desc).limit(LIMIT * 3).any? { |child| names_thread?(child) }
     end
 
     def names_thread?(session)

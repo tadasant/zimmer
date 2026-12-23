@@ -64,6 +64,19 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_equal 1, SlackFastRouteDecision.where(outcome: "delivered").count
   end
 
+  test "deliver: a finished session the model chose is neither reopened nor sent anything, and the router is not told" do
+    fast_route("deliver")
+    @worker.update_columns(status: Session.statuses[:archived], archived_at: 1.hour.ago)
+    stub_fast_model(answer: { session_id: @worker.id, confidence: 0.95 })
+
+    router = reply
+
+    assert_not_includes router.prompt, "fast route"
+    assert_empty @worker.enqueued_messages
+    assert_predicate @worker.reload, :archived?
+    assert_equal [ "deliver", "chosen_finished", @worker.id ], SlackFastRouteDecision.sole.values_at(:mode, :outcome, :chosen_session_id)
+  end
+
   test "deliver: an unsure model delivers nothing and the router routes as it always has" do
     fast_route("deliver")
     stub_fast_model(answer: { session_id: @worker.id, confidence: 0.4, reason: "Could be new work." })

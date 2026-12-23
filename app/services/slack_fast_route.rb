@@ -24,6 +24,8 @@
 #   delivered, whichever switches are on.
 # - Only into a session that is already working in that thread, still live (`accepts_follow_up?`),
 #   and has a Slack server, so it can answer in the thread itself (Candidates).
+# - A finished session is offered to the model too, because most replies continue one. Choosing it
+#   delivers nothing (`chosen_finished`): reopening it is the router's to do.
 # - Only as a queued message, the way a burst is folded into a session (EnqueuedMessage drains it at
 #   the next turn boundary, or at once when the session is idle). It never starts, reopens,
 #   interrupts or archives a session, and never posts in Slack.

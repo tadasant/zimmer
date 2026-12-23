@@ -30,7 +30,8 @@ module SlackFastRoute
       Choose the worker whose task the message continues: an answer to its question, a correction,
       more detail, or a follow-up on what it produced. Choose the router when the message is about the
       thread as a whole, concerns several workers, or asks for something new that none of the workers
-      is doing. Choose none when no session fits or you cannot tell.
+      is doing. A session marked finished has completed its task and can be reopened: choose it when the
+      message continues what it did. Choose none when no session fits or you cannot tell.
     PROMPT
 
     Result = Data.define(:outcome, :session_id, :confidence, :reason, :model, :latency_ms, :candidate_ids, :error, :call)
@@ -57,7 +58,7 @@ module SlackFastRoute
         return result("model_unavailable", candidate_ids: ids, model: model, latency_ms: response.latency_ms, error: response.error, call: response.call)
       end
 
-      interpret(response, ids, model)
+      interpret(response, candidates, model)
     end
 
     def setting
@@ -73,7 +74,8 @@ module SlackFastRoute
       DecisionModels::Question.choice(QUESTION, INSTRUCTIONS, options.merge(NONE => message.passive? ? NONE_PASSIVE : NONE_ADDRESSED))
     end
 
-    def interpret(response, ids, model)
+    def interpret(response, candidates, model)
+      ids = candidates.map(&:id)
       answer = response.answer(QUESTION)
       chosen = answer&.choice.to_s.delete_prefix("s_").then { |id| Integer(id, exception: false) }
       chosen = nil unless ids.include?(chosen)
@@ -82,7 +84,8 @@ module SlackFastRoute
       fields = { candidate_ids: ids, confidence: confidence&.round(3), model: model, latency_ms: response.latency_ms, call: response.call }
 
       if chosen && confidence && confidence >= floor
-        result("chosen", session_id: chosen, **fields)
+        finished = candidates.find { |candidate| candidate.id == chosen }.finished?
+        result(finished ? "chosen_finished" : "chosen", session_id: chosen, **fields)
       else
         # A named session below the floor is still recorded, so the floor can be tuned from the rows.
         result("abstained", session_id: chosen, **fields)
@@ -94,7 +97,7 @@ module SlackFastRoute
       sessions = candidates.map do |candidate|
         session = candidate.session
         [
-          "Session #{session.id} (#{candidate.role}, #{session.status}, started #{age(session.created_at)} ago, " \
+          "Session #{session.id} (#{candidate.role}, #{candidate.finished? ? 'finished' : session.status}, started #{age(session.created_at)} ago, " \
           "last active #{age(session.updated_at)} ago)",
           "Title: #{session.title.to_s.squish.presence || '(none)'}",
           ("Where it stands: #{candidate.summary}" if candidate.summary.present?),

@@ -90,7 +90,8 @@
       </p>
     <% end %>
 
-    <% [ [ "Outcomes", outcomes ], [ "Verdicts", verdicts ], [ "Passive outcomes", passive[:outcomes] || {} ], [ "Passive verdicts", passive[:verdicts] || {} ] ].each do |label, counts| %>
+    <% [ [ "Outcomes", outcomes ], [ "Verdicts", verdicts ], [ "Passive outcomes", passive[:outcomes] || {} ], [ "Passive verdicts", passive[:verdicts] || {} ],
+         [ "Finished sessions chosen, left to the router", route[:finished_verdicts] || {} ], [ "The same, passive", passive[:finished_verdicts] || {} ] ].each do |label, counts| %>
       <% next if counts.empty? %>
       <p class="text-sm text-gray-600 mb-2 break-words">
         <%= label %>:
