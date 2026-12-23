@@ -15,8 +15,9 @@ module Triggers
   # least Trigger::BURST_COOLDOWN.
   #
   # Nothing is marked delivered unless a session took it. A fire that raises rolls back, and one that
-  # starts nothing (skip_if_pending_session, a busy session with enqueue_messages off) leaves the
-  # messages held, so the next run tries again.
+  # starts nothing (skip_if_pending_session, a re-used session that cannot take it yet) rolls back
+  # too. Either way the messages stay held and the next run tries again, every minute if it has to, so
+  # a try that delivers nothing must leave no trace: not a fire time, not a missed fire.
   class BurstDigest
     # How many messages the note lists. An hour-long storm can hold thousands, and a prompt has to
     # leave the session room to work. Past this the note says how many it left out and where they
@@ -61,20 +62,24 @@ module Triggers
       session = nil
 
       ActiveRecord::Base.transaction do
-        # The locks a Slack fire takes, in the order it takes them. With the row lock held, every
-        # message suppressed so far is committed and visible, and no fire can open a burst until this
-        # commits.
+        # The spawn lock, then the re-used session's row, then the trigger's: the order any fire
+        # into a re-used session takes the two rows (Trigger#follow_up_session!), so this cannot
+        # deadlock with one. With the trigger's row held, every message suppressed so far is
+        # committed and visible, and no fire can open a burst until this commits.
         Trigger.lock_spawn_for_transaction!(@trigger_id)
+        reused_id = lock_reused_session
         @trigger = Trigger.lock.find_by(id: @trigger_id)
         next if @trigger.nil? || !@trigger.enabled? || @trigger.bursting?
+        # Repointed between the two locks: the next run locks the right session.
+        next if reused_id != reused_session_id(@trigger)
 
         messages = @trigger.held_slack_messages.undelivered.oldest_first.includes(:trigger_condition).to_a
         next if messages.empty?
 
         fired = @trigger.create_session!(
-          prompt: prompt_for(messages), session_metadata: metadata_for(messages), skip_burst_control: true
+          prompt: prompt_for(messages), session_metadata: metadata_for(messages), burst_digest: true
         )
-        next if fired.nil? || %i[dropped skipped_pending_exists].include?(@trigger.last_follow_up_status)
+        raise ActiveRecord::Rollback if fired.nil? || %i[dropped skipped_pending_exists].include?(@trigger.last_follow_up_status)
 
         settle!(messages, fired)
         session = fired
@@ -87,6 +92,16 @@ module Triggers
     end
 
     private
+
+    def lock_reused_session
+      id = reused_session_id(Trigger.find_by(id: @trigger_id))
+      Session.lock.find_by(id: id) if id
+      id
+    end
+
+    def reused_session_id(trigger)
+      trigger.last_session_id if trigger&.reuse_session
+    end
 
     def metadata_for(messages)
       head = messages.first

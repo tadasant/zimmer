@@ -215,6 +215,64 @@ class TriggerBurstDigestJobTest < ActiveJob::TestCase
     end
   end
 
+  test "a message the pending-session skip turned away during a burst is held too, and outside one is not" do
+    poll(Array.new(3) { |i| msg(i) })
+    # A session of this trigger's picks up again after the burst opened.
+    @trigger.reload.update!(skip_if_pending_session: true)
+    travel(1.minute) { poll([ msg(60) ]) }
+    assert_equal [ msg(2).ts, msg(60).ts ], HeldSlackMessage.undelivered.oldest_first.pluck(:message_ts)
+
+    after_burst do
+      assert_no_difference("HeldSlackMessage.count") { poll([ msg(400) ]) }
+    end
+  end
+
+  test "a re-used session that cannot take the messages yet leaves them held and no trace, then takes them all" do
+    poll(Array.new(4) { |i| msg(i) })
+    target = ordinary.first
+    target.update_columns(status: "waiting", session_id: SecureRandom.uuid)
+    ordinary.last.update_columns(status: "archived")
+    stuck = target.enqueued_messages.create!(content: "earlier prompt", position: 1, status: "pending", created_at: 2.hours.ago)
+    @trigger.reload.update!(reuse_session: true, last_session_id: target.id)
+    fired_at = @trigger.last_triggered_at
+
+    after_burst do
+      ErrorReporter.expects(:report_message).never
+      ErrorReporter.expects(:report_exception).never
+      assert_no_difference("Session.count") { 4.times { run_digest } }
+      assert_equal 2, HeldSlackMessage.undelivered.count
+      assert_equal [ 0, fired_at ], [ @trigger.reload.missed_fire_count, @trigger.last_triggered_at ]
+
+      stuck.destroy!
+      target.update_columns(status: "needs_input")
+      delivered = []
+      Session.any_instance.stubs(:deliver_follow_up!).with { |prompt, **| delivered << prompt }
+      assert_no_difference("Session.count") { run_digest }
+      assert_includes delivered.sole, "message 2"
+      assert_includes delivered.sole, "message 3"
+      assert_equal [ target.id ], HeldSlackMessage.where(trigger: @trigger).pluck(:session_id).uniq
+    end
+  end
+
+  test "the re-used session's row is locked before the trigger's, as a fire into it locks them" do
+    poll(Array.new(3) { |i| msg(i) })
+    @trigger.reload.update!(reuse_session: true, last_session_id: ordinary.first.id)
+
+    locked = []
+    listener = ->(event) { locked << event.payload[:sql][/FROM "(\w+)"/, 1] if event.payload[:sql].include?("FOR UPDATE") }
+    after_burst { ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { run_digest } }
+    assert_equal %w[sessions triggers], locked.first(2)
+  end
+
+  test "a just-joined channel's catch-up does not fire a message that is already held" do
+    poll(Array.new(3) { |i| msg(i) })
+    after_burst do
+      assert_no_difference("Session.count") do
+        SlackTriggerPollerJob.new.send(:process_messages, @condition.reload, [ msg(2) ], channel_id: @condition.channel_id, unfired_only: true)
+      end
+    end
+  end
+
   test "each message's claim and human words are recorded against the digest, not the notice" do
     User.stubs(:for_slack_user_id).returns(User.admin)
     poll(Array.new(4) { |i| msg(i) })
@@ -223,6 +281,7 @@ class TriggerBurstDigestJobTest < ActiveJob::TestCase
 
     after_burst { run_digest }
     digest = digests.sole
+    assert_empty notices.sole.human_messages
     assert_equal keys.sort, TriggerEventClaim.where(trigger_condition: @condition, session: digest).pluck(:event_key).sort
     assert_equal [ "message 2", "message 3" ], digest.human_messages.order(:occurred_at).pluck(:content)
   end

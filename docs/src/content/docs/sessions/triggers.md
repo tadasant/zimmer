@@ -3067,8 +3067,9 @@ skip is "the work is already in hand", not "the event was dropped":
   not.
 - `ScheduleTriggerJob` and `AoEventTriggerJob` consume the condition: the next occurrence is a fresh
   chance, and re-running this one would only ask the same question again.
-- `SlackTriggerPollerJob` drops the message, exactly as burst suppression does and for the same
-  reason — the poller's cursor has already moved past it.
+- `SlackTriggerPollerJob` drops the message: the poller's cursor has already moved past it, and the
+  pending session covers it. During a [burst](#what-happens-to-events-during-a-burst) the message is
+  held instead.
 - A hand-fired **Invoke** reports the skip and links the pending session: the web UI redirects to it,
   the REST API answers `409 Conflict` naming it, and `action_trigger` returns "Trigger Not Fired".
 
@@ -3321,7 +3322,8 @@ every message from every sender, including the one that tipped the cap and any
 it starts **one** session for all of them. It never replays them as separate sessions, because that
 would spawn the very sessions the cap prevented. The session's prompt is the trigger's own template,
 rendered from the first held message, followed by a list of every held message: time, channel, author,
-an excerpt, its Slack link, and the thread to answer in. It carries the trigger's goal, and each
+an excerpt, and the channel and thread to answer in. Each has its Slack link too, except messages past
+the 25th in one coalesced group, whose links Zimmer does not look up. It carries the trigger's goal, and each
 message's human author is recorded against it.
 
 - **The list has up to 200 messages** (`Triggers::BurstDigest::MAX_LISTED`). Past that the prompt says

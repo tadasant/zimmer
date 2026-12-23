@@ -993,10 +993,11 @@ class Trigger < ApplicationRecord
   #   is someone else's session, the second is not the work that was asked for.
   # @param turn_source [TurnSource, nil] where the words this fire delivers came
   #   from, when the caller established it; nil derives it (#turn_source).
-  # @param skip_burst_control [Boolean] start the session whatever the cap says, and
-  #   do not count it. Triggers::BurstDigest's alone: its one session per burst is
-  #   what the cap leaves room for.
-  def create_session!(prompt:, genesis: nil, workflow_run: nil, session_metadata: {}, turn_source: nil, skip_burst_control: false)
+  # @param burst_digest [Boolean] this is Triggers::BurstDigest's one fire per burst.
+  #   It starts its session whatever the cap says and does not count toward it, and
+  #   one that a busy re-used session cannot take is not a missed fire: the digest
+  #   retries it every minute.
+  def create_session!(prompt:, genesis: nil, workflow_run: nil, session_metadata: {}, turn_source: nil, burst_digest: false)
     @last_fire_burst_suppressed = false
     @last_fire_pending_session = nil
     # Reset with its siblings, and for the same reason: a caller reads it after
@@ -1013,7 +1014,7 @@ class Trigger < ApplicationRecord
     @fire_workflow_run = nil
     @fire_session_metadata = session_metadata.to_h.stringify_keys
     @fire_turn_source = turn_source
-    @fire_skips_burst_control = skip_burst_control
+    @fire_is_burst_digest = burst_digest
 
     # After the resets, so a caller reading them after this raise does not read
     # an earlier fire's outcome.
@@ -1330,8 +1331,9 @@ class Trigger < ApplicationRecord
   # this trigger already spawned is still pending (see PENDING_INTENT_STATUSES).
   #
   # Callers must NOT treat this like #last_fire_burst_suppressed?. A
-  # burst-suppressed fire is an event DROPPED — the work it asked for will not
-  # happen, and a caller holding a retryable edge should put that edge back. A
+  # burst-suppressed fire is work nobody has yet: a caller holding a retryable
+  # edge should put that edge back, and one that is not offered the event again
+  # has to keep it (HeldSlackMessage). A
   # dedup-skipped fire is the opposite: the work is already in hand, spawned and
   # queued, so the fire was HANDLED. Re-arming on it would mean firing again,
   # skipping again, and re-arming again, forever.
@@ -2292,7 +2294,7 @@ class Trigger < ApplicationRecord
   def record_fire_outcome!(session)
     case @last_follow_up_status
     when :skipped_pending_exists
-      record_missed_fire!(session)
+      record_missed_fire!(session) unless @fire_is_burst_digest
     when :delivered, :queued
       # The trigger is reaching its session again; whatever run it was carrying
       # is over.
@@ -2609,7 +2611,7 @@ class Trigger < ApplicationRecord
   #                 events are; a Slack message is not, so SlackTriggerFiring
   #                 holds it for Triggers::BurstDigest.
   def spawn_with_burst_control!(prompt:)
-    return create_new_session!(prompt: prompt) if @fire_skips_burst_control
+    return create_new_session!(prompt: prompt) if @fire_is_burst_digest
 
     case reserve_burst_slot!
     when :suppressed
