@@ -1767,7 +1767,8 @@ class SlackTriggerPollerJob < ApplicationJob
   # are never each other's duplicates however close together they land.
   #
   # `unfired_only` drops the messages this condition already holds a claim on — every
-  # message it fired, whichever path fired it. An ordinary poll needs no such check,
+  # message it fired, whichever path fired it — and the ones its trigger is holding from a burst,
+  # which may have no claim until the burst's one session takes them. An ordinary poll needs no such check,
   # because its cursor is past them; a catch-up on a just-joined channel has no cursor
   # to trust. See #join_catch_up.
   def process_messages(condition, messages, channel_id:, dm: false, prior_ts: nil, unfired_only: false)
@@ -1776,7 +1777,11 @@ class SlackTriggerPollerJob < ApplicationJob
         trigger_condition_id: condition.id,
         event_key: messages.map { |message| TriggerEventClaim.slack_event_key(channel_id, message.ts) }
       ).pluck(:event_key).to_set
-      messages = messages.reject { |message| fired.include?(TriggerEventClaim.slack_event_key(channel_id, message.ts)) }
+      held = HeldSlackMessage.where(trigger_id: condition.trigger_id, channel_id: channel_id, message_ts: messages.map { |message| message.ts.to_s })
+        .pluck(:message_ts).to_set
+      messages = messages.reject do |message|
+        held.include?(message.ts.to_s) || fired.include?(TriggerEventClaim.slack_event_key(channel_id, message.ts))
+      end
     end
 
     coalesced_groups(condition.trigger, messages).each do |group|

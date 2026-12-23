@@ -178,6 +178,7 @@ class Api::V1::TriggersControllerTest < ActionDispatch::IntegrationTest
     json = JSON.parse(response.body)
     assert_equal 3, json["trigger"]["max_sessions_per_minute"]
     assert_equal false, json["trigger"]["bursting"]
+    assert_equal 0, json["trigger"]["held_slack_message_count"]
     assert_equal 3, Trigger.find(json["trigger"]["id"]).max_sessions_per_minute
   end
 

@@ -165,6 +165,7 @@ module Mcp
         end
         missed = missed_fires_summary(trigger)
         lines << missed if missed
+        lines.concat(held_slack_message_lines(trigger))
         lines << "- **Sessions Created:** #{trigger.sessions_created_count}"
         lines << "- **Last Triggered:** #{trigger.last_triggered_at.iso8601}" if trigger.last_triggered_at
         if trigger.script_backed?
@@ -471,6 +472,22 @@ module Mcp
         "- **Missed Fires:** ⚠️ #{trigger.missed_fire_count} consecutive fire(s) coalesced since #{since} — " \
         "the re-used session is still holding an undelivered prompt, so the scheduled work has not run. " \
         "It resumes on its own once that session takes a turn."
+      end
+
+      MAX_HELD_MESSAGES_LISTED = 25
+
+      # The Slack messages burst control is holding, as places and times only: what somebody wrote is
+      # not repeated into an agent's context here.
+      def held_slack_message_lines(trigger)
+        held = trigger.held_slack_messages.undelivered
+        count = held.count
+        return [] if count.zero?
+
+        listed = held.oldest_first.limit(MAX_HELD_MESSAGES_LISTED).map do |message|
+          "  - #{message.posted_at.utc.iso8601} #{message.permalink.presence || "channel_id #{message.channel_id}, ts #{message.message_ts}"}"
+        end
+        listed << "  - ...and #{count - listed.size} more" if count > listed.size
+        [ "- **Held Slack Messages:** #{count} — got no session during a burst; one session is started for all of them when it ends", *listed ]
       end
 
       # The burst cap, plus a loud marker when the trigger is currently inside a

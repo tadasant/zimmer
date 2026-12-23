@@ -1337,7 +1337,9 @@ block a fire.
 
 `max_sessions_per_minute` (integer, nullable) sets the trigger's [burst
 cap](/sessions/triggers/#burst-control); `null` — the default — means unbounded. The trigger payload
-also reports `bursting`, true while the trigger is inside a burst and spawning nothing.
+also reports `bursting`, true while the trigger is inside a burst and spawning nothing, and
+`held_slack_message_count`, how many Slack messages [wait for the burst to
+end](/sessions/triggers/#what-happens-to-events-during-a-burst).
 
 It guards the **spawn** path only, so it does nothing on a fire into a reused session. The payload
 reports `skip_if_pending_session_inert` (boolean), true while the trigger has a live session to reuse,

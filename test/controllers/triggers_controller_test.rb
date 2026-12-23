@@ -1010,6 +1010,23 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_select "h1", @trigger.name
   end
 
+  test "show lists held Slack messages, waiting ones first, each with the session that took it" do
+    get trigger_path(@trigger)
+    assert_select "#held-slack-messages", 0
+
+    taken = sessions(:active_session)
+    @trigger.held_slack_messages.create!(channel_id: "C1", channel_name: "alerts", message_ts: "2.1", posted_at: 1.minute.ago,
+      text: "taken one", author_name: "Alice", session: taken, delivered_at: Time.current)
+    @trigger.held_slack_messages.create!(channel_id: "C1", channel_name: "alerts", message_ts: "1.1", posted_at: 1.hour.ago,
+      text: "<b>waiting one</b>", author_name: "Bob", permalink: "https://example.slack.com/m1")
+
+    get trigger_path(@trigger)
+    assert_select "#held-slack-messages li", 2
+    assert_select "#held-slack-messages li:first-child", /<b>waiting one<\/b>.*Waiting.*Bob in #alerts/m
+    assert_select "#held-slack-messages li:first-child a[href='https://example.slack.com/m1']", "Open in Slack"
+    assert_select "#held-slack-messages li:last-child a[href='#{session_path(taken)}']", "Session ##{taken.id}"
+  end
+
   test "should show schedule trigger" do
     trigger = triggers(:enabled_schedule_trigger)
     get trigger_path(trigger)

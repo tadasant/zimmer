@@ -28,7 +28,8 @@ module Mcp
         so strad's `slack:<channel>:<ts>` lines up with the Slack poller's claim.
 
         A few `only_b` rows can be by design, so read the sessions before calling one a miss. A
-        Slack message that burst control or a pending session stopped records nothing; an MCP event
+        Slack message that a pending session stopped records nothing, and one held during a burst
+        may record nothing until the one session for that burst starts, which can be long after; an MCP event
         condition retries such an event and fires it later. The tool reports, since `since`:
 
         - `matched`: events both triggers fired on, with the time between the two fires;

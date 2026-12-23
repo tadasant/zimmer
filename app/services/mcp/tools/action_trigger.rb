@@ -172,7 +172,7 @@ module Mcp
           Omit (or send null) to inherit the default of #{Trigger::DEFAULT_COALESCE_WINDOW_SECONDS}
           seconds; send 0 to turn it off and give every message its own session. Slack
           conditions coalesce, and mcp_event conditions that set `coalesce_key`. This is what stops one alert storm becoming one router session per
-          alert; it neither drops events (unlike max_sessions_per_minute past its cap) nor waits on
+          alert; it neither delays events (unlike max_sessions_per_minute past its cap) nor waits on
           a predecessor (unlike skip_if_pending_session).
 
         **Burst control:**
@@ -180,7 +180,9 @@ module Mcp
           Omit (or send null) for no limit — that is the default and how every trigger behaved
           before this setting existed. When the cap is exceeded, the trigger spawns a single
           burst-notice session linking the sessions it already spawned, then stops spawning
-          until the burst subsides. Events that arrive during the burst are dropped.
+          until the burst subsides. Slack messages that got no session are held, and one session
+          is started for all of them when the burst ends. Schedules, GitHub items and MCP events
+          fire after it. Zimmer session and account events (ao_event) during a burst are dropped.
 
         **Scheduling class:**
         - **scheduling_class**: `priority` (sessions start whenever they are ready) or `spot` (they
@@ -341,7 +343,8 @@ module Mcp
             type: [ "number", "null" ],
             minimum: 1,
             description: "Cap on sessions this trigger may spawn per minute. Null (default) means no limit. " \
-                         "Exceeding it spawns one burst-notice session and suppresses further spawns for the burst."
+                         "Exceeding it spawns one burst-notice session and suppresses further spawns for the burst. " \
+                         "Slack messages held meanwhile get one session between them when it ends."
           },
           scheduling_class: {
             type: [ "string", "null" ],

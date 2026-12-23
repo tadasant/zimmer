@@ -7,6 +7,9 @@
 # A trigger can have multiple conditions (OR semantics) — if any condition fires,
 # the trigger's session template executes.
 class TriggersController < ApplicationController
+  # How many held Slack messages the trigger page lists.
+  HELD_MESSAGES_SHOWN = 500
+
   before_action :set_trigger, only: %i[show edit update destroy toggle toggle_enqueue_messages toggle_resuscitate_archived invoke]
   before_action :load_form_data, only: %i[new create edit update]
 
@@ -26,6 +29,10 @@ class TriggersController < ApplicationController
       .limit(10)
     @github_rate_limit = github_rate_limit_for([ @trigger ])
     @script_runs = @trigger.script_runs.limit(20) if @trigger.script_backed?
+    # Waiting ones first, then the most recent. The count says when the list is cut short.
+    @held_slack_messages = @trigger.held_slack_messages.includes(:session)
+      .order(Arel.sql("delivered_at IS NOT NULL"), posted_at: :desc, id: :desc).limit(HELD_MESSAGES_SHOWN)
+    @held_slack_message_count = @trigger.held_slack_messages.count
   end
 
   def new

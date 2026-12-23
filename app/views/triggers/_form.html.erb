@@ -299,8 +299,9 @@
         Caps how many sessions this trigger may spawn in one minute. Leave blank for no limit.
         If more events than that arrive in a minute, the trigger spawns a single burst-notice session
         — linking the sessions it already spawned — and then spawns nothing until the burst ends
-        (five quiet minutes). Events that arrive during the burst are dropped, and you get exactly
-        one notice per burst.
+        (five minutes after it last went over the cap). You get exactly one notice per burst. Slack
+        messages that got no session are held, and when the burst ends one session is started for all
+        of them. Zimmer's own session and account events are dropped during a burst.
       </p>
     </div>
 

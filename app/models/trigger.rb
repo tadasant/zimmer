@@ -37,7 +37,9 @@ class Trigger < ApplicationRecord
   #
   # Once the cap is exceeded the trigger enters a *burst*: it spawns exactly one
   # burst-notice session (linking the sessions it did spawn in the window) and
-  # then spawns nothing at all for the rest of the burst. A burst ends
+  # then spawns nothing at all for the rest of the burst. The Slack messages it
+  # spawned nothing for are held (HeldSlackMessage), and one session is started
+  # for all of them once the burst ends (Triggers::BurstDigest). A burst ends
   # BURST_COOLDOWN after the trigger last EXCEEDED its cap — so an outage that
   # keeps producing events faster than the cap keeps the trigger quiet for as
   # long as it lasts, and still yields exactly ONE notice, not one per tick.
@@ -187,6 +189,9 @@ class Trigger < ApplicationRecord
   # run yet.
   has_many :external_app_triggers
   has_many :external_apps, through: :external_app_triggers
+  # Slack messages burst control started no session for (Triggers::BurstDigest). No
+  # `dependent:`: the foreign key cascades.
+  has_many :held_slack_messages
   accepts_nested_attributes_for :trigger_conditions, allow_destroy: true, reject_if: :all_blank
 
   validates :name, presence: true
@@ -988,7 +993,11 @@ class Trigger < ApplicationRecord
   #   is someone else's session, the second is not the work that was asked for.
   # @param turn_source [TurnSource, nil] where the words this fire delivers came
   #   from, when the caller established it; nil derives it (#turn_source).
-  def create_session!(prompt:, genesis: nil, workflow_run: nil, session_metadata: {}, turn_source: nil)
+  # @param burst_digest [Boolean] this is Triggers::BurstDigest's one fire per burst.
+  #   It starts its session whatever the cap says and does not count toward it, and
+  #   one that a busy re-used session cannot take is not a missed fire: the digest
+  #   retries it every minute.
+  def create_session!(prompt:, genesis: nil, workflow_run: nil, session_metadata: {}, turn_source: nil, burst_digest: false)
     @last_fire_burst_suppressed = false
     @last_fire_pending_session = nil
     # Reset with its siblings, and for the same reason: a caller reads it after
@@ -1005,6 +1014,7 @@ class Trigger < ApplicationRecord
     @fire_workflow_run = nil
     @fire_session_metadata = session_metadata.to_h.stringify_keys
     @fire_turn_source = turn_source
+    @fire_is_burst_digest = burst_digest
 
     # After the resets, so a caller reading them after this raise does not read
     # an earlier fire's outcome.
@@ -1321,8 +1331,9 @@ class Trigger < ApplicationRecord
   # this trigger already spawned is still pending (see PENDING_INTENT_STATUSES).
   #
   # Callers must NOT treat this like #last_fire_burst_suppressed?. A
-  # burst-suppressed fire is an event DROPPED — the work it asked for will not
-  # happen, and a caller holding a retryable edge should put that edge back. A
+  # burst-suppressed fire is work nobody has yet: a caller holding a retryable
+  # edge should put that edge back, and one that is not offered the event again
+  # has to keep it (HeldSlackMessage). A
   # dedup-skipped fire is the opposite: the work is already in hand, spawned and
   # queued, so the fire was HANDLED. Re-arming on it would mean firing again,
   # skipping again, and re-arming again, forever.
@@ -2283,7 +2294,7 @@ class Trigger < ApplicationRecord
   def record_fire_outcome!(session)
     case @last_follow_up_status
     when :skipped_pending_exists
-      record_missed_fire!(session)
+      record_missed_fire!(session) unless @fire_is_burst_digest
     when :delivered, :queued
       # The trigger is reaching its session again; whatever run it was carrying
       # is over.
@@ -2592,18 +2603,23 @@ class Trigger < ApplicationRecord
   #                 notice, if one follows, can link it.
   #   :burst      — this fire would exceed the cap. Spawn ONE burst-notice
   #                 session instead of the session the event asked for.
-  #   :suppressed — the burst is already open and noticed. Spawn nothing. The
-  #                 event is dropped (Slack's cursor still advances), which is
-  #                 the point: the operator gets one session to investigate a
-  #                 burst, not a session per event in it.
+  #   :suppressed — the burst is already open and noticed. Spawn nothing: the
+  #                 operator gets one session to investigate a burst, not a
+  #                 session per event in it. What becomes of the event is the
+  #                 caller's to settle, because only it knows whether its source
+  #                 will offer the event again. Schedules, GitHub items and MCP
+  #                 events are; a Slack message is not, so SlackTriggerFiring
+  #                 holds it for Triggers::BurstDigest.
   def spawn_with_burst_control!(prompt:)
+    return create_new_session!(prompt: prompt) if @fire_is_burst_digest
+
     case reserve_burst_slot!
     when :suppressed
       @last_fire_burst_suppressed = true
       Rails.logger.info(
         "[Trigger#create_session!] Trigger '#{name}' (ID: #{id}) is burst-suppressed " \
         "(cap: #{max_sessions_per_minute}/min, burst open until #{burst_active_until&.iso8601}) — " \
-        "dropping this fire; the burst notice has already been sent"
+        "starting nothing for this fire; the burst notice has already been sent"
       )
       nil
     when :burst
@@ -2800,8 +2816,9 @@ class Trigger < ApplicationRecord
       The trigger is capped at #{max_sessions_per_minute} session(s) per minute. More events than that arrived
       inside one minute, so Zimmer stopped spawning a session per event and spawned this one
       instead. The trigger now spawns nothing at all until the burst ends — #{BURST_COOLDOWN.inspect} after the
-      last minute in which it exceeded its cap. Events that arrive in the meantime are dropped —
-      not queued, not replayed. You will not get another burst notice for this burst.
+      last minute in which it exceeded its cap. You will not get another burst notice for this burst.
+
+      #{burst_event_disposition}
 
       Sessions this trigger spawned in this window before it hit the cap:
       #{links.join("\n")}
@@ -2817,8 +2834,30 @@ class Trigger < ApplicationRecord
       Something is producing far more events than usual — an outage, a retry storm, a runaway
       producer. Investigate: look at the sessions above and the events behind them, work out what is
       generating the volume, and report what you find. Do NOT do the work for every event
-      individually, and do not re-spawn the suppressed ones.
+      individually, and do not start sessions for the ones that got none.
     PROMPT
+  end
+
+  # What happens to the events this trigger starts no session for during a burst,
+  # said per source, because it differs: see #spawn_with_burst_control!.
+  def burst_event_disposition
+    types = condition_types
+    lines = []
+    if types.include?("slack")
+      lines << "Slack messages it starts no session for are held, not dropped, including one that tipped the cap. " \
+               "When the burst ends Zimmer starts one session that lists them all and answers for them, so leave " \
+               "answering them to that session. Until then they are listed on the trigger page linked below."
+    end
+    if (types & %w[schedule github_label github_issue mcp_event]).any?
+      lines << "Schedules, GitHub items and MCP events stay pending, and fire once the burst ends."
+    end
+    if types.include?("ao_event")
+      lines << "Zimmer's own session and account events that arrive in the meantime are dropped: not queued, not replayed."
+    end
+    if types.include?("system_event")
+      lines << "A fleet event that arrives in the meantime starts nothing. It fires again later if its condition still holds."
+    end
+    lines.join("\n")
   end
 
   def create_new_session!(prompt:)

@@ -513,6 +513,10 @@
       </div>
     </div>
 
+    <% if @held_slack_message_count.positive? %>
+      <%= render "held_slack_messages", messages: @held_slack_messages, total: @held_slack_message_count, trigger: @trigger %>
+    <% end %>
+
     <!-- Recent Sessions -->
     <div class="bg-white shadow rounded-lg">
       <div class="px-6 py-4 border-b border-gray-200">

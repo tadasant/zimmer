@@ -338,6 +338,20 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
 
   # ── coalescing ─────────────────────────────────────────────────────────────
 
+  test "during a burst a push gives its message back, and the poller holds it once" do
+    @trigger.update!(max_sessions_per_minute: 1)
+    @trigger.update_columns(burst_active_until: 4.minutes.from_now)
+    ts = slack_ts(5.seconds)
+
+    assert_no_difference("HeldSlackMessage.count") { push(reply(ts, text: "still there?")) }
+    assert_empty TriggerEventClaim.all
+
+    assert_difference("HeldSlackMessage.count", 1) { poll_thread([ [ ts, "still there?" ] ]) }
+    held = HeldSlackMessage.sole
+    assert_equal [ ts, @parent_ts, "passive_listen_thread" ], [ held.message_ts, held.thread_ts, held.event_type ]
+    assert_empty spawned
+  end
+
   test "a burst from one author in one thread becomes one session, later messages folded in" do
     first = slack_ts(10.seconds)
 

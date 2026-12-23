@@ -90,7 +90,8 @@ class Api::V1::TriggersController < Api::BaseController
   #   - max_sessions_per_minute: Integer burst cap — the most NEW sessions this trigger
   #     may spawn in one minute. Omit or send null for no limit (the default). When the
   #     cap is exceeded the trigger spawns one burst-notice session and then suppresses
-  #     spawns until the burst subsides.
+  #     spawns until the burst subsides. Slack messages that got no session are held, and
+  #     one session is started for all of them when the burst ends.
   #   - mcp_servers: Array of MCP server names
   #   - catalog_skills / catalog_hooks / catalog_plugins: Arrays of AIR catalog ids
   #     stamped onto the sessions this trigger spawns. Each id is validated against
@@ -413,6 +414,9 @@ class Api::V1::TriggersController < Api::BaseController
       effective_coalesce_window_seconds: trigger.effective_coalesce_window_seconds,
       coalesce_window_inert: trigger.coalesce_window_inert?,
       bursting: trigger.bursting?,
+      # Slack messages burst control started no session for, waiting for the one session that
+      # takes them all when the burst ends.
+      held_slack_message_count: trigger.held_slack_messages.undelivered.count,
       # Scheduled runs that did not happen because the re-used session had not
       # consumed the previous prompt. `last_triggered_at` advances on those
       # fires too, so it cannot be used to tell them apart.

@@ -158,6 +158,11 @@
       "class": "ScheduleTriggerJob",
       "description": "Check schedule triggers and create sessions when due"
     },
+    "trigger_burst_digest": {
+      "cron": "* * * * *",
+      "class": "TriggerBurstDigestJob",
+      "description": "Start one session for the Slack messages a trigger held during a burst, once the burst ends"
+    },
     "refresh_mcp_oauth_tokens": {
       "cron": "30 13-59/30 * * * *",
       "class": "RefreshMcpOauthTokensJob",
@@ -568,6 +573,11 @@
       "class": "ScheduleTriggerJob",
       "description": "Check schedule triggers and create sessions when due"
     },
+    "trigger_burst_digest": {
+      "cron": "* * * * *",
+      "class": "TriggerBurstDigestJob",
+      "description": "Start one session for the Slack messages a trigger held during a burst, once the burst ends"
+    },
     "refresh_mcp_oauth_tokens": {
       "cron": "30 13-59/30 * * * *",
       "class": "RefreshMcpOauthTokensJob",
@@ -942,6 +952,11 @@
       "cron": "* * * * *",
       "class": "ScheduleTriggerJob",
       "description": "Check schedule triggers and create sessions when due"
+    },
+    "trigger_burst_digest": {
+      "cron": "* * * * *",
+      "class": "TriggerBurstDigestJob",
+      "description": "Start one session for the Slack messages a trigger held during a burst, once the burst ends"
     },
     "refresh_mcp_oauth_tokens": {
       "cron": "30 13-59/30 * * * *",

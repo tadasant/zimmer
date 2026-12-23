@@ -346,7 +346,8 @@ once:
   top-level message — in a thread-heavy channel that can be weeks old. On the second poll every
   thread is a first-sight thread, so each replays back to `THREAD_BACKFILL_HORIZON` (24 hours).
   Every reply from the last day in every thread Zimmer is in fires at once, bounded only by the
-  trigger's `max_sessions_per_minute` (above which the rest are dropped).
+  trigger's `max_sessions_per_minute` (above which the rest are
+  [held for one session](#what-happens-to-events-during-a-burst)).
 - **It also under-fires, permanently.** A thread is only ever discovered through its parent
   appearing in the last 50 top-level messages, or through an existing `thread_timestamps` entry. A
   thread whose parent has already scrolled past that window and has no entry is invisible — and
@@ -3066,8 +3067,9 @@ skip is "the work is already in hand", not "the event was dropped":
   not.
 - `ScheduleTriggerJob` and `AoEventTriggerJob` consume the condition: the next occurrence is a fresh
   chance, and re-running this one would only ask the same question again.
-- `SlackTriggerPollerJob` drops the message, exactly as burst suppression does and for the same
-  reason — the poller's cursor has already moved past it.
+- `SlackTriggerPollerJob` drops the message: the poller's cursor has already moved past it, and the
+  pending session covers it. During a [burst](#what-happens-to-events-during-a-burst) the message is
+  held instead.
 - A hand-fired **Invoke** reports the skip and links the pending session: the web UI redirects to it,
   the REST API answers `409 Conflict` naming it, and `action_trigger` returns "Trigger Not Fired".
 
@@ -3244,8 +3246,8 @@ carry many messages, so the cap has to bound spawns *within* a tick, not just ac
 The two controls sit **in series, coalescing first**: on a Slack trigger the cap counts the events
 that survive [coalescing](#coalescing-a-burst-of-slack-messages), not the raw messages. Twenty alerts
 from one app inside the window are one event, so a cap of three is never approached and no burst
-notice is sent — which is the outcome you want, since the cap would have reached it by *dropping*
-seventeen messages. What still reaches the cap is a tick carrying many *distinct* events: several
+notice is sent — which is the outcome you want, since past the cap seventeen messages would have
+waited for the burst to end. What still reaches the cap is a tick carrying many *distinct* events: several
 producers, or messages spread wider than the window.
 
 The cap is enforced at `Trigger#create_session!` — the one chokepoint every condition type funnels
@@ -3258,9 +3260,12 @@ flowchart TD
     O -->|yes| X["hold the burst open:<br/>burst_active_until = now + 5 min"]
     O -->|no| B
     X --> B{"burst already open<br/>before this fire?"}
-    B -->|yes| S["spawn nothing —<br/>the event is dropped"]
+    B -->|yes| S["spawn nothing —<br/>a Slack message is held"]
     B -->|"no, and over cap"| BN["spawn ONE burst-notice session,<br/>linking the sessions spawned this minute"]
     B -->|"no, and under cap"| N["spawn the session as usual"]
+    BN --> H["hold the Slack message<br/>that tipped the cap"]
+    S --> E["burst ends: ONE session<br/>for every held message"]
+    H --> E
 ```
 
 What each state means:
@@ -3275,11 +3280,13 @@ What each state means:
 - **During the burst:** the trigger spawns **nothing at all**, and sends **no further notices**. An
   outage that alerts for an hour keeps the trigger quiet for that hour and still produces exactly one
   notice.
+- **When the burst ends:** if any Slack messages were held, Zimmer starts **one** session for all of
+  them (below).
 
 A burst ends **five minutes** (`Trigger::BURST_COOLDOWN`) after the last minute in which the trigger
 **exceeded its cap**. That "exceeded its cap" is load-bearing: the cooldown is pushed forward only by
-a window that is itself over the cap, never by the individual dropped events. Extending it on every
-dropped event — the obvious implementation — means a channel with any baseline chatter can never
+a window that is itself over the cap, never by the individual suppressed events. Extending it on every
+suppressed event — the obvious implementation — means a channel with any baseline chatter can never
 leave a burst, because each ordinary message renews the suppression: one 50-message spike would
 silently disable the trigger forever.
 
@@ -3291,12 +3298,48 @@ minute — the stream this control exists to prevent.
 suppressing (because events really are still pouring in) can be brought back immediately rather than
 waited out. Clearing the cap entirely does the same and returns the trigger to unbounded.
 
-:::caution[Suppressed events are dropped, not queued]
-The Slack poller advances its cursor past every message it fetched, whatever each message produced.
-Messages suppressed during a burst are therefore **dropped** — not replayed when the burst ends.
-That's deliberate: replaying them would spawn the very sessions the cap just prevented. The
-burst-notice session is your record that they happened.
-:::
+### What happens to events during a burst
+
+It depends on whether the source will offer the event again:
+
+| Source | During a burst |
+| --- | --- |
+| `slack` | **Held**, and answered for by one session when the burst ends |
+| `schedule` | Stays due, and fires once the burst ends |
+| `github_label`, `github_issue` | Left unseen, so the poller fires it once the burst ends |
+| `mcp_event` | Its claim is given back, so the poll retries it once the burst ends |
+| `system_event` | Starts nothing. `quota_available` is re-armed; `no_sessions_in_progress` fires again if the fleet is still idle |
+| `ao_event` | **Dropped**, unless it is a session's own one-time wake, which stays armed ([limitation](/limitations/#zimmers-own-events-are-dropped-during-a-burst)) |
+| A manual invoke | Refused, and the caller is told |
+
+The Slack poller advances its cursor past every message it fetched, whatever each one produced, so a
+Slack message that got no session would otherwise be gone. Instead Zimmer writes it to
+`held_slack_messages`, in the same transaction as the decision not to start a session. That covers
+every message from every sender, including the one that tipped the cap and any
+[coalesced](#coalescing-a-burst-of-slack-messages) with it.
+
+`TriggerBurstDigestJob` runs every minute. When a trigger holds messages and is no longer in a burst,
+it starts **one** session for all of them. It never replays them as separate sessions, because that
+would spawn the very sessions the cap prevented. The session's prompt is the trigger's own template,
+rendered from the first held message, followed by a list of every held message: time, channel, author,
+an excerpt, and the channel and thread to answer in. Each has its Slack link too, except messages past
+the 25th in one coalesced group, whose links Zimmer does not look up. It carries the trigger's goal, and each
+message's human author is recorded against it.
+
+- **The list has up to 200 messages** (`Triggers::BurstDigest::MAX_LISTED`). Past that the prompt says
+  how many it left out, from when to when, and in which channels.
+- **This session does not count toward the cap**, so it cannot open a burst of its own. A burst costs
+  at most two sessions beyond the cap: the notice and this one.
+- **A burst that keeps extending keeps holding.** Messages wait for the whole burst, plus up to a
+  minute. If a new burst opens before the job has run, they wait for that one too.
+- **Messages stay held until a session takes them.** If starting the session fails, or
+  [skip while pending](#skip-while-a-session-is-still-pending) or a busy re-used session stops it, the
+  next run tries again. On a disabled trigger they wait until it is enabled again.
+
+The trigger page lists held messages under **Held Slack Messages**, each marked *Waiting* or linked to
+the session that took it. `search_triggers` lists the waiting ones, the REST API gives
+`held_slack_message_count`, and `/supervisor/held_slack_messages` has every row. A row is deleted 30
+days after a session took its message.
 
 Follow-ups into a **reused** session are not capped: they spawn nothing, and a `reuse_session`
 trigger tops out at one session by construction. The cap counts *new session spawns*.

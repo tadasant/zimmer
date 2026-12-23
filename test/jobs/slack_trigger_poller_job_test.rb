@@ -2585,7 +2585,7 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     assert_equal 3, (sessions - notices).size
     assert @trigger.reload.bursting?
 
-    # The suppressed messages are dropped, not replayed: the cursor still advanced.
+    # The suppressed messages are held, not replayed: the cursor still advanced.
     assert_equal "1704067319.000000", @condition.reload.last_message_ts
   end
 
@@ -2628,7 +2628,7 @@ class SlackTriggerPollerJobTest < ActiveJob::TestCase
     # (the default), the cap counts EVENTS: 20 messages a second apart are one
     # burst from one author, so one session is spawned, the cap of 3 is never
     # approached, and no burst notice is sent. Without this the cap would be
-    # doing the work and dropping 17 messages to do it.
+    # doing the work and holding 17 messages to do it.
     stub_slack_burst(alert_messages(20))
     @trigger.update!(max_sessions_per_minute: 3, coalesce_window_seconds: 60)
 

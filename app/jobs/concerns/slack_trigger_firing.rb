@@ -287,6 +287,7 @@ module SlackTriggerFiring
     # a model. A burst is left to the router: the fast route routes one message at a time.
     fast_route = prepare_fast_route(condition, message, channel_id, rendered) if folded.empty?
     session = nil
+    held = false
     fired = candidates
 
     # The spawn and the record commit together.
@@ -337,7 +338,17 @@ module SlackTriggerFiring
           )
         end
 
-        if session
+        # The fire that opens a burst gets the notice about it, not a session for its messages, so
+        # those are held like the ones after it. The digest records the human's words and the claims
+        # against itself. Pointing the claims at the notice would make it the open group a later
+        # message is folded into (TriggerEventClaim.open_group), and the notice answers no messages.
+        burst_notice = session&.metadata.to_h["burst_notice"].present?
+        # A re-used session is returned even when it was too busy to take the message.
+        session = nil if turned_away_during_burst?(trigger)
+        held = burst_notice || (session.nil? && held_by_burst?(trigger) && !releases_unspawned_claims?(via))
+        hold_for_burst_digest!(condition, rendered, channel_id: channel_id, dm: dm) if held
+
+        if session && !burst_notice
           # We record the human's OWN words, never the rendered prompt: `prompt`
           # is the trigger's prompt_template with the message interpolated into
           # it, and the template is written by whoever configured the trigger,
@@ -375,7 +386,7 @@ module SlackTriggerFiring
               via: "poll_record", group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts, session_id: session.id
             )
           end
-        elsif releases_unspawned_claims?(via)
+        elsif session.nil? && releases_unspawned_claims?(via)
           # Nothing was spawned, so the push gives its claims back and the poller, which owns the
           # cursors and has not passed these messages yet, decides on them at its next pass.
           TriggerEventClaim.where(
@@ -395,22 +406,25 @@ module SlackTriggerFiring
     head = rendered.head
     folded_count = rendered.folded.length
 
-    # Burst control can suppress the spawn (see Trigger::BURST_WINDOW). The
-    # message is then DROPPED, not retried: the poller advances the condition's
-    # cursor to the newest message it fetched regardless of what each message
-    # produced, which is exactly what we want here — replaying a burst once it
-    # subsides would spawn the very sessions the cap exists to prevent.
+    # Burst control can suppress the spawn (see Trigger::BURST_WINDOW). The message is not retried:
+    # the poller advances the condition's cursor to the newest message it fetched whatever each
+    # message produced, and replaying a burst message by message would spawn the very sessions the
+    # cap exists to prevent. It was held above instead, and Triggers::BurstDigest starts one session
+    # for everything held once the burst ends.
     #
-    # `skip_if_pending_session` drops the message the same way and for the same
-    # reason: a session this trigger already spawned is still queued, so the
-    # message it would have spawned a second session for is covered by that one.
+    # `skip_if_pending_session` DROPS the message outside a burst: a session this trigger already
+    # spawned is still queued, so the message it would have spawned a second session for is covered
+    # by that one.
     #
     # The MCP-event push for passive listening is the exception (#releases_unspawned_claims?): it
-    # runs ahead of the poller, so it gives the message back rather than dropping it, and the
+    # runs ahead of the poller, so it gives the message back rather than settling it, and the
     # poller's own fire, which asks burst control and the pending session again, decides.
     if session.nil?
       reason = trigger.last_fire_skipped_for_pending_session? ? "session #{trigger.last_fire_pending_session.id} is still pending" : "burst-suppressed"
-      outcome = releases_unspawned_claims?(via) ? "leaving it to the poller" : "dropping it"
+      outcome = if releases_unspawned_claims?(via) then "leaving it to the poller"
+      elsif held then "holding it for the session that starts when the burst ends"
+      else "dropping it"
+      end
       Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — #{outcome}"
       return nil
     end
@@ -426,9 +440,51 @@ module SlackTriggerFiring
   # (McpEvents::SlackPassive) does: the poller has not reached its messages yet, so keeping the claim
   # would lose a message the poller would have fired. The Slack webhook keeps its claim: it is built
   # to replace the poller (webhook_with_poll_fallback is the step before `webhook`, where no poller
-  # runs), so its decision is final and a burst it dropped is not replayed one pass later.
+  # runs), so its decision is final: a message it held for the burst's digest is not also replayed
+  # one pass later.
   def releases_unspawned_claims?(via)
     via == McpEvents::SlackPassive::CLAIM_VIA
+  end
+
+  # Whether a fire that delivered nothing did so during a burst, so its message is held. The cap is
+  # not always the reason given: `skip_if_pending_session` and a busy re-used session are both met
+  # before it. The message is held all the same, because the burst notice has promised that every
+  # message in the burst that got no session is.
+  def held_by_burst?(trigger)
+    trigger.last_fire_burst_suppressed? || turned_away_during_burst?(trigger) ||
+      (trigger.last_fire_skipped_for_pending_session? && burst_open?(trigger))
+  end
+
+  def turned_away_during_burst?(trigger)
+    %i[dropped skipped_pending_exists].include?(trigger.last_follow_up_status) && burst_open?(trigger)
+  end
+
+  # Read fresh: another process may have opened the burst since this trigger was loaded.
+  def burst_open?(trigger) = Trigger.find(trigger.id).bursting?
+
+  # Hold every message of a fire that burst control started no session for. In the fire's own
+  # transaction, so the decision and the record of it commit together.
+  def hold_for_burst_digest!(condition, rendered, channel_id:, dm:)
+    now = Time.current
+    HeldSlackMessage.hold!(rendered.messages.map do |message|
+      {
+        trigger_id: condition.trigger_id,
+        trigger_condition_id: condition.id,
+        channel_id: channel_id,
+        channel_name: (rendered.channel_name unless dm),
+        message_ts: message.ts.to_s,
+        thread_ts: message.try(:thread_ts).presence&.to_s,
+        event_type: condition.event_type,
+        dm: dm,
+        author_id: message.user.presence,
+        author_name: get_author_name(message),
+        permalink: rendered.permalink_for(message),
+        text: message.text.to_s,
+        posted_at: slack_ts_to_time(message.ts),
+        created_at: now,
+        updated_at: now
+      }
+    end)
   end
 
   # What the Slack fast route needs of +message+, read off the render that already resolved its link
