@@ -256,7 +256,7 @@ jobs:
       # screenshots a pull request body embeds are in `ios-ui-test-<configuration>-photos`.
       - name: Keep what the run produced
         if: ${{ always() && inputs.api_base_url_variable == '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-ui-test-${{ inputs.configuration || 'Staging' }}-${{ matrix.shard.name }}
           path: ${{ runner.temp }}/ui-test
@@ -292,7 +292,7 @@ jobs:
 
       - name: Keep what the run produced
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-ui-test-${{ inputs.configuration || 'Staging' }}-carplay
           path: ${{ runner.temp }}/ui-test
