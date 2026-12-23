@@ -199,6 +199,21 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     assert_includes output, "- **Agent Root:** zimmer"
   end
 
+  test "sets a Slack condition's ack_reaction, keeps it when omitted, and clears it on a blank" do
+    slack = { "channel_id" => "C123", "channel_name" => "deploys", "event_type" => "bot_mention" }
+    @tool.call("action" => "create", "name" => "Acknowledging", "trigger_type" => "slack", "agent_root_name" => "zimmer",
+               "prompt_template" => "x", "configuration" => slack.merge("ack_reaction" => "eyes"))
+    trigger = Trigger.find_by!(name: "Acknowledging")
+    condition = trigger.trigger_conditions.sole
+    assert_equal "eyes", condition.ack_reaction
+
+    @tool.call("action" => "update", "id" => trigger.id, "configuration" => slack.merge("channel_name" => "ops"))
+    assert_equal "eyes", condition.reload.ack_reaction
+
+    @tool.call("action" => "update", "id" => trigger.id, "configuration" => slack.merge("ack_reaction" => ""))
+    assert_nil condition.reload.ack_reaction
+  end
+
   test "creates a trigger with a predefined precedence, and clears it on update" do
     output = @tool.call(
       "action" => "create",

@@ -12,8 +12,13 @@
 # the reaction means. So Zimmer uses a different emoji, and only during an outage: a `running` or
 # `waiting` session must have hit an outage-class API error (ApiErrorRetryService.outage_error? —
 # a server error or transient rate limit, not a quota wall or a malformed tool call) and never had
-# a model turn, and the message must be older than THRESHOLD. On an ordinary day Zimmer never
-# reacts on a message, and the passive listener's silence stays silent.
+# a model turn, and the message must be older than THRESHOLD. On an ordinary day this class never
+# reacts on a message.
+#
+# The other reaction Zimmer makes itself is a condition's opt-in `ack_reaction`
+# (SlackAcknowledgementJob), added when the trigger fires and never taken off. It is off by default,
+# so the passive listener's silence stays silent unless a deployment chose otherwise. It may not be
+# REACTION (TriggerCondition validates that): this class would take the acknowledgement off.
 #
 # The marker comes off when the agent's first model turn lands, or when the session ends
 # (archived, failed) without one. A session in `needs_input` keeps a marker it already has: a

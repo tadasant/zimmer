@@ -132,7 +132,14 @@ module Mcp
         - **slack**: Triggered by Slack events (requires configuration with channel_id). Adding
           `thread_ts` (a thread's parent timestamp, alongside its channel_id) scopes a `new_message`
           or `bot_mention` condition to that thread's replies — for `bot_mention`, only replies that
-          @mention Zimmer, with no DMs and nothing else in the channel.
+          @mention Zimmer, with no DMs and nothing else in the channel. `"ack_reaction": "eyes"`
+          (optional, off by default; a Slack emoji name) makes Zimmer put that reaction on each message
+          the condition fires on, before the session starts, including messages folded into a burst or
+          held during one. It is never removed, even if the session stays silent, so on the passive
+          types pick one that does not promise a reply. An update that omits it keeps it; send `""` to
+          turn it off. Also accepted on an `mcp_event` condition for a Slack `message_posted` event
+          whose server the deployment names in MCP_EVENT_SLACK_SERVERS; from any other server no reaction is
+          added (not with `serves`: set it on the passive Slack conditions).
         - **mcp_event**: Triggered by an event a catalog MCP server publishes through the MCP Events
           extension, polled about once a minute with the credentials a session would get for that server.
           `{"server": "slack-zimmer", "event_name": "slack-zimmer__message_posted", "arguments": {...},
@@ -1008,7 +1015,8 @@ module Mcp
 
       # What a condition listens to, ignoring bookkeeping and display-only fields. A
       # Slack condition is identified by the trio that decides which messages reach
-      # it; anything else by its configuration minus the keys its poller owns.
+      # it; anything else by its configuration minus the keys its poller owns and
+      # the acknowledgement, which decides nothing about what fires.
       def condition_identity(condition_type, configuration)
         config = configuration || {}
 
@@ -1016,7 +1024,7 @@ module Mcp
           [ condition_type, config["event_type"].presence || "new_message",
             config["channel_id"].presence, config["thread_ts"].presence ]
         else
-          [ condition_type, config.except(*TriggerCondition::GITHUB_POLL_STATE_KEYS, *TriggerCondition::MCP_EVENT_POLL_STATE_KEYS) ]
+          [ condition_type, config.except(*TriggerCondition::GITHUB_POLL_STATE_KEYS, *TriggerCondition::MCP_EVENT_POLL_STATE_KEYS, "ack_reaction") ]
         end
       end
 

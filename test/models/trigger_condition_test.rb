@@ -4,6 +4,7 @@ require "test_helper"
 require "mocha/minitest"
 
 class TriggerConditionTest < ActiveSupport::TestCase
+  include McpEventCatalogHelper
   setup do
     @slack_condition = trigger_conditions(:enabled_slack_condition)
     @schedule_condition = trigger_conditions(:enabled_schedule_condition)
@@ -2235,5 +2236,72 @@ class TriggerConditionTest < ActiveSupport::TestCase
       armed_at: Time.utc(2026, 1, 1), created_at: Time.utc(2026, 1, 1)
     )
     condition
+  end
+
+  # ── ack_reaction (SlackAcknowledgementJob) ──────────────────────────────────
+
+  def slack_condition(ack, event_type: "bot_mention")
+    TriggerCondition.new(trigger: triggers(:enabled_slack_trigger), condition_type: "slack",
+                         configuration: { "event_type" => event_type, "ack_reaction" => ack })
+  end
+
+  test "ack_reaction is off unless set, and takes the name with or without colons" do
+    assert_nil TriggerCondition.new(condition_type: "slack", configuration: { "event_type" => "bot_mention" }).ack_reaction
+    { ":eyes:" => "eyes", " +1 " => "+1", "wave::skin-tone-3" => "wave::skin-tone-3", "" => nil, "::" => nil }.each do |typed, stored|
+      condition = slack_condition(typed)
+      assert condition.valid?, "#{typed.inspect}: #{condition.errors.full_messages}"
+      stored.nil? ? assert_nil(condition.ack_reaction) : assert_equal(stored, condition.ack_reaction)
+    end
+    assert_includes slack_condition("eyes").description, "acknowledged with :eyes:"
+  end
+
+  test "ack_reaction refuses what Slack would, and the outage marker's own emoji" do
+    [ "👀", "two words", [ "eyes" ], SlackOutageMarker::REACTION ].each do |bad|
+      condition = slack_condition(bad)
+      assert_not condition.valid?, bad.inspect
+      assert_match(/ack_reaction/, condition.errors[:configuration].join)
+    end
+  end
+
+  test "an update that omits ack_reaction keeps it, and a blank one clears it" do
+    condition = slack_condition("eyes")
+    condition.save!
+
+    condition.update!(configuration: { "event_type" => "bot_mention", "channel_id" => "C1" })
+    assert_equal "eyes", condition.reload.ack_reaction
+
+    condition.configuration = { "event_type" => "bot_mention", "ack_reaction" => "" }
+    2.times { assert condition.valid? } # a second validation must not read the clear as an omission
+    condition.save!
+    assert_nil condition.reload.ack_reaction
+    assert_not condition.configuration.key?("ack_reaction")
+  end
+
+  test "an edit into a condition that cannot have ack_reaction, or into another type, does not carry it over" do
+    stub_events_catalog_server("http://127.0.0.1:9/mcp")
+    posted = { "server" => "slack-zimmer", "event_name" => "slack-zimmer__message_posted" }
+    condition = TriggerCondition.create!(trigger: triggers(:enabled_slack_trigger), condition_type: "mcp_event",
+                                         configuration: posted.merge("ack_reaction" => "eyes"))
+
+    condition.update!(configuration: posted.merge("payload_filters" => { "user_id" => [ "U0123ABCD" ] }))
+    assert_equal "eyes", condition.reload.ack_reaction
+    condition.update!(configuration: posted.merge("event_name" => "slack-zimmer__chat_created"))
+    assert_nil condition.reload.ack_reaction
+
+    slack = slack_condition("eyes").tap(&:save!)
+    slack.update!(condition_type: "mcp_event", configuration: posted)
+    assert_nil slack.reload.ack_reaction
+  end
+
+  test "an mcp_event condition takes ack_reaction only for Slack messages it fires on itself" do
+    build = ->(**config) do
+      TriggerCondition.new(trigger: triggers(:enabled_slack_trigger), condition_type: "mcp_event",
+                           configuration: { "server" => "s", "event_name" => "s__message_posted", "ack_reaction" => "eyes" }.merge(config.stringify_keys))
+        .tap(&:valid?).errors[:configuration].grep(/ack_reaction/)
+    end
+
+    assert_empty build.call
+    assert_not_empty build.call(event_name: "s__chat_created")
+    assert_match(/passive-listening/, build.call(serves: "slack_passive").join)
   end
 end

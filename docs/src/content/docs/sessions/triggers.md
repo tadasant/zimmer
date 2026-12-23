@@ -344,7 +344,8 @@ The poller decides which messages Zimmer *sees*. It cannot decide which deserve 
 teammate saying "thanks, that worked" in a thread Zimmer is in fires the trigger just as a direct
 follow-up question does. A passive-listening trigger's prompt template has to make silence the
 default, and it should tell the session to add its :eyes: reaction only once it has decided to
-respond, so the reaction is a commitment rather than an acknowledgement. See
+respond, so the reaction is a commitment rather than an acknowledgement. (Zimmer's own
+[acknowledgement](#acknowledging-a-message-when-the-trigger-fires) is separate, and off by default.) See
 [the draft template](#a-passive-listening-prompt-template).
 :::
 
@@ -597,13 +598,55 @@ already working in can be queued straight into the one it is for, picked by a fa
 router this trigger starts checks the choice. Only a trigger on the router root that starts a fresh
 session per message takes part. See [The Slack fast route](/sessions/slack-fast-route/).
 
+#### Acknowledging a message when the trigger fires
+
+Both prompts above leave the first sign of life to the session, and a session has to wait for a
+worker, clone its repo and start its runtime before it can react. A Slack condition can have Zimmer do
+it instead: set `ack_reaction` in its `configuration` (**Acknowledge with a reaction** in the form) to
+an emoji name, such as `eyes`.
+
+```json
+{ "event_type": "bot_mention", "ack_reaction": "eyes" }
+```
+
+It is off by default and set per condition. When the condition fires, Zimmer queues a
+`SlackAcknowledgementJob` that puts the reaction on:
+
+- the message that started the session, or was handed to a reused one
+- every message coalesced into that session, whether it was there at the start or folded in later
+- every message [burst control](#burst-control) held for the session that starts when the burst ends
+
+It works the same whether the poll, the Slack webhook or a [pushed event](#mcp_event) found the
+message. A message the trigger drops gets no reaction, because nothing is going to read it: that is one
+skipped by `skip_if_pending_session` outside a burst, or one a busy reused session did not take.
+
+The job runs apart from the fire, so Slack cannot delay or break it. If Slack refuses the reaction or
+rate-limits it, the job logs a warning, does not try again, and the session starts anyway. The bot
+needs the `reactions:write` scope; without it you get the warning and no reaction. The session may
+still add the same emoji itself: Slack answers `already_reacted`, and nothing changes.
+
+**The reaction stays**, including when a passive session decides to say nothing. Zimmer does not take
+it off, because Slack keeps one reaction per emoji for each user and the session reacts as the same
+bot, so removing Zimmer's would remove the session's too. If your passive prompt uses :eyes: to mean
+"I will reply", leave this off there or pick a different emoji. `hourglass_flowing_sand` is refused,
+since the outage marker below removes it.
+
+An update over the API or MCP that leaves `ack_reaction` out keeps it. Send `""` to turn it off.
+
+An `mcp_event` condition on a Slack `message_posted` event takes it too. It reacts only on messages
+Zimmer could read back from Slack, so the server must be named in `MCP_EVENT_SLACK_SERVERS`. It holds
+an event where a Slack condition would drop the message, and retries it until it fires, so those
+messages get the reaction while they wait. A
+condition with `serves: slack_passive` refuses it: set it on the passive conditions it feeds.
+
 #### When the model is unreachable: the outage marker
 
 Both Slack prompts above make the :eyes: reaction the agent's own act, so it costs a model turn.
 While the provider is answering 529 Overloaded there is no model turn to take, and without help the
 person who posted would see nothing at all until the API recovered.
 
-So Zimmer reacts on its own, with :hourglass_flowing_sand:, never :eyes:, and only during an outage.
+So Zimmer reacts with :hourglass_flowing_sand:, only during an outage, whether or not the condition sets
+an [acknowledgement](#acknowledging-a-message-when-the-trigger-fires).
 A session gets the marker when all of these are true:
 
 - a Slack trigger spawned it (reuse follow-ups are someone else's session, and carry no source message)
@@ -842,6 +885,7 @@ URL with `Bearer ${STRAD_API_KEY}`, resolved by `McpServerEndpoint` exactly as f
 | `event_name` | yes | The event type, exactly as the server's `events/list` names it. A gateway prefixes it with the slug, the way it prefixes tools |
 | `arguments` | no | An object sent with every `events/poll`. The event type's `inputSchema` says what it takes. At most 4 KB of JSON |
 | `payload_filters` | no | Payload field => the values allowed to fire. Zimmer checks it on every event's top-level `data`. A field the payload does not carry fails the filter |
+| `ack_reaction` | no | For a Slack `message_posted` event: an emoji Zimmer puts on each message it fires on. See [Acknowledging a message](#acknowledging-a-message-when-the-trigger-fires) |
 | `coalesce_key` | no | A top-level payload field. Events with the same value for it, within the trigger's [coalescing window](#coalescing-a-burst-of-mcp-events), fire one session. Without it, every event fires its own |
 | `serves` | no | `slack_passive`: fire no session per event, and hand each Slack message to the trigger's passive-listening conditions instead. See [Passive listening from pushed events](#passive-listening-from-pushed-events) |
 

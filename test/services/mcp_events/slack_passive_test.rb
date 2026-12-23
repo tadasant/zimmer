@@ -367,6 +367,23 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     assert_equal [ session.id ] * 3, TriggerEventClaim.order(:event_key).pluck(:session_id)
   end
 
+  # The passive condition's own `ack_reaction` (SlackAcknowledgementJob), whichever path fires it.
+  test "a pushed fire and a pushed fold are acknowledged; a push left to the poller is not, until the poll holds it" do
+    @thread.update_columns(configuration: @thread.configuration.merge("ack_reaction" => "eyes"))
+    first, second, third = slack_ts(10.seconds), slack_ts(8.seconds), slack_ts(5.seconds)
+
+    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @thread.id, CHANNEL, [ first ], "eyes" ]) { push(reply(first)) }
+    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @thread.id, CHANNEL, [ second ], "eyes" ]) { push(reply(second)) }
+    assert_equal 1, spawned.count
+
+    @trigger.update!(max_sessions_per_minute: 1, coalesce_window_seconds: 0)
+    @trigger.update_columns(burst_active_until: 4.minutes.from_now)
+    assert_no_enqueued_jobs(only: SlackAcknowledgementJob) { push(reply(third)) }
+    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @thread.id, CHANNEL, [ third ], "eyes" ]) do
+      poll_thread([ [ third, "any update?" ] ])
+    end
+  end
+
   test "a fire that raises rolls its claim back, leaving the message to the poller" do
     Trigger.any_instance.stubs(:create_session!).raises(RuntimeError, "spawn exploded")
 

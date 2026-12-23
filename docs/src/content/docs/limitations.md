@@ -6518,6 +6518,21 @@ almost never run would be a change to the lifecycle made for an edge case. So th
 `waiting`, off the homepage action queue, and the alert is the only thing that reaches a person. Any
 ordinary resume or restart clears the marker and puts the session back under the sweep's care.
 
+### A Slack acknowledgement is best-effort, and it stays
+
+A condition's `ack_reaction` (see
+[acknowledging a message](/sessions/triggers/#acknowledging-a-message-when-the-trigger-fires)) is tried
+once per fire:
+
+- **A failure shows only in the worker's log.** A missing `reactions:write` scope, an emoji the
+  workspace does not have, or a rate limit leaves the message without its reaction, and nothing on the
+  trigger or the session says so. After a rate limit, the rest of that burst goes without too.
+- **A very large burst of MCP events is acknowledged in part.** Zimmer reads back at most 25 messages,
+  or 30 seconds' worth, per fire (`McpEvents::SlackMessage`), and reacts only on those.
+- **It is not removed.** A passive session that stays silent leaves the reaction on the message.
+- **The iPhone app does not show it.** Saving a trigger there keeps the setting. Change it on the web,
+  over the API or over MCP.
+
 ### During an API outage, Slack gets an hourglass, and only some of the time
 
 While the provider is returning 529 Overloaded, a Slack-spawned session cannot take the model turn

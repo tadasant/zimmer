@@ -12,7 +12,8 @@
 #     has participated in), or "passive_listen_channel" (top-level messages in
 #     channels Zimmer posted in recently). The passive pair are separate conditions
 #     on purpose: a Trigger ORs its conditions, so carrying both is how you get
-#     "either".
+#     "either". `ack_reaction` (optional, also on an "mcp_event" condition for Slack
+#     messages) is an emoji Zimmer puts on each message it fires on.
 # - "schedule": Fires on a time-based schedule (recurring or one-time)
 #     Recurring: { "unit" => "hours", "interval" => 2, "timezone" => "UTC" }
 #     One-time:  { "scheduled_at" => "2026-04-15T14:30:00", "timezone" => "America/New_York" }
@@ -161,6 +162,9 @@ class TriggerCondition < ApplicationRecord
   # events, so the cursor is dropped and the new one baselined rather than replayed.
   MCP_EVENT_SUBSCRIPTION_KEYS = %w[server event_name arguments].freeze
 
+  # A Slack emoji name without its colons, optionally with a skin tone.
+  ACK_REACTION_FORMAT = /\A[a-z0-9_+'\-]{1,100}(::skin-tone-[2-6])?\z/
+
   # What an `mcp_event` condition may hand its events to instead of firing one session per event
   # (or per burst) itself. `slack_passive`: the trigger's passive-listening Slack conditions, which
   # decide whether each Slack message continues a conversation Zimmer is in (McpEvents::SlackPassive).
@@ -200,6 +204,8 @@ class TriggerCondition < ApplicationRecord
 
   before_validation :normalize_github_configuration, if: :github_condition?
   before_validation :preserve_github_poll_state, if: :github_condition?
+  # Before the type's own normalizing, and before #normalize_ack_reaction: a blank value clears.
+  before_validation :preserve_ack_reaction, :normalize_ack_reaction, if: :ack_reaction_condition?
   before_validation :preserve_slack_poll_state, if: -> { condition_type == "slack" }
   before_validation :rebaseline_on_thread_change, if: -> { condition_type == "slack" }
   before_validation :normalize_mcp_event_configuration, if: -> { condition_type == "mcp_event" }
@@ -212,6 +218,7 @@ class TriggerCondition < ApplicationRecord
   # column means the same thing everywhere and no row is left with a null anchor;
   # refreshed thereafter only for a schedule whose slot actually moved.
   before_save :stamp_armed_at
+  before_save :drop_blank_ack_reaction
 
   scope :slack, -> { where(condition_type: "slack") }
   scope :schedule, -> { where(condition_type: "schedule") }
@@ -230,6 +237,19 @@ class TriggerCondition < ApplicationRecord
 
   def event_type
     configuration["event_type"] || "new_message"
+  end
+
+  # The emoji Zimmer itself puts on a message when this condition fires on it, before the session
+  # starts, or nil for none (the default). Per condition because a reaction means different things:
+  # on a mention it is "seen", on passive listening the session's own :eyes: means "I will reply".
+  # See SlackAcknowledgementJob.
+  def ack_reaction
+    configuration["ack_reaction"].presence if ack_reaction_condition?
+  end
+
+  # The types whose events can be Slack messages.
+  def ack_reaction_condition?
+    %w[slack mcp_event].include?(condition_type)
   end
 
   # Optional thread timestamp for new_message and bot_mention conditions. When
@@ -966,6 +986,10 @@ class TriggerCondition < ApplicationRecord
 
   # Human-readable description for any condition type
   def description
+    ack_reaction ? "#{base_description}, acknowledged with :#{ack_reaction}:" : base_description
+  end
+
+  def base_description
     case condition_type
     when "slack"
       case event_type
@@ -1324,6 +1348,54 @@ class TriggerCondition < ApplicationRecord
     end
   end
 
+  # Keep the acknowledgement across an edit that does not mention it: a client that does not know
+  # the setting (the iOS editor, an API caller) must not turn it off by saving something else. An
+  # `mcp_event` condition edited into one that cannot have it loses it.
+  def preserve_ack_reaction
+    return if new_record? || condition_type_changed?
+    return unless configuration.is_a?(Hash) && configuration_was.is_a?(Hash)
+    return if configuration.key?("ack_reaction") || !configuration_was.key?("ack_reaction")
+    return if condition_type == "mcp_event" && !slack_message_event?
+
+    configuration["ack_reaction"] = configuration_was["ack_reaction"]
+  end
+
+  # ":eyes:" is how people write an emoji; Slack's API takes "eyes". A blank stays in place until the
+  # save (#drop_blank_ack_reaction): taken out here, a second validation would read the clear as an
+  # omission and put the old value back.
+  def normalize_ack_reaction
+    return unless configuration.is_a?(Hash) && configuration.key?("ack_reaction")
+
+    name = configuration["ack_reaction"]
+    name = name.strip.delete_prefix(":").delete_suffix(":") if name.is_a?(String)
+    configuration["ack_reaction"] = name.presence || ""
+  end
+
+  def drop_blank_ack_reaction
+    return unless configuration.is_a?(Hash) && configuration.key?("ack_reaction")
+
+    configuration.delete("ack_reaction") if configuration["ack_reaction"].blank?
+  end
+
+  # Whether this `mcp_event` condition fires sessions on Slack messages.
+  def slack_message_event?
+    McpEvents::SlackMessage.message_posted?(mcp_event_server, mcp_event_name) && !serves_slack_passive?
+  end
+
+  def validate_ack_reaction
+    name = configuration["ack_reaction"]
+    return if name.blank?
+
+    if !(name.is_a?(String) && name.match?(ACK_REACTION_FORMAT))
+      errors.add(:configuration, "ack_reaction must be a Slack emoji name, such as eyes")
+    elsif name == SlackOutageMarker::REACTION
+      errors.add(:configuration, "ack_reaction cannot be #{name}: Zimmer adds and removes that one during an outage")
+    elsif condition_type == "mcp_event" && !slack_message_event?
+      errors.add(:configuration, "ack_reaction is only for an event that announces a Slack message (message_posted)" \
+                                 "#{'; with serves slack_passive, set it on the passive-listening Slack conditions' if serves_slack_passive?}")
+    end
+  end
+
   # Merge the Slack poller's cursors back in whenever the incoming configuration
   # omits them. Unlike the GitHub equivalent there is no scope-change branch that
   # drops them: every Slack cursor is keyed by channel or by thread, so a condition
@@ -1635,6 +1707,7 @@ class TriggerCondition < ApplicationRecord
     case condition_type
     when "slack"
       validate_slack_configuration
+      validate_ack_reaction
     when "schedule"
       validate_schedule_configuration
     when "ao_event"
@@ -1645,6 +1718,7 @@ class TriggerCondition < ApplicationRecord
       validate_github_configuration
     when "mcp_event"
       validate_mcp_event_configuration
+      validate_ack_reaction
     end
   end
 
