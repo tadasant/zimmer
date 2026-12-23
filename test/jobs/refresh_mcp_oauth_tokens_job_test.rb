@@ -504,47 +504,42 @@ class RefreshMcpOauthTokensJobTest < ActiveJob::TestCase
     assert_includes log_output, "Error refreshing"
   end
 
-  # The cron reads the HOST-GLOBAL stores only — Pi's and Codex's. Claude Code
+  # The cron reads the HOST-GLOBAL stores only. Claude Code
   # has none: its mcpOAuth map lives in each session's own CLAUDE_CONFIG_DIR
   # (issue #618), and McpOauthCredentialInjector reconciles from THAT store at
   # every spawn and follow-up. A session-less sweep has no Claude file to read,
   # and the one it used to read is a file nothing writes.
-  test "adopts a token Pi rotated, even though the cron has no session and no runtime" do
-    # The gap this closes: Pi refreshes MCP tokens mid-session exactly as Claude
-    # Code does, but the cron used to read only Claude Code's store. So a Pi
-    # rotation left the DB stale, and the next cron run burned the rotated-away
-    # refresh token against the provider's reuse detection — `invalid_grant`, and
-    # the credential dead until a human re-authorized it.
+  test "adopts a token a host-global runtime rotated, though the cron has no session and no runtime" do
+    # Reading no store would leave the DB stale, and the cron would present the
+    # rotated-away refresh token to the provider's reuse detection.
     credential = mcp_oauth_credentials(:expiring_soon)
     disable_other_refreshable_credentials!(credential)
 
-    rotated_expiry = (Time.current + 3.hours).to_i
-    entry = JSON.generate(
-      "serverUrl" => credential.server_url,
-      "tokens" => {
-        "accessToken" => "pi-fresh-access",
-        "refreshToken" => "pi-rotated-refresh",
-        "expiresAt" => rotated_expiry
-      },
-      "clientInfo" => { "clientId" => credential.client_id }
+    snapshot = RuntimeMcpTokenSnapshot.new(
+      access_token: "fresh-access", refresh_token: "rotated-refresh", expires_at: 3.hours.from_now
     )
-
-    # Pi keys its store by the bare server name, not the credential key — the
-    # cron has to ask each writer what its own entry is called.
-    account = "sha256-#{Digest::SHA256.hexdigest(credential.server_name)}"
-    PiMcpCredentialWriter.any_instance.stubs(:keyring_call).returns({ "ok" => true, "found" => false })
-    PiMcpCredentialWriter.any_instance.stubs(:keyring_call)
-      .with("read", account, timeout: PiMcpCredentialWriter::READ_TIMEOUT_SECONDS)
-      .returns({ "ok" => true, "found" => true, "value" => entry })
-
+    key = CodexMcpCredentialWriter.new.runtime_key_for(credential)
+    CodexMcpCredentialWriter.any_instance.stubs(:read_runtime_credentials).returns({ key => snapshot })
     McpOauthService.any_instance.expects(:post_form).never
 
     RefreshMcpOauthTokensJob.perform_now
 
     credential.reload
-    assert_equal "pi-rotated-refresh", credential.refresh_token
-    assert_equal "pi-fresh-access", credential.access_token
+    assert_equal "rotated-refresh", credential.refresh_token
+    assert_equal "fresh-access", credential.access_token
     assert credential.active?
+  end
+
+  test "a Pi credential store contributes nothing, so Zimmer refreshes the credential itself" do
+    credential = mcp_oauth_credentials(:expiring_soon)
+    disable_other_refreshable_credentials!(credential)
+    CodexMcpCredentialWriter.any_instance.stubs(:read_runtime_credentials).returns({})
+    PiMcpCredentialWriter.any_instance.expects(:keyring_call).never
+    response = token_endpoint_response(200, JSON.generate(access_token: "zimmer-fresh", expires_in: 3600))
+
+    stub_token_post(->(*) { response }) { RefreshMcpOauthTokensJob.perform_now }
+
+    assert_equal "zimmer-fresh", credential.reload.access_token
   end
 
   private

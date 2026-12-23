@@ -534,12 +534,12 @@ on every session spawn:
 - [`openai/codex#15122`](https://github.com/openai/codex/issues/15122) — credentials from `codex mcp
   login` don't persist across restarts.
 - [`openai/codex#17265`](https://github.com/openai/codex/issues/17265) — Codex won't use the stored
-  refresh token, so MCP calls fail with "Authorization required."
+  refresh token, so MCP calls fail with "Authorization required." Codex 0.146.0 does use it.
 
-So Zimmer refreshes the tokens itself every 30 minutes and re-writes them at spawn, so Codex never has
-to. It's a workaround for someone else's bugs, and it will need to be removed when they're fixed.
+So Zimmer refreshes the tokens itself every 30 minutes and re-writes them at spawn, so a session starts
+with a current one. It's a workaround for someone else's bugs, and it will need to be removed when they're fixed.
 
-### Pi takes a token by handoff, and cannot give one back
+### Pi is handed an access token, and Zimmer keeps the refresh token
 
 `PiMcpCredentialWriter` is the third writer, and it exists because an OAuth-credentialed MCP server
 was otherwise unusable on Pi. `pi-mcp-adapter` answers a connect to one with an instruction to run
@@ -553,12 +553,17 @@ the adapter imports it into the OS credential store and deletes the file, which 
 lifecycle rather than a leftover. Every field comes from `ResolvedMcpCredential`; nothing is
 synthesized.
 
-The handoff goes both ways. Zimmer gives Pi a token it already holds, and reads one Pi refreshed for
-itself back out of the credential store — Pi ships its own MCP OAuth client and rotates like Claude
-Code does, so the write half alone would leave a rotating provider's credential stale. See
-[capturing the token the runtime rotates](#capturing-the-token-the-runtime-rotates-write-back), and
-[the limitation that does remain](/limitations/#a-refreshed-mcp-oauth-token-does-not-reach-a-session-that-is-already-running)
-— nothing pushes a refreshed token into a session that is already running.
+The handoff goes one way, and it carries the **access token only**. The refresh token stays in
+Zimmer, which is the only party that refreshes a Pi session's credential: at every spawn and
+follow-up for a token within fifteen minutes of expiry, and from the job below. Pi could not
+use one dependably anyway: `pi-mcp-adapter` cannot refresh as the client Zimmer registered, and a
+provider that binds a refresh token to the client it was issued to refuses any other. It also means Pi cannot rotate the credential, so
+`PiMcpCredentialWriter#read_runtime_credentials` reads nothing back.
+
+The cost is that a token which expires **in the middle of a turn** is not replaced until the next
+one. The server answers `Re-authentication required` for the rest of that turn, and works again from
+the next prompt. See
+[limitations](/limitations/#a-refreshed-mcp-oauth-token-does-not-reach-a-session-that-is-already-running).
 
 ## Refresh
 
@@ -604,20 +609,19 @@ so a `429` or `5xx` there still logs at `ERROR` on the first attempt.
 ## Capturing the token the runtime rotates (write-back)
 
 Zimmer is not the only party that refreshes these tokens, and it cannot become the only one.
-**Claude Code and Pi both ship their own MCP OAuth client**: when an access token lapses
-mid-session they refresh it and write the new pair back — Claude Code to the `.credentials.json`
-inside its session's `CLAUDE_CONFIG_DIR`, Pi (`pi-mcp-adapter`) through an MCP-SDK OAuth provider whose
-`saveTokens` writes into the OS credential store. Notion (and other OAuth 2.1 servers) **rotate**
+**Claude Code and Codex each ship their own MCP OAuth client**: when an access token lapses
+mid-session they refresh it and write the new pair back — Claude Code to the `.credentials.json` inside
+its session's `CLAUDE_CONFIG_DIR`, Codex to `~/.codex/.credentials.json` (observed on 0.146.0).
+Notion (and other OAuth 2.1 servers) **rotate**
 refresh tokens — every refresh mints a new refresh token and revokes the prior one — so once
 either runtime refreshes, the refresh token in Zimmer's DB is already dead.
 
-Neither runtime can be told to *stop*. `pi-mcp-adapter`'s only relevant switch is `oauth: false`,
-which disables OAuth for the server outright rather than pinning the token Zimmer staged, and no
-environment variable narrows it; Claude Code exposes nothing either. So "Zimmer is the sole
-authority, runtime refresh disabled" is not a configuration that exists — **adopt-back is the
-design, not a workaround for one.** The ordering it needs is supplied by the adoption rule below
-rather than by a lock: only a strictly later access-token expiry is adopted, so the chain advances
-in one direction and a re-stamp of an older pair can never win.
+Zimmer has no switch that tells either to *stop*, so while a runtime holds a refresh token, "Zimmer is the
+sole authority" is not a configuration that exists — **adopt-back is the design, not a
+workaround for one.** The ordering it needs is supplied by the adoption rule below rather than by a
+lock: only a strictly later access-token expiry is adopted, so the chain advances in one direction and
+a re-stamp of an older pair can never win. Pi is outside all of this, because it is
+[handed no refresh token](#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token).
 
 `ClaudeMcpCredentialWriter#merge_preserving_fresher!` protects that fresher on-disk entry only while
 its paired access token is still valid. Across an idle gap longer than the access token's TTL (~1h
@@ -642,8 +646,8 @@ The reconciler runs in two places:
   session — so a session never injects (or re-auth-prompts against) a rotated-away token. It reads
   the store of *that session's* runtime.
 - **`RefreshMcpOauthTokensJob`**, before the cron refreshes each credential — so the cron adopts a
-  rotation instead of burning the stale DB token against the provider's reuse detection. Pi and
-  Codex only: their stores are host-global. Claude Code's is per session, and a session-less sweep
+  rotation instead of burning the stale DB token against the provider's reuse detection. Host-global
+  stores only, which in practice means Codex's. Claude Code's is per session, and a session-less sweep
   has no single file to read (`ClaudeMcpCredentialWriter.session_scoped_store?` is how it knows), so
   the injector's per-spawn pass is what captures a Claude session's rotation.
   The cron has no session and therefore no runtime, so it reads every registered runtime's
@@ -663,15 +667,11 @@ each writer answers in its own shape. The shared contract test asserts the two a
 because a writer whose key shapes disagree probes its store for something it never wrote and misses
 in silence.
 
-**How the store gets read** differs too, and the contract says which kind a writer is.
-`#enumerable_store?` is true for a runtime that keeps one readable file (Claude Code, Codex): the
-reconciler reads it once and serves every credential from that snapshot. It is false for Pi, whose
-entries live in the OS credential store addressed by `sha256(server_name)` with no listing — so
-`#read_runtime_credentials` takes the keys the caller wants and probes exactly those accounts
-through the adapter's own `mcp-keyring-helper.cjs`, memoized so a repeated key costs one probe. A
-store that cannot be reached is "nothing to adopt", never an error: an adoption probe is bounded at
-two seconds (tighter than the write and delete paths, because it is the only one that can be skipped
-without consequence) and a failure leaves Zimmer's own copy in place.
+**How the store gets read** is part of the contract too. `#enumerable_store?` is true for a runtime
+that keeps one readable file (Claude Code, Codex): the reconciler reads it once and serves every
+credential from that snapshot. A store that could only be addressed by key would answer false and be
+probed one key at a time; no registered runtime does. A store that cannot be reached is "nothing to
+adopt", never an error.
 
 **Two things are refused rather than adopted**, both of which would otherwise overwrite a live token
 with a dead one. A DB row with **no expiry** is not adopted over: a nil `expires_at` means the
@@ -679,9 +679,8 @@ provider issued no `expires_in`, the access token does not expire, and a non-exp
 runtime ever refreshes — so reading "the runtime recorded an expiry and we did not" as newer would
 let a stale on-disk pair land on top of a freshly authorized one. And an entry recorded against a
 **different server URL** is not this credential's, however its key matched: `server_name` is not
-unique across `McpOauthCredential` rows, so on Pi's name-keyed store a server whose URL changed
-leaves an old row probing the same account. `pi-mcp-adapter` draws the same line from its own side
-(`getAuthForUrl` returns nothing once the URL has moved).
+unique across `McpOauthCredential` rows, so in a name-keyed store a server whose URL changed
+leaves an old row probing the same entry.
 
 **Which store it reads**, for Claude Code, is the session's own. `ClaudeMcpCredentialWriter.for_session`
 points the writer at that session's `CLAUDE_CONFIG_DIR` — same keys, same adoption rule, one writer
@@ -692,15 +691,12 @@ revocation path reaches the revoking session's own store; a *different* session 
 keeps its copy until it ends, and gets a fresh directory next time. One gap remains and is named
 under [Limitations](/limitations/#an-mcp-token-rotated-on-a-claude-sessions-last-turn-is-not-captured).
 
-Codex is the one runtime with nothing to adopt: it is written-not-trusted (Zimmer rewrites its store
-every spawn and Codex does not refresh MCP tokens itself), so reconciling against it is a harmless
-no-op rather than an exception to carve out.
+Pi is the one runtime with nothing to adopt. Its writer answers an empty hash, so reconciling against
+it is a harmless no-op rather than an exception to carve out.
 
 **What adoption is not is a push.** Credentials are injected at spawn, and nothing writes a
 refreshed token into a session that is already running — nor would it take effect if it did.
-`pi-mcp-adapter` memoizes each server's auth entry in a process-local cache and drops it only when
-its own provider rejects an access token, so a mid-session write is invisible to the live process
-until it next hits a 401 — at which point it re-reads and picks up the newer token anyway. Adoption
+`pi-mcp-adapter`, for one, memoizes each server's auth entry in a process-local cache. Adoption
 is therefore periodic: every spawn, and every 30 minutes from cron. That is early enough that
 nothing goes stale, because the cron never presents a rotated-away token; it is not a push. See
 [limitations](/limitations/#a-refreshed-mcp-oauth-token-does-not-reach-a-session-that-is-already-running).

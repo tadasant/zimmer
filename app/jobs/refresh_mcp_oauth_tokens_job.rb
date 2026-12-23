@@ -273,14 +273,14 @@ class RefreshMcpOauthTokensJob < ApplicationJob
   #
   # **Every** runtime, not just the session's or just Claude Code's. An
   # McpOauthCredential row is runtime-agnostic — one row per server config — but
-  # each runtime keeps its own copy, and both Claude Code and Pi refresh MCP
-  # tokens mid-session. This job has no session and therefore no runtime, so
+  # each runtime keeps its own copy, and a runtime that holds a refresh token can
+  # refresh mid-session. This job has no session and therefore no runtime, so
   # reading only one store is how a rotation performed by a session on another
   # runtime gets burned: the cron presents the rotated-away DB token, the
   # provider's reuse detection answers `invalid_grant`, and the credential is
-  # dead until a human re-authorizes it. Codex is written-not-trusted (see
-  # CodexMcpCredentialWriter) so its store never holds anything newer, which
-  # makes including it a no-op rather than an exception to carve out.
+  # dead until a human re-authorizes it. Pi is handed no refresh token, so its
+  # writer answers {} and including it is a no-op rather than an exception to
+  # carve out.
   #
   # Order does not matter. Adoption requires a strictly later access-token
   # expiry than the DB row *currently* holds, so each store is compared against
@@ -313,9 +313,7 @@ class RefreshMcpOauthTokensJob < ApplicationJob
   # a reconciler over THAT session's writer.
   # Reading is lazy inside the reconciler, so a
   # listable store (Codex) is read once for the whole run however many
-  # credentials ask. Pi's is probed per key, and its keys are server names,
-  # so it costs one `node` spawn per distinct server — bounded by the throttle on
-  # #credentials_needing_refresh rather than by the size of the table.
+  # credentials ask.
   def runtime_reconcilers
     @runtime_reconcilers ||= RuntimeRegistry.mcp_credential_writer_classes
       .reject(&:session_scoped_store?)

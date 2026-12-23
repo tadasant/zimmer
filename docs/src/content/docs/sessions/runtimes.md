@@ -345,10 +345,10 @@ Either way each is worth knowing before you route real work to Pi.
   the transcript for proxy-tool signals, and an absent signal is indistinguishable from a server
   nothing called. See [Known
   limitations](/limitations/#a-pi-sessions-mcp-status-pills-go-green-or-stay-grey--never-red).
-- **A refreshed MCP OAuth token does not reach a Pi session that is already running.** Pi ships its
-  own MCP OAuth client and refreshes mid-session, and Zimmer adopts that rotation back — but at the
-  next spawn or the next cron run, not into the live process, which memoizes the entry until its own
-  provider rejects it. See [MCP server OAuth](/auth/mcp-oauth/#capturing-the-token-the-runtime-rotates-write-back)
+- **A refreshed MCP OAuth token does not reach a Pi session that is already running.** Pi is
+  handed an access token and no refresh token, so one that expires in the middle of a turn is replaced
+  at the next prompt, not before. See
+  [MCP server OAuth](/auth/mcp-oauth/#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token)
   and [Known limitations](/limitations/#a-refreshed-mcp-oauth-token-does-not-reach-a-session-that-is-already-running).
 - **The spot concurrency ceiling does not count Pi, and never pauses it.** That ceiling, and every
   pause and preemption path, filter on `agent_runtime = 'claude_code'`, because they price a running

@@ -350,7 +350,7 @@ backwards and a session's real history is thrown away; leave it unimplemented an
 6. Prompt contribution → register in `RuntimePromptContribution.for`.
 7. Config post-processor.
 8. MCP credential writer — the whole contract, not just `#write!`. If the runtime refreshes
-   MCP OAuth tokens itself (Claude Code and Pi both do), `#read_runtime_credentials` is what
+   MCP OAuth tokens itself (Claude Code does), `#read_runtime_credentials` is what
    keeps a rotating provider's credential alive, and `#enumerable_store?` /
    `#runtime_key_for` say how it is addressed. See
    [MCP OAuth](/auth/mcp-oauth/#capturing-the-token-the-runtime-rotates-write-back).

@@ -702,6 +702,30 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
     assert status["notion"][:credential_valid]
   end
 
+  # Zimmer is the only party that refreshes a Pi session's credential, so every
+  # spawn after the access token expired has to stage a fresh one.
+  test "a Pi session whose access token expired is staged a refreshed one, without the refresh token" do
+    mcp_oauth_credentials(:notion).update!(
+      expires_at: 5.minutes.ago, refresh_token: "zimmer-held-refresh", credential_key: notion_credential_key
+    )
+    injector = McpOauthCredentialInjector.new(mock_pi_session([ "notion" ]), working_directory: @working_directory)
+    response = Net::HTTPOK.new("1.1", "200", "OK")
+    response.define_singleton_method(:body) do
+      JSON.generate(access_token: "refreshed-access", refresh_token: "rotated-refresh", expires_in: 3600)
+    end
+
+    ServersConfig.stub(:find, ->(name) { name == "notion" ? notion_server_config : nil }) do
+      sent = stub_token_post(response) { injector.inject_credentials! }
+      assert_equal "zimmer-held-refresh", sent[:refresh_token], "Zimmer sends the refresh token itself"
+    end
+
+    staged = File.read(Dir.glob(File.join(ENV["MCP_OAUTH_DIR"], "*", "tokens.json")).sole)
+    assert_equal "refreshed-access", JSON.parse(staged).dig("tokens", "accessToken")
+    assert_not_includes staged, "zimmer-held-refresh"
+    assert_not_includes staged, "rotated-refresh"
+    assert_equal "rotated-refresh", mcp_oauth_credentials(:notion).reload.refresh_token
+  end
+
   # Neither of the two paths above may raise for ANY registered runtime — the
   # generalization of the bug, so a runtime added later with a nil
   # mcp_credential_writer_class fails here rather than in production.
@@ -1106,8 +1130,7 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
     mock_session_on(servers, runtime: "claude_code")
   end
 
-  # A session stub on Pi, whose bundle has no mcp_credential_writer_class at all
-  # — the runtime the injector must degrade for rather than raise on.
+  # A session stub on Pi, which is handed an access token and no refresh token.
   def mock_pi_session(servers)
     mock_session_on(servers, runtime: "pi")
   end

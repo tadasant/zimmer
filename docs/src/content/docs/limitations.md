@@ -2751,7 +2751,7 @@ every server `pending` for that turn, correctly: nothing connected, because noth
 | MCP — `${VAR}` secret-injected stdio | ✅ works | 16 tools listed, `airtable_list_bases` returned 69 bases |
 | MCP — strad-proxied HTTP (bearer header) | ✅ works | `strad-fetch` scraped a page; `remote-fs-screenshots` listed 42 directories |
 | MCP — Zimmer's auto-injected `zimmer-self-session` | ✅ works | 7 tools listed, `get_session` returned the session |
-| MCP — OAuth-credentialed | ✅ works | Token verified on the wire as `Authorization: Bearer`. Adopting back a token Pi refreshed is implemented and demonstrated end-to-end against a real OS credential store, driving the adapter's own keyring helper — not yet observed on a live Pi session, because it needs a provider to rotate. What does not work is pushing a refreshed token into an *already-running* session (below) |
+| MCP — OAuth-credentialed | ✅ works | Token verified on the wire as `Authorization: Bearer`. Pi is handed the access token only, and Zimmer refreshes it at the next spawn. What does not work is pushing a refreshed token into an *already-running* session (below) |
 | Per-server MCP status (`mcp_servers_status`) | ✅ works, green-or-grey | `PiMcpStatusDetector` mines the transcript; was permanently `pending` before it. Never reports red (below) |
 | Skills | ✅ works | `air prepare pi` installs them into `.pi/skills/` — the one artifact `adapter-pi` handles natively |
 | AIR hooks | ✅ works | Live `pi 0.84.4` + `@tadasant/pi-hooks@0.2.0`: the reminder hook rewrote a `bash` tool result the model then read, and so did a hook speaking only Claude Code's dialect (below) |
@@ -2807,50 +2807,36 @@ means the handover happened.
 
 ### A refreshed MCP OAuth token does not reach a session that is already running
 
-🟡 Zimmer is not the only party that refreshes these tokens, and it cannot become
-the only one. **Claude Code and Pi both ship their own MCP OAuth client**, and both refresh an
-access token that lapses mid-session — Claude Code writes the new pair to
-`~/.claude/.credentials.json`, Pi's `pi-mcp-adapter` hands the MCP SDK a provider whose
-`saveTokens` writes it into the OS credential store. Against a provider that rotates refresh
-tokens, either one leaves Zimmer's DB holding a token the provider has revoked.
+🟡 Credentials are written at spawn, and nothing pushes a newer one into a live process. What that
+costs depends on what the runtime was handed.
 
-The obvious-sounding fix — turn the runtime's refresh off and make Zimmer the sole
-authority — **has no switch to throw.** `pi-mcp-adapter`'s only relevant configuration is
-`oauth: false`, which disables OAuth for the server outright rather than pinning the token
-Zimmer staged, and no environment variable narrows it (`supportsOAuth` in `mcp-auth-flow.ts`).
-Claude Code exposes nothing either. So Zimmer **adopts back** instead:
+**Pi is handed the access token and no refresh token**
+([why](/auth/mcp-oauth/#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token)). A token that
+expires in the middle of a turn takes its server with it: calls answer `Re-authentication required`
+until the turn ends, and the next prompt stages a refreshed token. A spawn refreshes anything within
+fifteen minutes of expiry, so this needs a single turn that outlasts what is left of the token.
+
+**Claude Code ships its own MCP OAuth client**, and refreshes an access token that lapses mid-session
+into its session's own `.credentials.json`. Against a provider that rotates refresh tokens, that
+leaves Zimmer's DB holding a token the provider has revoked. Claude Code has no switch that turns this
+off, so Zimmer **adopts back** instead:
 [`McpOauthRuntimeReconciler`](/auth/mcp-oauth/#capturing-the-token-the-runtime-rotates-write-back)
-reads each runtime's store before Zimmer refreshes or injects, and takes a strictly newer pair
-into the DB. That is a real ordering, not a coin-flip between two writers: only a *later
-access-token expiry* is adopted, so the chain advances in one direction and a re-stamp of an
-older pair can never win. Codex is the one runtime with no problem to solve — it does not
-refresh MCP tokens itself, so its store never holds anything newer.
+reads the runtime's store before Zimmer refreshes or injects, and takes a strictly newer pair into the
+DB. Only a *later access-token expiry* is adopted, so the chain advances in one direction and a
+re-stamp of an older pair can never win.
 
 What remains is the **push**, and it is the half that is not achievable today rather than the
 half nobody wrote:
 
-- **A running session would not see it.** `pi-mcp-adapter` memoizes each server's auth entry in
-  a process-local `authEntryCache`, and only drops it when its own provider rejects an access
-  token. Writing a fresh token into the credential store under a live Pi process therefore
-  changes nothing until that process next hits a 401 — at which point it re-reads and picks the
-  new token up anyway. Shipping a push would look like it worked and mostly would not, which is
-  the precise failure shape this area keeps producing. (There is an undocumented
-  `PI_MCP_ADAPTER_DISABLE_AUTH_CACHE=1` that turns the memo off; relying on a private test knob
-  to make a feature correct is a worse trade than not having the feature.)
+- **A running Pi session would not see it.** `pi-mcp-adapter` memoizes each server's auth entry in a
+  process-local `authEntryCache`, and only drops it when its own provider rejects an access token.
+  (There is an undocumented `PI_MCP_ADAPTER_DISABLE_AUTH_CACHE=1` that turns the memo off; relying on
+  a private test knob to make a feature correct is a worse trade than not having the feature.)
 - **Adoption is therefore periodic, not instantaneous.** A rotation is captured at the next
   moment Zimmer looks: every spawn (`McpOauthCredentialInjector`) and every 30 minutes
-  (`RefreshMcpOauthTokensJob`, which reads *every* runtime's store because it has no session and
+  (`RefreshMcpOauthTokensJob`, which reads every host-global store because it has no session and
   so no runtime). That is early enough that nothing goes stale, because the cron never presents a
   rotated-away token — it is not early enough to call it a push.
-- **Pi's store is probed, not listed.** After import the entries live in the OS credential store,
-  addressed by `sha256(server_name)` with no enumeration, so
-  `PiMcpCredentialWriter#read_runtime_credentials` answers only for keys it is handed and `{}` for
-  a bare "list everything". Every caller wants a named credential, so this costs nothing — but a
-  future caller that genuinely wants an inventory of Pi's store cannot have one.
-- **A credential store that will not answer degrades to "nothing to adopt".** The read runs
-  `node mcp-keyring-helper.cjs` with a 5-second budget; an image without the extension, or a store
-  that hangs, is logged and skipped rather than failing the spawn or the cron. In that window
-  Zimmer keeps using its own copy, which is the pre-existing behavior, not a regression.
 
 A second, smaller edge falls out of the import path. The adapter reads the credential
 store **before** the plaintext file and deletes the file unread when it finds an entry there, so
