@@ -385,7 +385,7 @@ class McpOauthController < ApplicationController
   def reinject_and_resume(session, server_name)
     working_directory = session.working_directory
     injector = McpOauthCredentialInjector.new(session, working_directory: working_directory)
-    injector.inject_credentials!
+    injector.inject_credentials!(live: true)
     injector.clear_runtime_needs_auth_cache([ server_name ])
     McpOauthResumeService.new(session, authorized_server: server_name).call
   rescue => e
@@ -429,12 +429,15 @@ class McpOauthController < ApplicationController
     # cannot disagree: the credential is one-shot exactly when no refresh token
     # survives this exchange.
     #
-    # Only a refresh token issued to the SAME client carries over. A refresh token
+    # Only a refresh token issued to the SAME client, by the same token endpoint,
+    # carries over. A refresh token
     # belongs to the client it was issued to, so after a client change (a new DCR
     # registration, or a server moving onto Zimmer's hosted client identity) the
     # old one would be sent as the new client and refused, and that refusal
     # discards it anyway.
-    carried_over = credential.client_id == pending_flow.client_id ? credential.refresh_token : nil
+    same_issuer = credential.client_id == pending_flow.client_id &&
+      credential.token_endpoint == pending_flow.token_endpoint
+    carried_over = same_issuer ? credential.refresh_token : nil
     refresh_token = tokens["refresh_token"].presence || carried_over
 
     credential.update!(

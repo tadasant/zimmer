@@ -212,7 +212,7 @@ class McpOauthResumeService
     McpOauthCredentialInjector.new(
       session,
       working_directory: session.working_directory
-    ).inject_credentials!
+    ).inject_credentials!(live: true)
   rescue => e
     Rails.logger.warn(
       "[McpOauthResumeService] Could not re-inject credentials for " \

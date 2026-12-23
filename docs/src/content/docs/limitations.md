@@ -2813,8 +2813,7 @@ costs depends on what the runtime was handed.
 **Codex and Pi are handed the access token and no refresh token**
 ([which runtime gets what](/auth/mcp-oauth/#which-runtime-is-handed-a-refresh-token)), and so is Claude
 Code for a server whose authorization server Zimmer could not pin. A token that
-expires in the middle of a turn takes its server with it: calls answer `Re-authentication required`
-until the turn ends, and the next prompt stages a refreshed token. A spawn refreshes anything within
+expires in the middle of a turn takes its server with it: calls fail as unauthorized until the turn ends, and the next prompt stages a refreshed token. A spawn refreshes anything within
 fifteen minutes of expiry, so this needs a single turn that outlasts what is left of the token.
 
 **Claude Code ships its own MCP OAuth client**, and refreshes an access token that lapses mid-session

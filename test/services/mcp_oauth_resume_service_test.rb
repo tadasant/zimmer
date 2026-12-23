@@ -599,7 +599,7 @@ class McpOauthResumeServiceTest < ActiveJob::TestCase
 
   test "re-authorizing a server a running session uses records a reconnect notice instead of doing nothing" do
     session = live_session(status: :running)
-    McpOauthCredentialInjector.any_instance.expects(:inject_credentials!).once
+    McpOauthCredentialInjector.any_instance.expects(:inject_credentials!).with(live: true).once
 
     assert_no_enqueued_jobs do
       assert_equal :reconnect_pending,

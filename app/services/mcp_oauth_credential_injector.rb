@@ -111,8 +111,10 @@ class McpOauthCredentialInjector
   # Merges with existing credentials in ~/.claude/.credentials.json.
   # Returns the path to the credentials file, or nil if no credentials are needed.
   #
+  # @param live [Boolean] true when a CLI process may already be running for the
+  #   session, rather than about to start (RuntimeMcpCredentialWriter#write!)
   # @return [String, nil] Path to the credentials file, or nil if none written
-  def inject_credentials!
+  def inject_credentials!(live: false)
     return nil if mcp_servers.blank?
 
     # Asked before anything is resolved, not after: resolving a credential needs
@@ -122,9 +124,8 @@ class McpOauthCredentialInjector
     return nil unless credential_store?
 
     credentials = collect_credentials
+    path = credential_writer.write!(working_directory: working_directory, credentials: credentials, live: live)
     return nil if credentials.empty?
-
-    path = credential_writer.write!(working_directory: working_directory, credentials: credentials)
 
     # A token we just wrote stays invisible while the runtime's "needs auth" memo
     # still names the server — Claude Code skips the connection outright rather

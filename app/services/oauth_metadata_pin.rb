@@ -24,6 +24,10 @@ class OauthMetadataPin
   MISSING_TTL = 10.minutes
   MISSING = ""
 
+  # Seconds, for connecting and for reading. This runs on the way to a spawn, and
+  # doing without the pin costs far less than waiting for it.
+  FETCH_TIMEOUT = 3
+
   def self.url_for(token_endpoint, oauth: McpOauthService.new)
     return nil unless HttpsTokenEndpoint.secure?(token_endpoint)
 
@@ -32,7 +36,7 @@ class OauthMetadataPin
     return cached.presence unless cached.nil?
 
     url = candidates(token_endpoint).find do |candidate|
-      document = oauth.fetch_json(candidate)
+      document = oauth.fetch_json(candidate, timeout: FETCH_TIMEOUT)
       document.is_a?(Hash) && document["token_endpoint"] == token_endpoint
     end
     Rails.cache.write(cache_key, url || MISSING, expires_in: url ? FOUND_TTL : MISSING_TTL)

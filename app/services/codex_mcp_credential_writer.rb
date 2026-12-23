@@ -97,7 +97,7 @@ class CodexMcpCredentialWriter
   # @param working_directory [String] the session clone (unused by Codex)
   # @param credentials [Array<ResolvedMcpCredential>]
   # @return [String, nil] path to the credentials file, or nil if none written
-  def write!(working_directory:, credentials:)
+  def write!(working_directory:, credentials:, live: false)
     return nil if credentials.blank?
 
     codex_credentials = credentials.each_with_object({}) do |credential, hash|

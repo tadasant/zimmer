@@ -617,16 +617,20 @@ that expires in the middle of a turn.
 | Claude Code | Yes, when Zimmer has pinned the authorization server | Claude Code renews it |
 | Claude Code, no pin | No | The server is lost until the next prompt |
 | Codex | No | The server is lost until the next prompt |
+| Any, on [Zimmer's hosted client identity](#zimmers-own-client-identity-cimd-and-private_key_jwt) | No | The server is lost until the next prompt |
 | Pi | No ([why](#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token)) | The server is lost until the next prompt |
 
 **The pin** is `oauth.authServerMetadataUrl` in the session's `.mcp.json`, [Claude Code's
 setting](https://code.claude.com/docs/en/mcp#override-oauth-metadata-discovery) for which
-authorization server metadata to use. `ClaudeMcpCredentialWriter` writes it on every spawn, in the same
-step that stages the credential, and stages the refresh token only if the pin is in the file.
+authorization server metadata to use. `ClaudeMcpCredentialWriter` writes it whenever the config has been
+prepared for a spawn, in the same step that stages the credential, and stages the refresh token only if
+the pin is in the file. That step also drops a refresh token the session holds for any other server. A
+credential re-staged into a session that may be running (after **Authorize**) adds no pin, because that
+process has already read its config.
 
 `OauthMetadataPin` finds the URL from the credential's own `token_endpoint`: it reads the two
 well-known documents on that endpoint's origin and accepts one only if it names exactly that endpoint.
-A hit is cached for 30 days and a miss for ten minutes. An authorization server that publishes its
+Each request gets three seconds. A hit is cached for 30 days and a miss for ten minutes. An authorization server that publishes its
 metadata under a path, or on another origin than its token endpoint, cannot be pinned this way. When a
 server goes without, the log says which one: `No authorization server pin for: <server>`.
 
@@ -714,8 +718,8 @@ revocation path reaches the revoking session's own store; a *different* session 
 keeps its copy until it ends, and gets a fresh directory next time. One gap remains and is named
 under [Limitations](/limitations/#an-mcp-token-rotated-on-a-claude-sessions-last-turn-is-not-captured).
 
-Codex and Pi have nothing to adopt. Pi's writer answers an empty hash, and a Codex entry carries no
-refresh token, which is never adopted. Reconciling against either is a harmless no-op.
+Codex and Pi are given nothing to rotate. Pi's writer answers an empty hash. A Codex entry carries no
+refresh token and is not adopted, unless it is one staged before Zimmer withheld it, which still is.
 
 **What adoption is not is a push.** Credentials are injected at spawn, and nothing writes a
 refreshed token into a session that is already running — nor would it take effect if it did.

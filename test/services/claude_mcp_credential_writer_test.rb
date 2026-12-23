@@ -114,6 +114,47 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
     assert_not_includes File.read(@credentials_file), "refresh-token-123"
   end
 
+  test "write! into a live session counts only a pin that is already there" do
+    entry = { "url" => "https://mcp.notion.com/v1/mcp" }
+    write_mcp_config("notion" => entry)
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ], live: true)
+    assert_not_includes File.read(@credentials_file), "refresh-token-123"
+    assert_equal({ "notion" => entry }, read_mcp_config, "a running CLI has already read its config")
+
+    write_mcp_config("notion" => entry.merge("oauth" => { "authServerMetadataUrl" => METADATA_URL }))
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ], live: true)
+    assert_includes File.read(@credentials_file), "refresh-token-123"
+  end
+
+  test "write! decides per server, whatever else is in the config" do
+    write_mcp_config(
+      "notion" => { "url" => "https://mcp.notion.com/v1/mcp", "oauth" => "not a hash" },
+      "other" => { "url" => "https://other.example.com/mcp" }
+    )
+    other = resolved_credential(server_name: "@team/other", server_url: "https://other.example.com/mcp",
+      credential_key: "other|1", refresh_token: "other-refresh", token_endpoint: "https://unconfirmed.example.com/token")
+    scoped = resolved_credential(server_name: "@team/notion")
+
+    @writer.write!(working_directory: @working_directory, credentials: [ scoped, other ])
+
+    entries = JSON.parse(File.read(@credentials_file))["mcpOAuth"]
+    assert_equal "refresh-token-123", entries.dig("notion|abc123", "refreshToken")
+    assert_not entries["other|1"].key?("refreshToken")
+    assert_equal({ "authServerMetadataUrl" => METADATA_URL }, read_mcp_config.dig("notion", "oauth"))
+  end
+
+  test "an empty batch before a spawn drops leftover refresh tokens, and a live one leaves them" do
+    left_over = { "mcpOAuth" => { "gone|1" => { "serverName" => "gone", "accessToken" => "a", "refreshToken" => "r" } } }
+    File.write(@credentials_file, JSON.generate(left_over))
+
+    assert_nil @writer.write!(working_directory: @working_directory, credentials: [], live: true)
+    assert_equal left_over, JSON.parse(File.read(@credentials_file))
+
+    assert_nil @writer.write!(working_directory: @working_directory, credentials: [])
+    assert_equal({ "serverName" => "gone", "accessToken" => "a" },
+      JSON.parse(File.read(@credentials_file)).dig("mcpOAuth", "gone|1"))
+  end
+
   test "write! logs which server went without a refresh token, and no token" do
     write_mcp_config("notion" => { "url" => "https://mcp.notion.com/v1/mcp" })
     lines = []
@@ -132,10 +173,14 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
   test "write! drops a refresh token an earlier turn left when it stages none" do
     expires_ms = (2.hours.from_now.to_f * 1000).to_i
     File.write(@credentials_file, JSON.generate("mcpOAuth" => { "notion|abc123" => {
-      "accessToken" => "newer-access", "refreshToken" => "left-over-refresh", "expiresAt" => expires_ms
+      "serverName" => "notion", "accessToken" => "newer-access", "refreshToken" => "left-over-refresh",
+      "expiresAt" => expires_ms
     } }))
+    lines = []
+    Rails.logger.stubs(:warn).with { |line| lines << line }
 
     @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+    assert lines.one? { |line| line.include?("Dropped a refresh token newer than Zimmer's for: notion") }
 
     entry = JSON.parse(File.read(@credentials_file)).dig("mcpOAuth", "notion|abc123")
     assert_equal "newer-access", entry["accessToken"]

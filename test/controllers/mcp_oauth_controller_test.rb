@@ -142,7 +142,7 @@ class McpOauthControllerTest < ActionDispatch::IntegrationTest
   test "a re-authorization that omits the refresh token keeps the stored one" do
     McpOauthCredential.create!(
       server_name: "server-a", server_url: CONFIG_A[:url], credential_key: @key_a,
-      client_id: "test-client", access_token: "old", token_endpoint: "https://a.example.com/oauth/token",
+      client_id: "test-client", access_token: "old", token_endpoint: "https://server-a.example.com/oauth/token",
       refresh_token: "issued-on-first-consent", expires_at: 1.hour.from_now
     )
     flow = pending_flow_for("server-a", CONFIG_A, state: "reconsent-a")
@@ -167,7 +167,7 @@ class McpOauthControllerTest < ActionDispatch::IntegrationTest
   test "a re-authorization as a different client does not carry the old refresh token over" do
     McpOauthCredential.create!(
       server_name: "server-a", server_url: CONFIG_A[:url], credential_key: @key_a,
-      client_id: "old-client", access_token: "old", token_endpoint: "https://a.example.com/oauth/token",
+      client_id: "old-client", access_token: "old", token_endpoint: "https://server-a.example.com/oauth/token",
       refresh_token: "issued-to-old-client", expires_at: 1.hour.from_now
     )
     flow = pending_flow_for("server-a", CONFIG_A, state: "reconsent-new-client")
@@ -180,6 +180,21 @@ class McpOauthControllerTest < ActionDispatch::IntegrationTest
     assert_equal "test-client", credential.client_id
     assert_nil credential.refresh_token
     assert credential.refresh_token_unsupported?
+  end
+
+  test "a re-authorization at a different token endpoint does not carry the old refresh token over" do
+    McpOauthCredential.create!(
+      server_name: "server-a", server_url: CONFIG_A[:url], credential_key: @key_a,
+      client_id: "test-client", access_token: "old", token_endpoint: "https://before.example.com/oauth/token",
+      refresh_token: "issued-by-another-endpoint", expires_at: 1.hour.from_now
+    )
+    flow = pending_flow_for("server-a", CONFIG_A, state: "reconsent-new-endpoint")
+
+    stub_token_exchange(token_response) do
+      get mcp_oauth_callback_path, params: { state: flow.state, code: "auth-code" }
+    end
+
+    assert_nil McpOauthCredential.for_credential_key(@key_a).first.refresh_token
   end
 
   # Re-authorizing against a server that has since started issuing refresh
@@ -272,7 +287,7 @@ class McpOauthControllerTest < ActionDispatch::IntegrationTest
     # The injector's filesystem work is covered by its own tests; here we assert
     # the controller stops dead-ending and actually drives re-injection + resume.
     reinject = sequence("reinject")
-    McpOauthCredentialInjector.any_instance.expects(:inject_credentials!).once.in_sequence(reinject)
+    McpOauthCredentialInjector.any_instance.expects(:inject_credentials!).with(live: true).once.in_sequence(reinject)
     McpOauthCredentialInjector.any_instance
       .expects(:clear_runtime_needs_auth_cache).with([ "server-a" ]).once.in_sequence(reinject)
 

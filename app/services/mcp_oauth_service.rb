@@ -438,12 +438,12 @@ class McpOauthService
   end
 
   # Fetches JSON from a URL with timeout
-  def fetch_json(url)
+  def fetch_json(url, timeout: REQUEST_TIMEOUT)
     uri = URI(url)
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = uri.scheme == "https"
-    http.open_timeout = REQUEST_TIMEOUT
-    http.read_timeout = REQUEST_TIMEOUT
+    http.open_timeout = timeout
+    http.read_timeout = timeout
 
     request = Net::HTTP::Get.new(uri.request_uri)
     request["Accept"] = "application/json"

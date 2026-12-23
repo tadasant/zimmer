@@ -23,6 +23,7 @@ class McpOauthRefreshLiveTest < ActiveSupport::TestCase
 
   setup do
     skip "set MCP_OAUTH_E2E=1 to run the live MCP OAuth tests" unless ENV["MCP_OAUTH_E2E"] == "1"
+    skip "on macOS the CLIs read the login Keychain" if RUBY_PLATFORM.include?("darwin")
 
     @root = Dir.mktmpdir("mcp-oauth-live")
     @clone = File.join(@root, "clone").tap { |path| FileUtils.mkdir_p(path) }
@@ -240,7 +241,7 @@ class McpOauthRefreshLiveTest < ActiveSupport::TestCase
     http.createServer(authorization("other", document(METADATA === "same_issuer" ? pinned : other, other)))
       .listen(Number(OTHER), "127.0.0.1");
     https.createServer({ key: readFileSync(DIR + "/key.pem"), cert: readFileSync(DIR + "/cert.pem") },
-      authorization("pinned", document(pinned, pinned))).listen(Number(PINNED));
+      authorization("pinned", document(pinned, pinned))).listen(Number(PINNED), "127.0.0.1");
     const own = METADATA === "own_document";
     http.createServer(handle((req, body, send) => {
       if (req.url.startsWith("/.well-known/oauth-protected-resource"))

@@ -87,19 +87,23 @@ class ClaudeMcpCredentialWriter
   # Claude Code refreshes with the server that pin names. Without one the session
   # gets the access token alone, and Zimmer refreshes it at the next spawn.
   #
+  # Before a spawn, a refresh token the file holds for any other server is dropped
+  # too, so an empty batch is still worth a call.
+  #
   # @param working_directory [String] the session clone, whose `.mcp.json` is pinned
   # @param credentials [Array<ResolvedMcpCredential>]
+  # @param live [Boolean] whether a CLI process may already be running. It has
+  #   loaded its config, so nothing is pinned and only an existing pin counts.
   # @return [String, nil] path to the credentials file, or nil if none written
-  def write!(working_directory:, credentials:)
-    return nil if credentials.blank?
-
-    pinned = pin_authorization_servers(working_directory, credentials)
+  def write!(working_directory:, credentials:, live: false)
+    credentials = Array(credentials)
+    pinned = pin_authorization_servers(working_directory, credentials, live: live)
     log_unpinned(credentials, pinned)
-    credentials = credentials.map do |credential|
-      pinned.include?(credential.server_name) ? credential : credential.with(refresh_token: nil)
-    end
+    keep_refresh_tokens_for(credentials, pinned) unless live
+    return nil if credentials.empty?
 
     claude_credentials = credentials.each_with_object({}) do |credential, hash|
+      credential = credential.with(refresh_token: nil) unless pinned.include?(credential.server_name)
       hash[credential.credential_key] = claude_credential_entry(credential)
     end
 
@@ -276,35 +280,79 @@ class ClaudeMcpCredentialWriter
   # server metadata to use. A value already in the file is replaced, because the
   # file is in the clone and the agent can edit it.
   #
-  # Runs after the config is written and before the CLI starts, on every spawn, so
-  # a config that was regenerated is pinned again.
+  # Every step that writes the config is followed by an injection, so a config that
+  # was regenerated is pinned again before the CLI reads it.
+  #
+  # The URLs are resolved first, so that the file is read and replaced with nothing
+  # slow in between.
   #
   # @return [Array<String>] the server names whose entry carries a pin
-  def pin_authorization_servers(working_directory, credentials)
-    refreshable = credentials.select { |credential| credential.refresh_token.present? }
+  def pin_authorization_servers(working_directory, credentials, live:)
+    urls = credentials.select { |credential| credential.refresh_token.present? }.filter_map do |credential|
+      url = OauthMetadataPin.url_for(credential.token_endpoint)
+      [ credential, url ] if url
+    end
     path = File.join(working_directory.to_s, McpJsonConfigFormat::MCP_CONFIG_FILENAME)
-    file_system = RealFileSystemAdapter.new
-    return [] if refreshable.empty? || working_directory.blank? || !file_system.exists?(path)
+    return [] if urls.empty? || working_directory.blank? || !File.exist?(path)
 
-    config = JSON.parse(file_system.read(path))
+    config = JSON.parse(SessionUid::PathGuard.read(path))
     servers = config[McpJsonConfigFormat::SERVERS_KEY] || {}
     changed = false
 
-    pinned = refreshable.select do |credential|
+    pinned = urls.select do |credential, url|
       entry = servers[ArtifactIdentity.short_id(credential.server_name)]
       next false unless entry.is_a?(Hash) && entry["url"] == credential.server_url
-      url = OauthMetadataPin.url_for(credential.token_endpoint)
-      next false unless url
 
-      entry["oauth"] = (entry["oauth"] || {}).merge("authServerMetadataUrl" => url)
+      oauth = entry["oauth"].is_a?(Hash) ? entry["oauth"] : {}
+      next true if oauth["authServerMetadataUrl"] == url
+      next false if live
+
+      entry["oauth"] = oauth.merge("authServerMetadataUrl" => url)
       changed = true
     end
 
-    file_system.write(path, JSON.pretty_generate(config)) if changed
-    pinned.map(&:server_name)
+    SessionUid::PathGuard.replace(path, JSON.pretty_generate(config)) if changed
+    pinned.map { |credential, _url| credential.server_name }
   rescue StandardError => e
     Rails.logger.warn "[ClaudeMcpCredentialWriter] Could not pin authorization servers: #{e.class}"
     []
+  end
+
+  # Drops the refresh token from every entry in the file but the pinned ones.
+  #
+  # The injector has already adopted a pair the CLI rotated (McpOauthRuntimeReconciler),
+  # so what is dropped is normally a copy. An entry newer than what Zimmer holds means
+  # that adoption did not happen, which is worth a line of its own: the credential may
+  # need authorizing again.
+  def keep_refresh_tokens_for(credentials, pinned)
+    kept = credentials.select { |credential| pinned.include?(credential.server_name) }.map(&:credential_key)
+    held = credentials.index_by(&:credential_key)
+
+    with_credential_store_lock do
+      data = read_credentials_from_file
+      entries = data["mcpOAuth"]
+      next unless entries.is_a?(Hash)
+
+      dropped = entries.select { |key, entry| entry.is_a?(Hash) && entry.key?("refreshToken") && kept.exclude?(key) }
+      next if dropped.empty?
+
+      newer = dropped.select { |key, entry| newer_than_held?(entry, held[key]) }
+      dropped.each { |key, entry| entries[key] = entry.except("refreshToken") }
+      write_json_atomically(credentials_path, data)
+
+      if newer.any?
+        Rails.logger.warn "[ClaudeMcpCredentialWriter] Dropped a refresh token newer than Zimmer's for: " \
+          "#{newer.values.filter_map { |entry| entry['serverName'] }.join(', ')}"
+      end
+    end
+  rescue StandardError => e
+    Rails.logger.warn "[ClaudeMcpCredentialWriter] Could not drop unpinned refresh tokens: #{e.class}"
+  end
+
+  def newer_than_held?(entry, credential)
+    return false if credential&.expires_at.nil? || entry["expiresAt"].nil?
+
+    millis_to_time(entry["expiresAt"]) > credential.expires_at
   end
 
   # The one place that says a server went without a refresh token, so that how

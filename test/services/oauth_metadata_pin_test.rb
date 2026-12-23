@@ -14,14 +14,14 @@ class OauthMetadataPinTest < ActiveSupport::TestCase
   end
 
   test "answers the document on the token endpoint's own origin that names that endpoint" do
-    @oauth.expects(:fetch_json).with(OAUTH_URL).once.returns({ "token_endpoint" => TOKEN_ENDPOINT })
+    @oauth.expects(:fetch_json).with(OAUTH_URL, timeout: 3).once.returns({ "token_endpoint" => TOKEN_ENDPOINT })
 
     2.times { assert_equal OAUTH_URL, OauthMetadataPin.url_for(TOKEN_ENDPOINT, oauth: @oauth) }
   end
 
   test "falls back to the OpenID Connect document" do
-    @oauth.stubs(:fetch_json).with(OAUTH_URL).returns(nil)
-    @oauth.stubs(:fetch_json).with(OIDC_URL).returns({ "token_endpoint" => TOKEN_ENDPOINT })
+    @oauth.stubs(:fetch_json).with(OAUTH_URL, timeout: 3).returns(nil)
+    @oauth.stubs(:fetch_json).with(OIDC_URL, timeout: 3).returns({ "token_endpoint" => TOKEN_ENDPOINT })
 
     assert_equal OIDC_URL, OauthMetadataPin.url_for(TOKEN_ENDPOINT, oauth: @oauth)
   end
@@ -36,7 +36,7 @@ class OauthMetadataPinTest < ActiveSupport::TestCase
     @oauth.stubs(:fetch_json).returns(nil)
     assert_nil OauthMetadataPin.url_for(TOKEN_ENDPOINT, oauth: @oauth)
 
-    @oauth.stubs(:fetch_json).with(OAUTH_URL).returns({ "token_endpoint" => TOKEN_ENDPOINT })
+    @oauth.stubs(:fetch_json).with(OAUTH_URL, timeout: 3).returns({ "token_endpoint" => TOKEN_ENDPOINT })
     assert_nil OauthMetadataPin.url_for(TOKEN_ENDPOINT, oauth: @oauth)
 
     travel(OauthMetadataPin::MISSING_TTL + 1.second) do

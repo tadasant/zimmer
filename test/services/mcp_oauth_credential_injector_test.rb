@@ -612,7 +612,7 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
       captured = nil
       fake_writer = Object.new
       fake_writer.define_singleton_method(:credential_key_for) { |name, config| McpOauthCredential.compute_credential_key(name, config) }
-      fake_writer.define_singleton_method(:write!) do |working_directory:, credentials:|
+      fake_writer.define_singleton_method(:write!) do |working_directory:, credentials:, live:|
         captured = credentials
         "/tmp/fake-credentials.json"
       end
@@ -702,6 +702,20 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
     assert status["notion"][:credential_valid]
   end
 
+  test "each credential reaches the writer with the token endpoint it was issued by" do
+    credential = mcp_oauth_credentials(:notion)
+    credential.update!(expires_at: 1.hour.from_now, credential_key: notion_credential_key)
+    written = nil
+    ClaudeMcpCredentialWriter.any_instance.stubs(:write!).with { |**arguments| written = arguments }
+
+    ServersConfig.stub(:find, ->(name) { name == "notion" ? notion_server_config : nil }) do
+      McpOauthCredentialInjector.new(mock_claude_session([ "notion" ]), working_directory: @working_directory).inject_credentials!
+    end
+
+    assert_equal credential.token_endpoint, written[:credentials].sole.token_endpoint
+    assert_not written[:live]
+  end
+
   # Zimmer is the only party that refreshes a Pi session's credential, so every
   # spawn after the access token expired has to stage a fresh one.
   test "a Pi session whose access token expired is staged a refreshed one, without the refresh token" do
@@ -761,7 +775,7 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
       cleared = nil
       fake_writer = Object.new
       fake_writer.define_singleton_method(:credential_key_for) { |name, config| McpOauthCredential.compute_credential_key(name, config) }
-      fake_writer.define_singleton_method(:write!) { |working_directory:, credentials:| "/tmp/fake-credentials.json" }
+      fake_writer.define_singleton_method(:write!) { |working_directory:, credentials:, live:| "/tmp/fake-credentials.json" }
       fake_writer.define_singleton_method(:clear_needs_auth_cache) { |names| cleared = names; names }
 
       injector = McpOauthCredentialInjector.new(mock_session, working_directory: @working_directory)
@@ -786,7 +800,7 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
 
       fake_writer = Object.new
       fake_writer.define_singleton_method(:credential_key_for) { |name, config| McpOauthCredential.compute_credential_key(name, config) }
-      fake_writer.define_singleton_method(:write!) { |working_directory:, credentials:| "/tmp/fake-credentials.json" }
+      fake_writer.define_singleton_method(:write!) { |working_directory:, credentials:, live:| "/tmp/fake-credentials.json" }
       fake_writer.define_singleton_method(:clear_needs_auth_cache) { |_names| raise "cache boom" }
 
       injector = McpOauthCredentialInjector.new(mock_session, working_directory: @working_directory)
@@ -804,7 +818,7 @@ class McpOauthCredentialInjectorTest < ActiveSupport::TestCase
     written = nil
     fake_writer = Object.new
     fake_writer.define_singleton_method(:credential_key_for) { |name, config| McpOauthCredential.compute_credential_key(name, config) }
-    fake_writer.define_singleton_method(:write!) { |working_directory:, credentials:| written = credentials; "/tmp/fake-credentials.json" }
+    fake_writer.define_singleton_method(:write!) { |working_directory:, credentials:, live:| written = credentials; "/tmp/fake-credentials.json" }
     fake_writer.define_singleton_method(:clear_needs_auth_cache) { |names| names }
 
     with_oauth_client_identity do

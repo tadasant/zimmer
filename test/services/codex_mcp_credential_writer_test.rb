@@ -83,6 +83,16 @@ class CodexMcpCredentialWriterTest < ActiveSupport::TestCase
     assert_equal [], entry["scopes"]
   end
 
+  test "write! replaces an entry that carries a refresh token with one that does not" do
+    File.write(@credentials_file, JSON.generate("notion|abc123" => { "refresh_token" => "from-before" }))
+
+    with_credentials_path(@credentials_file) do
+      @writer.write!(working_directory: "/clone", credentials: [ resolved_credential(credential_key: "notion|abc123") ])
+    end
+
+    assert_not JSON.parse(File.read(@credentials_file))["notion|abc123"].key?("refresh_token")
+  end
+
   test "write! omits expires_at when absent" do
     credential = resolved_credential(
       credential_key: "noexpiry|def456",
