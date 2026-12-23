@@ -18,14 +18,16 @@ class SlackFastRouteDecision < ApplicationRecord
   # pending             shadow row written with the router; the decision job has not run yet
   # delivered           deliver mode: the message was queued into chosen_session
   # chosen              shadow mode: the model chose chosen_session; nothing was delivered
+  # chosen_finished     either mode: the model chose a session that has finished. The fast route does not
+  #                     reopen sessions, so nothing is delivered and the router handles the message
   # abstained           the model chose no session, or not confidently enough
-  # no_candidates       no live session in the thread could take the message; no model call
+  # no_candidates       no live or lately finished session in the thread could take it; no model call
   # model_unavailable   the model could not be asked (no key) or did not answer in time
   # target_unavailable  deliver mode: the chosen session stopped taking follow-ups, or the message
   #                     was already delivered by another fire
   # unreadable          shadow mode: the message could not be read, from the router's record of it or
   #                     from Slack, so the model was not asked
-  OUTCOMES = %w[pending delivered chosen abstained no_candidates model_unavailable target_unavailable unreadable].freeze
+  OUTCOMES = %w[pending delivered chosen chosen_finished abstained no_candidates model_unavailable target_unavailable unreadable].freeze
 
   # right       the choice was where the message belonged
   # wrong       it was not; corrected_session is where it belonged, when the router named one
@@ -48,7 +50,7 @@ class SlackFastRouteDecision < ApplicationRecord
   validates :channel_id, :message_ts, :thread_ts, presence: true
 
   # Rows whose choice can still be judged: a session was chosen, or the model abstained.
-  scope :awaiting_verdict, -> { where(verdict: nil, outcome: %w[delivered chosen abstained]) }
+  scope :awaiting_verdict, -> { where(verdict: nil, outcome: %w[delivered chosen chosen_finished abstained]) }
 
   # Replies a passive listener heard, scored and never delivered. Rows from before the column was
   # added are all addressed ones.
@@ -61,7 +63,8 @@ class SlackFastRouteDecision < ApplicationRecord
   end
 
   # Counts by outcome and by verdict over the last +window+, for /health and get_system_health. They are
-  # the replies deliver could act on; `passive` holds the same counts for the ones it never does.
+  # the replies deliver could act on; `passive` holds the same counts for the ones it never does. A choice
+  # of a finished session is judged apart (`finished_verdicts`), since deliver would not act on it.
   def self.summary(window: 7.days)
     recent = where(created_at: window.ago..)
     { window_days: (window / 1.day).round, **counts(recent.addressed), passive: counts(recent.passive) }
@@ -72,7 +75,8 @@ class SlackFastRouteDecision < ApplicationRecord
     {
       total: recent.count,
       outcomes: recent.group(:outcome).count,
-      verdicts: recent.where.not(verdict: nil).group(:verdict).count,
+      verdicts: recent.where.not(verdict: nil).where.not(outcome: "chosen_finished").group(:verdict).count,
+      finished_verdicts: recent.where(outcome: "chosen_finished").where.not(verdict: nil).group(:verdict).count,
       median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2]
     }
   end

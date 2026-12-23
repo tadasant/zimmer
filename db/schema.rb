@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_221500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1680,6 +1680,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "event_type"
+    t.jsonb "finished_ids", default: [], null: false
     t.index ["channel_id", "message_ts"], name: "index_slack_fast_route_decisions_on_channel_id_and_message_ts"
     t.index ["channel_id", "message_ts"], name: "index_slack_fast_route_decisions_one_delivery", unique: true, where: "((outcome)::text = 'delivered'::text)"
     t.index ["chosen_session_id"], name: "index_slack_fast_route_decisions_on_chosen_session_id"

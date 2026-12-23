@@ -68,7 +68,7 @@ module SlackFastRoute
       when "delivered"
         others = direct - [ chosen ]
         others.empty? ? [ "unchecked", nil ] : [ "wrong", others.first ]
-      when "chosen"
+      when "chosen", "chosen_finished"
         return [ "no_route", nil ] if reached.empty?
         return [ "right", nil ] if reached.include?(chosen)
         # Handed to the owner router, whose forward is not on record: it may have gone to the chosen

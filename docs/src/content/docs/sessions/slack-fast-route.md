@@ -53,7 +53,8 @@ Anything else falls through to the router, unchanged.
 
 ## What the model sees, and why gathering it is free
 
-The candidates are the live sessions whose metadata names the thread. Routers record
+The candidates are the live sessions, and [lately finished ones](#finished-sessions), whose metadata names
+the thread. Routers record
 `slack_channel_id` and `slack_thread_ts` on every child they start off Slack, and a router a Slack fire
 started carries the thread in its own metadata: the same keys the router's own duplicate check
 ("search 0") finds a thread's owner by. Each candidate is labelled `router` (it runs on the router
@@ -71,18 +72,29 @@ TypeSafe gets less: no prompts, and only messages that came from Slack. See
 
 Then it reads the new message and who wrote it. The candidates' text and the message each sit inside
 marked blocks it is told are data, not instructions. Nothing is fetched from Slack or generated at
-message time: the read is one query over the live sessions (a handful of rows) plus the latest human
+message time: the read is a few queries over the thread's sessions (a handful of rows) plus the latest human
 message for each candidate, so the model call is the only real cost.
 
 Every reply in a thread starts a router stamped with the thread, so a busy thread has several live
 routers at once. Only the thread's owner is offered: the router its root message started, or failing
-that the oldest. The others are passing through.
+that the oldest one that started a session in the thread. The others are passing through, even when one
+of them is the only router still live.
 
 The model is a setting: the `slack_fast_route` feature of [Decision models](/sessions/decision-models/).
 Unset, it is the OpenAI chat model Live Mode uses, with the same `LIVE_OPENAI_API_KEY`, or the one
 `SLACK_FAST_ROUTE_MODEL` names. TypeSafe's Jev is the alternative, and either can be the challenger to the
 other. The call gets 2 seconds to connect and 6 to answer, and no tools: a model talked into a wrong answer
 can only pick a wrong session from the list, never act.
+
+### Finished sessions
+
+Workers archive themselves when they are done, and the router reopens one when a reply continues its work. So
+the model is also offered up to three workers from the thread that finished in the last four days, marked as
+finished. Without them it would have to choose between the wrong sessions, or say none fits.
+
+The fast route never reopens a session. Picking a finished one delivers nothing, in either mode, and the
+router handles the message. Those picks are still judged, and counted apart from the ones deliver would
+act on, so the health card shows whether reopening would have been right.
 
 ## When the model is not sure, or nothing fits
 
@@ -152,8 +164,9 @@ confidence, how long the model took, and the outcome.
 | --- | --- |
 | `delivered` | Deliver mode: queued into the chosen session |
 | `chosen` | Shadow mode: the model picked a session; nothing was delivered |
+| `chosen_finished` | The model picked a session that has finished. The fast route does not reopen sessions, so the router handles the message |
 | `abstained` | No pick, or not confident enough |
-| `no_candidates` | No live session in the thread could take it; the model was not asked |
+| `no_candidates` | No live or lately finished session in the thread could take it; the model was not asked |
 | `model_unavailable` | The model could not be asked or did not answer |
 | `target_unavailable` | The chosen session stopped taking follow-ups, or another fire already delivered the message |
 | `pending` | Shadow mode: the decision job has not run yet |

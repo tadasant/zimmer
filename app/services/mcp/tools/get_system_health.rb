@@ -387,15 +387,20 @@ module Mcp
         end
         passive = if route.dig(:passive, :total).to_i.positive?
           [ "  - passive replies, never delivered: #{route[:passive][:total]}. Outcomes: #{counts.call(route[:passive][:outcomes])}. " \
-            "Verdicts: #{counts.call(route[:passive][:verdicts])}." ]
+            "Verdicts: #{counts.call(route[:passive][:verdicts])}#{finished_choices(route[:passive])}." ]
         end
         model = route[:model] ? " Model: `#{route[:model]}`#{", challenger `#{route[:challenger]}`" if route[:challenger]}." : ""
         [
           "- **Slack fast route:** #{route[:status].message}#{model} Outcomes: #{counts.call(route[:outcomes])}. " \
-          "Verdicts: #{counts.call(route[:verdicts])}#{latency}.",
+          "Verdicts: #{counts.call(route[:verdicts])}#{finished_choices(route)}#{latency}.",
           *passive,
           *models
         ]
+      end
+
+      def finished_choices(counts)
+        verdicts = counts[:finished_verdicts].to_h
+        "; finished sessions chosen, left to the router: #{verdicts.map { |key, count| "#{key} #{count}" }.join(', ')}" if verdicts.any?
       end
 
       def decision_model_error(row)

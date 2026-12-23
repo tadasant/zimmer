@@ -66,6 +66,58 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert(found.all? { |candidate| candidate.role == "worker" })
   end
 
+  test "a worker that finished lately is offered as finished, and choosing it is not a delivery" do
+    finished = thread_session(fixture: :archived, channel: CHANNEL, thread_ts: THREAD, title: "Find a flat")
+    finished.update_columns(archived_at: 1.hour.ago)
+    candidates = SlackFastRoute::Candidates.for(reply)
+    assert_equal [ finished.id ], candidates.map(&:id)
+
+    requests = stub_fast_model(answer: { session_id: finished.id, confidence: 0.95 })
+    result = SlackFastRoute::Decider.new.decide(reply, candidates)
+    assert_equal [ "chosen_finished", finished.id ], [ result.outcome, result.session_id ]
+    assert_includes requests.sole[:messages].last[:content], "Session #{finished.id} (worker, finished"
+
+    finished.update_columns(archived_at: 5.days.ago)
+    assert_empty SlackFastRoute::Candidates.for(reply), "too old to reopen"
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    finished.update_columns(archived_at: 1.hour.ago, metadata: { "agent_root_key" => "zimmer-orchestrator" })
+    assert_empty SlackFastRoute::Candidates.for(reply), "a finished router only passed the message on"
+  end
+
+  test "finished means finished when the message arrived, whatever the router has done since" do
+    session = thread_session(fixture: :needs_input, channel: CHANNEL, thread_ts: THREAD)
+    arrived = 5.minutes.ago
+    finished = -> { SlackFastRoute::Candidates.for(reply, as_of: arrived).sole.finished? }
+
+    assert_not finished.call
+    session.update_columns(metadata: session.metadata.to_h.merge("unarchived_at" => 1.minute.ago.iso8601))
+    assert finished.call, "the router reopened it for this message"
+    session.update_columns(metadata: session.metadata.to_h.merge("unarchived_at" => 1.hour.ago.iso8601))
+    assert_not finished.call, "reopened before the message"
+    session.update_columns(status: Session.statuses[:archived], archived_at: 1.minute.ago)
+    assert_not finished.call, "it was still working when the message arrived"
+  end
+
+  test "the routers earlier replies left behind do not crowd out a finished worker" do
+    worker = thread_session(fixture: :archived, channel: CHANNEL, thread_ts: THREAD)
+    worker.update_columns(archived_at: 1.day.ago)
+    row = worker.attributes.except("id", "slug", "archived_at", "metadata", "search_vector")
+    25.times { |i| Session.insert!(row.merge("session_id" => SecureRandom.uuid, "archived_at" => i.minutes.ago, "metadata" => { "agent_root_key" => "@local/zimmer-orchestrator" })) }
+
+    assert_equal [ worker.id ], SlackFastRoute::Candidates.for(reply).map(&:id)
+  end
+
+  test "a lone router that is only passing through is not offered" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    passing = thread_session(fixture: :waiting, channel: CHANNEL, thread_ts: THREAD,
+      metadata: { "agent_root_key" => "zimmer-orchestrator", SlackOutageMarker::TS_KEY => "1799000050.000100" })
+    assert_empty SlackFastRoute::Candidates.for(reply)
+
+    child = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD)
+    child.update_columns(parent_session_id: passing.id)
+    assert_equal [ passing.id, child.id ].sort, SlackFastRoute::Candidates.for(reply).map(&:id).sort, "it started the work here, so it owns the thread"
+  end
+
   test "a thread named by its permalink counts, a number that merely shares the prefix does not" do
     by_url = sessions(:needs_input)
     by_url.update_columns(mcp_servers: [ "slack-zimmer" ],
@@ -79,7 +131,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   test "a router in the thread is offered as one, and excluded sessions are not offered" do
     router = thread_session(fixture: :needs_input, channel: CHANNEL, thread_ts: THREAD,
-      metadata: { "agent_root_key" => "zimmer-orchestrator" })
+      metadata: { "agent_root_key" => "zimmer-orchestrator", SlackOutageMarker::TS_KEY => THREAD })
     AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
     worker = thread_session(fixture: :running, channel: CHANNEL, thread_ts: THREAD)
 
@@ -421,6 +473,32 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     summary = SlackFastRouteDecision.summary
     assert_equal [ 1, { "right" => 1 } ], summary.values_at(:total, :verdicts), "the headline is what deliver could act on"
     assert_equal [ 1, { "no_route" => 1 } ], summary[:passive].values_at(:total, :verdicts)
+  end
+
+  test "a finished session either model picks is left out of the comparison for both" do
+    live, finished = sessions(:running), sessions(:needs_input)
+    row = decision(outcome: "chosen", chosen: live, router: router_at_rest)
+    row.update!(verdict: "wrong", corrected_session: finished, finished_ids: [ finished.id ])
+    ledger(row, "s_#{finished.id}", primary: ledger(row, "s_#{live.id}"), provider: "typesafe", model: "jev-1.16.0")
+
+    assert_equal [ 0, 0 ], SlackFastRoute::ModelComparison.summary.map { |r| r[:judged] }
+    assert_equal({ "wrong" => 1 }, SlackFastRouteDecision.summary[:verdicts], "the primary would have misdelivered it, and the headline says so")
+  end
+
+  test "a finished session's verdict is judged, and counted apart from the ones deliver would act on" do
+    finished = sessions(:needs_input)
+    router = router_at_rest
+    row = decision(outcome: "chosen_finished", chosen: finished, router: router)
+    row.update!(finished_ids: [ finished.id ])
+    ledger(row, "s_#{finished.id}")
+    SessionUncleLink.create!(session: finished, uncle_session: router, source: "follow_up")
+
+    SlackFastRoute::Scorer.run
+
+    assert_equal "right", row.reload.verdict
+    summary = SlackFastRouteDecision.summary
+    assert_equal [ {}, { "right" => 1 } ], summary.values_at(:verdicts, :finished_verdicts)
+    assert_equal 0, SlackFastRoute::ModelComparison.summary.sole[:judged]
   end
 
   test "the summary counts the week's outcomes and verdicts" do

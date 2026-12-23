@@ -24,6 +24,8 @@
 #   delivered, whichever switches are on.
 # - Only into a session that is already working in that thread, still live (`accepts_follow_up?`),
 #   and has a Slack server, so it can answer in the thread itself (Candidates).
+# - A finished session is offered to the model too, because most replies continue one. Choosing it
+#   delivers nothing (`chosen_finished`): reopening it is the router's to do.
 # - Only as a queued message, the way a burst is folded into a session (EnqueuedMessage drains it at
 #   the next turn boundary, or at once when the session is idle). It never starts, reopens,
 #   interrupts or archives a session, and never posts in Slack.
@@ -108,8 +110,10 @@ module SlackFastRoute
   # carried, scoped (`@local/zimmer-orchestrator`) or bare.
   def router_root?(name)
     bare = name.to_s.split("/").last
-    ([ AgentRootsConfig.router_root_name ] + AgentRootsConfig::ROUTER_ROOT_NAMES).include?(bare)
+    router_roots.include?(bare)
   end
+
+  def router_roots = ([ AgentRootsConfig.router_root_name ] + AgentRootsConfig::ROUTER_ROOT_NAMES).map { |name| name.to_s.split("/").last }.compact.uniq
 
   # Before the fire's transaction, because it may call the model. In deliver mode this is the whole
   # decision; in shadow mode the decision is left to SlackFastRouteDecisionJob, after the router
@@ -236,6 +240,7 @@ module SlackFastRoute
     {
       chosen_session_id: choice.session_id,
       candidate_ids: choice.candidate_ids,
+      finished_ids: choice.finished_ids,
       confidence: choice.confidence,
       reason: choice.reason,
       model: choice.model,
