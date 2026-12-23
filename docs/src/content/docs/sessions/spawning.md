@@ -321,9 +321,34 @@ model does not take is refused when it is set, not passed through. The levels an
 ```bash
 codex exec --json --dangerously-bypass-approvals-and-sandbox \
   --cd <working_dir> [-m MODEL] \
-  --output-last-message <wd>/codex_last_message.txt [-i image]... \
-  -   # prompt on stdin
+  --output-last-message <wd>/codex_last_message.txt \
+  -c 'projects={"<working_dir>"={trust_level="trusted"}}' \
+  -c features.unbounded_connection_retries=false \
+  -c features.sleep_tool=false \
+  -c tools.experimental_request_user_input.enabled=false \
+  -c features.omit_skill_descriptions=false \
+  -c features.mcp_lazy_stdio_startup=false \
+  [-i image]... -   # prompt on stdin
 ```
+
+The `-c` settings keep Codex behaving the way Zimmer needs, on start and on resume, without writing to
+the shared `CODEX_HOME`:
+
+- **`projects`** trusts the working directory, and the clone's root when that is another folder. Codex reads a project's `.codex/config.toml`, which is
+  where the session's MCP servers are, only for a trusted project. Otherwise it starts without them
+  and only a warning says so.
+- **`unbounded_connection_retries`** would have Codex wait for as long as the API cannot be reached.
+  Off, the turn fails and Zimmer's own retry takes over.
+- **`sleep_tool`** would let the model put its own turn to sleep for up to twelve hours, holding a
+  worker thread.
+- **`experimental_request_user_input`** would let the model ask a question through a Codex prompt that
+  nobody sees in an unattended run.
+- **`omit_skill_descriptions`** would tell the model each skill's name but not when to use it.
+- **`mcp_lazy_stdio_startup`** would leave a server with a cached tool list unstarted, and Zimmer reads
+  a server as connected from its startup line.
+
+Bumping the pinned Codex means checking this list again: `codex features list` on both versions shows
+which defaults moved.
 
 **Pi:**
 

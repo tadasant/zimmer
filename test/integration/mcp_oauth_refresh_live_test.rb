@@ -40,7 +40,8 @@ class McpOauthRefreshLiveTest < ActiveSupport::TestCase
       Process.kill("KILL", @pid)
       Process.waitpid(@pid)
     end
-    FileUtils.remove_entry(@root) if @root && File.exist?(@root)
+    # Best-effort: a CLI can leave a helper behind that is still writing here.
+    FileUtils.rm_rf(@root) if @root
   end
 
   SERVER_METADATA.each do |metadata|
@@ -133,7 +134,8 @@ class McpOauthRefreshLiveTest < ActiveSupport::TestCase
       url = "#{@url}"
     TOML
     env = { "CODEX_HOME" => codex_home, "SSL_CERT_FILE" => File.join(@root, "ca.pem") }
-    run_cli(env, ENV.fetch("CODEX_BIN", "codex"), "exec", "--skip-git-repo-check", "hello")
+    run_cli(env, ENV.fetch("CODEX_BIN", "codex"), "exec", "--skip-git-repo-check",
+      "-c", "features.unbounded_connection_retries=false", "hello")
   end
 
   def stage(writer, access_token:, expires_at:)

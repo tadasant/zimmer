@@ -312,10 +312,10 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
   # Claude gets it from `MCP_TIMEOUT` on the agent process, which reaches every
   # server Claude spawns. Codex has no such variable: it reads a per-server
   # `startup_timeout_sec` out of the `[mcp_servers.*]` table and otherwise
-  # applies its own default. Measured against the pinned
-  # `@openai/codex@0.146.0`, that default is 30 seconds — a hanging stdio server
-  # delays the first model request by 29.9s over the no-server baseline, and
-  # writing `startup_timeout_sec = 5` moves the same measurement to 5.1s.
+  # applies its own default. That is 30 seconds, measured on `@openai/codex@0.146.0`
+  # and the same in 0.178.0's source: a hanging stdio server delays the first model
+  # request by 29.9s over the no-server baseline, and writing
+  # `startup_timeout_sec = 5` moves the same measurement to 5.1s.
   #
   # Thirty seconds is not obviously too little, which is exactly why it is worth
   # closing before it bites: #pin_npx_caches_to_clone! guarantees that a fresh
@@ -327,7 +327,7 @@ class CodexConfigTomlPostProcessor < RuntimeConfigPostProcessor
   # Codex is the one runtime where a SHORTER declared budget does what a catalog
   # author means by it. `startup_timeout_sec` is scoped to the startup and the
   # tool budget is a separate `tool_timeout_sec` (both are fields of
-  # `RawMcpServerConfig` in the pinned 0.146.0 binary), so a fast server
+  # `RawMcpServerConfig`), so a fast server
   # declaring 15 fails fast here without capping its own tool calls — which is
   # exactly what the same 15 would do on Pi, and why Pi only lengthens. Claude
   # cannot shorten one server's at all

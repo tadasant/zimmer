@@ -10,7 +10,7 @@
 #
 # == The stream ==
 #
-# Verified against codex-cli 0.146.0 (the version in the Zimmer base image), one
+# Verified against codex-cli 0.146.0 and 0.178.0, one
 # JSON object per line:
 #
 #   {"type":"thread.started","thread_id":"01a07412-4d9a-78f0-aad9-2cde1bf7586e"}

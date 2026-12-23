@@ -344,7 +344,7 @@ broker does not solve that. What the runtimes would allow, from reading their sh
 - **Pi** (`pi-mcp-adapter` 2.32.1): a `headers` or `bearerToken` value starting with `!` is run as
   a command on each connection. `requestHeadersCommand` runs before every request. AIR's Pi adapter
   emits neither today.
-- **Codex** (0.146.0): no header command. Its streamable-HTTP client can refresh OAuth tokens it
+- **Codex** (as read in 0.146.0): no header command. Its streamable-HTTP client can refresh OAuth tokens it
   obtained itself (`codex mcp login`), and `bearer_token_env_var` is read once, at start.
 
 So Claude and Pi could fetch a fresh child from Zimmer on reconnect, through a helper that calls a

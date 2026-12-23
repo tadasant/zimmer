@@ -267,6 +267,7 @@ class CodexRuntimeAdapter
     cmd = [ "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--cd", working_dir ]
     cmd << "-m" << model if model.present?
     cmd << "--output-last-message" << last_message_path(working_dir)
+    append_run_settings(cmd, working_dir)
     append_images(cmd, images)
     cmd << PROMPT_FROM_STDIN
     cmd
@@ -284,9 +285,51 @@ class CodexRuntimeAdapter
     cmd = [ "codex", "exec", "resume", session_id, "--json", "--dangerously-bypass-approvals-and-sandbox" ]
     cmd << "-m" << model if model.present?
     cmd << "--output-last-message" << last_message_path(working_dir)
+    append_run_settings(cmd, working_dir)
     append_images(cmd, images)
     cmd << PROMPT_FROM_STDIN if prompt.present?
     cmd
+  end
+
+  # Settings every run needs, passed as `-c` so they hold for this run alone and
+  # nothing is recorded in the shared CODEX_HOME.
+  #
+  # `projects`: Codex reads a project's own config.toml, and so the session's MCP
+  # servers, only for a project it trusts; for any other it starts without them and
+  # says so in a warning. Zimmer wrote that config. The clone's root is named beside
+  # the working directory because a repository can carry a config of its own there.
+  # The table form, because a `-c` key is split on dots and a path has them.
+  #
+  # `features.unbounded_connection_retries`: with it on, a Codex that cannot reach
+  # the API waits for as long as that lasts, holding its worker thread and looking
+  # busy. Off, the turn fails and CodexRetryStrategy retries it.
+  #
+  # `features.sleep_tool`: with it on, the model can put its own turn to sleep, for
+  # up to twelve hours, holding the thread the same way.
+  #
+  # `tools.experimental_request_user_input`: with it on, the model can ask its user a
+  # question through a Codex prompt that an unattended run shows to nobody.
+  #
+  # `features.omit_skill_descriptions`: with it on, the model is told a skill's name
+  # and not its description, which is the part that says when to use it.
+  #
+  # `features.mcp_lazy_stdio_startup`: with it on, a server whose tools Codex has
+  # cached is not started until one is called, and CodexMcpStatusDetector reads a
+  # server as connected from its startup line.
+  def append_run_settings(cmd, working_dir)
+    trusted = [ working_dir, clone_root(working_dir) ].compact.uniq
+    cmd << "-c" << "projects={#{trusted.map { |path| "#{path.to_json}={trust_level=\"trusted\"}" }.join(",")}}"
+    cmd << "-c" << "features.unbounded_connection_retries=false"
+    cmd << "-c" << "features.sleep_tool=false"
+    cmd << "-c" << "tools.experimental_request_user_input.enabled=false"
+    cmd << "-c" << "features.omit_skill_descriptions=false"
+    cmd << "-c" << "features.mcp_lazy_stdio_startup=false"
+  end
+
+  # The nearest directory at or above `working_dir` that holds a `.git`, or nil.
+  def clone_root(working_dir)
+    Pathname.new(working_dir).ascend { |path| return path.to_s if @file_system.exists?(path.join(".git").to_s) }
+    nil
   end
 
   # Append a `-i <path>` flag for each provided image. Codex reads the image from
