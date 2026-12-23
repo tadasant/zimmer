@@ -1762,6 +1762,7 @@ breaking one cannot hold up the rest.
 | `github-actions` | the workflows |
 | `docker` | the dev container's Ruby, patch releases only |
 | `terraform` | the DigitalOcean provider, when a release falls outside `~> 2.43` |
+| `swift` | the iOS app's packages, through the `Package.resolved` inside `Zimmer.xcodeproj` |
 
 The file's header lists what is left out and why. The main gap is `Dockerfile.base`: Dependabot cannot
 read its Ruby version or the Codex, Pi CLI and AIR CLI versions, so those move by hand. An update that would
