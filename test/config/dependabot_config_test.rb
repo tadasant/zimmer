@@ -21,7 +21,7 @@ class DependabotConfigTest < ActiveSupport::TestCase
 
     missing = lockfiles.reject do |path|
       # Dependabot is given the directory that holds the .xcodeproj, not the one inside it.
-      directory = "/#{File.dirname(path).sub(%r{/?[^/]+\.xcodeproj/.*}, "").delete_prefix(".")}"
+      directory = File.expand_path(File.dirname(path).sub(%r{/?[^/]+\.xcodeproj/.*}, ""), "/")
       covered?(LOCKFILES.fetch(File.basename(path)), directory)
     end
     assert_empty missing, "add these to .github/dependabot.yml"
@@ -34,9 +34,11 @@ class DependabotConfigTest < ActiveSupport::TestCase
   end
 
   test "security updates are grouped wherever a lockfile holds many packages" do
-    %w[bundler npm].each do |ecosystem|
-      entry = ENTRIES.find { |candidate| candidate["package-ecosystem"] == ecosystem }
-      assert(entry["groups"].values.any? { |group| group["applies-to"] == "security-updates" }, ecosystem)
+    entries = ENTRIES.select { |entry| %w[bundler npm].include?(entry["package-ecosystem"]) }
+    assert_not_empty entries
+    entries.each do |entry|
+      assert(entry["groups"].values.any? { |group| group["applies-to"] == "security-updates" },
+             "#{entry["package-ecosystem"]} #{entry["directory"]}")
     end
   end
 
