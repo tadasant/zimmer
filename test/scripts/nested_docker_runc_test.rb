@@ -163,11 +163,46 @@ class NestedDockerRuncTest < ActiveSupport::TestCase
     assert_match(/no container pid/, out)
   end
 
+  PARENT = "/zimmer.sessions/sessions/shared/nested-docker"
+
+  def cgroup_after_create(requested, parent: PARENT)
+    linux = { sysctl: {}, namespaces: NEW_NETNS, resources: { memory: { limit: 5 } } }
+    linux[:cgroupsPath] = requested if requested
+    File.write(config_path, JSON.generate(linux: linux))
+    create(env: { "ZIMMER_NESTED_DOCKER_CGROUP" => parent })
+    refute_path_exists @log
+    assert_equal 5, config.dig("linux", "resources", "memory", "limit"), "a container keeps its own limits"
+    config.dig("linux", "cgroupsPath")
+  end
+
+  test "a container that asked for another cgroup is put back under the capped one" do
+    {
+      "/elsewhere/abc" => "#{PARENT}/abc",
+      "/abc" => "#{PARENT}/abc",
+      "elsewhere/abc" => "#{PARENT}/abc",
+      "#{PARENT.delete_prefix("/")}/abc" => "#{PARENT}/abc",
+      "#{PARENT}/../abc" => "#{PARENT}/abc",
+      "#{PARENT}-other/abc" => "#{PARENT}/abc",
+      PARENT => "#{PARENT}/nested-docker",
+      nil => "#{PARENT}/bundle"
+    }.each { |requested, expected| assert_equal expected, cgroup_after_create(requested), requested.inspect }
+  end
+
+  test "a container already under the capped cgroup is left alone" do
+    [ "#{PARENT}/abc", "#{PARENT}/buildkit/abc" ].each do |path|
+      assert_equal path, cgroup_after_create(path)
+    end
+  end
+
+  test "with no capped cgroup, a container's cgroup is its own business" do
+    assert_equal "/elsewhere/abc", cgroup_after_create("/elsewhere/abc", parent: "")
+  end
+
   test "the entrypoint starts the nested dockerd with the wrapper first on its PATH" do
     entrypoint = Rails.root.join("bin/docker-entrypoint").read
 
-    assert_match(%r{^\s*PATH="/rails/bin/nested-docker:\$PATH" dockerd --group 1000}, entrypoint)
-    %w[runc defer-net-sysctls set-net-sysctls].each do |name|
+    assert_match(%r{^\s*PATH="/rails/bin/nested-docker:\$PATH" dockerd "\$\{zimmer_dockerd_args\[@\]\}"}, entrypoint)
+    %w[runc defer-net-sysctls set-net-sysctls confine-cgroup].each do |name|
       assert File.executable?(DIR.join(name)), "#{name} must be executable or no nested container starts"
     end
   end

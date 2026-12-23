@@ -73,7 +73,7 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
   # immediately -- which is both what a machine without cgroup v2 does and what keeps every
   # other test in this file away from the runner's real /sys/fs/cgroup.
   def run_entrypoint(app_home:, env: {}, app_name: "rails", passwd: :present, sleep_succeeds_once: false,
-    find_emits: nil, cgroup_fs_root: nil)
+    find_emits: nil, cgroup_fs_root: nil, entrypoint: ENTRYPOINT, path_prefix: nil)
     Dir.mktmpdir do |stubs|
       write_stub stubs, "id", <<~SH
         #!/bin/bash
@@ -130,10 +130,10 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
       # shebang, so without it this would exercise a shell the container never runs.
       cgroup_fs_root ||= FileUtils.mkdir_p(File.join(stubs, "cgroupfs")).first
       full_env = {
-        "PATH" => "#{stubs}:#{ENV['PATH']}",
+        "PATH" => [ path_prefix, stubs, ENV["PATH"] ].compact.join(":"),
         "ZIMMER_SESSION_CGROUP_ROOT" => File.join(cgroup_fs_root, "zimmer.sessions")
       }.merge(env)
-      output = IO.popen(full_env, [ "bash", "-e", ENTRYPOINT, "true" ], err: %i[child out], &:read)
+      output = IO.popen(full_env, [ "bash", "-e", entrypoint.to_s, "true" ], err: %i[child out], &:read)
       [ output, $?.exitstatus, File.exist?(stub_log) ? File.read(stub_log) : "" ]
     end
   end
@@ -735,6 +735,103 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
         refute_match(/CHOWN-ARGV .*zimmer\.sessions/, stub_log,
           "delegating a parent the app never got into leaves a bound that can never apply")
       end
+    end
+  end
+
+  # --- nested Docker's memory (tadasant/zimmer#1899) --------------------------
+  #
+  # What these cover is the wiring: which cgroup dockerd is told to use, what is written on
+  # it, and what happens when it cannot be made. That the kernel then kills a build and not
+  # the worker is proven under a real sysbox by .github/scripts/nested-docker-memory.sh.
+
+  # The entrypoint with nested Docker on, its fixed paths moved into a tmpdir, and a dockerd
+  # that records what it was started with and what the cgroup tree looked like at that moment.
+  # The third element it returns is that record.
+  def run_nested_entrypoint(cgroupfs, env: {})
+    Dir.mktmpdir do |dir|
+      record, socket = File.join(dir, "record"), File.join(dir, "docker.sock")
+      write_stub dir, "sed", "#!/bin/bash\necho 100000\n"
+      write_stub dir, "sleep", "#!/bin/bash\nexec #{real_sleep} 0.05\n"
+      write_stub dir, "dockerd", <<~SH
+        #!/bin/bash
+        {
+          echo "ARGV $*"
+          echo "CGROUP-ENV ${ZIMMER_NESTED_DOCKER_CGROUP-unset}"
+          echo "APP-MOVED $([ -s "#{cgroupfs}/zimmer.sessions/app/cgroup.procs" ] && echo yes || echo no)"
+          echo "CAP $(cat "#{cgroupfs}/zimmer.sessions/sessions/shared/nested-docker/memory.max" 2>/dev/null || echo none)"
+        } > "#{record}"
+        : > "#{socket}"
+      SH
+      write_stub dir, "entrypoint", File.read(ENTRYPOINT)
+        .gsub("-S /var/run/docker.sock", "-e #{socket}")
+        .gsub("/tmp/dockerd.log", File.join(dir, "dockerd.log"))
+        .gsub("/rails/bin/block-metadata-service", "true")
+
+      Dir.mktmpdir do |app_home|
+        output, status, stub_log = run_entrypoint(
+          app_home: app_home, cgroup_fs_root: cgroupfs, entrypoint: File.join(dir, "entrypoint"), path_prefix: dir,
+          env: { "HOME" => "/root", "ZIMMER_NESTED_DOCKER" => "1", "ZIMMER_RECLAIM_INTERVAL" => "0" }.merge(env)
+        )
+        assert_equal 0, status, output
+        assert_match(/DROPPED/, output, "the worker has to boot whatever happens to the limit")
+        return [ output, stub_log, File.read(record) ]
+      end
+    end
+  end
+
+  def real_sleep = %w[/usr/bin/sleep /bin/sleep].find { |p| File.executable?(p) }
+
+  test "dockerd puts nested containers and builds under a capped cgroup in the pool's shared tier" do
+    Dir.mktmpdir do |cgroupfs|
+      fake_cgroupfs(cgroupfs)
+      output, stub_log, dockerd = run_nested_entrypoint(cgroupfs, env: { "ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB" => "2048" })
+
+      # `shared`, because that is what a memory boost caps at "pool minus boost".
+      parent = "/#{Pathname(SessionMemoryCgroup.shared_path).relative_path_from("/sys/fs/cgroup")}/nested-docker"
+      assert_match(/^ARGV --group 1000 --cgroup-parent #{Regexp.escape(parent)}$/, dockerd)
+      assert_match(/^CGROUP-ENV #{Regexp.escape(parent)}$/, dockerd, "the runc wrapper reads this")
+      assert_match(/^CAP #{2048 * 1024 * 1024}$/, dockerd, "the cap has to be there before the first container")
+      assert_match(/^APP-MOVED no$/, dockerd, "dockerd would inherit the app's cgroup")
+      refute_match(/CHOWN-ARGV .*nested-docker/, stub_log, "uid 1000 must not be able to change the cap")
+      assert_match(%r{CHOWN-ARGV 1000 .*/sessions/shared/memory\.max}, stub_log, "a boost writes this file")
+      assert_match(/share a memory cap of #{2048 * 1024 * 1024} bytes/, output)
+      assert_match(/Per-session memory bounds are available/, output)
+    end
+  end
+
+  test "nested Docker without a cap of its own still sits inside the pool" do
+    [ "0", "2g" ].each do |value|
+      Dir.mktmpdir do |cgroupfs|
+        fake_cgroupfs(cgroupfs)
+        output, _, dockerd = run_nested_entrypoint(cgroupfs, env: { "ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB" => value })
+
+        assert_match(/--cgroup-parent/, dockerd)
+        assert_match(/^CAP none$/, dockerd, "#{value.inspect} must not become memory.max = 0")
+        assert_match(/shares the sessions pool's/, output)
+      end
+    end
+  end
+
+  test "a worker that cannot bound nested Docker boots without the bound and says so" do
+    Dir.mktmpdir do |cgroupfs|
+      fake_cgroupfs(cgroupfs, controllers: "cpuset cpu io pids")
+      output, _, dockerd = run_nested_entrypoint(cgroupfs)
+
+      assert_match(/^ARGV --group 1000$/, dockerd)
+      assert_match(/^CGROUP-ENV unset$/, dockerd)
+      assert_match(/nested Docker has NO memory bound/, output)
+    end
+
+    # Only the nested part fails: sessions keep their own bounds.
+    Dir.mktmpdir do |cgroupfs|
+      fake_cgroupfs(cgroupfs)
+      FileUtils.mkdir_p(File.join(cgroupfs, "zimmer.sessions", "sessions"))
+      File.write(File.join(cgroupfs, "zimmer.sessions", "sessions", "shared"), "not a directory")
+      output, _, dockerd = run_nested_entrypoint(cgroupfs)
+
+      assert_match(/^ARGV --group 1000$/, dockerd)
+      assert_match(/nested Docker has NO memory bound/, output)
+      assert_match(/Per-session memory bounds are available/, output)
     end
   end
 end

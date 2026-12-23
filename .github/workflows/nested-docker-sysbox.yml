@@ -1,7 +1,7 @@
 name: Nested Docker under sysbox
 
-# Runs bin/nested-docker/runc under the sysbox version the deploy pins, on a disposable
-# runner. The rest of CI has no sysbox. Not on every PR: it downloads sysbox and installs
+# Runs bin/nested-docker/runc, and the memory cap bin/docker-entrypoint puts on nested
+# Docker, under the sysbox version the deploy pins, on a disposable runner. The rest of CI has no sysbox. Not on every PR: it downloads sysbox and installs
 # Docker from its apt repository, so it runs on changes to what it covers, and weekly because
 # Docker's and runc's releases can change the behaviour without a commit here.
 on:
@@ -17,6 +17,7 @@ on:
       - "Dockerfile.base"
       - ".github/nested-docker/**"
       - ".github/scripts/nested-docker-sysbox.sh"
+      - ".github/scripts/nested-docker-memory.sh"
       - ".github/workflows/nested-docker-sysbox.yml"
   push:
     branches: [main]
@@ -27,6 +28,7 @@ on:
       - "Dockerfile.base"
       - ".github/nested-docker/**"
       - ".github/scripts/nested-docker-sysbox.sh"
+      - ".github/scripts/nested-docker-memory.sh"
       - ".github/workflows/nested-docker-sysbox.yml"
 
 permissions:
@@ -72,3 +74,6 @@ jobs:
             --build-arg RUBY_VERSION="$(sed -n 's/^ARG RUBY_VERSION=//p' Dockerfile.base)" .
       - name: Check the nested runc wrapper
         run: .github/scripts/nested-docker-sysbox.sh
+      - name: Check the nested Docker memory cap
+        if: ${{ !cancelled() }}
+        run: .github/scripts/nested-docker-memory.sh
