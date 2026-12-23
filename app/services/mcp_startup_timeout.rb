@@ -30,7 +30,7 @@
 # field is the bottom half of this file.
 #
 # Each runtime's own default was measured against the pinned binary rather than
-# read off a doc. Codex's is 30 seconds (`@openai/codex@0.146.0`), which leaves
+# read off a doc. Codex's is 30 seconds (0.146.0; 0.178.0 keeps it), which leaves
 # under twice the observed cold-start worst case. Pi's is the MCP SDK's 60
 # seconds, reached through the `pi-mcp-adapter` extension that supplies Pi's
 # whole MCP client — better, and still only about 3x an 18-second worst case

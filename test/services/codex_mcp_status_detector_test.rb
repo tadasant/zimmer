@@ -145,6 +145,24 @@ class CodexMcpStatusDetectorTest < ActiveSupport::TestCase
     assert_equal "2026-05-29T21:39:13.000Z", statuses["context7"][:connected_at]
   end
 
+  # The record codex 0.178.0 writes for the same call, copied from a real rollout.
+  test "poll marks a server connected from an item_completed McpToolCall" do
+    completed = lambda do |item|
+      { "timestamp" => "2026-12-23T06:20:03.000Z", "type" => "event_msg",
+        "payload" => { "type" => "item_completed", "thread_id" => "t", "turn_id" => "u", "item" => item } }
+    end
+    transcript = [
+      completed.call("type" => "CommandExecution", "id" => "exec-1", "command" => [ "/bin/bash", "-lc", "echo hi" ]),
+      completed.call("type" => "McpToolCall", "id" => "exec-2", "server" => "context7", "tool" => "search_logs",
+        "arguments" => {}, "status" => "completed", "result" => { "content" => [] })
+    ].map(&:to_json).join("\n")
+
+    statuses = detector.poll(transcript_content: transcript)[:server_statuses]
+
+    assert_equal [ "context7" ], statuses.keys
+    assert_equal "connected", statuses["context7"][:status]
+  end
+
   test "poll marks a server connected from mcp_tool_call_end even when the tool errored" do
     # A tool-level error still proves the server was reachable and responded.
     content = rollout(

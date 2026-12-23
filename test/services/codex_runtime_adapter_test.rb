@@ -183,9 +183,28 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     expected = [
       "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--cd", "/clone/dir",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
+      "-c", 'projects={"/clone/dir"={trust_level="trusted"}}',
+      "-c", "features.unbounded_connection_retries=false",
+      "-c", "features.sleep_tool=false",
+      "-c", "tools.experimental_request_user_input.enabled=false",
+      "-c", "features.omit_skill_descriptions=false",
+      "-c", "features.mcp_lazy_stdio_startup=false",
       "-"
     ]
     assert_equal expected, command
+  end
+
+  test "a session in a subdirectory trusts the clone's root too" do
+    Dir.mktmpdir do |clone|
+      working_dir = File.join(clone, "agents", "root a")
+      FileUtils.mkdir_p([ File.join(clone, ".git"), working_dir ])
+      adapter = CodexRuntimeAdapter.new
+
+      command = adapter.send(:build_command, prompt: "p", working_dir: working_dir, images: nil, model: nil)
+
+      assert_includes command,
+        "projects={#{working_dir.to_json}={trust_level=\"trusted\"},#{clone.to_json}={trust_level=\"trusted\"}}"
+    end
   end
 
   test "build_command bypasses the Codex sandbox and never uses --full-auto" do
@@ -377,6 +396,12 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     expected = [
       "codex", "exec", "resume", "abc-123-uuid", "--json", "--dangerously-bypass-approvals-and-sandbox",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
+      "-c", 'projects={"/clone/dir"={trust_level="trusted"}}',
+      "-c", "features.unbounded_connection_retries=false",
+      "-c", "features.sleep_tool=false",
+      "-c", "tools.experimental_request_user_input.enabled=false",
+      "-c", "features.omit_skill_descriptions=false",
+      "-c", "features.mcp_lazy_stdio_startup=false",
       "-"
     ]
     assert_equal expected, command
@@ -393,7 +418,13 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     expected = [
       "codex", "exec", "resume", "abc-123-uuid", "--json", "--dangerously-bypass-approvals-and-sandbox",
       "-m", "gpt-5.4",
-      "--output-last-message", "/clone/dir/codex_last_message.txt"
+      "--output-last-message", "/clone/dir/codex_last_message.txt",
+      "-c", 'projects={"/clone/dir"={trust_level="trusted"}}',
+      "-c", "features.unbounded_connection_retries=false",
+      "-c", "features.sleep_tool=false",
+      "-c", "tools.experimental_request_user_input.enabled=false",
+      "-c", "features.omit_skill_descriptions=false",
+      "-c", "features.mcp_lazy_stdio_startup=false"
     ]
     assert_equal expected, command
   end

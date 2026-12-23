@@ -1454,7 +1454,7 @@ bakes in:
 - Playwright + Chromium and Puppeteer + Chrome (for browser-automation MCP servers)
 - The npm and Python MCP packages listed in `mcp.json` (`bin/preinstall-mcp-packages`)
 - The AIR CLI `@pulsemcp/air-cli@0.13.0` + adapters → `/opt/air-cli`
-- The Codex CLI `@openai/codex@0.146.0` and Claude Code (via `claude.ai/install.sh`)
+- The Codex CLI `@openai/codex@0.178.0` and Claude Code (via `claude.ai/install.sh`)
 - The Pi CLI `@earendil-works/pi-coding-agent@0.84.4`, and the three Pi extensions Zimmer
   loads into every Pi session, from `config/pi-extensions` → `/opt/pi-extensions` (see
   [Agent harness](/extend/agent-harness/))

@@ -226,10 +226,11 @@ class CodexMcpStatusDetector
   # tool interaction in the rollout, honoring min_timestamp so stale events from a
   # prior run are skipped. Two authoritative shapes, both proof a server connected:
   #
-  #   1. event_msg / mcp_tool_call_end — codex emits this when an MCP tool call
-  #      completes. `payload.invocation.server` names the server VERBATIM (no
-  #      sanitization), so it is the precise, collision-free signal. Yielded as
-  #      [raw_server, nil, timestamp].
+  #   1. event_msg / item_completed holding an McpToolCall — codex emits this when
+  #      an MCP tool call completes. `payload.item.server` names the server VERBATIM
+  #      (no sanitization), so it is the precise, collision-free signal. A rollout
+  #      from codex 0.146.0 says the same as mcp_tool_call_end, with the name in
+  #      `payload.invocation.server`. Yielded as [raw_server, nil, timestamp].
   #   2. response_item / function_call — the model issuing the call. Its `name` is
   #      the sanitized `mcp__<server>__<tool>` tool name. Yielded as
   #      [nil, name, timestamp].
@@ -246,9 +247,7 @@ class CodexMcpStatusDetector
 
       case event["type"]
       when "event_msg"
-        next unless payload["type"] == "mcp_tool_call_end"
-
-        server = payload.dig("invocation", "server")
+        server = called_server(payload)
         next unless server.is_a?(String) && server.present?
 
         [ server, nil, timestamp ]
@@ -260,6 +259,16 @@ class CodexMcpStatusDetector
 
         [ nil, name, timestamp ]
       end
+    end
+  end
+
+  def called_server(payload)
+    case payload["type"]
+    when "mcp_tool_call_end"
+      payload.dig("invocation", "server")
+    when "item_completed"
+      item = payload["item"]
+      item["server"] if item.is_a?(Hash) && item["type"] == "McpToolCall"
     end
   end
 
