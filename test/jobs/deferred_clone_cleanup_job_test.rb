@@ -28,6 +28,7 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
 
   teardown do
     GoodJob::CurrentThread.execution_interrupted = nil
+    GoodJob::CurrentThread.job = nil
     @scratch_env.nil? ? ENV.delete("AGENT_SCRATCH_DIR") : ENV["AGENT_SCRATCH_DIR"] = @scratch_env
     FileUtils.remove_entry(@scratch_base) if @scratch_base && Dir.exist?(@scratch_base)
     FileUtils.rm_rf(@clone_path) if @clone_path && File.directory?(@clone_path)
@@ -615,14 +616,15 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
   #
   # Driven through GoodJob's own mechanism rather than by injecting the exception:
   # `GoodJob::ActiveJobExtensions::InterruptErrors` raises from an `around_perform`
-  # when `CurrentThread.execution_interrupted` is set, BEFORE the body runs. It is
+  # when `CurrentThread.execution_interrupted` is set for this job, BEFORE the body runs. It is
   # never raised from inside `perform`, so a test that stubbed a collaborator to
   # raise it would pin a path production cannot take.
   test "a deploy interrupt re-enqueues the cleanup instead of dropping it" do
-    interrupt_the_next_execution
+    job = DeferredCloneCleanupJob.new(@session.id, @archived_at.iso8601)
+    interrupt_execution_of(job)
 
     assert_enqueued_with(job: DeferredCloneCleanupJob) do
-      DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+      job.perform_now
     end
 
     assert File.directory?(@clone_path), "the clone must survive an interrupted run so the retry can reclaim it"
@@ -637,9 +639,10 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
   end
 
   test "the retry carries the same arguments, so it reclaims the same session" do
-    interrupt_the_next_execution
+    job = DeferredCloneCleanupJob.new(@session.id, @archived_at.iso8601)
+    interrupt_execution_of(job)
 
-    DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+    job.perform_now
 
     assert_enqueued_with(job: DeferredCloneCleanupJob, args: [ @session.id, @archived_at.iso8601 ])
   end
@@ -693,9 +696,8 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
   end
 
   test "retries are bounded: the last attempt stops re-enqueueing" do
-    interrupt_the_next_execution
-
     job = DeferredCloneCleanupJob.new(@session.id, @archived_at.iso8601)
+    interrupt_execution_of(job)
     # `perform_now` increments `executions` before performing, so this run is the
     # MAX_ATTEMPTS-th and must not queue another.
     job.executions = DeferredCloneCleanupJob::MAX_ATTEMPTS - 1
@@ -714,7 +716,8 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
   # "Error performing …" / "Discarded …" lines are the class of ERROR the
   # `rescue_from`-over-`retry_on` design exists to avoid.
   test "an intermediate attempt never logs at ERROR" do
-    interrupt_the_next_execution
+    job = DeferredCloneCleanupJob.new(@session.id, @archived_at.iso8601)
+    interrupt_execution_of(job)
 
     Rails.logger.expects(:error).never
     # Usually the same object, but expect on both rather than asserting that:
@@ -722,13 +725,12 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
     # of failing it.
     ActiveJob::Base.logger.expects(:error).never unless ActiveJob::Base.logger.equal?(Rails.logger)
 
-    DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+    job.perform_now
   end
 
   test "exhausting the retries logs at ERROR so it stays alertable" do
-    interrupt_the_next_execution
-
     job = DeferredCloneCleanupJob.new(@session.id, @archived_at.iso8601)
+    interrupt_execution_of(job)
     job.executions = DeferredCloneCleanupJob::MAX_ATTEMPTS - 1
 
     logged = []
@@ -748,9 +750,11 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
   # assert on the LEVEL a line was written at. The level is the whole point here:
   # the "any Zimmer ERROR → critical" Grafana rule reads it, so "retried quietly"
   # and "gave up loudly" are the two behaviours under test.
-  # Put GoodJob's interrupt flag up for the next execution, the way a worker that
-  # re-picks a row whose `performed_at` is already set does.
-  def interrupt_the_next_execution
+  # Put GoodJob's interrupt flag up for this job, the way a worker that re-picks a row
+  # whose `performed_at` is already set does. GoodJob raises only for the job the
+  # thread has picked, so the thread needs that row as well as the flag.
+  def interrupt_execution_of(job)
+    GoodJob::CurrentThread.job = GoodJob::Job.new(active_job_id: job.job_id)
     GoodJob::CurrentThread.execution_interrupted = 1.minute.ago
   end
 
