@@ -165,6 +165,7 @@ class TriggerConditionTest < ActiveSupport::TestCase
     condition.reload
     assert_equal EDIT_TS, condition.last_message_ts
     assert_equal({ "U1" => EDIT_TS }, condition.dm_timestamps)
+    assert_equal({ "U1" => EDIT_TS }, condition.dm_thread_baselines)
     assert_equal({ "C1" => EDIT_TS }, condition.channel_timestamps)
     assert_empty condition.thread_timestamps
     assert_empty condition.thread_recheck_cursors

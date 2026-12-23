@@ -146,7 +146,7 @@ class TriggerCondition < ApplicationRecord
   # an explicit empty array.
   SLACK_POLL_STATE_KEYS = %w[
     channel_timestamps thread_timestamps bot_activity_timestamps
-    participating_threads dm_timestamps allowed_user_ids
+    participating_threads dm_timestamps dm_thread_baselines allowed_user_ids
     thread_recheck_cursors channel_access_errors
   ].freeze
 
@@ -337,6 +337,18 @@ class TriggerCondition < ApplicationRecord
   def update_dm_timestamp!(user_id, ts)
     new_config = configuration.merge("dm_timestamps" => dm_timestamps.merge(user_id => ts))
     update!(configuration: new_config)
+  end
+
+  # Where each DM's threads start, for conditions that poll DMs: a reply at or before it
+  # never fires. Returns a hash of user_id => ts. Written once per DM, and unlike
+  # dm_timestamps it does not advance: a thread that has been read has its own cursor in
+  # thread_timestamps. See SlackTriggerPollerJob#dm_thread_baseline.
+  def dm_thread_baselines
+    configuration["dm_thread_baselines"] || {}
+  end
+
+  def update_dm_thread_baseline!(user_id, ts)
+    update!(configuration: configuration.merge("dm_thread_baselines" => dm_thread_baselines.merge(user_id => ts)))
   end
 
   # Get the per-channel timestamps for bot_mention / passive-listening conditions
@@ -1357,6 +1369,8 @@ class TriggerCondition < ApplicationRecord
     %w[dm_timestamps channel_timestamps].each do |key|
       configuration[key] = configuration[key].transform_values { now } if configuration[key].is_a?(Hash)
     end
+    # With the tracked threads gone, a DM's threads fall back to this.
+    configuration["dm_thread_baselines"] = configuration["dm_timestamps"].dup if configuration["dm_timestamps"].is_a?(Hash)
     configuration.delete("thread_timestamps")
     configuration.delete("thread_recheck_cursors")
   end

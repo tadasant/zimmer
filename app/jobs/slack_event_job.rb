@@ -155,7 +155,8 @@ class SlackEventJob < ApplicationJob
           in_thread?(message, condition.thread_ts) &&
           mention_for?(condition, message, bot_id)
       elsif direct_message?(message)
-        # #process_dm_messages: any DM from an allowed user, no mention required.
+        # #process_dm_messages: any DM from an allowed user, top level or in a thread, no
+        # mention required.
         dm_from_allowed_user?(condition, message, bot_id)
       else
         # #process_channel_mentions / #process_all_channel_mentions and their thread-reply
@@ -187,10 +188,10 @@ class SlackEventJob < ApplicationJob
     %w[channel group].include?(message.channel_type)
   end
 
-  # The poller reads a DM's top-level history and keeps the messages the other party wrote.
+  # The poller reads a DM's messages and its threads' replies, and keeps what the other party
+  # wrote.
   def dm_from_allowed_user?(condition, message, bot_id)
-    !slack_reply?(message) &&
-      message.user.present? &&
+    message.user.present? &&
       message.user != bot_id &&
       condition.user_allowed?(message.user)
   end

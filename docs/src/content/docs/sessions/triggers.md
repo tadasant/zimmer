@@ -77,7 +77,9 @@ selected rather than silently blanked.
 
 #### DMs: `dm_message`
 
-`dm_message` fires on **every message the bot receives in a DM** from a user the condition allows.
+`dm_message` fires on **every message the bot receives in a DM** from a user the condition allows,
+at the top level or in a thread. A reply in a thread needs no @mention, and Zimmer need not have
+spoken in the thread. The session gets the thread's `{{thread_ts}}`, so it can answer there.
 It is the DM half of `bot_mention`, available on its own.
 
 That split is the whole feature. `bot_mention` has always polled DMs — unconditionally, with no
@@ -96,13 +98,23 @@ a list of IDs and an empty list means nobody. (It still paginates every IM and f
 so the allow-list narrows what is polled, not what is fetched. The poller memoizes the result per
 run, keyed on the allow-list, so two conditions sharing one do not walk those pages twice.)
 
+DM threads are walked the way a channel's are: a thread is found through the DM's last 50 top-level
+messages, read only when its `latest_reply` has moved, tracked in `thread_timestamps`, and
+[re-checked under the same budget](#re-checking-more-threads-than-one-poll-can-afford) once its
+parent is older than those 50. Each DM also has a fixed starting point for its threads, in
+`dm_thread_baselines`, and a reply at or before it never fires. That is the moment the condition first
+polled the DM. For a DM the condition was already polling when Zimmer began walking DM threads, it is
+the condition's last poll before that, at most a day back, so old unanswered replies do not fire in a
+burst.
+
 Leave the channel blank; `dm_message` ignores `channel_id` entirely, and `thread_ts` is rejected
-(there is nothing for it to scope). `SlackTriggerHealthCheckJob` skips these conditions for the same
+(it fires on the whole DM). `SlackTriggerHealthCheckJob` skips these conditions for the same
 reason it skips an unscoped `bot_mention` — there is no single monitored source to measure staleness
 against.
 
 :::caution[A `dm_message` condition and a `bot_mention` condition both fire on the same DM]
 An unscoped `bot_mention` covers DMs unconditionally, and `dm_message` deliberately applies no mention filter.
+Both fire on thread replies too, so a `new_message` condition scoped to a DM thread overlaps them as well.
 Two conditions covering the same DM therefore each fire on it, spawning two sessions — and that
 holds whether they sit on two triggers or on the *same* one, which is the likelier mistake:
 `SlackTriggerPollerJob` iterates conditions, not triggers, and each one calls `create_session!`.
@@ -201,8 +213,8 @@ spoke. Threads the condition was tracking are forgotten; the channel sweep picks
 again from recent history. The `action_trigger` MCP tool refuses an update that drops `thread_ts`
 by omission; send `"thread_ts": ""` to clear it on purpose.
 
-`channel_id` is required with `thread_ts`. `dm_message` and both passive types still reject it: a DM
-has no thread to scope, and the passive types walk threads themselves.
+`channel_id` is required with `thread_ts`. `dm_message` and both passive types still reject it: they
+walk threads themselves.
 
 :::caution[An unscoped `bot_mention` on the same channel fires too]
 An unscoped `bot_mention` condition checks thread replies for @mentions as well, so if one watches
@@ -300,8 +312,8 @@ Passive listening never fires on:
   (`PASSIVE_IGNORED_SUBTYPES`). "Sam has joined the channel" is not a conversation continuing.
   Subtypes that *are* somebody talking — `file_share`, `me_message`, `thread_broadcast` — still
   fire.
-- **DMs.** Every DM to the bot is already directed at it, and a `bot_mention` condition covers DMs
-  unconditionally; firing passively there would double-spawn.
+- **DMs.** Every DM to the bot is already directed at it, and a `bot_mention` or `dm_message` condition
+  covers DMs unconditionally, thread replies included; firing passively there would double-spawn.
 - **Anything that @mentions Zimmer.** Mentions belong to `bot_mention`; the passive types own
   everything else. See below.
 
@@ -462,7 +474,7 @@ member channels walked by passive listening and *D* DM conversations polled:
 | Per pass | Fresh | Full |
 | --- | --- | --- |
 | `conversations.history` | *N* + *D*, plus one per channel-scoped `new_message` condition | the same |
-| `conversations.replies` | one per thread whose `latest_reply` moved, one per thread-scoped condition | the same, plus up to `MAX_TRACKED_THREAD_RECHECKS` (20) per channel per thread-walking condition |
+| `conversations.replies` | one per thread whose `latest_reply` moved, one per thread-scoped condition | the same, plus up to `MAX_TRACKED_THREAD_RECHECKS` (20) per channel or DM per thread-walking condition |
 
 `conversations.history` runs three times a minute, so 3(*N* + *D*) a minute, which leaves room for
 about 16 channels with no DM polling. That depends on each channel costing one history call a pass,
@@ -721,7 +733,7 @@ exactly like one the poller fired. That includes the trusted identifiers a Slack
 (`{{channel_id}}`, `{{message_ts}}`, `{{thread_ts}}`, `{{author_id}}`) and the `{{name|untrusted}}`
 fencing, so a template written for the poller behaves identically on a delivery. It serves `new_message` (a channel's top-level messages, or one
 thread's replies), `bot_mention` (one channel, every channel the bot is in, one thread, and DMs) and
-`dm_message`. It ignores edits, deletes and hidden events, and group DMs, none of which the poller
+`dm_message`. A DM fires at the top level or in a thread. It ignores edits, deletes and hidden events, and group DMs, none of which the poller
 fires on either. It never moves a condition's cursor, and it has no baseline to establish: a
 condition fires on the first message Slack delivers after it exists, where the poller's first poll
 only records where it is. The exception is the @mention that gets the bot invited to a channel. It was posted
