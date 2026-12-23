@@ -2161,13 +2161,27 @@ class AgentSessionJob < ApplicationJob
           #
           # The message is claimed before the process is stopped, so one withdrawn
           # meanwhile leaves this turn running untouched.
-          if session.running? && (behind = give_way_to_interrupt(session, log_buffer, prompt: nil))
-            log_buffer.add("A message arrived to go ahead of this turn as it was starting — stopping it", level: "info")
-            terminate_process(session, process_pid, log_buffer)
-            requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
-                                     position: behind, images: images, files: files, log_buffer: log_buffer)
-            log_buffer.flush
-            return
+          #
+          # When the hand-over itself fails, the turn still stops and the session pauses,
+          # and the drain that follows a pause delivers the message.
+          if session.running? && session.enqueued_messages.interrupting.exists?
+            handover_failed = false
+            begin
+              behind = give_way_to_interrupt(session, log_buffer, prompt: nil)
+            rescue StandardError => e
+              handover_failed = true
+              log_buffer.add("#{e.message} — pausing so the queue delivers it", level: "warning")
+            end
+
+            if behind || handover_failed
+              log_buffer.add("A message arrived to go ahead of this turn as it was starting — stopping it", level: "info")
+              terminate_process(session, process_pid, log_buffer)
+              requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                       position: behind, images: images, files: files, log_buffer: log_buffer)
+              session.pause! if handover_failed && session.reload.may_pause?
+              log_buffer.flush
+              return
+            end
           end
         end
 
@@ -6445,7 +6459,9 @@ class AgentSessionJob < ApplicationJob
 
         marked.each { |message| message.reorder_to(1) }
         session.enqueued_messages.interrupting.update_all(interrupt_requested_at: nil)
-        requeue_prompt(session, prompt, position: marked.size + 1, images: images, files: files, log_buffer: log_buffer)
+        outcome = requeue_prompt(session, prompt, position: marked.size + 1, images: images, files: files, log_buffer: log_buffer)
+        raise "this turn's own prompt could not be queued" if outcome == :failed
+
         handed = EnqueuedMessageProcessorService.new(
           session, log_buffer: log_buffer, broadcast_service: broadcast_service, revalidate: false
         ).process_next_message(releasing_agents_thread: true)
@@ -6465,16 +6481,18 @@ class AgentSessionJob < ApplicationJob
   # Put a prompt this job will not run back in the queue.
   #
   # @param position [Integer, nil] where it goes; the tail when nil
+  # @return [Symbol] RequeueSkippedPrompt's outcome. `:failed` has been logged with the
+  #   prompt, and does not raise: by then the session can belong to the next turn.
   def requeue_prompt(session, prompt, images:, files:, log_buffer:, position: nil)
     outcome = Sessions::RequeueSkippedPrompt.call(
       session, prompt: prompt, holder_job_id: "delivering the message sent ahead of it",
                images: images, files: files, log_buffer: log_buffer
     )
-    raise "this turn's own prompt could not be queued" if outcome == :failed
-    return unless outcome == :queued && position
-
-    requeued = session.enqueued_messages.pending.ordered.last
-    requeued.reorder_to(position) if requeued.position > position
+    if outcome == :queued && position
+      requeued = session.enqueued_messages.pending.ordered.last
+      requeued.reorder_to(position) if requeued.position > position
+    end
+    outcome
   end
 
   # Move every message marked to go ahead of a first turn into that turn's prompt,

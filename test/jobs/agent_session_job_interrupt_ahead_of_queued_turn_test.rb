@@ -244,6 +244,34 @@ class AgentSessionJobInterruptAheadOfQueuedTurnTest < ActiveJob::TestCase
     assert_equal [ STOP, WAKE ], session.reload.enqueued_messages.pending.ordered.pluck(:content)
   end
 
+  test "a hand-over that fails as the agent starts pauses the session with both prompts queued" do
+    session = asleep
+    wake = deliver_wake(session, claimed: true)
+    @cli.resume_hook = ->(_opts) {
+      send_now(session, STOP)
+      EnqueuedMessageProcessorService.any_instance.stubs(:process_next_message).returns(false)
+      { pid: 12_346, stderr_log_path: "#{CLONE_PATH}/claude_stderr.log" }
+    }
+
+    run_job(session, WAKE, job_id: wake)
+
+    assert session.needs_input?, "expected a pause the drain follows, was #{session.status}"
+    assert_equal [ STOP, WAKE ], session.enqueued_messages.pending.ordered.pluck(:content)
+    assert queue_adapter.enqueued_jobs.any? { |job| job["job_class"] == "EnqueuedMessageDrainJob" }
+  end
+
+  test "failing to put a stopped turn's prompt back does not fail the turn that replaced it" do
+    session = asleep
+    job = AgentSessionJob.new
+    job.stubs(:poll_and_broadcast_transcript)
+    Sessions::RequeueSkippedPrompt.stubs(:call).returns(:failed)
+
+    assert_nothing_raised do
+      job.send(:requeue_unseen_follow_up, session, WAKE, delivered: WAKE, spawned_at: 5.seconds.ago, images: nil, files: nil,
+                                                        log_buffer: LogBuffer.new(session))
+    end
+  end
+
   test "a prompt the agent already has is not queued again when its turn is stopped" do
     session = asleep
     job = AgentSessionJob.new
