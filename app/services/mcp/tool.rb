@@ -30,6 +30,11 @@ module Mcp
       description
     end
 
+    # What an interrupt says when the session already had a turn on its way
+    # (Sessions::Result#joined_upcoming_turn?). The message has not run yet.
+    UPCOMING_TURN_NOTE = "The session already has a turn waiting to start. The message is queued ahead of it: " \
+      "the agent gets it before, or together with, that turn's own prompt."
+
     # For a tool that only looks things up. A client may then run several such calls at once:
     # without the hint Claude Code runs one batch's calls one after another, so an agent pays
     # for every lookup in turn. Never declare it on a tool that writes.

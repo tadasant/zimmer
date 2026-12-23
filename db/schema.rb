@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -432,6 +432,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_010000) do
     t.jsonb "files", default: [], null: false
     t.string "origin", default: "caller", null: false
     t.jsonb "source_context"
+    t.datetime "interrupt_requested_at"
     t.index ["session_id", "status"], name: "index_enqueued_messages_on_session_id_and_status"
     t.unique_constraint ["session_id", "position"], deferrable: :deferred, name: "index_enqueued_messages_on_session_id_and_position"
   end

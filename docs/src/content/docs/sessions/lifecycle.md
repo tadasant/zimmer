@@ -220,6 +220,37 @@ before it dispatches. If a failure after the promotion leaves it `pending`, it i
 the head and the rows behind it move up. The web "Send Now" button on a queued message is not on this path: it promotes
 a row that already exists, so it calls `InterruptService` directly.
 
+**An interrupt to a session whose turn is already on its way goes ahead of that turn.** A `waiting`
+session often has a job queued for a worker, being set up by one, or parked on a timer
+(`Sessions::LiveTurn.upcoming_turns`). Starting a second turn there would put the message behind the
+older one, which could act, and archive the session, before the message ran
+([#1867](https://github.com/tadasant/zimmer/issues/1867)). So `InterruptService` starts nothing. It
+moves the message to the head of the queue, sets `interrupt_requested_at` on it, brings a job parked
+on a timer forward to now, and leaves the row `pending`. A held spot turn brought forward asks the gate
+again, and if it is refused it is held again with the message still ahead of it. `AgentSessionJob` looks for a marked message
+just before it spawns the agent:
+
+- **A first turn** takes every marked message into its own prompt, after the task, in the
+  `<message-received-before-this-session-started>` block described in
+  [spawning](/sessions/spawning/). The agent reads both together.
+- **Any other turn** gives way. The newest marked message takes the next turn, any others follow it,
+  and this turn's own prompt goes back in the queue behind them, ahead of ordinary queued messages.
+  The new job takes the worker thread this one releases, so the message does not go to the back of a
+  full lane.
+
+A mark that lands between that look and `start!` is caught by a second look right after `start!`,
+which gives way the same way and then stops the process. The mark and `start!` both write under the
+session's row lock, so there is no gap between the two looks.
+
+The message stays an ordinary queued row until then, so an archive is refused over it and a turn that
+never starts leaves it for the next one. The sender is told it is queued ahead of the turn, not that
+it was delivered. If the session is archived while the message is being sent, the sender gets an error.
+
+A prompt can also be lost when an interrupt stops a turn in its first seconds, before the runtime
+has written the prompt down. The stopped job puts such a follow-up back in the queue when it was
+spawned less than 30 seconds ago and the transcript does not hold it. If it was the session's first
+prompt, the next turn carries it together with the message.
+
 **Every writer that appends to the queue reads its position the same way**, through
 `Sessions::QueueTail`: a `FOR NO KEY UPDATE` lock on the session row, then `MAX(position) + 1`,
 then the insert, in one transaction. That covers the routes above and the queue's other writers:
@@ -2312,6 +2343,12 @@ is dropped, while a plain create lands `pending` on the archived session — the
 [#1139](https://github.com/tadasant/zimmer/issues/1139): production session 16494 self-archived in
 the same second a held backstop wake was enqueued onto it, and the wake was stranded and paged
 instead of refused.
+
+**The guard also counts a message that has left the queue but whose turn has not started.** Delivery
+deletes the queue row when it enqueues the job, so until the agent is spawned the job is the only
+copy. `Sessions::LiveTurn.undelivered_job_prompts` finds those jobs: they carry a prompt that is not a
+nudge, and no agent has been started since a worker claimed them (`turn_spawned_at`). They are listed
+in the refusal at position 0. A job parked on a timer is not counted.
 
 **`force` is the deliberate override**, off by default, for a caller that has read the message and
 is choosing to discard it. It is named last in the error and hedged in its own schema description,

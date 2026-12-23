@@ -1999,6 +1999,7 @@ class Api::V1::SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     json = JSON.parse(response.body)
     assert_equal "Follow-up prompt sent immediately", json["message"]
+    assert_equal "own_turn", json["delivery"]
     assert_equal "waiting", json["session"]["status"]
     # force_immediate delivers the prompt via the enqueued-message/processor
     # path (the AgentSessionJob argument asserted above), consistent with the

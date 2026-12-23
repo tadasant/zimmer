@@ -599,7 +599,8 @@ class Api::V1::SessionsController < Api::BaseController
         log_follow_up_attachments(attachments)
         render json: {
           session: session_json(@session.reload),
-          message: "Follow-up prompt sent immediately"
+          message: "Follow-up prompt sent immediately",
+          delivery: result.joined_upcoming_turn? ? "upcoming_turn" : "own_turn"
         }.merge(preserved_wake_json(@session))
       else
         # force_immediate is all-or-nothing: the service withdrew the staged
@@ -681,6 +682,9 @@ class Api::V1::SessionsController < Api::BaseController
       session: session_json(@session.reload),
       message: "Follow-up prompt sent"
     }.merge(preserved_wake_json(@session))
+  rescue Session::ArchivedBeforeDelivery => e
+    discard_unheld_follow_up_attachments
+    render_api_error("Cannot send follow-up", e.message, status: :unprocessable_entity)
   rescue ActiveRecord::RecordInvalid => e
     discard_unheld_follow_up_attachments
     render_api_error("Validation failed", e.message, status: :unprocessable_entity)
@@ -1923,6 +1927,8 @@ class Api::V1::SessionsController < Api::BaseController
       "Queued for the Live conversation that started or messaged this session; its assistant brings it up on the person's next turn"
     when :queued
       "Report queued for parent session ##{result.parent.id}. It will be read when that session's current turn ends."
+    when :upcoming_turn
+      "Report queued for parent session ##{result.parent.id}, ahead of the turn it has waiting to start."
     when :interrupted
       "Report delivered to parent session ##{result.parent.id} immediately, ending the turn it was in."
     else

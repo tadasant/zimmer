@@ -1099,7 +1099,9 @@ and `change_goal`, refuses a single-word goal that is not a known goal id, namin
 exist. A free-text sentence is always accepted. All three interrupt paths run through
 `Sessions::InterruptService`, the same backend the web UI's "Send Now" button uses, so they inherit
 its per-session advisory lock and exactly-once delivery. An interrupt jumps its own message to the
-front of the queue; the messages still pending keep their order behind it.
+front of the queue; the messages still pending keep their order behind it. When the session already has
+a turn waiting to start, nothing is interrupted: the message is queued ahead of that turn, the result
+says so, and the agent reads it before, or together with, that turn's own prompt.
 
 A queued message is not read until the current turn ends, so a message that would have redirected the
 agent arrives after the wasted work is done. What an interrupt costs is one turn: the in-flight

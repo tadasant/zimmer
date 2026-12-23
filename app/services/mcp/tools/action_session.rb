@@ -574,6 +574,8 @@ module Mcp
         end
 
         follow_up_result(session.reload, "Follow-up prompt sent")
+      rescue Session::ArchivedBeforeDelivery => e
+        raise ToolError, e.message
       end
 
       # force_immediate goes through Sessions::InterruptWithFollowUp, the one
@@ -599,7 +601,10 @@ module Mcp
         # All-or-nothing: the service withdrew the staged message.
         raise ToolError, "Cannot send follow-up: #{result.error}" unless result.success?
 
-        follow_up_result(session.reload, "Follow-up prompt sent immediately")
+        message = "Follow-up prompt sent immediately"
+        message += ". #{UPCOMING_TURN_NOTE}" if result.joined_upcoming_turn?
+        follow_up_result(session.reload, message,
+                         ahead_of_turn: (result.enqueued_message if result.joined_upcoming_turn?))
       end
 
       # A running session queues the message rather than rejecting it, so a caller
@@ -1649,7 +1654,7 @@ module Mcp
       # and nil when it delivered it instead — the queue-depth line reads
       # differently either way, and getting that backwards would misinform the
       # caller in exactly the way #698 exists to stop.
-      def follow_up_result(session, message, queued_message: nil)
+      def follow_up_result(session, message, queued_message: nil, ahead_of_turn: nil)
         heading = message.downcase.include?("immediately") ? "Follow-up Sent Immediately" : "Follow-up Sent"
 
         lines = [
@@ -1665,7 +1670,8 @@ module Mcp
         # line finds out at the moment it happens rather than never. Same reason
         # `get_session` grew a queued-messages section (#698): an unread queue is
         # how four sessions each restate the message above it.
-        lines.concat(EnqueuedMessageSections.queue_depth_lines(session, queued_message: queued_message))
+        lines.concat(EnqueuedMessageSections.queue_depth_lines(session, queued_message: queued_message,
+                                                                             ahead_of_turn: ahead_of_turn))
         lines.concat(pending_wake_lines(session, delivered_now: queued_message.nil?, sync: @follow_up_sync))
         lines.join("\n")
       end

@@ -177,6 +177,66 @@ module Sessions
       true
     end
 
+    # Is a turn on its way to this session that has not started its agent yet?
+    #
+    # The question an interrupt asks of a `waiting` session. Such a turn is the
+    # one that will act first, so the message has to reach it rather than start
+    # a second turn behind it. It counts a job parked on a future `scheduled_at`
+    # (a spot re-check, a clone backoff), because that job runs the older prompt
+    # too when its time comes.
+    #
+    # Not counted: a clone-only job and a monitoring job, which spawn nothing,
+    # and a job still winding down after its turn put the session to sleep. That
+    # last one is told by the job's own claim time, not `job_started_at`, which a
+    # job writes only after the spot gate has answered.
+    #
+    # @param session [Session]
+    # @return [Array<GoodJob::Job>] empty when no turn is on its way
+    def upcoming_turns(session)
+      return [] unless session&.waiting?
+
+      stopped_at = session.metadata&.dig(Sessions::StopRecord::AT)
+      stopped_at = Time.iso8601(stopped_at) if stopped_at.present?
+      unfinished_turns(session).select do |job|
+        next false if AgentJobIntent.clone_only?(job) || AgentJobIntent.monitor_only_job?(job)
+
+        status = JobLiveness.status(job)
+        next stopped_at.blank? || job.performed_at.nil? || job.performed_at > stopped_at if status == :running
+
+        UPCOMING_STATUSES.include?(status)
+      end
+    end
+
+    UPCOMING_STATUSES = %i[queued abandoned scheduled].freeze
+
+    # Session metadata: when the newest turn's agent process was started.
+    SPAWNED_AT = "turn_spawned_at"
+
+    # The prompts of turns that have a job but no agent process yet.
+    #
+    # A delivered queue row is deleted when its job is enqueued, so between that
+    # moment and the spawn the job is the only place the message exists. An
+    # archive in that window discards it, which is what Sessions::ArchiveGuard
+    # asks about. A job claimed before the newest spawn is the turn that spawned,
+    # or an older one: its prompt has been handed over.
+    #
+    # @param session [Session]
+    # @return [Array<String>]
+    def undelivered_job_prompts(session)
+      spawned_at = session.metadata&.dig(SPAWNED_AT)
+      spawned_at = Time.iso8601(spawned_at) if spawned_at.present?
+
+      unfinished_turns(session).filter_map do |job|
+        prompt = job.serialized_params&.dig("arguments", 1)
+        next if !prompt.is_a?(String) || prompt.blank? || AutomatedPrompts.nudge?(prompt)
+        next unless UNDERWAY_STATUSES.include?(JobLiveness.status(job))
+        # Claimed, with no spawn on record to compare it against: not known to be undelivered.
+        next if job.performed_at && (spawned_at.nil? || job.performed_at <= spawned_at)
+
+        prompt
+      end
+    end
+
     # The statuses in which a worker either has this turn or is about to.
     #
     # `:abandoned` is in here and `:scheduled` is not, and the asymmetry is the

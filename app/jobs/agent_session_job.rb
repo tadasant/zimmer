@@ -581,6 +581,10 @@ class AgentSessionJob < ApplicationJob
     # three: the adapter refuses to spawn without a working directory.
     working_directory = nil
     process_pid = nil
+    # What this job handed the runtime and when. Nil for a turn that re-attaches. The
+    # session row holds both too, but the next turn's job overwrites them there.
+    prompt_with_goal = nil
+    spawned_at = nil
     # Nil for a turn that re-attaches to a process another job spawned: when that one
     # started is not known here, and its silence since is not startup.
     first_output = nil
@@ -771,7 +775,10 @@ class AgentSessionJob < ApplicationJob
       # `awaiting_scheduled_wake?` matters too. A wall-clock pause expires; an
       # `ao_event` watcher on a session that never transitions again does not, and
       # refusing on that would leave this session with no next event at all.
+      #
+      # A message somebody sent to go ahead of this turn is a prompt too, and passes.
       if !resume_monitoring && !clone_only && follow_up_prompt.blank? && session.waiting? &&
+         !session.enqueued_messages.interrupting.exists? &&
          paused_until_scheduled_time?(session, log_buffer)
         log_buffer.flush
         return
@@ -824,6 +831,16 @@ class AgentSessionJob < ApplicationJob
       if !resume_monitoring && !clone_only && session.session_id.present? &&
          AutomatedPrompts.system_recovery?(follow_up_prompt) &&
          queued_message_took_over?(session, log_buffer)
+        log_buffer.flush
+        return
+      end
+
+      # A message sent to go ahead of this turn takes it now, before the setup below
+      # is paid for. Asked again just before the spawn, which is the check that
+      # counts and the one that covers a first turn and a nudge.
+      if !resume_monitoring && !clone_only && follow_up_prompt.present? && session.session_id.present? &&
+         !AutomatedPrompts.nudge?(follow_up_prompt) &&
+         give_way_to_interrupt(session, log_buffer, prompt: follow_up_prompt, images: images, files: files)
         log_buffer.flush
         return
       end
@@ -1830,6 +1847,16 @@ class AgentSessionJob < ApplicationJob
           end
         end
 
+        # A follow-up to a session whose own prompt never reached a conversation: its
+        # first process was stopped before it wrote anything. Deliver both.
+        if !is_resume && spawn_prompt.present? && spawn_prompt == follow_up_prompt &&
+            own_prompt_never_ran?(session, working_directory)
+          words, source = TurnSource.extract(spawn_prompt)
+          spawn_prompt = fresh_start_prompt(session, words, log_buffer)
+          spawn_prompt = source.annotate(spawn_prompt) if source
+          spawn_prompt_with_goal = nil
+        end
+
         # Log the resume decision for debugging (helps diagnose "Session ID already in use" errors)
         log_buffer.add(
           "[DIAGNOSTIC] Spawn decision: runtime_started=#{runtime_previously_started}, follow_up=#{follow_up_prompt.present?}, reusing_clone=#{reusing_existing_clone}, is_resume=#{is_resume}",
@@ -1956,6 +1983,27 @@ class AgentSessionJob < ApplicationJob
           return
         end
 
+        # The last look for a message sent to go ahead of this turn (#1867). A first
+        # turn takes it into its own prompt; any other turn gives way to it.
+        if session.enqueued_messages.interrupting.exists?
+          if spawn_prompt.blank? && !is_resume
+            taken = take_interrupts_into_first_prompt(session, log_buffer)
+            images = Array(images) + taken[:images]
+            files = Array(files) + taken[:files]
+            prompt_with_goal = build_prompt_with_goal(session.initial_prompt_for_delivery, session)
+            prompt_with_goal = append_file_attachment_note(prompt_with_goal, files) if files.present?
+          else
+            # The session's own prompt is not put back: the message's turn carries it.
+            own_prompt = spawn_prompt.present? && TurnSource.extract(spawn_prompt).first.strip == session.prompt.to_s.strip &&
+              own_prompt_never_ran?(session, working_directory)
+            if give_way_to_interrupt(session, log_buffer, prompt: own_prompt ? nil : (follow_up_unless_nudge(follow_up_prompt) || spawn_prompt),
+                                     images: images, files: files)
+              log_buffer.flush
+              return
+            end
+          end
+        end
+
         @startup_stages.mark(:context)
 
         # Taken before any prompt is handed over, so the process's first write is seen.
@@ -2070,10 +2118,11 @@ class AgentSessionJob < ApplicationJob
         # it here closes the theoretical window where the OS recycles that pid for
         # this fresh process and the worker loop mistakes the new turn for the
         # interrupted one.
+        spawned_at = Time.current
         with_db_retry do
           session.record_agent_process!(
             process_pid,
-            { "runtime_started" => true },
+            { "runtime_started" => true, Sessions::LiveTurn::SPAWNED_AT => spawned_at.iso8601(6) },
             [ "interrupt_terminate_pid" ]
           )
         end
@@ -2105,6 +2154,35 @@ class AgentSessionJob < ApplicationJob
           end
 
           session.start! if session.may_start?
+
+          # A message marked between the look above and `start!`. `start!` waits for the
+          # row lock the mark is written under, so from here on an interrupt finds the
+          # session `running` and takes the ordinary path.
+          #
+          # The message is claimed before the process is stopped, so one withdrawn
+          # meanwhile leaves this turn running untouched.
+          #
+          # When the hand-over itself fails, the turn still stops and the session pauses,
+          # and the drain that follows a pause delivers the message.
+          if session.running? && session.enqueued_messages.interrupting.exists?
+            handover_failed = false
+            begin
+              behind = give_way_to_interrupt(session, log_buffer, prompt: nil)
+            rescue StandardError => e
+              handover_failed = true
+              log_buffer.add("#{e.message} — pausing so the queue delivers it", level: "warning")
+            end
+
+            if behind || handover_failed
+              log_buffer.add("A message arrived to go ahead of this turn as it was starting — stopping it", level: "info")
+              terminate_process(session, process_pid, log_buffer)
+              requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                       position: behind, images: images, files: files, log_buffer: log_buffer)
+              session.pause! if handover_failed && session.reload.may_pause?
+              log_buffer.flush
+              return
+            end
+          end
         end
 
         log_buffer.add(
@@ -2258,6 +2336,9 @@ class AgentSessionJob < ApplicationJob
           # SIGTERM is still reliably killed. We do NOT clean the clone: the
           # interrupting turn reuses it.
           terminate_process(session, process_pid, log_buffer)
+          requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                   images: images, files: files, log_buffer: log_buffer)
+          log_buffer.flush
           return
         end
 
@@ -2395,6 +2476,9 @@ class AgentSessionJob < ApplicationJob
           poll_and_broadcast_transcript(session)
           # Do NOT clean the clone — the superseding turn reuses it.
           terminate_process(session, process_pid, log_buffer)
+          requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                   images: images, files: files, log_buffer: log_buffer)
+          log_buffer.flush
           return
         end
 
@@ -6347,6 +6431,146 @@ class AgentSessionJob < ApplicationJob
     ].filter_map(&:presence).find { |candidate| !AutomatedPrompts.nudge?(candidate) }
   end
 
+  # Hand this turn to the message marked to go ahead of it, and put this turn's own
+  # prompt back in the queue behind it.
+  #
+  # With several messages marked, the newest takes the turn and the others follow it
+  # in the queue. Their marks come off: they are already ahead of this turn's prompt,
+  # and a mark left on would make the newest give way to an older one.
+  #
+  # The writes commit together: a crash between them would lose one of the prompts.
+  # When they cannot be made while a message is still waiting, this raises rather than
+  # let the older prompt run first. The prompt is queued on its own before that, so
+  # the drain that follows #perform's own rescue still delivers it.
+  #
+  # @param prompt [String, nil] this turn's prompt, nil when it carries none worth keeping
+  # @return [Integer, nil] the queue position behind every message that goes first,
+  #   once a message has the turn and #perform must return. nil when none was waiting.
+  def give_way_to_interrupt(session, log_buffer, prompt:, images: nil, files: nil)
+    return unless session.enqueued_messages.interrupting.exists?
+
+    behind = nil
+    begin
+      ActiveRecord::Base.transaction do
+        session.reload
+        session.lock!
+        marked = session.enqueued_messages.interrupting.order(:interrupt_requested_at, :id).to_a
+        raise ActiveRecord::Rollback if marked.empty? || session.archived?
+
+        marked.each { |message| message.reorder_to(1) }
+        session.enqueued_messages.interrupting.update_all(interrupt_requested_at: nil)
+        outcome = requeue_prompt(session, prompt, position: marked.size + 1, images: images, files: files, log_buffer: log_buffer)
+        raise "this turn's own prompt could not be queued" if outcome == :failed
+
+        handed = EnqueuedMessageProcessorService.new(
+          session, log_buffer: log_buffer, broadcast_service: broadcast_service, revalidate: false
+        ).process_next_message(releasing_agents_thread: true)
+        raise "the queue did not hand it over" unless handed
+
+        behind = marked.size
+      end
+    rescue StandardError => e
+      session.reload
+      requeue_prompt(session, prompt, images: images, files: files, log_buffer: log_buffer)
+      raise "Could not hand this turn to the message sent ahead of it: #{e.message}"
+    end
+    session.reload
+    behind
+  end
+
+  # Put a prompt this job will not run back in the queue.
+  #
+  # @param position [Integer, nil] where it goes; the tail when nil
+  # @return [Symbol] RequeueSkippedPrompt's outcome. `:failed` has been logged with the
+  #   prompt, and does not raise: by then the session can belong to the next turn.
+  def requeue_prompt(session, prompt, images:, files:, log_buffer:, position: nil)
+    outcome = Sessions::RequeueSkippedPrompt.call(
+      session, prompt: prompt, holder_job_id: "delivering the message sent ahead of it",
+               images: images, files: files, log_buffer: log_buffer
+    )
+    if outcome == :queued && position
+      requeued = session.enqueued_messages.pending.ordered.last
+      requeued.reorder_to(position) if requeued.position > position
+    end
+    outcome
+  end
+
+  # Move every message marked to go ahead of a first turn into that turn's prompt,
+  # oldest first. The session has no conversation, so there is no earlier turn for
+  # them to take: the agent reads the task and the messages together.
+  #
+  # @return [Hash] :images and :files the messages carried
+  def take_interrupts_into_first_prompt(session, log_buffer)
+    taken = { images: [], files: [] }
+    ActiveRecord::Base.transaction do
+      session.reload
+      session.lock!
+      session.enqueued_messages.interrupting.order(:interrupt_requested_at, :id).lock.each do |message|
+        prompt = fresh_start_prompt(session, message.content, log_buffer)
+        # Too long to carry (#fresh_start_prompt logged it): it stays queued for the next turn.
+        next unless prompt.include?(message.content.strip)
+
+        session.update!(prompt: prompt) if prompt != session.prompt
+        Sessions::FollowUpGoal.apply!(
+          session: session, goal: message.goal, source: :enqueued_message,
+          log_with: ->(content) { log_buffer.add(content, level: "info") }
+        )
+        if (source = message.turn_source)
+          session.merge_metadata!(Session::LAST_TURN_SOURCE_KEY => source.to_h)
+        end
+        descriptors = Sessions::AttachmentDescriptors
+        taken[:images].concat(Array(descriptors.for_a_job(message.images, keys: descriptors::IMAGE_KEYS)))
+        taken[:files].concat(Array(descriptors.for_a_job(message.files, keys: descriptors::FILE_KEYS)))
+        message.update_columns(status: "processing", updated_at: Time.current)
+        Sessions::RemoveQueuedMessage.remove_delivered(message)
+        log_buffer.add("Delivering a message sent ahead of this turn together with the session's prompt: " \
+                       "#{message.content.truncate(200)}", level: "info")
+      end
+    end
+    broadcast_service&.enqueued_messages_list(session)
+    taken
+  end
+
+  # Is the session's own prompt still unsaid? True when no runtime is on record as
+  # started and neither transcript store holds a conversation. `runtime_started`
+  # over an empty conversation is the other case, a lost one, and a follow-up into it
+  # is delivered exactly as written. A prompt column holding a nudge is not a task.
+  def own_prompt_never_ran?(session, working_directory)
+    return false if session.prompt.blank? || session.status_summary_fork? || AutomatedPrompts.nudge?(session.prompt)
+    return false if session.metadata&.dig("runtime_started") || session.transcript_present?
+
+    !RuntimeConversationPresence.persisted?(
+      session: session,
+      working_directory: working_directory.presence || session.working_directory,
+      file_system: @file_system
+    )
+  end
+
+  def follow_up_unless_nudge(prompt)
+    prompt if prompt.present? && !AutomatedPrompts.nudge?(prompt)
+  end
+
+  # How long after its agent started a stopped turn is asked whether its prompt was
+  # written down. The runtime writes it within seconds. Past this, a prompt missing
+  # from the transcript means a transcript Zimmer reads differently, not a lost prompt.
+  UNSEEN_PROMPT_WINDOW = 30.seconds
+
+  # An interrupt can stop a turn before the runtime has written its prompt down. The
+  # interrupting message has a job of its own; this keeps the older prompt behind it.
+  #
+  # Asked of what this job itself delivered: by now the interrupting job may have
+  # written its own prompt and spawn time on the session row.
+  def requeue_unseen_follow_up(session, prompt, delivered:, spawned_at:, images:, files:, log_buffer:, position: nil)
+    return if spawned_at.nil? || spawned_at < UNSEEN_PROMPT_WINDOW.ago
+    return if follow_up_unless_nudge(prompt).nil?
+
+    poll_and_broadcast_transcript(session)
+    session.reload
+    return unless AuthOutageParkService.turn_undelivered?(session, prompt: delivered)
+
+    requeue_prompt(session, prompt, position: position, images: images, files: files, log_buffer: log_buffer)
+  end
+
   # The prompt a NEVER-STARTED session runs when a turn is delivered to it.
   #
   # A session with no `session_id` has no conversation, so the turn cannot be a
@@ -6423,10 +6647,11 @@ class AgentSessionJob < ApplicationJob
     # the conversation, not the history. Claiming "nothing above this has been said"
     # to that one would be a lie the agent has no way to check.
     preamble =
-      if session.never_ran?
+      if !session.transcript_present?
         "There was not: this session had never started, so nothing above this point has been " \
         "said to an agent before — including the prompt, which has not run either. Read the " \
-        "two together: the prompt is the task, and this is what was said about it afterwards."
+        "two together: the prompt is the task, and this is what was said about it afterwards. Where " \
+        "they disagree, follow this message: it is the newer of the two."
       else
         "There was not: the conversation this session had could no longer be resumed, so you " \
         "are starting a fresh one with no history in it. The prompt above may already have " \
@@ -6436,7 +6661,7 @@ class AgentSessionJob < ApplicationJob
 
     carried = <<~BLOCK.strip
       <message-received-before-this-session-started>
-      This message was sent to the session while it was idle, as though there were a conversation for it to continue. #{preamble}
+      This message was sent to the session before it started, as though there were a conversation for it to continue. #{preamble}
 
       #{message}
       </message-received-before-this-session-started>

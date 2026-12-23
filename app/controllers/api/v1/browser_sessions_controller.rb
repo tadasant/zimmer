@@ -125,6 +125,8 @@ class Api::V1::BrowserSessionsController < Api::BaseController
     Sessions::DeliverFollowUp.call(session: session, prompt: prompt, goal: nil, source: turn_source)
     record_human_message(session, prompt)
     render json: { delivered: "sent" }
+  rescue Session::ArchivedBeforeDelivery => e
+    render_api_error("Cannot send follow-up", e.message, status: :unprocessable_entity)
   rescue ActiveRecord::RecordNotUnique
     render_api_error("Conflict", "Message position conflict, please retry", status: :conflict)
   end

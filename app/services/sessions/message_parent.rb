@@ -434,7 +434,7 @@ module Sessions
       # no longer exists. Reporting it would advertise a dead id to a REST caller
       # and a queue position to an agent, both describing a message that was in
       # fact delivered. `follow_up` omits it on this path for the same reason.
-      success(delivery: :interrupted)
+      success(delivery: result.joined_upcoming_turn? ? :upcoming_turn : :interrupted)
     end
 
     # Write the occurrence and note it on the parent's subscription. Ensured here

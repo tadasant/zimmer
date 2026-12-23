@@ -111,8 +111,18 @@ module Sessions
     # @param session [Session]
     # @return [Array<EnqueuedMessage>] ordered, possibly empty
     def pending_messages(session)
-      session.enqueued_messages.pending.ordered.to_a
+      session.enqueued_messages.pending.ordered.to_a + in_flight_messages(session)
     end
+
+    # Messages already taken off the queue whose turn has not started its agent
+    # (#1867). Their queue rows are gone, so they are rendered as unsaved ones at
+    # position 0, ahead of everything still queued.
+    def in_flight_messages(session)
+      LiveTurn.undelivered_job_prompts(session).map do |prompt|
+        EnqueuedMessage.new(**EnqueuedMessage.attributes_for_prompt(prompt), position: 0)
+      end
+    end
+    private_class_method :in_flight_messages
 
     # Whether archiving would discard anything.
     #
@@ -123,7 +133,7 @@ module Sessions
     # @param session [Session]
     # @return [Boolean]
     def blocked?(session)
-      session.enqueued_messages.pending.exists?
+      session.enqueued_messages.pending.exists? || LiveTurn.undelivered_job_prompts(session).any?
     end
 
     # The refusal an agent or API caller reads.

@@ -7126,6 +7126,24 @@ interrupt that claimed the message, so it keeps the stored files, and they stay 
 storage with no message pointing at them. A failed *result* says which happened (`withdrawn?`) and
 removes them. They go when the session is deleted.
 
+### An interrupt in a turn's first seconds can lose what the prompt text does not carry
+
+An interrupt that stops a session's first turn before the runtime has written its prompt down leaves
+the prompt to be carried by the interrupting message's turn. Files and images attached to that first
+prompt are not carried. If the interrupting turn also reaches its own spawn before the stopped job
+has recorded that nothing was written, it reads the conversation as lost rather than never started,
+and the first prompt is not carried either. The second case needs a turn to be set up faster than the
+old process is stopped, which takes a few seconds at most.
+
+A follow-up interrupted in the same window is put back in the queue when Zimmer cannot find it in the
+transcript. For a runtime whose transcript Zimmer reads differently, that can deliver it twice.
+
+### A message held at the spot gate does not stop an archive
+
+A message that has left the queue and is parked on a timer, at the spot gate or on a clone retry, is
+not counted by `Sessions::ArchiveGuard`. Archiving the session drops it with a warning on the session's
+log and no refusal.
+
 ### Codex's own user-role scaffolding reads as the person's message
 
 A Codex rollout carries some lines Codex wrote itself under the `user` role, such as

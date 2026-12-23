@@ -102,7 +102,7 @@ module McpApps
         )
         session.logs.create!(content: "MCP App widget sent a message to the agent", level: "info")
         Result.new(status: :delivered, message: "Sent to the agent.")
-      rescue ActiveRecord::RecordInvalid, AASM::InvalidTransition => e
+      rescue ActiveRecord::RecordInvalid, AASM::InvalidTransition, Session::ArchivedBeforeDelivery => e
         rejected(e.message)
       end
 

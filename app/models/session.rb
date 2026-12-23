@@ -2059,6 +2059,13 @@ class Session < ApplicationRecord
     "Session is #{status}. Follow-up prompts can only be sent to running, waiting, or needs_input sessions."
   end
 
+  # A follow-up reached a session that was archived while it was being sent.
+  class ArchivedBeforeDelivery < StandardError
+    def initialize(message = "Session was archived while the message was being sent, so it was not delivered.")
+      super
+    end
+  end
+
   # Deliver a follow-up prompt to an idle (waiting / needs_input) session.
   #
   # Drop the stale per-turn state, transition to running, stamp the prompt where the
@@ -2098,7 +2105,19 @@ class Session < ApplicationRecord
   #   prompt as Zimmer's signed turn-source note, and stamped as
   #   metadata["last_turn_source"]. nil for Zimmer's own notices, which carry none.
   # @return [ActiveJob::Base] the enqueued job
+  # @raise [ArchivedBeforeDelivery] when the session was archived since the caller read it
   def deliver_follow_up!(prompt, clear_metadata_keys: [], metadata_updates: {}, stamp_pending_prompt: true, images: nil, files: nil, source: nil)
+    transaction do
+      # Read from the row, and locked until this commits. A caller's copy can predate
+      # an archive, and the resume below would write over it.
+      raise ArchivedBeforeDelivery if self.class.lock.where(id: id).pick(:status) == "archived"
+
+      write_follow_up_delivery!(prompt, clear_metadata_keys:, metadata_updates:, stamp_pending_prompt:, images:, files:, source:)
+    end
+  end
+
+  # The body of #deliver_follow_up!, inside its transaction.
+  def write_follow_up_delivery!(prompt, clear_metadata_keys:, metadata_updates:, stamp_pending_prompt:, images:, files:, source:)
     prompt, source_updates = tag_turn(prompt, source)
     metadata_updates = metadata_updates.to_h.merge(source_updates)
 
@@ -2151,6 +2170,7 @@ class Session < ApplicationRecord
 
     job
   end
+  private :write_follow_up_delivery!
 
   # The key the most recent tagged turn's TurnSource is stamped under.
   LAST_TURN_SOURCE_KEY = "last_turn_source"

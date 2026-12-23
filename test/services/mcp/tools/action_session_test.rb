@@ -414,6 +414,7 @@ class Mcp::Tools::ActionSessionTest < ActiveSupport::TestCase
 
   test "follow_up sends the prompt immediately to an idle session" do
     session = sessions(:needs_input)
+    session.update!(session_id: SecureRandom.uuid)
 
     result = nil
     assert_enqueued_with(job: AgentSessionJob, args: [ session.id, TurnSource.new(surface: "mcp").annotate("Keep going") ]) do

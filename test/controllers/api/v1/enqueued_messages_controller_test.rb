@@ -325,6 +325,7 @@ class Api::V1::EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     json = JSON.parse(response.body)
     assert_equal "Message sent as interrupt", json["message"]
+    assert_equal "own_turn", json["delivery"]
     assert_raises(ActiveRecord::RecordNotFound) { @msg1.reload }
   end
 

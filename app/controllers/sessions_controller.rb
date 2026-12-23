@@ -1560,6 +1560,9 @@ class SessionsController < ApplicationController
           )
         end
       end
+    rescue Session::ArchivedBeforeDelivery => e
+      respond_to_follow_up_error(e.message)
+      return
     rescue ActiveRecord::RecordInvalid => e
       respond_to_follow_up_error("Failed to submit follow-up prompt: #{e.message}")
       return

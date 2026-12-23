@@ -235,10 +235,11 @@ module Sessions
       end
     end
 
-    # Must not be called inside an outer transaction: the retry in #queue! relies
-    # on this transaction being a real one, whose COMMIT runs the deferred unique
-    # check. Nested, the collision would surface at the outer COMMIT, outside the
-    # rescue (a savepoint does not run deferred checks).
+    # The retry in #queue! works only when this transaction is a real one, whose
+    # COMMIT runs the deferred unique check. Inside an outer transaction
+    # (AgentSessionJob#give_way_to_interrupt) a collision surfaces at the outer
+    # COMMIT instead, and rolls all of it back. That caller holds the session's row
+    # lock, which every appender waits on, and queues the prompt again if it fails.
     def create_at_tail!
       ActiveRecord::Base.transaction do
         position = Sessions::QueueTail.next_position!(@session)
