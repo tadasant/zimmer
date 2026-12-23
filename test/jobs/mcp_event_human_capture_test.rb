@@ -362,4 +362,36 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
     assert_equal calls, @slack.calls.size
     assert_equal 1, HumanMessage.where(channel: HumanMessage::SLACK).count
   end
+
+  # ── the condition's opt-in reaction (SlackAcknowledgementJob) ───────────────
+
+  def acknowledge_with_eyes
+    @condition.update!(configuration: @condition.configuration.merge("ack_reaction" => "eyes"))
+  end
+
+  test "an event's Slack message is acknowledged when the condition asks for it, and only then" do
+    assert_no_enqueued_jobs(only: SlackAcknowledgementJob) { fire }
+    acknowledge_with_eyes
+
+    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @condition.id, "C0CHAN", [ "1793000900.000100" ], "eyes" ]) do
+      fire(ts: "1793000900.000100")
+    end
+  end
+
+  test "an event Slack does not vouch for fires without an acknowledgement" do
+    acknowledge_with_eyes
+
+    assert_no_enqueued_jobs(only: SlackAcknowledgementJob) do
+      assert_difference("Session.count", 1) { fire(slack: nil) }
+    end
+  end
+
+  test "an event held behind a pending session is acknowledged while it waits" do
+    acknowledge_with_eyes
+    @trigger.update!(skip_if_pending_session: true)
+    fire
+    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @condition.id, "C0CHAN", [ "1793000900.000100" ], "eyes" ]) do
+      assert_no_difference("Session.count") { fire(ts: "1793000900.000100") }
+    end
+  end
 end

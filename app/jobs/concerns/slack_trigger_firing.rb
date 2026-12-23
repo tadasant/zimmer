@@ -425,15 +425,28 @@ module SlackTriggerFiring
       elsif held then "holding it for the session that starts when the burst ends"
       else "dropping it"
       end
+      # A held message has a session coming. A dropped one does not, and one left to the poller is
+      # acknowledged by the poller's own fire, so neither is acknowledged here.
+      acknowledge_slack_messages(condition, rendered.messages, channel_id: channel_id) if held
       Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — #{outcome}"
       return nil
     end
 
     condition.update!(last_triggered_at: Time.current)
+    # A busy re-used session is returned even when it did not take the message.
+    unless %i[dropped skipped_pending_exists].include?(trigger.last_follow_up_status)
+      acknowledge_slack_messages(condition, rendered.messages, channel_id: channel_id)
+    end
 
     coalesced = folded_count.positive? ? " (coalescing #{folded_count} further message(s) that landed within #{trigger.effective_coalesce_window_seconds}s)" : ""
     Rails.logger.info "#{slack_log_tag} Created session #{session.id} for trigger #{trigger.id} from #{dm ? 'DM' : 'channel'} message #{head.ts}#{coalesced}"
     session
+  end
+
+  # The condition's opt-in reaction on messages a session has, or will have
+  # (SlackAcknowledgementJob). Makes no Slack call here.
+  def acknowledge_slack_messages(condition, messages, channel_id:)
+    SlackAcknowledgementJob.acknowledge(condition, channel_id: channel_id, timestamps: messages.map(&:ts))
   end
 
   # Whether a fire through +via+ that spawned nothing gives its claims back. Only the passive push
@@ -802,6 +815,8 @@ module SlackTriggerFiring
       slack_permalink: rendered.head_permalink,
       occurred_at: slack_ts_to_time(message.ts)
     )
+
+    acknowledge_slack_messages(condition, [ message ], channel_id: channel_id)
 
     Rails.logger.info "#{slack_log_tag} Folded message #{message.ts} into session #{session.id} for trigger " \
                       "#{condition.trigger_id}: same author as the message that opened the group at #{group.anchor_ts}, " \

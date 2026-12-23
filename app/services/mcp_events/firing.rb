@@ -88,6 +88,7 @@ module McpEvents
       window = trigger.effective_coalesce_window_seconds
       group_key = coalescing_group_key(condition, occurrences.first) if window.positive?
       won = []
+      fresh = []
       outcome = :rolled_back
       # Before the transaction: it makes Slack API calls.
       slack_messages = read_slack_messages(condition, keyed)
@@ -145,6 +146,8 @@ module McpEvents
         end
       end
 
+      acknowledge(condition, fresh, slack_messages) if outcome.is_a?(Session) || %i[folded held].include?(outcome)
+
       unless outcome == :duplicate
         extra = won.length > 1 ? " (+#{won.length - 1} coalesced)" : ""
         Rails.logger.info "[#{log_tag}] Condition #{condition.id}: event #{won.first}#{extra} #{describe(outcome)}"
@@ -154,6 +157,16 @@ module McpEvents
       # One event's failure — a spawn that raised — is that event's, and the poll retries it.
       report(condition, e, source: log_tag)
       :failed
+    end
+
+    # The condition's opt-in reaction (SlackAcknowledgementJob) on each Slack message Slack
+    # established. A held event is included: the server keeps it and the poll retries it until it
+    # fires, and reacting again on a retry changes nothing.
+    def acknowledge(condition, occurrences, slack_messages)
+      messages = occurrences.filter_map { |occurrence| slack_messages[occurrence.event_id] }
+      messages.group_by(&:channel_id).each do |channel_id, group|
+        SlackAcknowledgementJob.acknowledge(condition, channel_id: channel_id, timestamps: group.map(&:ts))
+      end
     end
 
     # What Slack says of each event not already claimed, by event id (SlackMessage.read). Only a

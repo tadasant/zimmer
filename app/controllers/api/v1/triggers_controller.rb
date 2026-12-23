@@ -121,6 +121,10 @@ class Api::V1::TriggersController < Api::BaseController
   #         autonomous session transitioning into that state (broadcast).
   #         Combine with reuse_session: true and last_session_id to build a
   #         per-session "wake me up when session X reaches state Y" trigger.
+  #       For slack, and for an mcp_event condition on a Slack message_posted event:
+  #       - ack_reaction: a Slack emoji name (optional, off by default). Zimmer puts it on each message
+  #         the condition fires on, before the session starts, and never removes it. Kept by an update
+  #         that omits it; "" clears it.
   #       For mcp_event (one session per event a catalog MCP server publishes; polled each minute
   #       with the credentials a session would get for that server):
   #       - server: catalog MCP server name (required; GET /api/v1/triggers/mcp_event_sources)
@@ -341,7 +345,7 @@ class Api::V1::TriggersController < Api::BaseController
       catalog_skills: [], catalog_hooks: [], catalog_plugins: [],
       trigger_conditions_attributes: [
         :id, :condition_type, :_destroy,
-        configuration: [ :channel_id, :channel_name, :event_type, :thread_ts, :interval, :unit, :time, :day_of_week, :timezone, :event_name, :scheduled_at, :watched_session_id, :target, :server, :arguments, :payload_filters, :coalesce_key, :serves, :require_reachable, :reachable_dwell_minutes, :reachable_tools_include, :reachable_tools_include_mode, :reachable_tools_exclude, require_reachable: [], reachable_tools_include: [], reachable_tools_exclude: [], allowed_user_ids: [], repos: [], labels: [], exclude_labels: [], arguments: {}, payload_filters: {} ]
+        configuration: [ :channel_id, :channel_name, :event_type, :thread_ts, :ack_reaction, :interval, :unit, :time, :day_of_week, :timezone, :event_name, :scheduled_at, :watched_session_id, :target, :server, :arguments, :payload_filters, :coalesce_key, :serves, :require_reachable, :reachable_dwell_minutes, :reachable_tools_include, :reachable_tools_include_mode, :reachable_tools_exclude, require_reachable: [], reachable_tools_include: [], reachable_tools_exclude: [], allowed_user_ids: [], repos: [], labels: [], exclude_labels: [], arguments: {}, payload_filters: {} ]
       ]
     )
     permitted[:mcp_servers] ||= []

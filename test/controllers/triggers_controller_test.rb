@@ -285,6 +285,29 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_equal "passive_listen_thread", condition.reload.event_type
   end
 
+  # Both cards of a condition carry the field under one name; the one its type hides must not win.
+  test "the form renders, saves and clears a Slack condition's ack_reaction" do
+    trigger = triggers(:passive_listen_all_channels_trigger)
+    condition = trigger.trigger_conditions.first
+    save = ->(value) do
+      patch trigger_path(trigger), params: { trigger: { name: trigger.name, trigger_conditions_attributes: [
+        { id: condition.id, condition_type: "slack",
+          configuration: { channel_id: "", event_type: "passive_listen_thread", ack_reaction: value } }
+      ] } }
+    end
+
+    save.call(":eyes:")
+    assert_equal "eyes", condition.reload.ack_reaction
+    get trigger_path(trigger)
+    assert_includes response.body, "acknowledged with :eyes:"
+    get edit_trigger_path(trigger)
+    assert_select "input[name$='[ack_reaction]']:not([disabled])", 1
+    assert_select "input[name$='[ack_reaction]']:not([disabled])[value=eyes]", 1
+
+    save.call("")
+    assert_nil condition.reload.ack_reaction
+  end
+
   # The form renders none of the poller's cursor keys, so without
   # TriggerCondition::SLACK_POLL_STATE_KEYS a plain "save" would submit a
   # configuration hash without them and reset a live condition to un-baselined.

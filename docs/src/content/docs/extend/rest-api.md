@@ -1346,6 +1346,11 @@ reports `skip_if_pending_session_inert` (boolean), true while the trigger has a 
 rather than leaving a caller to infer that the flag it just set will not be read on those fires — it
 applies again on a fire that has to spawn.
 
+A Slack condition's `configuration` takes `ack_reaction` (string, optional): an emoji name Zimmer puts
+on each message the condition fires on, before the session starts (see
+[Acknowledging a message](/sessions/triggers/#acknowledging-a-message-when-the-trigger-fires)). An
+update that omits it keeps it, and `""` turns it off.
+
 `coalesce_window_seconds` (integer, nullable) sets the trigger's [Slack coalescing
 window](/sessions/triggers/#coalescing-a-burst-of-slack-messages): messages that land in the same
 channel, thread or DM within that many seconds of each other are one event and spawn one session,
