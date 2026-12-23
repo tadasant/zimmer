@@ -499,6 +499,20 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     end
   end
 
+  test "the files counted run from the clone's root down to the working directory, and no further" do
+    %w[/repos/AGENTS.md /repos/clone/.git /repos/clone/AGENTS.md /repos/clone/a/AGENTS.md /repos/clone/a/b/AGENTS.md
+       /repos/clone/other/AGENTS.md].each { |path| @mock_file_system.write(path, "x") }
+
+    assert_equal %w[/repos/clone/AGENTS.md /repos/clone/a/AGENTS.md /repos/clone/a/b/AGENTS.md],
+      @adapter.send(:project_doc_paths, "/repos/clone/a/b")
+  end
+
+  test "instructions that cannot be measured do not stop the spawn" do
+    @adapter.stubs(:project_doc_paths).raises(Errno::EACCES)
+
+    assert @adapter.execute(prompt: "go", session_id: "a", working_dir: @test_dir, append_system_prompt: "z")[:pid]
+  end
+
   test "an override file counts in place of the AGENTS.md beside it" do
     @mock_file_system.write(File.join(@test_dir, ".git"), "")
     @mock_file_system.write(File.join(@test_dir, "AGENTS.md"), "a")

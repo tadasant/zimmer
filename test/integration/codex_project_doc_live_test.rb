@@ -20,12 +20,12 @@ class CodexProjectDocLiveTest < ActiveSupport::TestCase
   setup do
     skip "set CODEX_E2E=1 to run the live Codex tests" unless ENV["CODEX_E2E"] == "1"
 
+    @codex_home = ENV["CODEX_HOME"]
     @root = Dir.mktmpdir("codex-project-doc")
     @clone = File.join(@root, "clone")
     @working_dir = File.join(@clone, "agents", "root")
     @requests = File.join(@root, "requests.jsonl").tap { |path| FileUtils.touch(path) }
     FileUtils.mkdir_p([ File.join(@clone, ".git"), @working_dir, File.join(@root, "home") ])
-    @codex_home = ENV["CODEX_HOME"]
     ENV["CODEX_HOME"] = File.join(@root, "home")
     start_model_api
   end

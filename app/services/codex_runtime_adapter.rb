@@ -340,7 +340,7 @@ class CodexRuntimeAdapter
   end
 
   # Says in the session's log that Codex will not read all of its instructions. Codex
-  # itself says so only on stderr.
+  # reports it in its event stream and on stderr, which that log does not show.
   def warn_about_cut_off_project_docs(working_dir)
     bytes = project_doc_paths(working_dir).sum { |path| @file_system.read(path).to_s.bytesize }
     return if bytes <= PROJECT_DOC_MAX_BYTES

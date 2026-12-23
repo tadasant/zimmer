@@ -340,8 +340,9 @@ the shared `CODEX_HOME`:
   and only a warning says so.
 - **`project_doc_max_bytes`** raises how much `AGENTS.md` text Codex reads, from 32 KiB to 256 KiB
   across every file from the clone's root to the working directory. Zimmer's instructions go at the end
-  of the last one and are longer than 32 KiB by themselves, so the default cut most of them off. If a
-  session's files go over the limit, its log says so.
+  of the last one and are longer than 32 KiB by themselves, so the default cut off their end, and more
+  of it the longer the repository's own files are. If a session's files go over the limit, its log says
+  so.
 - **`unbounded_connection_retries`** would have Codex wait for as long as the API cannot be reached.
   Off, the turn fails and Zimmer's own retry takes over.
 - **`sleep_tool`** would let the model put its own turn to sleep for up to twelve hours, holding a
@@ -353,7 +354,8 @@ the shared `CODEX_HOME`:
   a server as connected from its startup line.
 
 Bumping the pinned Codex means checking this list again: `codex features list` on both versions shows
-which defaults moved.
+which defaults moved, and `codex_project_doc_live_test.rb` and `mcp_oauth_refresh_live_test.rb` run the
+real CLI.
 
 **Pi:**
 
