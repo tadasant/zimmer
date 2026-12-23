@@ -15,12 +15,14 @@
 #
 # == Required methods (must be implemented by including classes) ==
 #
-# write!(working_directory:, credentials:) -> String, nil
+# write!(working_directory:, credentials:, live: false) -> String, nil
 #   Persist the resolved credentials to the runtime's on-disk credential store.
 #   `credentials` is an Array<ResolvedMcpCredential>. `working_directory` is the
 #   session clone (Claude writes to ~/.<runtime>; other runtimes may write into
-#   the clone). Returns the primary path written (for logging), or nil if nothing
-#   was written.
+#   the clone). `live` is true when a CLI process may already be running for the
+#   session, which matters only to a writer that also touches the runtime's config
+#   (Claude Code). Called with an empty batch too. Returns the primary path written
+#   (for logging), or nil if nothing was written.
 #
 # credential_key_for(server_name, server_config) -> String
 #   The key under which a server's token is stored in the runtime's credential

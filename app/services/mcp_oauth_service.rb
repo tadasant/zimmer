@@ -437,6 +437,27 @@ class McpOauthService
     OauthClientIdentity.assertion_params(audience: uri.to_s)
   end
 
+  # Fetches JSON from a URL with timeout
+  def fetch_json(url, timeout: REQUEST_TIMEOUT)
+    uri = URI(url)
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = uri.scheme == "https"
+    http.open_timeout = timeout
+    http.read_timeout = timeout
+
+    request = Net::HTTP::Get.new(uri.request_uri)
+    request["Accept"] = "application/json"
+    request["User-Agent"] = USER_AGENT
+
+    response = http.request(request)
+    return nil unless response.code == "200"
+
+    JSON.parse(response.body)
+  rescue => e
+    Rails.logger.debug "[McpOauthService] Failed to fetch #{url}: #{e.message}"
+    nil
+  end
+
   private
 
   # Probes a server for OAuth requirement by making a request and checking response
@@ -581,27 +602,6 @@ class McpOauthService
       client_secret: client_secret,
       resource: resource
     )
-  end
-
-  # Fetches JSON from a URL with timeout
-  def fetch_json(url)
-    uri = URI(url)
-    http = Net::HTTP.new(uri.host, uri.port)
-    http.use_ssl = uri.scheme == "https"
-    http.open_timeout = REQUEST_TIMEOUT
-    http.read_timeout = REQUEST_TIMEOUT
-
-    request = Net::HTTP::Get.new(uri.request_uri)
-    request["Accept"] = "application/json"
-    request["User-Agent"] = USER_AGENT
-
-    response = http.request(request)
-    return nil unless response.code == "200"
-
-    JSON.parse(response.body)
-  rescue => e
-    Rails.logger.debug "[McpOauthService] Failed to fetch #{url}: #{e.message}"
-    nil
   end
 
   # Posts JSON to a URL.

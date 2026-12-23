@@ -65,7 +65,7 @@ class CodexMcpCredentialWriterTest < ActiveSupport::TestCase
     assert_equal "https://mcp.notion.com/sse", entry["server_url"]
     assert_equal "client-123", entry["client_id"]
     assert_equal "access-token-xyz", entry["access_token"]
-    assert_equal "refresh-token-123", entry["refresh_token"]
+    assert_not_includes File.read(@credentials_file), "refresh-token-123", "the refresh token stays in Zimmer"
     # scopes is an ARRAY of strings
     assert_equal [ "openid", "profile" ], entry["scopes"]
     # expires_at is milliseconds since epoch
@@ -83,7 +83,17 @@ class CodexMcpCredentialWriterTest < ActiveSupport::TestCase
     assert_equal [], entry["scopes"]
   end
 
-  test "write! omits expires_at and refresh_token when absent" do
+  test "write! replaces an entry that carries a refresh token with one that does not" do
+    File.write(@credentials_file, JSON.generate("notion|abc123" => { "refresh_token" => "from-before" }))
+
+    with_credentials_path(@credentials_file) do
+      @writer.write!(working_directory: "/clone", credentials: [ resolved_credential(credential_key: "notion|abc123") ])
+    end
+
+    assert_not JSON.parse(File.read(@credentials_file))["notion|abc123"].key?("refresh_token")
+  end
+
+  test "write! omits expires_at when absent" do
     credential = resolved_credential(
       credential_key: "noexpiry|def456",
       refresh_token: nil,
@@ -96,7 +106,6 @@ class CodexMcpCredentialWriterTest < ActiveSupport::TestCase
 
     entry = JSON.parse(File.read(@credentials_file))["noexpiry|def456"]
     assert_not entry.key?("expires_at"), "expires_at should be omitted when expires_at is nil"
-    assert_not entry.key?("refresh_token"), "refresh_token should be omitted when refresh_token is nil"
   end
 
   test "write! merges with existing entries and preserves unrelated keys" do
@@ -165,7 +174,7 @@ class CodexMcpCredentialWriterTest < ActiveSupport::TestCase
     assert_equal "https://mcp.notion.com/sse", decoded["url"]
     assert_equal "access-token-xyz", decoded.dig("token_response", "access_token")
     assert_equal "bearer", decoded.dig("token_response", "token_type")
-    assert_equal "refresh-token-123", decoded.dig("token_response", "refresh_token")
+    assert_not decoded["token_response"].key?("refresh_token"), "the refresh token stays in Zimmer"
     # scope is a single space-delimited string in the keychain blob.
     assert_equal "openid profile", decoded.dig("token_response", "scope")
     assert_equal (Time.at(1_768_098_636).utc.to_f * 1000).to_i, decoded["expires_at"]

@@ -21,6 +21,7 @@
 #   credential-key identity)
 # @!attribute credential_key [String] the key the runtime writer stores this
 #   entry under, computed via RuntimeMcpCredentialWriter#credential_key_for
+# @!attribute token_endpoint [String, nil] the endpoint the token was issued by
 ResolvedMcpCredential = Data.define(
   :server_name,
   :server_url,
@@ -30,8 +31,11 @@ ResolvedMcpCredential = Data.define(
   :expires_at,
   :scope,
   :headers,
-  :credential_key
+  :credential_key,
+  :token_endpoint
 ) do
+  def initialize(token_endpoint: nil, **fields) = super
+
   # Carries the access and refresh tokens, and `headers` can carry a static
   # Authorization header. `server_url` is left out too: a URL can carry a
   # token in its query string.

@@ -16,14 +16,20 @@
 #   * openai/codex#15122 — credentials written by `codex mcp login` don't reliably
 #     persist / read back across restarts. Zimmer never relies on Codex's own login
 #     persistence: it writes the file itself before each spawn.
-#   * openai/codex#17265 — older Codex releases don't use the stored refresh_token to refresh an
-#     expired access_token, so MCP calls fail with "Authorization required". Zimmer
-#     refreshes tokens itself and writes fresh ones at every session start, so the
-#     access_token Codex reads is current when the session starts. 0.146.0 does
-#     refresh one that lapses later; McpOauthRuntimeReconciler adopts that pair back.
+#   * openai/codex#17265 — older Codex releases don't use the stored refresh_token to
+#     refresh an expired access_token, so MCP calls fail with "Authorization required".
+#     Zimmer refreshes tokens itself and writes fresh ones at every session start.
 #
 # When both issues are fixed upstream, this "rewrite on every spawn" behavior can
 # be relaxed — Codex's own login/refresh would suffice.
+#
+# == What is not handed over ==
+#
+# The refresh token stays in Zimmer, as it does for Pi: the session gets the
+# credential it needs to call the server and not the one that mints more of them.
+# Zimmer refreshes at every spawn, for a token within fifteen
+# minutes of expiry, and from RefreshMcpOauthTokensJob. A token that expires in the
+# middle of a turn is replaced at the start of the next one.
 #
 # == Schema of ~/.codex/.credentials.json ==
 #
@@ -91,7 +97,7 @@ class CodexMcpCredentialWriter
   # @param working_directory [String] the session clone (unused by Codex)
   # @param credentials [Array<ResolvedMcpCredential>]
   # @return [String, nil] path to the credentials file, or nil if none written
-  def write!(working_directory:, credentials:)
+  def write!(working_directory:, credentials:, live: false)
     return nil if credentials.blank?
 
     codex_credentials = credentials.each_with_object({}) do |credential, hash|
@@ -188,10 +194,9 @@ class CodexMcpCredentialWriter
   # Reads the token entries Codex currently has in ~/.codex/.credentials.json,
   # keyed by the same "<server_name>|<hash>" key #write! stores them under.
   #
-  # Codex refreshes an access token that has passed its recorded expiry and writes
-  # the new pair back here (observed on 0.146.0), so this can surface a token newer
-  # than the DB's. The Keychain is not read here because the file is authoritative
-  # on Zimmer's Linux workers.
+  # An entry that still carries a refresh token can hold a pair Codex rotated, and
+  # reading it here is what lets McpOauthRuntimeReconciler adopt it. The Keychain is
+  # not read because the file is authoritative on Zimmer's Linux workers.
   #
   # `_credential_keys` is ignored: the store is one readable file, so listing it
   # is no more work than probing it (#enumerable_store? is the default true).
@@ -233,6 +238,8 @@ class CodexMcpCredentialWriter
 
   # Builds the flat ~/.codex/.credentials.json entry (snake_case) for a resolved
   # credential. expires_at is milliseconds since epoch. scopes is an array.
+  #
+  # No refresh_token: see "What is not handed over" in the class comment.
   def codex_file_entry(credential)
     entry = {
       "server_name" => credential.server_name,
@@ -243,7 +250,6 @@ class CodexMcpCredentialWriter
     }
 
     entry["expires_at"] = expires_at_millis(credential.expires_at) if credential.expires_at.present?
-    entry["refresh_token"] = credential.refresh_token if credential.refresh_token.present?
 
     entry
   end
@@ -256,7 +262,6 @@ class CodexMcpCredentialWriter
       "access_token" => credential.access_token,
       "token_type" => "bearer"
     }
-    token_response["refresh_token"] = credential.refresh_token if credential.refresh_token.present?
     scope = scopes_string(credential.scope)
     token_response["scope"] = scope if scope.present?
 

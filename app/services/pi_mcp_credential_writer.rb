@@ -126,7 +126,7 @@ class PiMcpCredentialWriter
   #   host-global under PI_CODING_AGENT_DIR, not per-clone.
   # @param credentials [Array<ResolvedMcpCredential>]
   # @return [String, nil] the directory written, or nil when nothing was written
-  def write!(working_directory: nil, credentials: [])
+  def write!(working_directory: nil, credentials: [], live: false)
     credentials = Array(credentials)
     return nil if credentials.empty?
 
