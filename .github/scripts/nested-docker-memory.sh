@@ -72,6 +72,7 @@ boot() {
 
 inside() { local outer="$1"; shift; timeout 60 docker exec "$outer" "$@"; }
 nested() { local outer="$1"; shift; timeout 180 docker exec -i "$outer" docker "$@"; }
+# shellcheck disable=SC2016 # the $1 and $2 in single quotes are awk's
 event() { inside "$1" awk -v key="$3" '$1 == key { print $2 }' "$2/${4:-memory.events}"; }
 status() { "$@" >/tmp/last-output 2>&1 && echo 0 || echo $?; }
 failed() { [ "$(status "$@")" != 0 ] && echo yes || echo no; }
@@ -155,15 +156,21 @@ contained "the parallel docker build" build --no-cache - </tmp/parallel.Dockerfi
 printf 'FROM %s\nRUN %s\n' "$IMAGE" "$(hog 600 5)" >/tmp/single.Dockerfile
 contained "docker build --cgroup-parent /elsewhere" \
   build --no-cache --cgroup-parent /elsewhere - </tmp/single.Dockerfile
-expect "nothing was placed in the cgroup a session asked for" no \
-  "$(inside bounded sh -c "ls -d $CGROUPS/elsewhere $CGROUPS/init.scope/elsewhere >/dev/null 2>&1 && echo yes || echo no")"
 
 echo "--- ordinary use"
 for image in "$POSTGRES" "$REDIS"; do docker save "$image" | nested bounded load >/dev/null; done
 nested bounded run -d --name pg -e POSTGRES_PASSWORD=x "$POSTGRES" >/dev/null
 nested bounded run -d --name redis --cgroup-parent /elsewhere "$REDIS" >/dev/null
-expect "Postgres answers" 0 \
-  "$(status inside bounded sh -c 'for i in $(seq 40); do docker exec pg psql -h 127.0.0.1 -U postgres -c "select 1" && exit 0; sleep 1; done; exit 1')"
+for _ in $(seq 40); do
+  postgres="$(status nested bounded exec pg psql -h 127.0.0.1 -U postgres -c 'select 1')"
+  [ "$postgres" != 0 ] || break
+  sleep 1
+done
+expect "Postgres answers" 0 "$postgres"
+redis_pid="$(nested bounded inspect -f '{{.State.Pid}}' redis)"
+expect "Redis asked for another cgroup and is under the cap" "0::${NESTED#"$CGROUPS"}/$(nested bounded inspect -f '{{.Id}}' redis)" \
+  "$(inside bounded cat "/proc/$redis_pid/cgroup")"
+expect "no cgroup a session asked for exists" "" "$(inside bounded find "$CGROUPS" -name elsewhere)"
 expect "Redis answers" PONG "$(nested bounded exec redis redis-cli ping)"
 expect "docker stats works for a container that was moved" 0 "$(status nested bounded stats --no-stream redis)"
 expect "docker update works for a container that was moved" 0 \
@@ -172,6 +179,7 @@ expect "a build that fits succeeds" 0 \
   "$(printf 'FROM %s\nRUN %s\n' "$IMAGE" "$(hog 50 1)" | status nested bounded build --no-cache -)"
 
 echo "--- what the app needs from the shared tier"
+nested bounded rm -f pg redis >/dev/null
 as_app() { timeout 60 docker exec -u 1000:1000 bounded sh -c "$1"; }
 expect "the app can create and cap a session's cgroup" 0 \
   "$(status as_app "mkdir $SHARED/session-1 && echo $((512 << 20)) > $SHARED/session-1/memory.max")"

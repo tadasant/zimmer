@@ -145,7 +145,7 @@ class SessionMemoryWatch
       "#{opening} This session never reached its own limit of " \
         "#{human_bytes(stats.limit_bytes)} — what ran out is the " \
         "#{human_bytes(pool_stats.limit_bytes)} of memory it shares with the other sessions " \
-        "on this worker. Retrying is reasonable once the box is quieter; running fewer things at " \
+        "on this worker and with every Docker container and image build they run. Retrying is reasonable once the box is quieter; running fewer things at " \
         "once inside this session (parallel test workers, concurrent builds) makes it less " \
         "likely."
     else
@@ -155,11 +155,12 @@ class SessionMemoryWatch
   end
 
   # Live pressure on the pool, for the early warning. `memory.current` is the right signal
-  # HERE and the wrong one for attributing a kill — see SessionMemoryCgroup#kill_scope.
+  # HERE and the wrong one for attributing a kill — see SessionMemoryCgroup#kill_scope. Less
+  # the page cache the kernel would drop first, which an image build leaves plenty of.
   def pool_exhausted?
-    return false if pool_stats.current_bytes.nil? || pool_stats.limit_bytes.nil?
+    return false if pool_stats.held_bytes.nil? || pool_stats.limit_bytes.nil?
 
-    pool_stats.current_bytes >= pool_stats.limit_bytes * POOL_WARN_FRACTION
+    pool_stats.held_bytes >= pool_stats.limit_bytes * POOL_WARN_FRACTION
   end
 
   # Read once per tick, not once per question: the kill message and the pressure warning
@@ -202,13 +203,14 @@ class SessionMemoryWatch
     log_buffer.add(
       "This session shares " \
       "#{human_bytes(pool_stats.limit_bytes)} of memory with the other sessions on this worker, and " \
-      "#{human_bytes(pool_stats.current_bytes)} of it is in use. A session can be " \
+      "with every Docker container and image build they run. " \
+      "#{human_bytes(pool_stats.held_bytes)} of it is in use. A session can be " \
       "OOM-killed here while well inside its own limit. If this session is running " \
-      "something parallel — a test suite, a build — consider narrowing it.",
+      "something parallel — a test suite, a build — consider narrowing it, and stop containers it no longer needs.",
       level: "warning"
     )
     Rails.logger.warn(
-      "[SessionMemoryWatch] session=#{@session.id} pool_current=#{pool_stats.current_bytes} " \
+      "[SessionMemoryWatch] session=#{@session.id} pool_held=#{pool_stats.held_bytes} " \
       "pool_limit=#{pool_stats.limit_bytes}"
     )
   end

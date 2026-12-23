@@ -184,7 +184,8 @@ They now sit in a cgroup inside the pool that all sessions share:
   than 6 GiB, so the worker's 4 GiB margin does not depend on two caps adding up correctly.
 - **The cap on `nested-docker` protects the other sessions.** `ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB`,
   3072 in production and 768 on staging. A runaway build is killed there, by itself. An
-  `.agent-containers` stack is about 700 MB, so four fit in production and one on staging.
+  `.agent-containers` stack is about 700 MB, so four fit in production. On staging one fits, with little
+  room for a test suite or an asset build inside it.
 - **It is in `shared`** because a [memory boost](/sessions/spawning/#a-one-off-memory-boost) works by
   capping that tier. Anywhere else in the pool, containers could spend what the boost had reserved.
 

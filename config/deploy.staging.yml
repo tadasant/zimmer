@@ -171,8 +171,9 @@ env:
     # exercise the aggregate cap, which production takes several sessions to reach.
     ZIMMER_SESSIONS_MEMORY_MAX_MB: "<%= ENV.fetch("ZIMMER_SESSIONS_MEMORY_MAX_MB", "1024") %>"
     # Nested containers and image builds together, inside the pool above
-    # (tadasant/zimmer#1899). One `.agent-containers` stack is ~700 MB and fits. Together
-    # with a session it about fills the 1024 pool, so staging holds one stack at a time.
+    # (tadasant/zimmer#1899). One `.agent-containers` stack is ~700 MB and fits, with little
+    # room for a test suite inside it. Together with a session it about fills the 1024 pool,
+    # so staging holds one stack at a time. On this box the alternative is losing the worker.
     ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB: "<%= ENV.fetch("ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB", "768") %>"
     # Pinned rather than inherited. ConnectionBudget's default is sized for production's
     # 10g worker and 6144 MB session pool; staging has a 2g worker and a 1024 MB pool, so

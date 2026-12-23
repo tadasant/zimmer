@@ -106,11 +106,11 @@ module AutomatedPrompts
   SHARED_MEMORY_LIMIT_RECOVERY_TEMPLATE = <<~PROMPT.strip
     [AUTOMATED SYSTEM MESSAGE - NOT USER INPUT]
 
-    This session was killed by the kernel, but not for anything it did on its own: every agent session on this worker shares %{limit} of memory, that shared budget ran out, and the kernel picked a process in this session. Your session stayed inside its own memory limit throughout.
+    This session was killed by the kernel, but not for anything it did on its own: every agent session on this worker shares %{limit} of memory with the others and with all their Docker containers and image builds, that shared budget ran out, and the kernel picked a process in this session. Your session stayed inside its own memory limit throughout.
 
     Zimmer has resumed you. Pick up where you left off — re-running whatever was in flight is reasonable, because the command was not the problem and the box may well be quieter now.
 
-    One thing does make it less likely to happen again: if you were running something that fans out into many processes at once — a parallel test suite, a multi-job build, several containers — narrow it. Zimmer already caps parallel Rails test workers per session, but anything else you start in parallel is yours to bound.
+    One thing does make it less likely to happen again: if you were running something that fans out into many processes at once — a parallel test suite, a multi-job build, several containers — narrow it, and stop containers you no longer need. Zimmer already caps parallel Rails test workers per session, but anything else you start in parallel is yours to bound.
   PROMPT
 
   # Build the shared-memory recovery nudge.

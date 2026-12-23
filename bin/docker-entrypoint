@@ -391,6 +391,9 @@ if [ "$(id -u)" = "0" ]; then
     # it would own if it had. `nested-docker` itself stays root's.
     chown 1000 "$shared" "$shared/cgroup.procs" "$shared/cgroup.threads" \
       "$shared/cgroup.subtree_control" "$shared/memory.max" 2>/dev/null || return 1
+    # The mode the app's own umask gives it under per-session uids: session names and
+    # container pids are not for other sessions to list.
+    chmod 700 "$shared" 2>/dev/null || return 1
 
     if [ "$zimmer_nested_max_bytes" -le 0 ]; then
       echo "Nested Docker has no memory cap of its own (ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB=0);" >&2

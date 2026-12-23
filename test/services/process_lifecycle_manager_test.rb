@@ -2903,7 +2903,7 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
         "the session stayed inside its own bound — blaming it sends the agent after a bug " \
         "that is not there")
       @log_buffer.flush
-      assert_match(/shared by all sessions on this worker ran out/,
+      assert_match(/shared by all sessions on this worker and their Docker containers ran out/,
         @session.logs.reload.map(&:content).join("\n"))
     end
   end

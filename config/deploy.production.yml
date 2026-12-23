@@ -166,7 +166,7 @@ servers:
       # only thing limiting how often the pool is exhausted is the `agents` lane's own
       # width: GOOD_JOB_AGENTS_THREADS (8) is the admission control.
       #
-      # It is also the only bound on the inner dockerd and containerd processes, which stay
+      # This 10g is also the only bound on the inner dockerd and containerd processes, which stay
       # outside the pool so that a full pool cannot kill them. The containers and image
       # builds they run are inside it (ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB, below). See
       # docs/operate/nested-docker.md.

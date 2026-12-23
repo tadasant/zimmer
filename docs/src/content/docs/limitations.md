@@ -8897,10 +8897,10 @@ Three further gaps in what the bound covers, all by design:
 
 ### 🔴 A contained session kill still looks like an incident to the fleet alert
 
-The success case of a per-session bound is a kernel `oom-kill:` line. The fleet's
-`fleet_cgroup_oom_kill` alert counts those lines unfiltered, so a session whose runaway command
-was killed *inside its own cgroup* — harming nothing, needing no human — pages `#alerts` at
-critical exactly like the uncontained container-cap kill the alert was built for.
+The success case of a memory bound is a kernel `oom-kill:` line. The fleet's
+`fleet_cgroup_oom_kill` alert counts those lines. It leaves out kills whose paths name a session's own
+cgroup, but a contained kill under any other bound — nested Docker's, or the shared pool's — can page
+`#alerts` at critical exactly like the uncontained container-cap kill the alert was built for.
 
 Measured on staging: two contained kills left the worker container's `memory.current` unchanged
 (1.259 GB before, 1.259 GB after) and its `memory.events.local` `oom_kill` at 0, while its
@@ -8913,9 +8913,7 @@ The distinction is in the line itself, which is why the cgroups are named after 
 shared pool — is a third case: contained in the sense that the Rails worker survives it, and
 worth a human's attention in the sense that the box is over-subscribed.
 
-The filter belongs to the alert rule, which lives in the `obs` stack rather than in this
-repo, so it is not fixed here — tracked in a private repo. Until it is, expect a page the first
-time a production session hits its bound.
+The filter belongs to the alert rule, which lives in the `obs` stack rather than in this repo.
 
 ---
 

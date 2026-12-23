@@ -983,7 +983,7 @@ class ProcessLifecycleManager
   def shared_memory_kill(cgroup)
     shared = number_to_human_size(cgroup.enclosing_stats.limit_bytes)
     {
-      clause: "(the #{shared} shared by all sessions on this worker ran out; this session " \
+      clause: "(the #{shared} shared by all sessions on this worker and their Docker containers ran out; this session " \
         "was inside its own limit)",
       prompt: AutomatedPrompts.shared_memory_limit_recovery(limit: shared)
     }

@@ -799,6 +799,21 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
     end
   end
 
+  test "with nested Docker off, sessions are bounded and no cgroup is made for containers" do
+    Dir.mktmpdir do |cgroupfs|
+      fake_cgroupfs(cgroupfs)
+      Dir.mktmpdir do |app_home|
+        output, status = run_entrypoint(
+          app_home: app_home, env: { "HOME" => "/root", "ZIMMER_NESTED_DOCKER" => "0" }, cgroup_fs_root: cgroupfs
+        )
+        assert_equal 0, status, output
+      end
+
+      assert File.directory?(File.join(cgroupfs, "zimmer.sessions", "sessions"))
+      refute File.exist?(File.join(cgroupfs, "zimmer.sessions", "sessions", "shared")), "the app makes this one"
+    end
+  end
+
   test "nested Docker without a cap of its own still sits inside the pool" do
     [ "0", "2g" ].each do |value|
       Dir.mktmpdir do |cgroupfs|
