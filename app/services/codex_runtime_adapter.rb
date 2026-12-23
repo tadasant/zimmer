@@ -91,6 +91,14 @@ class CodexRuntimeAdapter
   # working directory.
   LAST_MESSAGE_FILENAME = "codex_last_message.txt"
 
+  # How much AGENTS.md text Codex reads, across every file from the clone's root down
+  # to the working directory. Codex's own default is 32 KiB, which Zimmer's section
+  # alone is over, and what does not fit is dropped from the end, where that section is.
+  PROJECT_DOC_MAX_BYTES = 256.kilobytes
+
+  # The two names Codex looks for in a directory, in the order it prefers them.
+  PROJECT_DOC_FILENAMES = %w[AGENTS.override.md AGENTS.md].freeze
+
   def self.stderr_log_filename
     STDERR_LOG_FILENAME
   end
@@ -176,6 +184,7 @@ class CodexRuntimeAdapter
     model = resolve_model(model)
 
     write_system_prompt(working_dir, append_system_prompt)
+    warn_about_cut_off_project_docs(working_dir)
 
     command = build_command(
       prompt: prompt,
@@ -206,6 +215,7 @@ class CodexRuntimeAdapter
     model = resolve_model(model)
 
     write_system_prompt(working_dir, append_system_prompt)
+    warn_about_cut_off_project_docs(working_dir)
 
     command = build_resume_command(
       session_id: session_id,
@@ -300,6 +310,8 @@ class CodexRuntimeAdapter
   # the working directory because a repository can carry a config of its own there.
   # The table form, because a `-c` key is split on dots and a path has them.
   #
+  # `project_doc_max_bytes`: see PROJECT_DOC_MAX_BYTES.
+  #
   # `features.unbounded_connection_retries`: with it on, a Codex that cannot reach
   # the API waits for as long as that lasts, holding its worker thread and looking
   # busy. Off, the turn fails and CodexRetryStrategy retries it.
@@ -319,11 +331,37 @@ class CodexRuntimeAdapter
   def append_run_settings(cmd, working_dir)
     trusted = [ working_dir, clone_root(working_dir) ].compact.uniq
     cmd << "-c" << "projects={#{trusted.map { |path| "#{path.to_json}={trust_level=\"trusted\"}" }.join(",")}}"
+    cmd << "-c" << "project_doc_max_bytes=#{PROJECT_DOC_MAX_BYTES}"
     cmd << "-c" << "features.unbounded_connection_retries=false"
     cmd << "-c" << "features.sleep_tool=false"
     cmd << "-c" << "tools.experimental_request_user_input.enabled=false"
     cmd << "-c" << "features.omit_skill_descriptions=false"
     cmd << "-c" << "features.mcp_lazy_stdio_startup=false"
+  end
+
+  # Says in the session's log that Codex will not read all of its instructions. Codex
+  # itself says so only on stderr.
+  def warn_about_cut_off_project_docs(working_dir)
+    bytes = project_doc_paths(working_dir).sum { |path| @file_system.read(path).to_s.bytesize }
+    return if bytes <= PROJECT_DOC_MAX_BYTES
+
+    content = "This session's AGENTS.md files come to #{bytes} bytes and Codex reads the first #{PROJECT_DOC_MAX_BYTES}. " \
+      "The rest, which includes the end of Zimmer's own instructions, does not reach the model."
+    @logger.warn "[CodexRuntimeAdapter] #{content}"
+    Log.create!(session_id: @zimmer_session_id, level: "warning", content: content) if @zimmer_session_id
+  rescue StandardError => e
+    @logger.warn "[CodexRuntimeAdapter] Could not measure the project instructions: #{e.class}"
+  end
+
+  # The files Codex reads as project instructions: at most one a directory, from the
+  # clone's root down to the working directory.
+  def project_doc_paths(working_dir)
+    root = clone_root(working_dir) || working_dir
+    directories = Pathname.new(working_dir).ascend.take_while { |path| path.to_s.start_with?(root) }
+
+    directories.reverse.filter_map do |directory|
+      PROJECT_DOC_FILENAMES.map { |name| directory.join(name).to_s }.find { |path| @file_system.exists?(path) }
+    end
   end
 
   # The nearest directory at or above `working_dir` that holds a `.git`, or nil.

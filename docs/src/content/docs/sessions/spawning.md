@@ -323,6 +323,7 @@ codex exec --json --dangerously-bypass-approvals-and-sandbox \
   --cd <working_dir> [-m MODEL] \
   --output-last-message <wd>/codex_last_message.txt \
   -c 'projects={"<working_dir>"={trust_level="trusted"}}' \
+  -c project_doc_max_bytes=262144 \
   -c features.unbounded_connection_retries=false \
   -c features.sleep_tool=false \
   -c tools.experimental_request_user_input.enabled=false \
@@ -337,6 +338,10 @@ the shared `CODEX_HOME`:
 - **`projects`** trusts the working directory, and the clone's root when that is another folder. Codex reads a project's `.codex/config.toml`, which is
   where the session's MCP servers are, only for a trusted project. Otherwise it starts without them
   and only a warning says so.
+- **`project_doc_max_bytes`** raises how much `AGENTS.md` text Codex reads, from 32 KiB to 256 KiB
+  across every file from the clone's root to the working directory. Zimmer's instructions go at the end
+  of the last one and are longer than 32 KiB by themselves, so the default cut most of them off. If a
+  session's files go over the limit, its log says so.
 - **`unbounded_connection_retries`** would have Codex wait for as long as the API cannot be reached.
   Off, the turn fails and Zimmer's own retry takes over.
 - **`sleep_tool`** would let the model put its own turn to sleep for up to twelve hours, holding a
