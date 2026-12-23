@@ -2860,6 +2860,8 @@ class AgentSessionJobTest < ActiveJob::TestCase
     end
 
     GoodJob::CurrentThread.within do |current_thread|
+      # GoodJob raises only for the job this thread has picked.
+      current_thread.job = GoodJob::Job.new(active_job_id: job.job_id)
       current_thread.execution_interrupted = Time.current
       job.perform_now
     end
