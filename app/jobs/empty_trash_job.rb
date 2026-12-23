@@ -150,7 +150,7 @@ class EmptyTrashJob < ApplicationJob
 
       # Through CloneReaper, which asks who owns this directory *after* the
       # teardown above — bounded at 120s — rather than before it (#808).
-      if GitCloneService.cleanup_clone(clone_path, reason: "EmptyTrashJob") != :refused
+      unless CloneReaper::KEPT.include?(GitCloneService.cleanup_clone(clone_path, reason: "EmptyTrashJob"))
         cleaned_anything = true
         cleanup_details << "clone deleted"
         cleanup_details << "Docker resources removed" if docker_cleaned

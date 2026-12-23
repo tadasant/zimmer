@@ -2205,7 +2205,9 @@ class AgentSessionJob < ApplicationJob
           # directory the poll cannot find a transcript and would only log that
           # it could not — an `error` line naming an archived session, which is
           # the kind the production alert pages on.
-          poll_and_broadcast_transcript(session) if session.working_directory.present?
+          if session.working_directory.present? && poll_and_broadcast_transcript(session)
+            FinalTranscriptCapture.record!(session)
+          end
           # The clone is left where it is. DeferredCloneCleanupJob owns deleting
           # an archived session's clone — see the ensure block for why.
           return
@@ -2411,7 +2413,7 @@ class AgentSessionJob < ApplicationJob
           pid, status = wait_result
 
           # Process has exited - do one final transcript poll
-          poll_and_broadcast_transcript(session)
+          FinalTranscriptCapture.record!(session) if poll_and_broadcast_transcript(session)
 
           # Use ProcessLifecycleManager to handle the exit decision
           # This encapsulates SIGTERM retry, context length recovery, etc.

@@ -48,27 +48,7 @@ module TranscriptDirectoryReaper
   # @param clone_path [String, Pathname] the clone directory that was deleted
   # @return [Integer] how many transcript directories were removed
   def reap_for_clone(clone_path)
-    return 0 unless within_clones_base?(clone_path)
-
-    removed = 0
-
-    per_working_directory_sources.each do |source|
-      root = source.per_working_directory_transcript_root
-      next if root.blank? || !File.directory?(root)
-
-      # Derived once, outside the loop: the name is constant across entries and
-      # the root it is matched against holds thousands of them.
-      name = TranscriptDirectoryClassifier.derived_name(
-        transcript_source: source, working_directory: File.expand_path(clone_path.to_s)
-      )
-      next if name.blank?
-
-      children(root).each do |entry|
-        next unless TranscriptDirectoryClassifier.covers?(name, entry)
-
-        removed += 1 if remove_directory(File.join(root, entry))
-      end
-    end
+    removed = directories_for(clone_path).count { |directory| remove_directory(directory) }
 
     if removed > 0
       Rails.logger.info "[TranscriptDirectoryReaper] Removed #{removed} transcript " \
@@ -79,7 +59,30 @@ module TranscriptDirectoryReaper
   rescue StandardError => e
     Rails.logger.error "[TranscriptDirectoryReaper] Failed to reap transcript directories for " \
       "#{clone_path}: #{e.class} - #{e.message}"
-    removed || 0
+    0
+  end
+
+  # The transcript directories on disk that `reap_for_clone` removes for `clone_path`.
+  #
+  # @return [Array<String>]
+  def directories_for(clone_path)
+    return [] unless within_clones_base?(clone_path)
+
+    per_working_directory_sources.flat_map do |source|
+      root = source.per_working_directory_transcript_root
+      next [] if root.blank? || !File.directory?(root)
+
+      # Derived once, outside the loop: the name is constant across entries and
+      # the root it is matched against holds thousands of them.
+      name = TranscriptDirectoryClassifier.derived_name(
+        transcript_source: source, working_directory: File.expand_path(clone_path.to_s)
+      )
+      next [] if name.blank?
+
+      children(root)
+        .select { |entry| TranscriptDirectoryClassifier.covers?(name, entry) }
+        .map { |entry| File.join(root, entry) }
+    end
   end
 
   # The registered runtime sources that keep one transcript directory per working

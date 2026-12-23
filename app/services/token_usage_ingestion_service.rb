@@ -60,6 +60,8 @@ class TokenUsageIngestionService
   end
 
   # @param root [String] the projects directory to scan
+  # @param directories [Array<String>, nil] scan only these transcript directories,
+  #   instead of every one under `root`
   # @param modified_since [Time, nil] only scan files touched since this time.
   #   nil scans everything, which is what the backfill wants.
   # @param logger [Logger]
@@ -67,8 +69,9 @@ class TokenUsageIngestionService
   #   feature each request's tokens paid for. Costs a full JSON parse of every
   #   transcript line rather than just the assistant ones, which is why it is a
   #   flag: a run that only wants the totals back can skip it.
-  def initialize(root: self.class.default_root, modified_since: nil, attribute_features: true, logger: Rails.logger)
+  def initialize(root: self.class.default_root, directories: nil, modified_since: nil, attribute_features: true, logger: Rails.logger)
     @root = root
+    @directories = directories
     @modified_since = modified_since
     @attribute_features = attribute_features
     @logger = logger
@@ -76,7 +79,7 @@ class TokenUsageIngestionService
 
   def call
     result = Result.new(files_scanned: 0, session_rows: 0, adhoc_rows: 0, feature_rows: 0, skipped_lines: 0)
-    return result unless File.directory?(@root)
+    return result unless @directories || File.directory?(@root)
 
     session_batch = []
     adhoc_batch = []
@@ -127,7 +130,8 @@ class TokenUsageIngestionService
   private
 
   def each_transcript_file
-    Dir.glob(File.join(@root, "*", "*.jsonl")).each do |path|
+    patterns = @directories ? @directories.map { |dir| File.join(dir, "*.jsonl") } : File.join(@root, "*", "*.jsonl")
+    Dir.glob(patterns).each do |path|
       next if @modified_since && File.mtime(path) < @modified_since
       yield path
     rescue SystemCallError => e

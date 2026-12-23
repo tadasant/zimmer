@@ -204,6 +204,24 @@ module Sessions
       session.in_turn_state?
     end
 
+    # Whether an AgentSessionJob is still supervising this session's process, whatever
+    # the session's status. An archived session's job runs on until its loop notices the
+    # archive, and only then stores the end of the transcript.
+    #
+    # Asks this process as well as the job row: a job that outlived its lock reads as
+    # finished there while it is still on a thread here (AgentSessionJob::LIVE_EXECUTIONS).
+    #
+    # @return [Boolean] true when the queue cannot be read
+    def supervised?(session)
+      rows = unfinished_turns(session).select { |job| JobLiveness.status(job) == :running }
+      rows += turns(session).where(active_job_id: AgentSessionJob::LIVE_EXECUTIONS.to_a).to_a
+      rows.any? { |job| !AgentJobIntent.clone_only?(job) }
+    rescue StandardError => e
+      Rails.logger.warn("[Sessions::LiveTurn] Could not read the agents queue for session #{session&.id} " \
+                        "(#{e.class}: #{e.message}) — treating it as supervised")
+      true
+    end
+
     # This session's unfinished AgentSessionJob rows.
     #
     # Read the same way PendingAgentTurns reads them — off
@@ -215,10 +233,13 @@ module Sessions
     # @param session [Session]
     # @return [Array<GoodJob::Job>]
     def unfinished_turns(session)
+      turns(session).where(finished_at: nil).to_a
+    end
+
+    def turns(session)
       GoodJob::Job
-        .where(job_class: AgentSessionJob.name, finished_at: nil)
+        .where(job_class: AgentSessionJob.name)
         .where("serialized_params -> 'arguments' ->> 0 = ?", session.id.to_s)
-        .to_a
     end
 
     # Has a prompt been accepted for this session that it has not seen yet?

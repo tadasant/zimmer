@@ -9679,8 +9679,8 @@ The gate is the row and nothing else, and that is wider than the race. A genuine
 session it happens on is archived, and self-archiving is routine rather than exotic: an agent can
 archive itself through `action_session`, and the merge gate does. Narrowing the gate to "nothing had
 been spawned yet" was considered and rejected, because that is precisely where the commonest form of
-the race lives: a self-archive enqueues `DeferredCloneCleanupJob`, which deletes the clone about ten
-seconds later, while the job is still in its teardown tail holding a pid and touching that clone.
+the race lives: a self-archive enqueues `DeferredCloneCleanupJob`, which waits for the job but only
+for 30 minutes, and a clone can go while the job is still in its teardown tail touching it.
 
 Nothing is lost, but it is one level quieter than it was: the exception class, its message and the
 first five backtrace lines are in the backend log at `warn`, and the session's own timeline says the

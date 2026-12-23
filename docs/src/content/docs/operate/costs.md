@@ -122,7 +122,8 @@ shell on the production box:
   names and scanning only transcripts touched in the last two hours. The lookback overlaps the
   interval generously so a missed run, a deploy, or a late-written transcript closes itself on
   the next pass. One ingestor failing is logged at `error` — which pages — and does not cost
-  the others their sweep.
+  the others their sweep. A Claude Code transcript is also scanned just before
+  `CloneReaper` deletes it, so a session that starts and archives between two sweeps is counted.
 - **`TokenUsageBackfillJob`**, on a 5-minute cron, sweeping the whole corpus once. It works
   against a `token_usage_backfills` row — one row per sweep — in two-minute slices, recording a
   cursor after each committed chunk. On the first tick after a deploy, if no sweep has ever

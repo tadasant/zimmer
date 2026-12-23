@@ -584,6 +584,33 @@ This fixes the *generation* of duplicate transcript directories, not the ones al
 Those are [#434](https://github.com/tadasant/zimmer/issues/434)'s half —
 `OrphanTranscriptDirectoryCleanupJob` — which now works through a backlog that stops growing.
 
+## Nothing deletes a transcript that is not stored
+
+Reaping a clone deletes the runtime's transcript file, and `session.transcript` is then the only
+copy. A session that archives itself writes its closing message in the seconds around the archive,
+and the poll that stores it happens when the monitoring loop notices the archive. A slow pass can take
+minutes to get there, and a cleanup on a fixed 35-second timer once won that race and lost the ending
+([#1868](https://github.com/tadasant/zimmer/issues/1868)). Two things prevent it:
+
+- **`DeferredCloneCleanupJob` waits for the turn.** While the session's `AgentSessionJob` is running,
+  the cleanup puts itself off by 30 seconds at a time, for up to 30 minutes after the archive. If that
+  job has died, or the limit passes, the cleanup stops any agent process that is still alive.
+- **`CloneReaper` stores the transcript before it deletes anything.** Every reaper deletes through it,
+  so this covers failed sessions and the periodic sweeps too. `FinalTranscriptCapture` runs one
+  ordinary poll without the broadcasting, so the redaction, the re-key splice and
+  [the regression guard](#the-regression-guard) all apply, and subagent transcripts are stored as well.
+
+If the file is there and cannot be stored, the clone and the transcript stay on disk and the next
+sweep tries again. After `TRASH_RETENTION_PERIOD` (4 days) they are deleted anyway, with an ERROR and
+a GlitchTip event, so a transcript that can never be read does not hold a clone for ever.
+
+`metadata["transcript_captured_process"]` names the agent process whose output is stored to its end.
+It decides what a missing file means for an archived session: expected when it matches the session's
+last process, and otherwise a loss, reported once at ERROR. Two cases are not paged. A session with
+nothing stored at all logs a warning, because a process that died before its first line looks the
+same. A session idle for more than 29 days logs nothing, because Claude Code deletes its own
+transcripts after 30.
+
 ## Writing a transcript back to disk
 
 The stored transcript is the durable record; the file on disk is what the

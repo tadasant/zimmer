@@ -2579,6 +2579,11 @@ has already renamed out from under it (see
 pages. Nothing leaks by waiting: `StaleCloneCleanupJob` (archived with no trash deadline, one
 hour) and `EmptyTrashJob` (at the deadline) are the backstops if the deferred job never runs.
 
+The job also waits for the session's last turn. While that turn's `AgentSessionJob` is still running
+it looks again every 30 seconds, for up to `TURN_WAIT_LIMIT` (30 minutes) after the archive, because
+that job is what stores the end of the transcript. See
+[Nothing deletes a transcript that is not stored](/sessions/transcripts/#nothing-deletes-a-transcript-that-is-not-stored).
+
 Preservation is not instant on a large tree — a `git bundle create`, a `git add -A` and a
 `git diff --binary` over the whole working tree — so the job re-reads the session's status
 immediately before deleting, and stands down if it is no longer archived. An unarchive inside that
