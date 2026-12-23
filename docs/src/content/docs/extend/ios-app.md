@@ -715,7 +715,7 @@ open there. To cover more deployments, set the `testflight` environment's
 `ZIMMER_IOS_EXTRA_UNIVERSAL_LINK_HOSTS` variable to their hosts, separated by commas or whitespace:
 `zimmer.example.org, zimmer.example.net`. Each gets its own `applinks:` entry after the first. A
 value with a scheme, port, path or wildcard fails the build before it archives. Unset, the build
-names the one host. Each of those servers has to publish its own association file, with the Team ID
+names the one host. It is read only while `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` is `1`. Each of those servers has to publish its own association file, with the Team ID
 that signs this build. The hosts are printed in the workflow's log, which is public on a public repo.
 
 The file claims the pages the app has a screen for: `/`, `/sessions`, `/sessions/<id or slug>`,

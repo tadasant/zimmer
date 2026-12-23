@@ -57,6 +57,9 @@ class LinkHostsTest(unittest.TestCase):
         return subprocess.run([SCRIPT, "check"], env=env, capture_output=True, text=True)
 
     def entitlements(self, **settings: str) -> dict:
+        # Cleared first, so a refused run cannot pass on the previous run's file.
+        if os.path.exists(self.captured):
+            os.remove(self.captured)
         result = self.check(**settings)
         self.assertTrue(os.path.exists(self.captured), result.stdout + result.stderr)
         with open(self.captured, "rb") as f:
