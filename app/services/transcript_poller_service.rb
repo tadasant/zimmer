@@ -61,6 +61,8 @@ class TranscriptPollerService
   end
 
   # Poll the transcript file and broadcast new messages
+  # @yield once the transcript file is found and before anything about it is written or
+  #   broadcast, which for a long transcript on a slow database can take minutes
   # @return [Boolean, nil] Returns:
   #   - true: Successfully polled and processed transcript
   #   - false: Error occurred (exception or missing working_directory)
@@ -130,6 +132,8 @@ class TranscriptPollerService
       # Return nil (not false) to indicate "waiting" state vs actual failure
       return nil
     end
+
+    yield if block_given?
 
     # Log when we first start reading
     unless @session.metadata&.dig("transcript_reading_started_logged")
