@@ -298,6 +298,30 @@ class SlackEventJobTest < ActiveJob::TestCase
     assert_equal 1, fires(slack_event(ts: "1756500000.600100", user: "U_ALERTS"))
   end
 
+  # Folding looks for the session a burst's first message started. A burst notice is not one: it
+  # investigates the volume and answers nothing, so a message folded into it would be lost.
+  test "over the cap, a message is held rather than folded into the burst notice, and the digest takes both" do
+    @trigger.update!(max_sessions_per_minute: 1)
+    run_event(slack_event(ts: "1756500000.000100", user: "U_ONE"))
+    run_event(slack_event(ts: "1756500001.000100", user: "U_ALERTS", text: "tipped the cap"))
+    notice = Session.order(:id).last
+    assert notice.metadata["burst_notice"]
+
+    assert_equal 0, fires(slack_event(ts: "1756500002.000100", user: "U_ALERTS", text: "right behind it"))
+    assert_empty notice.enqueued_messages
+    # The poller, coming behind, finds both claimed and neither fires nor holds them again.
+    assert_no_difference [ "Session.count", "HeldSlackMessage.count" ] do
+      poll_channel([ polled_message(ts: "1756500001.000100", user: "U_ALERTS"), polled_message(ts: "1756500002.000100", user: "U_ALERTS") ])
+    end
+
+    travel(Trigger::BURST_COOLDOWN + 1.second) { TriggerBurstDigestJob.perform_now }
+    digest = Session.order(:id).last
+    assert digest.metadata["burst_digest"]
+    assert_includes digest.prompt, "tipped the cap"
+    assert_includes digest.prompt, "right behind it"
+    assert_equal 2, TriggerEventClaim.where(session: digest).count
+  end
+
   # Whether the burst's session can still take the message is Session#accepts_follow_up?'s answer.
   test "a burst folds only into a session that accepts a follow-up" do
     run_event(slack_event(ts: "1756500000.000100", user: "U_ALERTS"))

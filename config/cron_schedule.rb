@@ -332,6 +332,12 @@ module CronSchedule
       description: "Check schedule triggers and create sessions when due",
       environments: %i[production staging development]
     },
+    trigger_burst_digest: {
+      cron: "* * * * *", # Every minute — a burst just expires, so something has to notice
+      class: "TriggerBurstDigestJob",
+      description: "Start one session for the Slack messages a trigger held during a burst, once the burst ends",
+      environments: %i[production staging development]
+    },
     refresh_mcp_oauth_tokens: {
       cron: "30 13-59/30 * * * *", # Every 30 minutes
       class: "RefreshMcpOauthTokensJob",

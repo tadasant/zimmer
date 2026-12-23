@@ -1,0 +1,43 @@
+<%# The Slack messages burst control started no session for, and which session took each one once the
+    burst ended (Triggers::BurstDigest). %>
+<% waiting = trigger.held_slack_messages.undelivered.count %>
+<div class="bg-white shadow rounded-lg mb-6" id="held-slack-messages">
+  <div class="px-6 py-4 border-b border-gray-200">
+    <h2 class="text-lg font-medium text-gray-900">Held Slack Messages</h2>
+    <p class="mt-1 text-sm text-gray-500">
+      Messages that got no session because this trigger was over its cap. When the burst ends, Zimmer
+      starts one session for all of them.
+      <% if waiting.positive? && !trigger.enabled? %>
+        This trigger is <%= trigger.status %>, so they wait until it is enabled again.
+      <% end %>
+      <% if total > messages.size %>
+        Showing <%= messages.size %> of <%= total %>.
+      <% end %>
+    </p>
+  </div>
+  <ul class="divide-y divide-gray-200 max-h-96 overflow-y-auto">
+    <% messages.each do |message| %>
+      <li class="px-6 py-3">
+        <div class="flex items-start justify-between gap-3">
+          <p class="min-w-0 text-sm text-gray-900 break-words">
+            <%= message.text.to_s.squish.truncate(200).presence || "(no text)" %>
+          </p>
+          <% if message.session %>
+            <%= link_to "Session ##{message.session_id}", session_path(message.session), class: "shrink-0 text-sm font-medium text-indigo-600 hover:text-indigo-500" %>
+          <% elsif message.delivered? %>
+            <span class="shrink-0 text-xs text-gray-500">Session deleted</span>
+          <% else %>
+            <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Waiting</span>
+          <% end %>
+        </div>
+        <p class="mt-1 text-xs text-gray-500 break-words">
+          <%= message.author_name.presence || "Unknown" %> in <%= message.channel_label %>
+          &middot; <%= message.posted_at.utc.strftime("%Y-%m-%d %H:%M:%S UTC") %>
+          <% if message.permalink.present? %>
+            &middot; <%= link_to "Open in Slack", message.permalink, target: "_blank", rel: "noopener", class: "text-indigo-600 hover:text-indigo-500" %>
+          <% end %>
+        </p>
+      </li>
+    <% end %>
+  </ul>
+</div>

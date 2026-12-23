@@ -195,6 +195,20 @@ class Mcp::Tools::SearchTriggersTest < ActiveSupport::TestCase
     assert_includes output, "BURSTING"
   end
 
+  test "lists the Slack messages a burst is holding, without what they say" do
+    trigger = triggers(:enabled_slack_trigger)
+    assert_not_includes @tool.call("id" => trigger.id), "Held Slack Messages"
+
+    trigger.held_slack_messages.create!(channel_id: "C1", message_ts: "1.1", posted_at: Time.utc(2026, 1, 2, 3, 4, 5),
+      permalink: "https://example.slack.com/m1", text: "do not repeat me")
+    trigger.held_slack_messages.create!(channel_id: "C1", message_ts: "1.2", posted_at: 1.hour.ago, delivered_at: Time.current)
+
+    output = @tool.call("id" => trigger.id)
+    assert_includes output, "**Held Slack Messages:** 1 "
+    assert_includes output, "2026-01-02T03:04:05Z https://example.slack.com/m1"
+    assert_not_includes output, "do not repeat me"
+  end
+
   test "filters by condition type" do
     output = @tool.call("trigger_type" => "ao_event")
 

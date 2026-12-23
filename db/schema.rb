@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -621,6 +621,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_000000) do
     t.datetime "updated_at", null: false
     t.index ["harness", "model"], name: "index_harness_model_burn_rates_on_harness_and_model", unique: true
     t.index ["usd_per_minute"], name: "index_harness_model_burn_rates_on_usd_per_minute"
+  end
+
+  create_table "held_slack_messages", force: :cascade do |t|
+    t.bigint "trigger_id", null: false
+    t.bigint "trigger_condition_id"
+    t.bigint "session_id"
+    t.string "channel_id", null: false
+    t.string "channel_name"
+    t.string "message_ts", null: false
+    t.string "thread_ts"
+    t.string "event_type"
+    t.boolean "dm", default: false, null: false
+    t.string "author_id"
+    t.string "author_name"
+    t.string "permalink"
+    t.text "text"
+    t.datetime "posted_at", null: false
+    t.datetime "delivered_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["delivered_at"], name: "index_held_slack_messages_on_delivered_at"
+    t.index ["session_id"], name: "index_held_slack_messages_on_session_id"
+    t.index ["trigger_condition_id"], name: "index_held_slack_messages_on_trigger_condition_id"
+    t.index ["trigger_id", "channel_id", "message_ts"], name: "idx_on_trigger_id_channel_id_message_ts_d89eee44a9", unique: true
+    t.index ["trigger_id", "posted_at"], name: "index_held_slack_messages_on_undelivered", where: "(delivered_at IS NULL)"
   end
 
   create_table "human_messages", force: :cascade do |t|
@@ -2038,6 +2063,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_000000) do
   add_foreign_key "external_app_triggers", "triggers", on_delete: :cascade
   add_foreign_key "gate_decision_feedbacks", "gate_decisions"
   add_foreign_key "gate_decisions", "sessions", column: "writing_session_id", on_delete: :nullify
+  add_foreign_key "held_slack_messages", "sessions", on_delete: :nullify
+  add_foreign_key "held_slack_messages", "trigger_conditions", on_delete: :nullify
+  add_foreign_key "held_slack_messages", "triggers", on_delete: :cascade
   add_foreign_key "human_messages", "sessions", on_delete: :cascade
   add_foreign_key "live_background_results", "live_conversations", on_delete: :cascade
   add_foreign_key "live_background_results", "sessions", on_delete: :cascade

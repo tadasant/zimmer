@@ -6675,10 +6675,28 @@ Three smaller edges:
 - **Every pushed candidate costs one Slack read.** Zimmer reads the message back with its own token
   before firing, as `McpEvents::SlackMessage` does. The payload filter and the participation check
   run first, so only a reply in a participating thread or a message in an engaged channel costs one.
-- **A passive message the poller's burst cap dropped leaves a claim with no session.** The poller
-  claims passive messages before it spawns, so `compare_trigger_fires` lists such a message as a fire
-  with no session. The poller never retried a message dropped that way, before or after. A push that
-  spawns nothing gives its claim back instead, so the poller still gets its turn.
+- **A passive message held during a burst has a claim with no session until the burst ends.** The
+  poller claims passive messages before it spawns, so `compare_trigger_fires` lists such a message as a
+  fire with no session until [the burst's one session](/sessions/triggers/#what-happens-to-events-during-a-burst)
+  takes it. A message `skip_if_pending_session` dropped keeps a claim with no session for good. A push
+  that spawns nothing gives its claim back instead, so the poller still gets its turn.
+
+### Zimmer's own events are dropped during a burst
+
+[Burst control](/sessions/triggers/#burst-control) holds the Slack messages it starts no session for.
+It does not hold `ao_event` fires. A trigger on `session_needs_input`, `session_failed`,
+`session_archived` or `account_needs_reauth` that is over its cap starts nothing for the events that
+arrive during the burst, and nothing lists them afterwards beyond an info log line. The burst notice
+says so. A session's own one-time wake is not affected: it stays armed. Session triggers created over
+MCP carry a cap by default, so this applies to them without anyone choosing it.
+
+### Messages held during a burst wait for the whole burst
+
+A Slack message over the cap is answered when the burst ends, not before. A trigger that keeps going
+over its cap for three hours holds its messages for three hours, and only the burst notice goes out
+meanwhile. They are listed on the trigger page as they arrive. The one session that then takes them is
+tied to the first message for Zimmer's own Slack acknowledgements: if that session cannot reach the
+model, the outage marker and the error reply go on the first message only.
 
 ### Passive listening decides restraint in the prompt, not in the poller
 
@@ -6700,8 +6718,8 @@ Three bounds worth knowing:
   cursor of its own, so it falls back to the channel's top-level cursor, which in a thread-heavy
   channel can be weeks old. The clamp caps the catch-up at a day — but that day still fires, so a
   passive condition meeting a busy old thread for the first time can spawn several sessions at once,
-  bounded only by the trigger's `max_sessions_per_minute` burst cap (above which the rest are
-  *dropped*).
+  bounded only by the trigger's `max_sessions_per_minute` burst cap (above which the rest wait for one
+  session between them).
 - **A quiet tracked thread can wait several minutes to be noticed.** A thread whose parent has scrolled
   out of the last 50 top-level messages costs a `conversations.replies` call to re-check, so the
   poller spends a fixed budget of `MAX_TRACKED_THREAD_RECHECKS` (20) of them per channel per full

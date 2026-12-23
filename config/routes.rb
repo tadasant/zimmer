@@ -96,6 +96,8 @@ Rails.application.routes.draw do
     # is hand-authored, and an edited or deleted claim would re-fire a message the other path
     # already answered.
     resources :trigger_event_claims, only: [ :index, :show ]
+    # Read-only: a Slack message held during a trigger's burst, and the session that took it.
+    resources :held_slack_messages, only: [ :index, :show ]
     # The Slack fast route's decisions (SlackFastRoute). Read-only apart from the verdict, which a
     # person may record or correct here as a router does with `fast_route_verdict`.
     resources :slack_fast_route_decisions, only: [ :index, :show, :edit, :update ]
