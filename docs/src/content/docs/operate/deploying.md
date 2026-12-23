@@ -1780,7 +1780,7 @@ anyway, because `svgo` passes its own adapter. A passing build is not enough: ca
 package directly.
 
 `css-select` 7 and `css-what` 8 are ESM-only. Astro imports them as ESM; loading `svgo` with `require`
-needs a Node that can `require` ESM, which the 22.12 minimum in Astro 7 already guarantees. Remove an override once the
+needs a Node that can `require` ESM, which the 22.23 minimum in Astro 7.5 already guarantees. Remove an override once the
 parent's own range allows the patched version.
 
 **A transitive gem Dependabot cannot patch is fixed with a conservative lock update.** Dependabot's
