@@ -74,6 +74,13 @@ class SlackAcknowledgementJobTest < ActiveJob::TestCase
     assert_equal [ [ CHANNEL, FIRST, "eyes" ] ], acknowledged
   end
 
+  test "a reply inside a DM thread is acknowledged on the reply itself" do
+    configure_condition("event_type" => "dm_message", "allowed_user_ids" => [ "U_ALICE" ], "ack_reaction" => "eyes")
+    assert_difference("Session.count", 1) { deliver(SECOND, channel: "D_ALICE", channel_type: "im", thread_ts: FIRST) }
+
+    assert_equal [ [ "D_ALICE", SECOND, "eyes" ] ], acknowledged
+  end
+
   test "a poll fire acknowledges the message and everything coalesced into it" do
     on_poll_only
     assert_difference("Session.count", 1) do
