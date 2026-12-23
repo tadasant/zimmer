@@ -184,6 +184,7 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
       "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--cd", "/clone/dir",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
       "-c", 'projects={"/clone/dir"={trust_level="trusted"}}',
+      "-c", "project_doc_max_bytes=262144",
       "-c", "features.unbounded_connection_retries=false",
       "-c", "features.sleep_tool=false",
       "-c", "tools.experimental_request_user_input.enabled=false",
@@ -397,6 +398,7 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
       "codex", "exec", "resume", "abc-123-uuid", "--json", "--dangerously-bypass-approvals-and-sandbox",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
       "-c", 'projects={"/clone/dir"={trust_level="trusted"}}',
+      "-c", "project_doc_max_bytes=262144",
       "-c", "features.unbounded_connection_retries=false",
       "-c", "features.sleep_tool=false",
       "-c", "tools.experimental_request_user_input.enabled=false",
@@ -420,6 +422,7 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
       "-m", "gpt-5.4",
       "--output-last-message", "/clone/dir/codex_last_message.txt",
       "-c", 'projects={"/clone/dir"={trust_level="trusted"}}',
+      "-c", "project_doc_max_bytes=262144",
       "-c", "features.unbounded_connection_retries=false",
       "-c", "features.sleep_tool=false",
       "-c", "tools.experimental_request_user_input.enabled=false",
@@ -470,6 +473,52 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     assert content.start_with?(AgentsMdWriter::ZIMMER_SECTION_MARKER),
       "Zimmer content should lead with the shared marker so re-spawns can detect it"
     assert_includes content, "You are operating inside Zimmer."
+  end
+
+  %i[execute resume].each do |turn|
+    test "#{turn} logs on the session when its AGENTS.md files are longer than Codex reads" do
+      session = sessions(:active_session)
+      @adapter.zimmer_session_id = session.id
+      clone = File.dirname(@test_dir)
+      @mock_file_system.write(File.join(clone, ".git"), "")
+      @mock_file_system.write(File.join(clone, "AGENTS.md"), "r" * CodexRuntimeAdapter::PROJECT_DOC_MAX_BYTES)
+
+      assert_difference -> { session.logs.where(level: "warning").count }, 1 do
+        @adapter.public_send(turn, prompt: "go", session_id: "a", working_dir: @test_dir, append_system_prompt: "You are in Zimmer.")
+      end
+      assert_match(/Codex reads the first 262144/, session.logs.order(:id).last.content)
+    end
+
+    test "#{turn} logs nothing when they fit" do
+      session = sessions(:active_session)
+      @adapter.zimmer_session_id = session.id
+
+      assert_no_difference -> { session.logs.count } do
+        @adapter.public_send(turn, prompt: "go", session_id: "a", working_dir: @test_dir, append_system_prompt: "z" * 40_000)
+      end
+    end
+  end
+
+  test "the files counted run from the clone's root down to the working directory, and no further" do
+    %w[/repos/AGENTS.md /repos/clone/.git /repos/clone/AGENTS.md /repos/clone/a/AGENTS.md /repos/clone/a/b/AGENTS.md
+       /repos/clone/other/AGENTS.md].each { |path| @mock_file_system.write(path, "x") }
+
+    assert_equal %w[/repos/clone/AGENTS.md /repos/clone/a/AGENTS.md /repos/clone/a/b/AGENTS.md],
+      @adapter.send(:project_doc_paths, "/repos/clone/a/b")
+  end
+
+  test "instructions that cannot be measured do not stop the spawn" do
+    @adapter.stubs(:project_doc_paths).raises(Errno::EACCES)
+
+    assert @adapter.execute(prompt: "go", session_id: "a", working_dir: @test_dir, append_system_prompt: "z")[:pid]
+  end
+
+  test "an override file counts in place of the AGENTS.md beside it" do
+    @mock_file_system.write(File.join(@test_dir, ".git"), "")
+    @mock_file_system.write(File.join(@test_dir, "AGENTS.md"), "a")
+    @mock_file_system.write(File.join(@test_dir, "AGENTS.override.md"), "b")
+
+    assert_equal [ File.join(@test_dir, "AGENTS.override.md") ], @adapter.send(:project_doc_paths, @test_dir)
   end
 
   test "execute does not write AGENTS.md when no system prompt is given" do

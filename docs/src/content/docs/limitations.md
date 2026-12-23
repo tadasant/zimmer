@@ -886,6 +886,8 @@ What it does not do:
   token and the session's `X-API-Key` among them.
   [`ZIMMER_SECRETS_OUTSIDE_CLONE`](/sessions/spawning/#secrets-outside-the-clone-zimmer_secrets_outside_clone)
   has each runtime read them from its environment at launch instead. It is off by default.
+- **An `AGENTS.override.md` in the working directory hides Zimmer's section from Codex.** Codex reads one
+  instructions file per directory and prefers that name, and Zimmer writes its section to `AGENTS.md`.
 - **A tracked `AGENTS.md` still takes Zimmer's section.** On Codex, Zimmer appends the orchestrator
   prompt to a repository's own `AGENTS.md`, and `git commit -a` commits that. The prompt is not a
   credential, but it is not the repository's either.
