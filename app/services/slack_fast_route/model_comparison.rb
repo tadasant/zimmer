@@ -12,8 +12,8 @@ module SlackFastRoute
   # - For a model that has been compared, only messages both it and its challenger answered and that can
   #   be judged for both. One that has had no challenger counts on its own (DecisionModelCall.uncompared).
   #
-  # - Not decisions where the primary chose a finished session: deliver would leave those to the router, so
-  #   they say nothing about its accuracy. The health report counts them apart (`finished_verdicts`).
+  # - Not a pick of a session that had finished, by either model: deliver would leave it to the router, so
+  #   it says nothing about deliver's accuracy. The health report counts them apart (`finished_verdicts`).
   #
   # A model's pick is the session it named at or above its own floor (DecisionModelSetting#floor_for),
   # or no pick. Against each verdict:
@@ -74,9 +74,12 @@ module SlackFastRoute
 
     def result_of(call)
       decision = decision_for(call)
-      return nil if call.error.present? || decision.nil? || decision.mode != "shadow" || decision.verdict.nil? || decision.outcome == "chosen_finished"
+      return nil if call.error.present? || decision.nil? || decision.mode != "shadow" || decision.verdict.nil?
 
-      right = right?(decision, pick_of(call))
+      pick = pick_of(call)
+      return nil if pick && Array(decision.finished_ids).include?(pick)
+
+      right = right?(decision, pick)
       right.nil? ? nil : (right ? :right : :wrong)
     end
 

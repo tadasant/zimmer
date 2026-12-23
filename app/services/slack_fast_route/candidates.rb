@@ -13,7 +13,7 @@ module SlackFastRoute
   # "search 0" finds a thread's owner by. The Slack-server rule is what keeps delivery to sessions
   # that can answer in the thread themselves.
   #
-  # Nothing here is gathered at message time beyond two indexed reads. The context is what Zimmer
+  # Nothing here is gathered at message time beyond a few indexed reads. The context is what Zimmer
   # already keeps on every session as it works: the title, the status summary written when it came
   # to rest, the last prompt it was given, and the last human message recorded against it.
   class Candidates
@@ -22,17 +22,20 @@ module SlackFastRoute
 
     LIVE_STATUSES = %i[running waiting needs_input].freeze
 
-    # A finished session can be reopened until its clone is deleted.
-    FINISHED_WITHIN = Session::TRASH_RETENTION_PERIOD
+    # How far back a finished worker is still offered: a choice, not a limit on reopening one.
+    FINISHED_WITHIN = 4.days
     FINISHED_LIMIT = 3
+    # In SQL, because every reply leaves an archived router behind and enough of them would use up the
+    # LIMIT. The same reading of a root's name as SlackFastRoute.router_root?.
+    NOT_A_ROUTER = "regexp_replace(COALESCE(sessions.metadata ->> 'agent_root_key', ''), '^.*/', '') NOT IN (:routers)"
 
     SUMMARY_EXCERPT = 600
     PROMPT_EXCERPT = 600
     HUMAN_EXCERPT = 300
 
-    Candidate = Data.define(:session, :role, :summary, :last_prompt, :last_human_message, :last_human_channel) do
+    Candidate = Data.define(:session, :role, :summary, :last_prompt, :last_human_message, :last_human_channel, :finished) do
       def id = session.id
-      def finished? = session.archived?
+      def finished? = finished
 
       # What may go to a provider approved for Slack text and session summaries only. A prompt can
       # carry a trigger's instructions, and a message typed elsewhere is not Slack text.
@@ -43,13 +46,16 @@ module SlackFastRoute
 
     # @param message [SlackFastRoute::Message]
     # @param exclude_ids [Array<Integer>] sessions not to offer (the router this fire started)
-    # @return [Array<Candidate>] oldest first
-    def self.for(message, exclude_ids: [])
-      new(message, exclude_ids).candidates
+    # @param as_of [Time] when the message arrived. A shadow decision is made afterwards, when the router
+    #   may already have reopened the session the reply continues, so finished means finished then.
+    # @return [Array<Candidate>] live ones oldest first, then finished ones newest first
+    def self.for(message, exclude_ids: [], as_of: Time.current)
+      new(message, exclude_ids, as_of).candidates
     end
 
-    def initialize(message, exclude_ids)
+    def initialize(message, exclude_ids, as_of)
       @message = message
+      @as_of = as_of
       @exclude_ids = Array(exclude_ids).compact
     end
 
@@ -67,7 +73,8 @@ module SlackFastRoute
           summary: session.status_summary&.summary.to_s.squish.truncate(SUMMARY_EXCERPT),
           last_prompt: session.prompt.to_s.squish.truncate(PROMPT_EXCERPT),
           last_human_message: humans[session.id]&.content.to_s.squish.truncate(HUMAN_EXCERPT),
-          last_human_channel: humans[session.id]&.channel
+          last_human_channel: humans[session.id]&.channel,
+          finished: finished_then?(session)
         )
       end
     end
@@ -92,10 +99,19 @@ module SlackFastRoute
         .includes(:status_summary)
       live = named.where(status: LIVE_STATUSES).order(:id).limit(LIMIT * 3)
         .select { |session| names_thread?(session) && slack_capable?(session) }
-      finished = named.where(status: :archived, archived_at: FINISHED_WITHIN.ago..).order(archived_at: :desc).limit(LIMIT * 3)
-        .select { |session| names_thread?(session) && slack_capable?(session) && !router?(session) }
+      finished = named.where(status: :archived, archived_at: FINISHED_WITHIN.ago..).where(NOT_A_ROUTER, routers: SlackFastRoute.router_roots).order(archived_at: :desc).limit(LIMIT * 3)
+        .select { |session| names_thread?(session) && slack_capable?(session) }
 
       without_passing_routers(live).first(LIMIT) + finished.first(FINISHED_LIMIT)
+    end
+
+    # Archived since the message arrived is a session that was live for it; reopened since is one that
+    # had finished.
+    def finished_then?(session)
+      return session.archived_at.nil? || session.archived_at <= @as_of if session.archived?
+
+      reopened = Time.zone.parse(session.metadata.to_h["unarchived_at"].to_s) rescue nil
+      reopened.present? && reopened > @as_of
     end
 
     def router?(session)

@@ -35,7 +35,7 @@ class SlackFastRouteDecisionJob < ApplicationJob
       return
     end
 
-    candidates = SlackFastRoute::Candidates.for(message, exclude_ids: [ decision.router_session_id ])
+    candidates = SlackFastRoute::Candidates.for(message, exclude_ids: [ decision.router_session_id ], as_of: decision.created_at)
     choice = SlackFastRoute::Decider.new.decide(message, candidates, subject: decision)
     decision.update!(
       SlackFastRoute.decision_attributes(choice).merge(outcome: choice.outcome)

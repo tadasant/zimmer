@@ -18,6 +18,7 @@ class SlackFastRouteDecisionDashboard < Administrate::BaseDashboard
     mode: Field::String,
     outcome: Field::String,
     candidate_ids: Field::String.with_options(searchable: false),
+    finished_ids: Field::String.with_options(searchable: false),
     confidence: Field::Number.with_options(decimals: 3),
     reason: Field::Text,
     model: Field::String,
@@ -55,6 +56,7 @@ class SlackFastRouteDecisionDashboard < Administrate::BaseDashboard
     mode
     outcome
     candidate_ids
+    finished_ids
     chosen_session
     confidence
     reason

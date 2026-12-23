@@ -53,7 +53,8 @@ Anything else falls through to the router, unchanged.
 
 ## What the model sees, and why gathering it is free
 
-The candidates are the live sessions whose metadata names the thread. Routers record
+The candidates are the live sessions, and [lately finished ones](#finished-sessions), whose metadata names
+the thread. Routers record
 `slack_channel_id` and `slack_thread_ts` on every child they start off Slack, and a router a Slack fire
 started carries the thread in its own metadata: the same keys the router's own duplicate check
 ("search 0") finds a thread's owner by. Each candidate is labelled `router` (it runs on the router
@@ -71,7 +72,7 @@ TypeSafe gets less: no prompts, and only messages that came from Slack. See
 
 Then it reads the new message and who wrote it. The candidates' text and the message each sit inside
 marked blocks it is told are data, not instructions. Nothing is fetched from Slack or generated at
-message time: the read is one query over the live sessions (a handful of rows) plus the latest human
+message time: the read is a few queries over the thread's sessions (a handful of rows) plus the latest human
 message for each candidate, so the model call is the only real cost.
 
 Every reply in a thread starts a router stamped with the thread, so a busy thread has several live
@@ -165,7 +166,7 @@ confidence, how long the model took, and the outcome.
 | `chosen` | Shadow mode: the model picked a session; nothing was delivered |
 | `chosen_finished` | The model picked a session that has finished. The fast route does not reopen sessions, so the router handles the message |
 | `abstained` | No pick, or not confident enough |
-| `no_candidates` | No live session in the thread could take it; the model was not asked |
+| `no_candidates` | No live or lately finished session in the thread could take it; the model was not asked |
 | `model_unavailable` | The model could not be asked or did not answer |
 | `target_unavailable` | The chosen session stopped taking follow-ups, or another fire already delivered the message |
 | `pending` | Shadow mode: the decision job has not run yet |

@@ -21,7 +21,7 @@ class SlackFastRouteDecision < ApplicationRecord
   # chosen_finished     either mode: the model chose a session that has finished. The fast route does not
   #                     reopen sessions, so nothing is delivered and the router handles the message
   # abstained           the model chose no session, or not confidently enough
-  # no_candidates       no live session in the thread could take the message; no model call
+  # no_candidates       no live or lately finished session in the thread could take it; no model call
   # model_unavailable   the model could not be asked (no key) or did not answer in time
   # target_unavailable  deliver mode: the chosen session stopped taking follow-ups, or the message
   #                     was already delivered by another fire

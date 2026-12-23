@@ -110,8 +110,10 @@ module SlackFastRoute
   # carried, scoped (`@local/zimmer-orchestrator`) or bare.
   def router_root?(name)
     bare = name.to_s.split("/").last
-    ([ AgentRootsConfig.router_root_name ] + AgentRootsConfig::ROUTER_ROOT_NAMES).include?(bare)
+    router_roots.include?(bare)
   end
+
+  def router_roots = ([ AgentRootsConfig.router_root_name ] + AgentRootsConfig::ROUTER_ROOT_NAMES).map { |name| name.to_s.split("/").last }.compact.uniq
 
   # Before the fire's transaction, because it may call the model. In deliver mode this is the whole
   # decision; in shadow mode the decision is left to SlackFastRouteDecisionJob, after the router
@@ -238,6 +240,7 @@ module SlackFastRoute
     {
       chosen_session_id: choice.session_id,
       candidate_ids: choice.candidate_ids,
+      finished_ids: choice.finished_ids,
       confidence: choice.confidence,
       reason: choice.reason,
       model: choice.model,

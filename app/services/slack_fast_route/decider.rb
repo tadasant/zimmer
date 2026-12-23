@@ -34,7 +34,7 @@ module SlackFastRoute
       message continues what it did. Choose none when no session fits or you cannot tell.
     PROMPT
 
-    Result = Data.define(:outcome, :session_id, :confidence, :reason, :model, :latency_ms, :candidate_ids, :error, :call)
+    Result = Data.define(:outcome, :session_id, :confidence, :reason, :model, :latency_ms, :candidate_ids, :finished_ids, :error, :call)
 
     def initialize(setting: nil)
       @setting = setting
@@ -47,6 +47,7 @@ module SlackFastRoute
     def decide(message, candidates, subject: nil)
       ids = candidates.map(&:id)
       return result("no_candidates", candidate_ids: ids) if candidates.empty?
+      finished_ids = candidates.select(&:finished?).map(&:id)
 
       # Both models are asked about the same input, so this holds when either one is restricted.
       candidates = candidates.map(&:slack_text_only) if setting.slack_text_only?
@@ -55,10 +56,10 @@ module SlackFastRoute
         subject: subject, setting: setting)
       model = "#{response.provider}/#{response.model}"
       unless response.ok?
-        return result("model_unavailable", candidate_ids: ids, model: model, latency_ms: response.latency_ms, error: response.error, call: response.call)
+        return result("model_unavailable", candidate_ids: ids, finished_ids: finished_ids, model: model, latency_ms: response.latency_ms, error: response.error, call: response.call)
       end
 
-      interpret(response, candidates, model)
+      interpret(response, ids, finished_ids, model)
     end
 
     def setting
@@ -74,18 +75,16 @@ module SlackFastRoute
       DecisionModels::Question.choice(QUESTION, INSTRUCTIONS, options.merge(NONE => message.passive? ? NONE_PASSIVE : NONE_ADDRESSED))
     end
 
-    def interpret(response, candidates, model)
-      ids = candidates.map(&:id)
+    def interpret(response, ids, finished_ids, model)
       answer = response.answer(QUESTION)
       chosen = answer&.choice.to_s.delete_prefix("s_").then { |id| Integer(id, exception: false) }
       chosen = nil unless ids.include?(chosen)
       confidence = answer&.confidence
       floor = setting.floor_for(response.provider, response.model)
-      fields = { candidate_ids: ids, confidence: confidence&.round(3), model: model, latency_ms: response.latency_ms, call: response.call }
+      fields = { candidate_ids: ids, finished_ids: finished_ids, confidence: confidence&.round(3), model: model, latency_ms: response.latency_ms, call: response.call }
 
       if chosen && confidence && confidence >= floor
-        finished = candidates.find { |candidate| candidate.id == chosen }.finished?
-        result(finished ? "chosen_finished" : "chosen", session_id: chosen, **fields)
+        result(finished_ids.include?(chosen) ? "chosen_finished" : "chosen", session_id: chosen, **fields)
       else
         # A named session below the floor is still recorded, so the floor can be tuned from the rows.
         result("abstained", session_id: chosen, **fields)
@@ -138,10 +137,10 @@ module SlackFastRoute
       "#{seconds / 3_600}h"
     end
 
-    def result(outcome, session_id: nil, confidence: nil, model: nil, latency_ms: nil, candidate_ids: [], error: nil, call: nil)
+    def result(outcome, session_id: nil, confidence: nil, model: nil, latency_ms: nil, candidate_ids: [], finished_ids: [], error: nil, call: nil)
       Result.new(
         outcome: outcome, session_id: session_id, confidence: confidence, reason: nil, model: model,
-        latency_ms: latency_ms, candidate_ids: candidate_ids, error: error, call: call
+        latency_ms: latency_ms, candidate_ids: candidate_ids, finished_ids: finished_ids, error: error, call: call
       )
     end
   end
