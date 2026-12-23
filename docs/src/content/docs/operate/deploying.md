@@ -1750,15 +1750,36 @@ means for a job.
 
 ### Dependency updates and the repository's security settings
 
-`.github/dependabot.yml` asks Dependabot for grouped version-update PRs once a week for gems, npm
-(the root and `docs/`, which may arrive as one PR per directory) and GitHub Actions. `pr-auto-close.yml` leaves `dependabot[bot]`
-PRs open. A Dependabot PR is a same-repo branch, so CI runs on it, but GitHub gives it no Actions
-secrets. Nothing merges it automatically: it goes through review like any other PR.
+`.github/dependabot.yml` asks Dependabot for version updates once a week. Minor and patch updates
+arrive as one grouped PR per ecosystem, and one per directory for npm. A major arrives alone, so a
+breaking one cannot hold up the rest.
+
+| Ecosystem | What it covers |
+| --- | --- |
+| `bundler` | the app's gems |
+| `npm` | the root, `docs/`, and `scripts/notes-editor/` (a bump there needs the [bundle rebuilt](https://github.com/tadasant/zimmer/blob/main/scripts/notes-editor/README.md)) |
+| `github-actions` | the workflows |
+| `docker` | the dev container's Ruby, patch releases only |
+| `terraform` | the DigitalOcean provider, when a release falls outside `~> 2.43` |
+
+The file's header lists what is left out and why. The main gap is `Dockerfile.base`: Dependabot cannot
+read its Ruby version or the Codex, Pi and AIR CLI versions, so those move by hand. An update that would
+break the app is held with an `ignore` entry whose comment gives the reason.
+`test/config/dependabot_config_test.rb` fails when a lockfile is committed in a directory the file does
+not name.
+
+**A new release waits seven days.** Every entry sets `cooldown`, because CI runs a dependency's new code
+as soon as its PR opens, and a malicious release is usually found and pulled within days. The cooldown
+does not apply to security updates.
+
+`pr-auto-close.yml` leaves `dependabot[bot]` PRs open. A Dependabot PR is a same-repo branch, so CI runs
+on it, but GitHub gives it no Actions secrets. Nothing in this repository merges it automatically: it
+goes through review like any other PR.
 
 The repository's security settings are not in a file. They live under **Settings → Code security**.
 Secret scanning, push protection, private vulnerability reporting, Dependabot alerts and Dependabot
-security updates are on. A security update opens its own PR, one per vulnerable package, as soon as
-an advisory lands.
+security updates are on. A security update opens as soon as an advisory lands, grouped into one PR per
+ecosystem and directory.
 
 **An advisory Dependabot cannot patch is fixed with an npm `overrides` entry.** When a parent
 package pins the vulnerable version, the security-update job fails with `security_update_not_possible`
