@@ -2570,7 +2570,7 @@ window and then either deletes the clone (if it's clean) or preserves unpushed a
 
 **That job is the only thing that deletes an archived session's clone.** `AgentSessionJob` kills the
 agent process when it sees the archive and leaves the clone where it is, because a second deleter
-beats the preservation by about ten seconds and there is nothing left to preserve from a tree that
+beats the preservation and there is nothing left to preserve from a tree that
 is already being unlinked. [#653](https://github.com/tadasant/zimmer/issues/653) is what happens
 when that ordering is not respected, and it costs two things: the session's uncommitted work is
 destroyed rather than saved, and the preservation dies on `ENOENT` against a tree the other deleter

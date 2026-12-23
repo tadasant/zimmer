@@ -2942,12 +2942,12 @@ class AgentSessionJob < ApplicationJob
           # unpushed work in that clone first — a bundle of unpushed commits and
           # a patch of the working tree — and the only thing that tears the
           # session's Docker Compose resources down, since the compose file
-          # lives inside the clone. A delete from here beats it by about ten
-          # seconds, which costs the session that work and hands the
-          # preservation a half-unlinked tree to raise ENOENT on (#653).
+          # lives inside the clone. A delete from here would beat it, which costs the
+          # session that work and hands the preservation a half-unlinked tree to raise
+          # ENOENT on (#653).
           #
-          # Nothing leaks by waiting: that job deletes the clone ten seconds
-          # later, and StaleCloneCleanupJob (archived with no trash deadline,
+          # Nothing leaks by waiting: that job deletes the clone once this one
+          # has finished, and StaleCloneCleanupJob (archived with no trash deadline,
           # one hour) and EmptyTrashJob (at the trash deadline) are the
           # backstops if it never runs.
           terminate_process(session, process_pid, log_buffer) if process_pid
@@ -4254,8 +4254,8 @@ class AgentSessionJob < ApplicationJob
   # File.open), and that set is open-ended. Narrowing it instead to "nothing had been
   # spawned yet" is the other tempting shape, and it would re-open the commonest
   # version of this: a session that ARCHIVES ITSELF (`action_session` supports it, and
-  # the merge gate does it routinely) enqueues DeferredCloneCleanupJob, which deletes
-  # the clone about ten seconds later — while this job is still in the teardown tail
+  # the merge gate does it routinely) enqueues DeferredCloneCleanupJob, which waits
+  # for this job but not for ever, so the clone can go while this job is still in the teardown tail
   # after its monitoring loop, holding a pid, touching that clone.
   #
   # So the cost is stated rather than designed around: a genuine bug in the

@@ -34,8 +34,7 @@ module FinalTranscriptCapture
 
   # Store what the sessions that ran in `clone_path` wrote, and its token usage.
   #
-  # @return [Boolean] false when a transcript is on disk and could not be stored, so
-  #   nothing may be deleted yet
+  # @return [Boolean] false when nothing may be deleted yet
   def before_deleting(clone_path, file_system: RealFileSystemAdapter.new)
     kept = sessions_for(clone_path).map { |session| capture(session, file_system: file_system) }.all?
     ingest_token_usage(clone_path) if kept
@@ -45,17 +44,22 @@ module FinalTranscriptCapture
     false
   end
 
-  # @return [Boolean] false only when there is a transcript that could not be stored
+  # @return [Boolean] false when the transcript is on disk and is not stored to its end
   def capture(session, file_system: RealFileSystemAdapter.new)
     return true if session.transcript_purged_at.present? || session.working_directory.blank?
 
     # Asked before the read: a process that exits after it may have written more.
     still_writing = AgentProcessLiveness.status(session) == :alive
-    # nil: no file, which the poller has reported if it is a loss.
-    result = TranscriptPollerService.new(session, file_system: file_system, live: false).poll_and_broadcast
-    record!(session) if result && !still_writing
-    return true unless result == false
-    return true if captured?(session)
+    poller = TranscriptPollerService.new(session, file_system: file_system, live: false)
+    result = poller.poll_and_broadcast
+    # No file, which the poller has reported if it is a loss.
+    return true if result.nil?
+
+    if result && !still_writing && stored?(session, poller.refused_transcript)
+      record!(session, compared: true)
+      return true
+    end
+    return true if process_key(session) && captured?(session)
 
     give_up?(session)
   rescue StandardError => e
@@ -64,9 +68,13 @@ module FinalTranscriptCapture
   end
 
   # Note that the current process's output is stored to its end. Call after a successful poll.
-  def record!(session)
+  #
+  # @param compared [Boolean] whether the caller has checked a transcript the poll refused
+  #   for being shorter than the stored one. Unchecked, it may hold events nothing stored.
+  def record!(session, compared: false)
     process = process_key(session)
     return if process.nil? || session.metadata[CAPTURED_KEY] == process
+    return if session.metadata["transcript_regression_detected"] && !compared
     return if AgentProcessLiveness.status(session) == :alive
 
     session.merge_metadata!(CAPTURED_KEY => process)
@@ -109,20 +117,43 @@ module FinalTranscriptCapture
     [ pid, session.metadata.dig(AgentProcessLiveness::IDENTITY_KEY, "started_at_ticks") ].compact.join(":")
   end
 
-  # Matched on the basename, as CloneReaper.live_owner is: it is unique per clone.
+  # By path, which is indexed. Then by basename, as CloneReaper.live_owner matches, for a
+  # stored path that does not reconcile with this one. That reads every row.
   def sessions_for(clone_path)
-    basename = File.basename(clone_path.to_s)
-    Session.unscoped.where(status: %i[archived failed])
-      .where("metadata->>'clone_path' LIKE ?", "%/#{Session.sanitize_sql_like(basename)}").to_a
+    path = clone_path.to_s
+    ended = Session.unscoped.where(status: %i[archived failed])
+    ended.where("metadata->>'clone_path' IN (?)", [ path, File.expand_path(path) ].uniq).to_a.presence ||
+      ended.where("metadata->>'clone_path' LIKE ?", "%/#{Session.sanitize_sql_like(File.basename(path))}").to_a
   end
 
+  # Whether a transcript refused for being shorter holds nothing the stored one lacks. A
+  # runtime that started a fresh file writes events there that no poll has stored.
+  def stored?(session, refused)
+    refused.nil? || (refused.lines.map(&:chomp) - session.transcript.to_s.lines.map(&:chomp)).empty?
+  end
+
+  # Whether to let the deletion go ahead without the transcript.
   def give_up?(session)
-    return false if (session.archived_at || session.updated_at) > GIVE_UP_AFTER.ago
+    return true unless deleted_with_clone?(session)
+
+    if (session.archived_at || session.updated_at) > GIVE_UP_AFTER.ago
+      Rails.logger.warn "[FinalTranscriptCapture] Session #{session.id}'s transcript is not stored to its end yet"
+      return false
+    end
 
     message = "Deleting the transcript of session #{session.id} without storing its final content"
     Rails.logger.error "[FinalTranscriptCapture] #{message}: every attempt failed for #{GIVE_UP_AFTER.inspect}"
     ErrorReporter.report_message(message, context: { session_id: session.id }, fingerprint: [ "transcript-lost" ])
     true
+  end
+
+  # Codex writes every session into one shared tree that no reaper touches.
+  def deleted_with_clone?(session)
+    source = TranscriptRuntime.source_for(session)
+    return true if source.per_working_directory_transcript_root.present?
+
+    directory = source.transcript_directory(working_directory: session.working_directory)
+    session.clone_root.present? && directory.to_s.start_with?("#{session.clone_root}/")
   end
 
   # The ledger is swept from these same files every ten minutes, so a session that starts
@@ -140,5 +171,5 @@ module FinalTranscriptCapture
       "#{e.class}: #{e.message}"
   end
 
-  private_class_method :process_key, :sessions_for, :give_up?, :ingest_token_usage
+  private_class_method :process_key, :sessions_for, :stored?, :give_up?, :deleted_with_clone?, :ingest_token_usage
 end

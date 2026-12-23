@@ -197,6 +197,10 @@ class DeferredCloneCleanupJob < ApplicationJob
 
     end_leftover_process(session)
 
+    # Before anything below can hold the clone for the whole retention window, or find it
+    # gone. CloneReaper asks again at the deletion, for every reaper.
+    raise TranscriptNotStored, "the transcript could not be stored" unless FinalTranscriptCapture.capture(session)
+
     # The scratch directory and prompt attachments are deliberately NOT touched
     # here. Only the clone is reconstructable at the end of the undo window;
     # that state is not, and unarchive has nothing to restore it from. It is
@@ -208,8 +212,6 @@ class DeferredCloneCleanupJob < ApplicationJob
 
     unless clone_path && File.directory?(clone_path)
       Rails.logger.info "[DeferredCloneCleanupJob] Session #{session_id} has no clone to clean up"
-      # Its transcript directory may have outlived it, and the orphan sweep deletes unread.
-      FinalTranscriptCapture.capture(session)
       finalize_trash_expiry(session)
       return
     end

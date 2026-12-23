@@ -135,6 +135,7 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
     assert_enqueued_with(job: DeferredCloneCleanupJob) { cleanup }
     assert File.directory?(@clone)
     assert File.exist?(@file)
+    assert_empty @errors, "an attempt that will be retried does not page"
 
     ClaudeTranscriptSource.any_instance.unstub(:read)
     cleanup
@@ -176,6 +177,73 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
 
     assert_equal :removed, CloneReaper.reap(@clone, reason: "test")
     assert_stored EVENTS
+  end
+
+  test "a shorter transcript holding events that were never stored is kept" do
+    at_rest_with_transcript([ "after a fresh start" ], stored: EVENTS)
+
+    assert_equal :uncaptured, CloneReaper.reap(@clone, reason: "test")
+    assert File.exist?(@file)
+    assert_not FinalTranscriptCapture.captured?(@session.reload)
+    assert_stored EVENTS
+  end
+
+  test "an unreadable transcript is kept even when no process is on record" do
+    at_rest_with_transcript
+    @session.remove_metadata!("process_pid")
+    ClaudeTranscriptSource.any_instance.stubs(:read).raises(Errno::EIO)
+
+    assert_equal :uncaptured, CloneReaper.reap(@clone, reason: "test")
+  end
+
+  test "a transcript is kept while the agent is still writing it" do
+    at_rest_with_transcript
+    AgentProcessLiveness.stubs(:status).returns(:alive)
+
+    assert_equal :uncaptured, CloneReaper.reap(@clone, reason: "test")
+    assert_stored EVENTS
+  end
+
+  test "an unreadable Codex rollout does not hold the clone, which it is not in" do
+    at_rest_with_transcript
+    @session.update_columns(agent_runtime: "codex")
+    TranscriptPollerService.any_instance.stubs(:poll_and_broadcast).returns(false)
+
+    assert_equal :removed, CloneReaper.reap(@clone, reason: "test")
+    assert_empty @errors
+  end
+
+  # Its transcript is in the Claude config directory, with a link at the shared path.
+  test "the trash sweep stores an isolated session's transcript before removing its config directory" do
+    ENV["CLAUDE_SESSION_CONFIG_DIR"] = File.join(@base, "claude-config")
+    at_rest_with_transcript
+    private_dir = File.join(ClaudeSessionConfigDirectory.path_for(@session.id), "transcripts")
+    FileUtils.mkdir_p(File.dirname(private_dir))
+    FileUtils.mv(@directory, private_dir)
+    File.symlink(private_dir, @directory)
+    @session.update_columns(trash_after: 1.minute.ago)
+
+    EmptyTrashJob.perform_now
+
+    assert_stored EVENTS
+    assert_not File.exist?(private_dir)
+    assert_not File.directory?(@clone)
+    assert_empty @errors
+  ensure
+    ENV.delete("CLAUDE_SESSION_CONFIG_DIR")
+  end
+
+  test "the trash sweep keeps everything, deadline included, while the transcript is not stored" do
+    at_rest_with_transcript
+    scratch = SessionScratchDirectory.ensure_for(@session.id)
+    @session.update_columns(trash_after: 1.minute.ago)
+    ClaudeTranscriptSource.any_instance.stubs(:read).raises(Errno::EIO)
+
+    EmptyTrashJob.perform_now
+
+    assert File.directory?(@clone)
+    assert File.directory?(scratch)
+    assert_not_nil @session.reload.trash_after
   end
 
   test "the reaper stores subagent transcripts" do

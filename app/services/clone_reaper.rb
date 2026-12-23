@@ -121,7 +121,7 @@ module CloneReaper
     # OrphanTranscriptDirectoryCleanupJob rather than being deleted on the
     # strength of a path that was not there.
     #
-    # The ownership question is asked a SECOND time here, and the gap it closes is
+    # The ownership question is asked once more here, and the gap it closes is
     # the one the whole module is about. AtomicCloneRemoval renames the clone
     # aside and then deletes it, and that delete is an `rm -rf` of a whole working
     # tree — seconds normally, minutes on a loaded box. A session resumed inside

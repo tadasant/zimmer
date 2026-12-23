@@ -5069,6 +5069,14 @@ The scaffolded directory belongs to the fork, is reclaimed when the fork is arch
 nothing about the source session is restored, mutated, or left behind. See
 [Status summary](/sessions/status-summary/#what-a-scaffolded-fork-leaves-behind).
 
+### A transcript that cannot be stored is deleted after four days
+
+Clone cleanup stores a session's transcript before it deletes the file, and keeps both while it
+cannot ([Nothing deletes a transcript that is not stored](/sessions/transcripts/#nothing-deletes-a-transcript-that-is-not-stored)).
+After four days it deletes them anyway and reports the loss, so that one unreadable file does not
+hold a clone for ever. Token usage gets one attempt: if the scan made just before the deletion fails,
+usage that no ten-minute sweep had seen is lost, and the ERROR line is the only record of it.
+
 ### The last-moment clone ownership check can refuse a legitimate delete
 
 Every clone deletion by a reaper goes through `CloneReaper`, which re-asks the database who owns the

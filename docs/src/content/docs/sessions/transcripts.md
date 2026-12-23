@@ -601,7 +601,9 @@ minutes to get there, and a cleanup on a fixed 35-second timer once won that rac
   [the regression guard](#the-regression-guard) all apply, and subagent transcripts are stored as well.
 
 If the file is there and cannot be stored, the clone and the transcript stay on disk and the next
-sweep tries again. After `TRASH_RETENTION_PERIOD` (4 days) they are deleted anyway, with an ERROR and
+sweep tries again. That includes a file the regression guard refuses for being shorter when it holds
+events the stored copy lacks. Codex is the exception: its rollouts are in a shared tree that no reaper
+deletes, so they are captured when they can be and never hold a clone. After `TRASH_RETENTION_PERIOD` (4 days) they are deleted anyway, with an ERROR and
 a GlitchTip event, so a transcript that can never be read does not hold a clone for ever.
 
 `metadata["transcript_captured_process"]` names the agent process whose output is stored to its end.

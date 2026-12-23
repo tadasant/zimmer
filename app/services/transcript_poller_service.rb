@@ -38,6 +38,9 @@ class TranscriptPollerService
 
   attr_reader :file_system, :broadcast_service, :mcp_status_detector
 
+  # What the last pass read and did not store, because the stored transcript is longer.
+  attr_reader :refused_transcript
+
   # @param live [Boolean] false to store the transcript without broadcasting it or polling
   #   MCP logs, for a pass nobody is watching (FinalTranscriptCapture)
   def initialize(session, file_system: nil, broadcast_service: nil, mcp_status_detector: nil, live: true)
@@ -278,7 +281,10 @@ class TranscriptPollerService
         @session.reload
         # A slow pass can outlive the cleanup that stored the end of an archived
         # session's transcript. What this pass read is then the older copy.
-        next if @session.archived? && @session.transcript_regression?(transcript_content)
+        if @session.archived? && @session.transcript_regression?(transcript_content)
+          @refused_transcript = transcript_content
+          next
+        end
 
         @session.merge_metadata!(metadata_updates)
         @session.update!(
@@ -310,6 +316,7 @@ class TranscriptPollerService
       # ChunkedTranscript#transcript_matches?.
       unless @session.transcript_matches?(transcript_content)
         if @session.transcript_regression?(transcript_content)
+          @refused_transcript = transcript_content
           # Log once per session so a recurring regression doesn't spam every poll.
           unless @session.metadata&.dig("transcript_regression_detected")
             @logger.warn(
@@ -359,6 +366,12 @@ class TranscriptPollerService
   end
 
   def poll_failed(e)
+    # FinalTranscriptCapture keeps the file and is asked again. Its callers report giving up.
+    unless @live
+      Rails.logger.warn "Could not read transcript for session #{@session.id}: #{e.class}: #{e.message}"
+      return false
+    end
+
     Rails.logger.error "Error polling transcript for session #{@session.id}: #{e.message}"
     ErrorReporter.report_exception(e, context: { session_id: @session.id, stage: "poll_and_broadcast" })
     # Return false to indicate polling failure
