@@ -18,7 +18,7 @@ class BuildBaseImageWorkflowTest < ActiveSupport::TestCase
   BASE_WORKFLOW = Rails.root.join(".github/workflows/build-base-image.yml")
   RELEASE_WORKFLOW = Rails.root.join(".github/workflows/release-image.yml")
   DOCKERFILE_BASE = Rails.root.join("Dockerfile.base")
-  BASE_INPUTS = "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages"
+  BASE_INPUTS = "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions"
 
   def base_steps
     YAML.load_file(BASE_WORKFLOW, aliases: true).dig("jobs", "build-base", "steps")
@@ -148,13 +148,13 @@ class BuildBaseImageWorkflowTest < ActiveSupport::TestCase
     %w[
       @earendil-works/pi-coding-agent@0.84.4
       @pulsemcp/air-adapter-pi@0.13.0
-      pi-mcp-adapter@2.32.1
-      @tadasant/pi-hooks@0.2.0
-      @tadasant/pi-plugins@0.2.0
     ].each do |pin|
       assert_includes pins, pin,
         "the extraction must still find #{pin} in Dockerfile.base's install lines"
     end
+
+    # The Pi extensions are pinned in their own manifest, which the extraction reads as well.
+    assert_match(/jq .*\.dependencies \+ .*config\/pi-extensions\/package\.json/m, run)
 
     # Dockerfile.base's prose names versions it deliberately does NOT install. Matching
     # those would fail every refresh on packages that were never meant to be there.
