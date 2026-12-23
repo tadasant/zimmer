@@ -156,7 +156,8 @@ class AgentSessionJobInterruptAheadOfQueuedTurnTest < ActiveJob::TestCase
     run_job(session, WAKE, job_id: wake)
 
     assert_includes agent_jobs.last["arguments"][1], STOP
-    assert_equal [ "older", WAKE ], session.enqueued_messages.pending.ordered.pluck(:content)
+    assert_equal [ WAKE, "older" ], session.enqueued_messages.pending.ordered.pluck(:content),
+      "the wake was accepted first, so it stays ahead of the ordinary message"
   end
 
   test "a turn parked on a timer is asked again at once" do
@@ -166,6 +167,97 @@ class AgentSessionJobInterruptAheadOfQueuedTurnTest < ActiveJob::TestCase
     send_now(session, STOP)
 
     assert_operator job.reload.scheduled_at, :<=, Time.current
+  end
+
+  # The gate reads a re-check time still in the future as another job on its way, so a
+  # moved job that kept it would end with no successor.
+  test "a held spot turn that is moved forward and refused again still has a job behind it" do
+    session = asleep(metadata: { SpotSessionHold::HELD_AT => 1.minute.ago.utc.iso8601,
+                                 SpotSessionHold::HELD_RETRY_AT => 40.minutes.from_now.utc.iso8601 })
+    session.update!(scheduling_class: "spot")
+    held = queue_turn(session, WAKE, scheduled_at: 40.minutes.from_now)
+    send_now(session, STOP)
+
+    refusal = SpotGateService::Decision.new(
+      **SpotGateService::Decision.members.index_with { nil }, allowed: false, reason: "utilization_at_target", detail: "full"
+    )
+    SpotGateService.stubs(:evaluate).returns(refusal)
+    run_job(session, WAKE, job_id: held.active_job_id)
+
+    assert_equal WAKE, agent_jobs.last["arguments"][1], "the turn is rescheduled, not dropped"
+    assert_equal [ STOP ], session.enqueued_messages.interrupting.pluck(:content)
+  end
+
+  test "two messages to a sleeping session both go before the wake, newest first" do
+    session = asleep
+    wake = deliver_wake(session)
+    send_now(session, "first message")
+    send_now(session, STOP)
+
+    run_job(session, WAKE, job_id: wake)
+
+    assert_includes agent_jobs.last["arguments"][1], STOP
+    assert_equal [ "first message", WAKE ], session.enqueued_messages.pending.ordered.pluck(:content)
+    run_job(session, agent_jobs.last["arguments"][1], job_id: agent_jobs.last["job_id"])
+    assert_includes @cli.resumed_sessions.first[:prompt], STOP, "the newest message does not give way to the older one"
+  end
+
+  test "a message that gives way to a newer one keeps its place ahead of the wake" do
+    session = asleep
+    wake = deliver_wake(session)
+    send_now(session, "first message")
+    run_job(session, WAKE, job_id: wake)
+    first = agent_jobs.last
+    queue_turn(session, first["arguments"][1], active_job_id: first["job_id"])
+    send_now(session, STOP)
+
+    run_job(session, first["arguments"][1], job_id: first["job_id"])
+
+    assert_includes agent_jobs.last["arguments"][1], STOP
+    assert_equal [ "first message", WAKE ], session.enqueued_messages.pending.ordered.pluck(:content)
+  end
+
+  test "a message withdrawn before the turn takes it leaves the turn as it was" do
+    session = asleep
+    wake = deliver_wake(session)
+    send_now(session, STOP)
+    Sessions::RemoveQueuedMessage.call(session.enqueued_messages.first)
+
+    run_job(session, WAKE, job_id: wake)
+
+    assert_includes @cli.resumed_sessions.first[:prompt], WAKE
+  end
+
+  test "neither prompt is lost when the hand-over fails" do
+    session = asleep
+    wake = deliver_wake(session)
+    send_now(session, STOP)
+    EnqueuedMessageProcessorService.any_instance.stubs(:process_next_message).returns(false)
+
+    begin
+      run_job(session, WAKE, job_id: wake)
+    rescue StandardError
+      nil
+    end
+
+    assert_empty @cli.resumed_sessions, "the older prompt does not run first"
+    assert_equal [ STOP, WAKE ], session.reload.enqueued_messages.pending.ordered.pluck(:content)
+  end
+
+  test "a prompt the agent already has is not queued again when its turn is stopped" do
+    session = asleep
+    job = AgentSessionJob.new
+    job.stubs(:poll_and_broadcast_transcript)
+    log = LogBuffer.new(session)
+    seen = JSON.parse(session.transcript)["message"]["content"]
+    # The interrupting job has already written its own prompt on the row.
+    session.merge_metadata!("active_follow_up_prompt" => STOP)
+
+    job.send(:requeue_unseen_follow_up, session, seen, delivered: seen, spawned_at: 5.seconds.ago, images: nil, files: nil, log_buffer: log)
+    assert_empty session.enqueued_messages
+
+    job.send(:requeue_unseen_follow_up, session, WAKE, delivered: WAKE, spawned_at: 5.seconds.ago, images: nil, files: nil, log_buffer: log)
+    assert_equal [ WAKE ], session.enqueued_messages.pluck(:content)
   end
 
   # --- Archiving during the call ----------------------------------------------

@@ -186,19 +186,22 @@ module Sessions
     # too when its time comes.
     #
     # Not counted: a clone-only job and a monitoring job, which spawn nothing,
-    # and a job whose turn has already ended (#slept_this_turn?).
+    # and a job still winding down after its turn put the session to sleep. That
+    # last one is told by the job's own claim time, not `job_started_at`, which a
+    # job writes only after the spot gate has answered.
     #
     # @param session [Session]
     # @return [Array<GoodJob::Job>] empty when no turn is on its way
     def upcoming_turns(session)
       return [] unless session&.waiting?
 
-      ended = slept_this_turn?(session)
+      stopped_at = session.metadata&.dig(Sessions::StopRecord::AT)
+      stopped_at = Time.iso8601(stopped_at) if stopped_at.present?
       unfinished_turns(session).select do |job|
         next false if AgentJobIntent.clone_only?(job) || AgentJobIntent.monitor_only_job?(job)
 
         status = JobLiveness.status(job)
-        next !ended if status == :running
+        next stopped_at.blank? || job.performed_at.nil? || job.performed_at > stopped_at if status == :running
 
         UPCOMING_STATUSES.include?(status)
       end

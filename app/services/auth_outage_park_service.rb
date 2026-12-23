@@ -387,8 +387,11 @@ class AuthOutageParkService
   #
   # An unreadable transcript answers `false`: unproven is not undelivered, and the caller's
   # existing pause is the safe default.
-  def self.turn_undelivered?(session)
-    prompt = session.metadata&.dig("active_follow_up_prompt").to_s.strip
+  #
+  # @param prompt [String, nil] the text handed to the runtime, for a caller that
+  #   holds it. The row's copy belongs to whichever turn wrote it last.
+  def self.turn_undelivered?(session, prompt: nil)
+    prompt = (prompt || session.metadata&.dig("active_follow_up_prompt")).to_s.strip
     return false if prompt.blank?
 
     session.parsed_transcript.none? { |event| user_message_text(event).include?(prompt) }

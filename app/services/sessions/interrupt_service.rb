@@ -235,9 +235,14 @@ module Sessions
         @enqueued_message.reorder_to(1)
         @enqueued_message.update_columns(interrupt_requested_at: Time.current, updated_at: Time.current)
         # "Now" means now: a turn parked on a timer is asked again at once.
-        GoodJob::Job.where(id: turns.map(&:id), finished_at: nil, performed_at: nil, locked_by_id: nil)
-                    .where("scheduled_at > ?", Time.current)
-                    .update_all(scheduled_at: Time.current)
+        moved = GoodJob::Job.where(id: turns.map(&:id), finished_at: nil, performed_at: nil, locked_by_id: nil)
+                            .where("scheduled_at > ?", Time.current)
+                            .update_all(scheduled_at: Time.current)
+        # A spot hold reads a re-check time still in the future as "another job is
+        # coming" and would let the one just moved end without a successor.
+        if moved.positive? && @session.metadata&.dig(SpotSessionHold::HELD_RETRY_AT).present?
+          @session.merge_metadata!(SpotSessionHold::HELD_RETRY_AT => Time.current.utc.iso8601)
+        end
         handed = true
       end
       handed

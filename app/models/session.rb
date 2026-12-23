@@ -2107,10 +2107,17 @@ class Session < ApplicationRecord
   # @return [ActiveJob::Base] the enqueued job
   # @raise [ArchivedBeforeDelivery] when the session was archived since the caller read it
   def deliver_follow_up!(prompt, clear_metadata_keys: [], metadata_updates: {}, stamp_pending_prompt: true, images: nil, files: nil, source: nil)
-    # Read from the row, and locked for the rest of the caller's transaction. A
-    # caller's copy can predate an archive, and the resume below would write over it.
-    raise ArchivedBeforeDelivery if self.class.lock.where(id: id).pick(:status) == "archived"
+    transaction do
+      # Read from the row, and locked until this commits. A caller's copy can predate
+      # an archive, and the resume below would write over it.
+      raise ArchivedBeforeDelivery if self.class.lock.where(id: id).pick(:status) == "archived"
 
+      write_follow_up_delivery!(prompt, clear_metadata_keys:, metadata_updates:, stamp_pending_prompt:, images:, files:, source:)
+    end
+  end
+
+  # The body of #deliver_follow_up!, inside its transaction.
+  def write_follow_up_delivery!(prompt, clear_metadata_keys:, metadata_updates:, stamp_pending_prompt:, images:, files:, source:)
     prompt, source_updates = tag_turn(prompt, source)
     metadata_updates = metadata_updates.to_h.merge(source_updates)
 
@@ -2163,6 +2170,7 @@ class Session < ApplicationRecord
 
     job
   end
+  private :write_follow_up_delivery!
 
   # The key the most recent tagged turn's TurnSource is stamped under.
   LAST_TURN_SOURCE_KEY = "last_turn_source"

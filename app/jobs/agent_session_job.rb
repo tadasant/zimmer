@@ -581,6 +581,10 @@ class AgentSessionJob < ApplicationJob
     # three: the adapter refuses to spawn without a working directory.
     working_directory = nil
     process_pid = nil
+    # What this job handed the runtime and when. Nil for a turn that re-attaches. The
+    # session row holds both too, but the next turn's job overwrites them there.
+    prompt_with_goal = nil
+    spawned_at = nil
     # Nil for a turn that re-attaches to a process another job spawned: when that one
     # started is not known here, and its silence since is not startup.
     first_output = nil
@@ -2114,10 +2118,11 @@ class AgentSessionJob < ApplicationJob
         # it here closes the theoretical window where the OS recycles that pid for
         # this fresh process and the worker loop mistakes the new turn for the
         # interrupted one.
+        spawned_at = Time.current
         with_db_retry do
           session.record_agent_process!(
             process_pid,
-            { "runtime_started" => true, Sessions::LiveTurn::SPAWNED_AT => Time.current.iso8601(6) },
+            { "runtime_started" => true, Sessions::LiveTurn::SPAWNED_AT => spawned_at.iso8601(6) },
             [ "interrupt_terminate_pid" ]
           )
         end
@@ -2153,16 +2158,16 @@ class AgentSessionJob < ApplicationJob
           # A message marked between the look above and `start!`. `start!` waits for the
           # row lock the mark is written under, so from here on an interrupt finds the
           # session `running` and takes the ordinary path.
-          if session.running? && session.enqueued_messages.interrupting.exists?
+          #
+          # The message is claimed before the process is stopped, so one withdrawn
+          # meanwhile leaves this turn running untouched.
+          if session.running? && (behind = give_way_to_interrupt(session, log_buffer, prompt: nil))
             log_buffer.add("A message arrived to go ahead of this turn as it was starting — stopping it", level: "info")
             terminate_process(session, process_pid, log_buffer)
-            poll_and_broadcast_transcript(session)
-            if give_way_to_interrupt(session, log_buffer, prompt: unseen_follow_up(session, follow_up_prompt),
-                                     images: images, files: files)
-              log_buffer.flush
-              return
-            end
-            raise "Turn stopped for a message that is no longer queued"
+            requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                     position: behind, images: images, files: files, log_buffer: log_buffer)
+            log_buffer.flush
+            return
           end
         end
 
@@ -2317,7 +2322,8 @@ class AgentSessionJob < ApplicationJob
           # SIGTERM is still reliably killed. We do NOT clean the clone: the
           # interrupting turn reuses it.
           terminate_process(session, process_pid, log_buffer)
-          requeue_unseen_follow_up(session, follow_up_prompt, images: images, files: files, log_buffer: log_buffer)
+          requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                   images: images, files: files, log_buffer: log_buffer)
           log_buffer.flush
           return
         end
@@ -2456,7 +2462,8 @@ class AgentSessionJob < ApplicationJob
           poll_and_broadcast_transcript(session)
           # Do NOT clean the clone — the superseding turn reuses it.
           terminate_process(session, process_pid, log_buffer)
-          requeue_unseen_follow_up(session, follow_up_prompt, images: images, files: files, log_buffer: log_buffer)
+          requeue_unseen_follow_up(session, follow_up_prompt, delivered: prompt_with_goal, spawned_at: spawned_at,
+                                   images: images, files: files, log_buffer: log_buffer)
           log_buffer.flush
           return
         end
@@ -6413,38 +6420,61 @@ class AgentSessionJob < ApplicationJob
   # Hand this turn to the message marked to go ahead of it, and put this turn's own
   # prompt back in the queue behind it.
   #
-  # The two writes commit together: a crash between them would lose one of the
-  # prompts. When they cannot be made while the message is still waiting, this
-  # raises rather than let the older prompt run first; the turn is then parked by
-  # #perform's own rescue and the queue drains from there.
+  # With several messages marked, the newest takes the turn and the others follow it
+  # in the queue. Their marks come off: they are already ahead of this turn's prompt,
+  # and a mark left on would make the newest give way to an older one.
+  #
+  # The writes commit together: a crash between them would lose one of the prompts.
+  # When they cannot be made while a message is still waiting, this raises rather than
+  # let the older prompt run first. The prompt is queued on its own before that, so
+  # the drain that follows #perform's own rescue still delivers it.
   #
   # @param prompt [String, nil] this turn's prompt, nil when it carries none worth keeping
-  # @return [Boolean] true when the message has the turn and #perform must return
+  # @return [Integer, nil] the queue position behind every message that goes first,
+  #   once a message has the turn and #perform must return. nil when none was waiting.
   def give_way_to_interrupt(session, log_buffer, prompt:, images: nil, files: nil)
-    return false unless session.enqueued_messages.interrupting.exists?
+    return unless session.enqueued_messages.interrupting.exists?
 
-    handed = false
-    ActiveRecord::Base.transaction do
+    behind = nil
+    begin
+      ActiveRecord::Base.transaction do
+        session.reload
+        session.lock!
+        marked = session.enqueued_messages.interrupting.order(:interrupt_requested_at, :id).to_a
+        raise ActiveRecord::Rollback if marked.empty? || session.archived?
+
+        marked.each { |message| message.reorder_to(1) }
+        session.enqueued_messages.interrupting.update_all(interrupt_requested_at: nil)
+        requeue_prompt(session, prompt, position: marked.size + 1, images: images, files: files, log_buffer: log_buffer)
+        handed = EnqueuedMessageProcessorService.new(
+          session, log_buffer: log_buffer, broadcast_service: broadcast_service, revalidate: false
+        ).process_next_message(releasing_agents_thread: true)
+        raise "the queue did not hand it over" unless handed
+
+        behind = marked.size
+      end
+    rescue StandardError => e
       session.reload
-      session.lock!
-      message = session.enqueued_messages.interrupting.order(:interrupt_requested_at, :id).last
-      raise ActiveRecord::Rollback if message.nil? || session.archived?
-
-      Sessions::RequeueSkippedPrompt.call(
-        session, prompt: prompt, holder_job_id: "delivering the message sent ahead of it",
-                 images: images, files: files, log_buffer: log_buffer
-      )
-      message.reorder_to(1)
-      handed = EnqueuedMessageProcessorService.new(
-        session, log_buffer: log_buffer, broadcast_service: broadcast_service, revalidate: false
-      ).process_next_message(releasing_agents_thread: true)
-      raise ActiveRecord::Rollback unless handed
+      requeue_prompt(session, prompt, images: images, files: files, log_buffer: log_buffer)
+      raise "Could not hand this turn to the message sent ahead of it: #{e.message}"
     end
     session.reload
-    return true if handed || session.archived?
-    return false unless session.enqueued_messages.interrupting.exists?
+    behind
+  end
 
-    raise "Could not hand this turn to the message sent ahead of it"
+  # Put a prompt this job will not run back in the queue.
+  #
+  # @param position [Integer, nil] where it goes; the tail when nil
+  def requeue_prompt(session, prompt, images:, files:, log_buffer:, position: nil)
+    outcome = Sessions::RequeueSkippedPrompt.call(
+      session, prompt: prompt, holder_job_id: "delivering the message sent ahead of it",
+               images: images, files: files, log_buffer: log_buffer
+    )
+    raise "this turn's own prompt could not be queued" if outcome == :failed
+    return unless outcome == :queued && position
+
+    requeued = session.enqueued_messages.pending.ordered.last
+    requeued.reorder_to(position) if requeued.position > position
   end
 
   # Move every message marked to go ahead of a first turn into that turn's prompt,
@@ -6507,23 +6537,20 @@ class AgentSessionJob < ApplicationJob
   # from the transcript means a transcript Zimmer reads differently, not a lost prompt.
   UNSEEN_PROMPT_WINDOW = 30.seconds
 
-  # This turn's follow-up when the agent was stopped before the runtime wrote it down.
-  def unseen_follow_up(session, prompt)
-    session.reload
-    spawned_at = session.metadata&.dig(Sessions::LiveTurn::SPAWNED_AT)
-    return if spawned_at.blank? || Time.iso8601(spawned_at) < UNSEEN_PROMPT_WINDOW.ago
-
-    follow_up_unless_nudge(prompt) if AuthOutageParkService.turn_undelivered?(session)
-  end
-
   # An interrupt can stop a turn before the runtime has written its prompt down. The
   # interrupting message has a job of its own; this keeps the older prompt behind it.
-  def requeue_unseen_follow_up(session, prompt, images:, files:, log_buffer:)
-    unseen = unseen_follow_up(session, prompt)
-    return if unseen.nil?
+  #
+  # Asked of what this job itself delivered: by now the interrupting job may have
+  # written its own prompt and spawn time on the session row.
+  def requeue_unseen_follow_up(session, prompt, delivered:, spawned_at:, images:, files:, log_buffer:, position: nil)
+    return if spawned_at.nil? || spawned_at < UNSEEN_PROMPT_WINDOW.ago
+    return if follow_up_unless_nudge(prompt).nil?
 
-    Sessions::RequeueSkippedPrompt.call(session, prompt: unseen, holder_job_id: session.running_job_id,
-                                                 images: images, files: files, log_buffer: log_buffer)
+    poll_and_broadcast_transcript(session)
+    session.reload
+    return unless AuthOutageParkService.turn_undelivered?(session, prompt: delivered)
+
+    requeue_prompt(session, prompt, position: position, images: images, files: files, log_buffer: log_buffer)
   end
 
   # The prompt a NEVER-STARTED session runs when a turn is delivered to it.

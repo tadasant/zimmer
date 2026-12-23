@@ -226,18 +226,20 @@ session often has a job queued for a worker, being set up by one, or parked on a
 older one, which could act, and archive the session, before the message ran
 ([#1867](https://github.com/tadasant/zimmer/issues/1867)). So `InterruptService` starts nothing. It
 moves the message to the head of the queue, sets `interrupt_requested_at` on it, brings a job parked
-on a timer forward to now, and leaves the row `pending`. `AgentSessionJob` looks for a marked message
+on a timer forward to now, and leaves the row `pending`. A held spot turn brought forward asks the gate
+again, and if it is refused it is held again with the message still ahead of it. `AgentSessionJob` looks for a marked message
 just before it spawns the agent:
 
 - **A first turn** takes every marked message into its own prompt, after the task, in the
   `<message-received-before-this-session-started>` block described in
   [spawning](/sessions/spawning/). The agent reads both together.
-- **Any other turn** gives way. Its own prompt goes back in the queue, the marked message takes the
-  next turn, and the older prompt runs after it. The new job takes the worker thread this one
-  releases, so the message does not go to the back of a full lane.
+- **Any other turn** gives way. The newest marked message takes the next turn, any others follow it,
+  and this turn's own prompt goes back in the queue behind them, ahead of ordinary queued messages.
+  The new job takes the worker thread this one releases, so the message does not go to the back of a
+  full lane.
 
 A mark that lands between that look and `start!` is caught by a second look right after `start!`,
-which stops the process and gives way the same way. The mark and `start!` both write under the
+which gives way the same way and then stops the process. The mark and `start!` both write under the
 session's row lock, so there is no gap between the two looks.
 
 The message stays an ordinary queued row until then, so an archive is refused over it and a turn that
