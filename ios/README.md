@@ -388,6 +388,12 @@ Each unblocks the next:
    same Team ID as `APPLE_TEAM_ID`, so `/.well-known/apple-app-site-association` answers, and let that
    path through any edge that gates the host. Check it on the phone: long-press a Zimmer link in
    Notes or Messages and the menu says *Open in “Zimmer”*.
+9. For links to other deployments the app is signed in to: set the `testflight` environment variable
+   `ZIMMER_IOS_EXTRA_UNIVERSAL_LINK_HOSTS` to their bare hosts, separated by commas or whitespace
+   (`zimmer.example.org, zimmer.example.net`). Each gets its own `applinks:` entry in the next build,
+   and anything but a bare host fails the build before it archives. It is read only while
+   `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` is `1`. Each of those servers needs the server half of step 8,
+   with the Team ID that signs this build. The hosts show in the workflow's public log.
 
 ## What is not verified
 

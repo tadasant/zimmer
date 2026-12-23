@@ -295,7 +295,9 @@ Associated Domains on the App ID and sets `ZIMMER_IOS_UNIVERSAL_LINKS_ENABLED` a
 `ZIMMER_IOS_APPLE_TEAM_ID`. Until then a plain `https://<zimmer>/sessions/<id>` link opens Safari.
 No device has fetched the file through Apple's CDN yet, and no CI job can: the CDN fetches only
 for a signed build on a phone. An edge such as Cloudflare Access that gates the whole host blocks
-that fetch unless `/.well-known/apple-app-site-association` is let through.
+that fetch unless `/.well-known/apple-app-site-association` is let through. A build names its hosts
+when it is signed, so links to a deployment missing from `ZIMMER_IOS_EXTRA_UNIVERSAL_LINK_HOSTS` open
+the browser even when the app is signed in there. The **Open in app** bar still works for those.
 
 When the app is handed a link it cannot open itself (its deployment is not on the phone, or is
 signed out), it gives the URL back to iOS for the browser. Apple's documented behaviour is that an
