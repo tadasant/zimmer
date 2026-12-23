@@ -51,6 +51,21 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     assert_equal [ @worker.id ], decision.candidate_ids
   end
 
+  test "deliver: a reply in a DM thread, with no mention, reaches the session in that thread" do
+    dm = "D0ALICE123"
+    configure_condition("event_type" => "dm_message", "allowed_user_ids" => [ "U_ALICE" ])
+    @worker = thread_session(channel: dm, thread_ts: THREAD)
+    fast_route("deliver")
+    stub_fast_model(answer: { session_id: @worker.id, confidence: 0.95, reason: "It is drafting the emails." })
+
+    SlackEventJob.perform_now("EvDM", SlackEventJob.event_arguments(
+      slack_event(ts: "1799100100.000200", thread_ts: THREAD, channel: dm, channel_type: "im", text: "use the second draft")
+    ))
+
+    assert_includes @worker.enqueued_messages.sole.content, "use the second draft"
+    assert_equal "delivered", SlackFastRouteDecision.sole.outcome
+  end
+
   test "deliver: the same message delivered twice reaches the session once" do
     fast_route("deliver")
     stub_fast_model(answer: { session_id: @worker.id, confidence: 0.95 })

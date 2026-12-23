@@ -6629,10 +6629,11 @@ channel the bot has just joined, so the @mention that got it invited fires. Four
 
 The Slack poller finds a DM's threads through its last 50 top-level messages. The first reply to a
 message older than that, in a thread the condition has never tracked, is not seen. A tracked thread
-that old is re-checked once a minute at best, and a DM with more than 20 of them waits its turn in the
+that old is re-checked once a minute at best, and one of more than 5 in the same DM waits its turn in the
 [rotation](/sessions/triggers/#re-checking-more-threads-than-one-poll-can-afford). Those re-checks share
 Slack's `conversations.replies` limit with the channels' and are the first thing dropped under a 429.
-A thread with no reply in 45 days stops being re-checked. [Slack Events API
+A thread with no reply in 45 days stops being re-checked, and a reply the poller reaches more than a
+day late is passed over. [Slack Events API
 delivery](/sessions/triggers/#slack-events-api-delivery) has none of these gaps: it fires on the reply
 whatever the thread's age.
 

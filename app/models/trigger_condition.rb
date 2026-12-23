@@ -342,7 +342,7 @@ class TriggerCondition < ApplicationRecord
   # Where each DM's threads start, for conditions that poll DMs: a reply at or before it
   # never fires. Returns a hash of user_id => ts. Written once per DM, and unlike
   # dm_timestamps it does not advance: a thread that has been read has its own cursor in
-  # thread_timestamps. See SlackTriggerPollerJob#dm_thread_baseline.
+  # thread_timestamps. See SlackTriggerPollerJob#process_dm_channel.
   def dm_thread_baselines
     configuration["dm_thread_baselines"] || {}
   end

@@ -348,8 +348,8 @@ minutes old (polling stopped in between) starts the grace over instead of paging
 
 Limits:
 
-- Only the per-channel and per-thread rescues in the channel sweeps know which channel failed,
-  so only they apply the grace. A DM failure still logs at ERROR on first sight.
+- Only the per-channel, per-DM and per-thread rescues know which conversation failed, so only they
+  apply the grace.
 - `new_message` conditions and thread-scoped `bot_mention` conditions have no per-unit rescue.
   A `not_in_channel` there reaches the per-condition rescue, which logs ERROR and reports to
   GlitchTip on first sight.

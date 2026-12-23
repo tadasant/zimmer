@@ -18,7 +18,7 @@ class SlackDmThreadRepliesTest < ActiveJob::TestCase
   DM_EVENT_TYPES = %w[bot_mention dm_message].freeze
 
   class FakeConversations
-    attr_accessor :dm_id, :refuse_threads
+    attr_accessor :dm_id, :refuse_threads, :refuse_history, :thread_error, :thread_allowance
     attr_reader :messages, :history_reads, :thread_reads
 
     def initialize(dm_id)
@@ -35,6 +35,7 @@ class SlackDmThreadRepliesTest < ActiveJob::TestCase
     # Newest first, excluding `oldest` itself.
     def conversations_history(channel:, limit:, oldest: nil, cursor: nil)
       return page([]) unless channel == dm_id
+      raise SlackService::RateLimitedError.new("rate limited", retry_after: 1) if refuse_history
 
       @history_reads += 1
       top_level = messages.select { |message| message.thread_ts.nil? && (oldest.nil? || message.ts > oldest) }
@@ -48,6 +49,8 @@ class SlackDmThreadRepliesTest < ActiveJob::TestCase
     def conversations_replies(channel:, ts:, limit:, oldest: nil, cursor: nil)
       @thread_reads << [ channel, ts ]
       raise SlackService::RateLimitedError.new("rate limited", retry_after: 1) if refuse_threads == channel
+      raise thread_error if thread_error
+      raise SlackService::RateLimitedError.new("rate limited", retry_after: 1) if thread_allowance && (self.thread_allowance -= 1).negative?
       return page([]) unless channel == dm_id
 
       page(messages.select { |message| message.ts == ts } + replies_to(ts).select { |reply| oldest.nil? || reply.ts >= oldest })
@@ -279,6 +282,97 @@ class SlackDmThreadRepliesTest < ActiveJob::TestCase
     catch_up.instance_variable_set(:@catch_up_from, job.instance_variable_get(:@aged_out_yield_at))
     catch_up.send(:process_condition, @condition.reload)
     assert_equal [ DM, "C_BUSY" ], @slack.thread_reads.map(&:first)
+  end
+
+  test "under a sustained rate limit the re-checks go round every channel and DM" do
+    watch_dm("bot_mention")
+    dms = %w[D_ONE D_TWO D_THREE]
+    channels = %w[C_ONE C_TWO]
+    parents = (0...4).map { |i| slack_ts(5.hours + i.minutes) }
+    @condition.update!(configuration: @condition.configuration.merge(
+      "allowed_user_ids" => dms, "dm_timestamps" => dms.index_with { slack_ts(1.hour) },
+      "channel_timestamps" => channels.index_with { slack_ts(1.hour) },
+      "thread_timestamps" => (dms + channels).product(parents).to_h { |id, ts| [ "#{id}:#{ts}", slack_ts(2.hours) ] }
+    ))
+    SlackService.stubs(:list_dm_channels).returns(dms.map { |id| OpenStruct.new(id: id, user: id) })
+    SlackService.stubs(:list_member_channels).returns(channels.map { |id| OpenStruct.new(id: id, name: id, is_member: true) })
+
+    catch_up = nil
+    reached = 10.times.flat_map do
+      @slack.reset_counts
+      @slack.thread_allowance = 5
+      job = SlackTriggerPollerJob.new
+      job.instance_variable_set(:@catch_up_from, catch_up)
+      job.send(:process_condition, @condition.reload)
+      catch_up = job.instance_variable_get(:@aged_out_yield_at)
+      @slack.thread_reads.first(5).map(&:first)
+    end
+
+    assert_equal (dms + channels).sort, reached.uniq.sort
+    assert_operator reached.tally.values.min, :>=, 8, reached.tally.inspect
+  end
+
+  test "a trigger switched back on after a long gap catches up on a day of replies, not all of them" do
+    watch_dm("dm_message")
+    parent = say(ago: 24.days)
+    @condition.update!(configuration: @condition.configuration.merge(
+      "dm_timestamps" => { ALICE => parent.ts }, "thread_timestamps" => { "#{DM}:#{parent.ts}" => slack_ts(23.days) }
+    ))
+    5.times { |i| say(ago: 15.days - i.hours, thread: parent) }
+    say(ago: 2.hours, thread: parent)
+
+    assert_equal 1, sessions_from { poll }
+  end
+
+  test "a reply survives the first pass after the deploy failing to read the DM" do
+    watch_dm("dm_message")
+    parent = say(ago: 1.day)
+    polled_before_threads_were_walked(cursor: parent.ts)
+    say(ago: 10.seconds, thread: parent)
+
+    @slack.refuse_history = true
+    assert_equal 0, sessions_from { poll }
+    @slack.refuse_history = false
+    assert_equal 1, sessions_from { poll }
+  end
+
+  test "a one-off not_in_channel on a DM thread logs no ERROR, and the reply fires on the next pass" do
+    watch_dm("dm_message")
+    parent = say(ago: 10.minutes)
+    poll
+    say(ago: 5.seconds, thread: parent)
+    @slack.thread_error = SlackService::ApiError.new("Slack API error: not_in_channel", code: "not_in_channel")
+
+    Rails.logger.expects(:error).never
+    poll
+    assert @condition.reload.channel_access_errors.key?(DM)
+
+    @slack.thread_error = nil
+    assert_equal 1, sessions_from { poll }
+    assert_empty @condition.reload.channel_access_errors
+  end
+
+  test "a DM further behind its cursor than the recent slice fires everything, threads included" do
+    watch_dm("dm_message")
+    say(ago: 3.hours)
+    poll
+    top_level = 55.times.map { |i| say(ago: 2.hours - i.seconds) }
+    say(ago: 5.seconds, thread: top_level.last)
+
+    assert_equal 56, sessions_from { poll }
+  end
+
+  test "two conditions watching one DM share its history read, and each fires" do
+    watch_dm("dm_message")
+    say(ago: 10.minutes).then { |parent| poll; say(ago: 5.seconds, thread: parent) }
+    other = trigger_conditions(:bot_mention_all_channels_condition)
+    other.trigger.update!(coalesce_window_seconds: 0)
+    other.update_columns(configuration: @condition.reload.configuration.merge("event_type" => "bot_mention"), last_polled_at: 20.seconds.ago)
+    @slack.reset_counts
+
+    job = SlackTriggerPollerJob.new
+    assert_equal 2, sessions_from { [ @condition, other.reload ].each { |condition| job.send(:process_condition, condition) } }
+    assert_equal 1, @slack.history_reads
   end
 
   private
