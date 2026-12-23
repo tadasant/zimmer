@@ -75,6 +75,37 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
     assert_empty @errors, "the final poll finds no file, and that is expected"
   end
 
+  # Session 34971: the same ordering on a follow-up, after a first turn captured in full.
+  test "a resumed turn that archives itself keeps its ending too" do
+    first_turn_at_rest
+    assert FinalTranscriptCapture.captured?(@session)
+
+    job_row = supervising_job
+    run_turn("Please continue") do
+      archive_itself
+      cleanup
+    end
+    assert_stored [ "first turn", *EVENTS ]
+    assert File.exist?(@file)
+
+    job_row.update!(finished_at: Time.current)
+    cleanup
+    assert_cleaned_up
+    assert_stored [ "first turn", *EVENTS ]
+    assert_empty @errors
+  end
+
+  test "a resumed turn whose job died before reading its ending is stored by the cleanup" do
+    first_turn_at_rest
+    @session.record_agent_process!(PID + 1)
+    EVENTS.each { |text| append(text) }
+    @session.update!(status: :archived, archived_at: Time.current)
+    cleanup
+
+    assert_cleaned_up
+    assert_stored [ "first turn", *EVENTS ]
+  end
+
   # --- the cleanup on its own ---
 
   test "the cleanup looks again later while the turn is running, without spending an attempt" do
@@ -299,6 +330,8 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
   test "an archived session's missing transcript is reported once when it was never captured" do
     at_rest_with_transcript(EVENTS, stored: EVENTS.first(1))
     FileUtils.rm_rf(@directory)
+    # Both, because GlitchTip notifies once ever per issue: a repeat pages on the ERROR line.
+    ErrorReporter.expects(:report_message).with(regexp_matches(/never stored/), anything).once
 
     2.times { assert_nil TranscriptPollerService.new(@session.reload).poll_and_broadcast }
     assert @errors.grep(/session #{@session.id} is gone and its final content was never stored/).one?
@@ -372,6 +405,13 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
     )
   end
 
+  # A session waiting for a follow-up, with its first turn stored to its end.
+  def first_turn_at_rest
+    at_rest_with_transcript([ "first turn" ], stored: [ "first turn" ])
+    @session.update!(status: :needs_input, archived_at: nil)
+    FinalTranscriptCapture.record!(@session)
+  end
+
   # The AgentSessionJob row as a live worker holds it. The test queue adapter writes none.
   def supervising_job
     GoodJob::Job.create!(
@@ -383,7 +423,7 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
 
   # A turn in #perform's real loop, whose first pass runs the block while it broadcasts.
   # The agent writes its closing message while it is being shut down.
-  def run_turn(&during_pass)
+  def run_turn(prompt = nil, &during_pass)
     processes = MockProcessManager.new
     processes.running_hook = ->(_pid) { @alive }
     processes.wait_hook = ->(pid, _flags) { [ pid, MockProcessManager::MockStatus.new(0) ] unless @alive }
@@ -392,12 +432,12 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
       @alive = false
     end
     cli = MockClaudeCliAdapter.new
-    cli.execute_hook = lambda do |_opts|
+    cli.execute_hook = cli.resume_hook = lambda do |_opts|
       FileUtils.mkdir_p(@directory)
       append "opening"
-      { pid: PID, stderr_log_path: File.join(@clone, "claude_stderr.log") }
+      { pid: prompt ? PID + 1 : PID, stderr_log_path: File.join(@clone, "claude_stderr.log") }
     end
-    job = AgentSessionJob.new(@session.id)
+    job = AgentSessionJob.new(@session.id, prompt)
     job.process_manager = processes
     job.cli_adapter = cli
     job.broadcast_service = BroadcastService.new
@@ -407,7 +447,7 @@ class ArchivedTranscriptCaptureTest < ActiveJob::TestCase
     end
 
     GitCloneService.stub(:create_clone, { clone_path: @clone, working_directory: @clone }) do
-      Timeout.timeout(60) { job.perform(@session.id) }
+      Timeout.timeout(60) { job.perform(@session.id, prompt) }
     end
   end
 
