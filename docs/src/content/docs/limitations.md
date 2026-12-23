@@ -2810,8 +2810,9 @@ means the handover happened.
 🟡 Credentials are written at spawn, and nothing pushes a newer one into a live process. What that
 costs depends on what the runtime was handed.
 
-**Pi is handed the access token and no refresh token**
-([why](/auth/mcp-oauth/#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token)). A token that
+**Codex and Pi are handed the access token and no refresh token**
+([which runtime gets what](/auth/mcp-oauth/#which-runtime-is-handed-a-refresh-token)), and so is Claude
+Code for a server whose authorization server Zimmer could not pin. A token that
 expires in the middle of a turn takes its server with it: calls answer `Re-authentication required`
 until the turn ends, and the next prompt stages a refreshed token. A spawn refreshes anything within
 fifteen minutes of expiry, so this needs a single turn that outlasts what is left of the token.

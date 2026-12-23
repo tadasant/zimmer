@@ -80,14 +80,24 @@ class ClaudeMcpCredentialWriter
   # Persists the resolved credentials to Claude Code's credential stores.
   # On macOS, writes to both the Keychain (primary) and the file (fallback).
   # On Linux, writes to the file only. Credentials go to the session's
-  # CLAUDE_CONFIG_DIR regardless of the working directory, so working_directory
-  # is accepted for the interface but unused here.
+  # CLAUDE_CONFIG_DIR.
   #
-  # @param working_directory [String] the session clone (unused by Claude)
+  # A refresh token is written only for a server whose entry in the session's
+  # `.mcp.json` pins the authorization server (#pin_authorization_servers).
+  # Claude Code refreshes with the server that pin names. Without one the session
+  # gets the access token alone, and Zimmer refreshes it at the next spawn.
+  #
+  # @param working_directory [String] the session clone, whose `.mcp.json` is pinned
   # @param credentials [Array<ResolvedMcpCredential>]
   # @return [String, nil] path to the credentials file, or nil if none written
   def write!(working_directory:, credentials:)
     return nil if credentials.blank?
+
+    pinned = pin_authorization_servers(working_directory, credentials)
+    log_unpinned(credentials, pinned)
+    credentials = credentials.map do |credential|
+      pinned.include?(credential.server_name) ? credential : credential.with(refresh_token: nil)
+    end
 
     claude_credentials = credentials.each_with_object({}) do |credential, hash|
       hash[credential.credential_key] = claude_credential_entry(credential)
@@ -261,6 +271,52 @@ class ClaudeMcpCredentialWriter
     ENV.fetch("USER") { Open3.capture3("whoami")[0].strip }
   end
 
+  # Names each credential's authorization server in the session's `.mcp.json`, as
+  # `oauth.authServerMetadataUrl` — Claude Code's setting for which authorization
+  # server metadata to use. A value already in the file is replaced, because the
+  # file is in the clone and the agent can edit it.
+  #
+  # Runs after the config is written and before the CLI starts, on every spawn, so
+  # a config that was regenerated is pinned again.
+  #
+  # @return [Array<String>] the server names whose entry carries a pin
+  def pin_authorization_servers(working_directory, credentials)
+    refreshable = credentials.select { |credential| credential.refresh_token.present? }
+    path = File.join(working_directory.to_s, McpJsonConfigFormat::MCP_CONFIG_FILENAME)
+    file_system = RealFileSystemAdapter.new
+    return [] if refreshable.empty? || working_directory.blank? || !file_system.exists?(path)
+
+    config = JSON.parse(file_system.read(path))
+    servers = config[McpJsonConfigFormat::SERVERS_KEY] || {}
+    changed = false
+
+    pinned = refreshable.select do |credential|
+      entry = servers[ArtifactIdentity.short_id(credential.server_name)]
+      next false unless entry.is_a?(Hash) && entry["url"] == credential.server_url
+      url = OauthMetadataPin.url_for(credential.token_endpoint)
+      next false unless url
+
+      entry["oauth"] = (entry["oauth"] || {}).merge("authServerMetadataUrl" => url)
+      changed = true
+    end
+
+    file_system.write(path, JSON.pretty_generate(config)) if changed
+    pinned.map(&:server_name)
+  rescue StandardError => e
+    Rails.logger.warn "[ClaudeMcpCredentialWriter] Could not pin authorization servers: #{e.class}"
+    []
+  end
+
+  # The one place that says a server went without a refresh token, so that how
+  # often it happens can be read from the logs. Names the server, never a token.
+  def log_unpinned(credentials, pinned)
+    unpinned = credentials.select { |credential| credential.refresh_token.present? }.map(&:server_name) - pinned
+    return if unpinned.empty?
+
+    Rails.logger.warn "[ClaudeMcpCredentialWriter] No authorization server pin for: #{unpinned.join(', ')}. " \
+      "Staged the access token without its refresh token."
+  end
+
   # Merges Zimmer's freshly-resolved mcpOAuth entries into the on-disk/keychain map
   # without clobbering a fresher, still-valid token Claude Code wrote at runtime
   # under the same `server_name|hash` key.
@@ -275,6 +331,8 @@ class ClaudeMcpCredentialWriter
   def merge_preserving_fresher!(existing, incoming)
     incoming.each do |key, incoming_entry|
       existing[key] = preferred_entry(existing[key], incoming_entry)
+      # An entry Zimmer staged no refresh token for keeps none from an earlier turn.
+      existing[key] = existing[key].except("refreshToken") unless incoming_entry.key?("refreshToken")
     end
     existing
   end

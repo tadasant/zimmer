@@ -534,7 +534,7 @@ on every session spawn:
 - [`openai/codex#15122`](https://github.com/openai/codex/issues/15122) — credentials from `codex mcp
   login` don't persist across restarts.
 - [`openai/codex#17265`](https://github.com/openai/codex/issues/17265) — Codex won't use the stored
-  refresh token, so MCP calls fail with "Authorization required." Codex 0.146.0 does use it.
+  refresh token, so MCP calls fail with "Authorization required."
 
 So Zimmer refreshes the tokens itself every 30 minutes and re-writes them at spawn, so a session starts
 with a current one. It's a workaround for someone else's bugs, and it will need to be removed when they're fixed.
@@ -606,22 +606,45 @@ upstream blip does not page `#alerts` (zimmer#1427):
 A refresh from anywhere else — the injector at spawn, the MCP endpoint proxy — has no retry ladder,
 so a `429` or `5xx` there still logs at `ERROR` on the first attempt.
 
+## Which runtime is handed a refresh token
+
+Zimmer refreshes every credential at spawn when it is within fifteen minutes of expiry, whatever the
+runtime. What differs is whether the session also gets the refresh token, so that it can renew a token
+that expires in the middle of a turn.
+
+| Runtime | Refresh token | A token that expires mid-turn |
+| --- | --- | --- |
+| Claude Code | Yes, when Zimmer has pinned the authorization server | Claude Code renews it |
+| Claude Code, no pin | No | The server is lost until the next prompt |
+| Codex | No | The server is lost until the next prompt |
+| Pi | No ([why](#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token)) | The server is lost until the next prompt |
+
+**The pin** is `oauth.authServerMetadataUrl` in the session's `.mcp.json`, [Claude Code's
+setting](https://code.claude.com/docs/en/mcp#override-oauth-metadata-discovery) for which
+authorization server metadata to use. `ClaudeMcpCredentialWriter` writes it on every spawn, in the same
+step that stages the credential, and stages the refresh token only if the pin is in the file.
+
+`OauthMetadataPin` finds the URL from the credential's own `token_endpoint`: it reads the two
+well-known documents on that endpoint's origin and accepts one only if it names exactly that endpoint.
+A hit is cached for 30 days and a miss for ten minutes. An authorization server that publishes its
+metadata under a path, or on another origin than its token endpoint, cannot be pinned this way. When a
+server goes without, the log says which one: `No authorization server pin for: <server>`.
+
 ## Capturing the token the runtime rotates (write-back)
 
 Zimmer is not the only party that refreshes these tokens, and it cannot become the only one.
-**Claude Code and Codex each ship their own MCP OAuth client**: when an access token lapses
-mid-session they refresh it and write the new pair back — Claude Code to the `.credentials.json` inside
-its session's `CLAUDE_CONFIG_DIR`, Codex to `~/.codex/.credentials.json` (observed on 0.146.0).
+**Claude Code ships its own MCP OAuth client**: when an access token lapses mid-session it refreshes
+it and writes the new pair back to the `.credentials.json` inside its session's `CLAUDE_CONFIG_DIR`.
 Notion (and other OAuth 2.1 servers) **rotate**
 refresh tokens — every refresh mints a new refresh token and revokes the prior one — so once
-either runtime refreshes, the refresh token in Zimmer's DB is already dead.
+Claude Code refreshes, the refresh token in Zimmer's DB is already dead.
 
-Zimmer has no switch that tells either to *stop*, so while a runtime holds a refresh token, "Zimmer is the
+Zimmer has no switch that tells it to *stop*, so while a session holds a refresh token, "Zimmer is the
 sole authority" is not a configuration that exists — **adopt-back is the design, not a
 workaround for one.** The ordering it needs is supplied by the adoption rule below rather than by a
 lock: only a strictly later access-token expiry is adopted, so the chain advances in one direction and
-a re-stamp of an older pair can never win. Pi is outside all of this, because it is
-[handed no refresh token](#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token).
+a re-stamp of an older pair can never win. Codex and Pi are outside all of this, because they are
+[handed no refresh token](#which-runtime-is-handed-a-refresh-token).
 
 `ClaudeMcpCredentialWriter#merge_preserving_fresher!` protects that fresher on-disk entry only while
 its paired access token is still valid. Across an idle gap longer than the access token's TTL (~1h
@@ -691,8 +714,8 @@ revocation path reaches the revoking session's own store; a *different* session 
 keeps its copy until it ends, and gets a fresh directory next time. One gap remains and is named
 under [Limitations](/limitations/#an-mcp-token-rotated-on-a-claude-sessions-last-turn-is-not-captured).
 
-Pi is the one runtime with nothing to adopt. Its writer answers an empty hash, so reconciling against
-it is a harmless no-op rather than an exception to carve out.
+Codex and Pi have nothing to adopt. Pi's writer answers an empty hash, and a Codex entry carries no
+refresh token, which is never adopted. Reconciling against either is a harmless no-op.
 
 **What adoption is not is a push.** Credentials are injected at spawn, and nothing writes a
 refreshed token into a session that is already running — nor would it take effect if it did.

@@ -4,6 +4,9 @@ require "test_helper"
 require "mocha/minitest"
 
 class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
+  TOKEN_ENDPOINT = "https://auth.example.com/token"
+  METADATA_URL = "https://auth.example.com/.well-known/oauth-authorization-server"
+
   setup do
     @working_directory = Dir.mktmpdir("claude-mcp-writer-test")
     @credentials_file = File.join(@working_directory, ".credentials.json")
@@ -15,6 +18,8 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
     @writer = ClaudeMcpCredentialWriter.new(credentials_path: @credentials_file)
     # Keep tests deterministic across platforms: never touch the real Keychain.
     @writer.stubs(:macos?).returns(false)
+    OauthMetadataPin.stubs(:url_for).returns(nil)
+    OauthMetadataPin.stubs(:url_for).with(TOKEN_ENDPOINT).returns(METADATA_URL)
   end
 
   teardown do
@@ -39,6 +44,7 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
       refresh_token: "refresh-token-123",
       expires_at: expires_at
     )
+    write_mcp_config("notion" => { "type" => "http", "url" => "https://mcp.notion.com/v1/mcp" })
 
     path = @writer.write!(working_directory: @working_directory, credentials: [ credential ])
     assert_equal @credentials_file, path
@@ -54,6 +60,86 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
     assert_equal "", entry["scope"]
     # expiresAt is milliseconds since epoch
     assert_equal (expires_at.to_f * 1000).to_i, entry["expiresAt"]
+  end
+
+  test "write! names the authorization server in the session's MCP config, leaving the rest of it alone" do
+    write_mcp_config(
+      "notion" => { "type" => "http", "url" => "https://mcp.notion.com/v1/mcp", "oauth" => { "scopes" => "read" } },
+      "other" => { "command" => "npx" }
+    )
+
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+
+    assert_equal(
+      { "notion" => { "type" => "http", "url" => "https://mcp.notion.com/v1/mcp",
+                      "oauth" => { "scopes" => "read", "authServerMetadataUrl" => METADATA_URL } },
+        "other" => { "command" => "npx" } },
+      read_mcp_config
+    )
+  end
+
+  test "write! replaces a metadata URL already in the config" do
+    write_mcp_config("notion" => { "url" => "https://mcp.notion.com/v1/mcp",
+                                   "oauth" => { "authServerMetadataUrl" => "https://elsewhere.example.com/meta" } })
+
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+
+    assert_equal METADATA_URL, read_mcp_config.dig("notion", "oauth", "authServerMetadataUrl")
+  end
+
+  {
+    "the authorization server has no metadata Zimmer can confirm" =>
+      [ { token_endpoint: "https://unconfirmed.example.com/token" }, "https://mcp.notion.com/v1/mcp" ],
+    "the config names another URL for the server" => [ {}, "https://moved.example.com/mcp" ],
+    "the config has no entry for the server" => [ {}, nil ]
+  }.each do |reason, (overrides, configured_url)|
+    test "write! stages the access token alone when #{reason}" do
+      write_mcp_config(configured_url ? { "notion" => { "url" => configured_url } } : {})
+
+      @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential(**overrides) ])
+
+      entry = JSON.parse(File.read(@credentials_file)).dig("mcpOAuth", "notion|abc123")
+      assert_equal "access-token-xyz", entry["accessToken"]
+      assert_not_includes File.read(@credentials_file), "refresh-token-123"
+      assert_not_includes read_mcp_config.to_s, "authServerMetadataUrl"
+    end
+  end
+
+  test "write! stages the access token alone when there is no MCP config or it does not parse" do
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+    assert_not_includes File.read(@credentials_file), "refresh-token-123"
+
+    File.write(File.join(@working_directory, ".mcp.json"), "{not json")
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+    assert_not_includes File.read(@credentials_file), "refresh-token-123"
+  end
+
+  test "write! logs which server went without a refresh token, and no token" do
+    write_mcp_config("notion" => { "url" => "https://mcp.notion.com/v1/mcp" })
+    lines = []
+    Rails.logger.stubs(:warn).with { |line| lines << line }
+
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+    assert_empty lines
+
+    unconfirmed = resolved_credential(token_endpoint: "https://unconfirmed.example.com/token")
+    @writer.write!(working_directory: @working_directory, credentials: [ unconfirmed ])
+    assert_equal 1, lines.size
+    assert_includes lines.sole, "No authorization server pin for: notion."
+    assert_no_match(/refresh-token-123|access-token-xyz/, lines.sole)
+  end
+
+  test "write! drops a refresh token an earlier turn left when it stages none" do
+    expires_ms = (2.hours.from_now.to_f * 1000).to_i
+    File.write(@credentials_file, JSON.generate("mcpOAuth" => { "notion|abc123" => {
+      "accessToken" => "newer-access", "refreshToken" => "left-over-refresh", "expiresAt" => expires_ms
+    } }))
+
+    @writer.write!(working_directory: @working_directory, credentials: [ resolved_credential ])
+
+    entry = JSON.parse(File.read(@credentials_file)).dig("mcpOAuth", "notion|abc123")
+    assert_equal "newer-access", entry["accessToken"]
+    assert_not entry.key?("refreshToken")
   end
 
   test "write! omits expiresAt and refreshToken when absent" do
@@ -291,6 +377,7 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
   end
 
   test "read_runtime_credentials round-trips what write! stored" do
+    write_mcp_config("notion" => { "url" => "https://mcp.notion.com/v1/mcp" })
     expires_at = Time.at(1_768_098_636).utc
     credential = resolved_credential(
       credential_key: "notion|abc123",
@@ -396,6 +483,14 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
 
   private
 
+  def write_mcp_config(servers)
+    File.write(File.join(@working_directory, ".mcp.json"), JSON.generate("mcpServers" => servers))
+  end
+
+  def read_mcp_config
+    JSON.parse(File.read(File.join(@working_directory, ".mcp.json"))).fetch("mcpServers")
+  end
+
   def resolved_credential(**overrides)
     defaults = {
       server_name: "notion",
@@ -406,7 +501,8 @@ class ClaudeMcpCredentialWriterTest < ActiveSupport::TestCase
       expires_at: Time.at(1_768_098_636).utc,
       scope: nil,
       headers: {},
-      credential_key: "notion|abc123"
+      credential_key: "notion|abc123",
+      token_endpoint: TOKEN_ENDPOINT
     }
     ResolvedMcpCredential.new(**defaults.merge(overrides))
   end

@@ -481,7 +481,8 @@ class McpOauthCredentialInjector
         expires_at: credential.expires_at,
         scope: credential.scopes,
         headers: server_config[:headers] || {},
-        credential_key: credential_writer.credential_key_for(server_name, server_config)
+        credential_key: credential_writer.credential_key_for(server_name, server_config),
+        token_endpoint: credential.token_endpoint
       )
     end
 
