@@ -533,7 +533,7 @@ on every session spawn:
 
 - [`openai/codex#15122`](https://github.com/openai/codex/issues/15122) — credentials from `codex mcp
   login` don't persist across restarts.
-- [`openai/codex#17265`](https://github.com/openai/codex/issues/17265) — Codex won't use the stored
+- [`openai/codex#17265`](https://github.com/openai/codex/issues/17265) — older Codex releases won't use the stored
   refresh token, so MCP calls fail with "Authorization required."
 
 So Zimmer refreshes the tokens itself every 30 minutes and re-writes them at spawn, so a session starts
@@ -616,7 +616,7 @@ that expires in the middle of a turn.
 | --- | --- | --- |
 | Claude Code | Yes, when Zimmer has pinned the authorization server | Claude Code renews it |
 | Claude Code, no pin | No | The server is lost until the next prompt |
-| Codex | No | The server is lost until the next prompt |
+| Codex | No ([why](#why-codex-is-not-handed-one)) | The server is lost until the next prompt |
 | Any, on [Zimmer's hosted client identity](#zimmers-own-client-identity-cimd-and-private_key_jwt) | No | The server is lost until the next prompt |
 | Pi | No ([why](#pi-is-handed-an-access-token-and-zimmer-keeps-the-refresh-token)) | The server is lost until the next prompt |
 
@@ -633,6 +633,38 @@ well-known documents on that endpoint's origin and accepts one only if it names 
 Each request gets three seconds. A hit is cached for 30 days and a miss for ten minutes. An authorization server that publishes its
 metadata under a path, or on another origin than its token endpoint, cannot be pinned this way. When a
 server goes without, the log says which one: `No authorization server pin for: <server>`.
+
+### Why Codex is not handed one
+
+Every Codex session on a deployment shares one credential file, `~/.codex/.credentials.json`. With a
+refresh token in it, Zimmer and Codex would both renew it and both write it. With a provider that
+rotates refresh tokens, two writers that miss each other leave one of them presenting a spent token, and
+a provider that treats that as reuse signs the server out for every runtime until somebody authorizes it
+again. An access token alone cannot cause that. The cost is small: a Codex turn that outlasts its access
+token loses the server until the next prompt.
+
+Staging the refresh token for Codex needs all of these first. How Codex behaves here was read from the
+0.178.0 source.
+
+- **The issuer beside it.** Codex renews a token only when the stored `issuer` is exactly the one the
+  server's metadata names. Stage both or neither.
+- **A Codex release shown to renew with the right authorization server and refuse any other.**
+  `mcp_oauth_refresh_live_test.rb` asserts that Codex sends no refresh request at all, so its Codex cases
+  have to be rewritten first.
+- **That release already deployed.** The file is on a volume, so during a deploy the outgoing container
+  reads what the incoming one writes. The release ships first and the staging in a later deploy.
+- **Both of Codex's locks**, under `mcp-oauth-locks/` in `CODEX_HOME`. `file-store.lock` goes around
+  every read, merge, and write Zimmer makes, deletes included. The per-credential lock is held from
+  before Zimmer reads the entry until the pair it renewed is written back.
+- **No write when the file does not parse.** Codex rewrites it in place, so a read can catch it half
+  written.
+- **A keep-the-newer rule that holds after the access token has lapsed**, as
+  `McpOauthRuntimeReconciler`'s does. `ClaudeMcpCredentialWriter#merge_preserving_fresher!` is not
+  enough on its own.
+- **Zimmer's own renewals written back to the file.** Codex re-reads it before it renews, so a running
+  session picks the new pair up.
+- **The stored issuer kept when Zimmer cannot look it up again.** Rewriting a running session's entry
+  without it makes Codex ask for authorization.
 
 ## Capturing the token the runtime rotates (write-back)
 
@@ -722,7 +754,8 @@ Codex and Pi are given nothing to rotate. Pi's writer answers an empty hash. A C
 refresh token and is not adopted, unless it is one staged before Zimmer withheld it, which still is.
 
 **What adoption is not is a push.** Credentials are injected at spawn, and nothing writes a
-refreshed token into a session that is already running — nor would it take effect if it did.
+refreshed token into a session that is already running — and Pi would not
+see one if it did.
 `pi-mcp-adapter`, for one, memoizes each server's auth entry in a process-local cache. Adoption
 is therefore periodic: every spawn, and every 30 minutes from cron. That is early enough that
 nothing goes stale, because the cron never presents a rotated-away token; it is not a push. See
