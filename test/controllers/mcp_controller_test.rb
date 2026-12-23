@@ -103,6 +103,25 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_includes MCP::Configuration::SUPPORTED_STABLE_PROTOCOL_VERSIONS, body["result"]["protocolVersion"]
   end
 
+  # `subscriptions/listen` answers with an open stream, which this endpoint cannot serve.
+  test "a 2026-07-28 client is not offered a stream, and is refused one" do
+    meta = {
+      "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+      "io.modelcontextprotocol/clientInfo" => { "name" => "test-client", "version" => "1.0" },
+      "io.modelcontextprotocol/clientCapabilities" => {}
+    }
+    modern = ->(method) { @headers.merge("MCP-Protocol-Version" => "2026-07-28", "Mcp-Method" => method) }
+
+    body = rpc("server/discover", { "_meta" => meta }, headers: modern.call("server/discover"))
+    assert_response :success
+    assert_nil body.dig("result", "capabilities", "tools", "listChanged")
+
+    body = rpc("subscriptions/listen", { "_meta" => meta, "notifications" => { "toolsListChanged" => true } },
+               headers: modern.call("subscriptions/listen"))
+    assert_response :not_found
+    assert_equal(-32601, body.dig("error", "code"))
+  end
+
   test "notifications get an empty 202" do
     post "/mcp", params: { jsonrpc: "2.0", method: "notifications/initialized" }.to_json, headers: @headers
     assert_response :accepted

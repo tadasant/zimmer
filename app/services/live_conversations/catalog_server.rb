@@ -99,7 +99,10 @@ module LiveConversations
           read_timeout: STDIO_TIMEOUT_SECONDS)
         client = MCP::Client.new(transport: transport)
         begin
-          client.connect(client_info: { name: "zimmer-live", version: "1" })
+          # Every call starts a new process, so the handshake is paid each time. Left to
+          # choose, the SDK sends `server/discover` first: a server that ignores it costs
+          # the whole read timeout, and one that exits on it cannot be reached at all.
+          client.connect(client_info: { name: "zimmer-live", version: "1" }, mode: :legacy)
           yield client
         ensure
           transport.close
