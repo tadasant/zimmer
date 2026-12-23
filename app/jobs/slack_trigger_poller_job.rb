@@ -25,7 +25,8 @@
 # For bot_mention conditions:
 # - If a channel is configured, monitors that channel for @mentions of the bot
 # - If no channel is configured, monitors ALL channels the bot is a member of for @mentions
-# - Always monitors DM channels with allowed users for any messages
+# - Always monitors DM channels with allowed users for any messages, top level or in a
+#   thread, with no @mention needed (see #process_dm_messages)
 # - Also monitors thread replies for @mentions (so replying to a thread with @bot works)
 # - A channel met for the first time only sets a baseline, unless the bot has just joined
 #   it: then the mention that got it invited fires too (see #join_catch_up)
@@ -48,7 +49,8 @@
 #   conversation Zimmer is already in, not for feeds — and neither do @mentions,
 #   which belong to bot_mention (see #passive_candidate?).
 # - No DM polling: every DM to the bot is already directed at it, and both the
-#   bot_mention and dm_message condition types cover DMs unconditionally.
+#   bot_mention and dm_message condition types cover DMs, thread replies included,
+#   unconditionally.
 class SlackTriggerPollerJob < ApplicationJob
   # Everything from "this message is a fire" onward — the mention predicate, coalescing, the
   # prompt, the spawn — is shared with SlackEventJob, the webhook path. See SlackTriggerFiring.
@@ -116,7 +118,8 @@ class SlackTriggerPollerJob < ApplicationJob
   #   rather than multiplying them.
   # - DMs (bot_mention and dm_message): a DM is addressed to the bot, which makes it the
   #   message whose sender is most plainly waiting. It costs one conversations.list for
-  #   the IM list and one conversations.history per DM conversation.
+  #   the IM list and one conversations.history per DM conversation, plus the same
+  #   conversations.replies calls for its threads as a channel's.
   # - Thread-scoped conditions: one conversations.replies per condition, which they need
   #   at any cadence.
   #
@@ -126,8 +129,9 @@ class SlackTriggerPollerJob < ApplicationJob
   #
   #   conversations.history per pass:  N + D (+ 1 per channel-scoped new_message condition)
   #   conversations.replies per pass:  T + threads that moved, plus on a FULL pass only up
-  #                                    to MAX_TRACKED_THREAD_RECHECKS per channel per
-  #                                    thread-walking condition
+  #                                    to MAX_TRACKED_THREAD_RECHECKS per channel and
+  #                                    MAX_DM_THREAD_RECHECKS per DM, per thread-walking
+  #                                    condition
   #
   # History runs three times a minute, so 3(N + D) a minute: 50 allows about 16 channels
   # with no DM polling. An unscoped bot_mention condition still reads each channel twice
@@ -214,8 +218,14 @@ class SlackTriggerPollerJob < ApplicationJob
   # recent-window parents are spent in full, as fresh work.
   MAX_TRACKED_THREAD_RECHECKS = 20
 
+  # The same budget for one DM. Smaller, because a bot that answers each DM in its own
+  # thread makes every top-level message a tracked thread, so a few busy DMs at the channel
+  # budget would use up the workspace's conversations.replies limit by themselves.
+  MAX_DM_THREAD_RECHECKS = 5
+
   # How much of that budget is reserved for the most-recently-active tracked
-  # threads, which are re-checked on EVERY full pass instead of in rotation.
+  # threads, which are re-checked on EVERY full pass instead of in rotation. Never more
+  # than half the budget, which is what it comes to in a DM.
   #
   # A conversation that is actually live has to be answered at the full-pass cadence, so
   # ranking by tracked activity governs this band. The rotation is the WAKE-UP path
@@ -514,8 +524,8 @@ class SlackTriggerPollerJob < ApplicationJob
     ordered.rotate(start)
   end
 
-  # The member channels in the order this pass walks them: Slack's order, except that a
-  # full pass owing a catch-up starts from the channel the last pass yielded in and wraps
+  # The member channels, or the DMs, in the order this pass walks them: Slack's order,
+  # except that a full pass owing a catch-up starts from the channel the last pass yielded in and wraps
   # round. Applies to the channel reads and the aged-out re-checks alike, because both
   # happen channel by channel.
   def in_catch_up_channel_order(channels)
@@ -528,6 +538,19 @@ class SlackTriggerPollerJob < ApplicationJob
   # A fresh pass makes no aged-out re-checks, so the order it walks in owes nothing.
   def catch_up_walk?
     @catch_up_from.present? && !@fresh_pass
+  end
+
+  # +conversations+ as [from the one this pass's catch-up starts in, the ones before it], or
+  # [all of them, none] when it starts in none of them.
+  def split_at_catch_up(condition, conversations)
+    return [ conversations, [] ] unless catch_up_walk? && @catch_up_from["condition_id"].to_i == condition.id
+
+    start = conversations.index { |conversation| conversation.id == @catch_up_from["channel_id"] } || 0
+    [ conversations.drop(start), conversations.take(start) ]
+  end
+
+  def catch_up_in_dm?(condition)
+    catch_up_walk? && @catch_up_from["condition_id"].to_i == condition.id && @catch_up_from["channel_id"].start_with?("D")
   end
 
   # Whether a full pass last started longer ago than FULL_PASS_MAX_AGE. False when that
@@ -807,7 +830,7 @@ class SlackTriggerPollerJob < ApplicationJob
   # Process a bot_mention condition:
   # 1. Poll configured channel (if any) for @mentions from allowed users,
   #    OR poll all member channels if no specific channel is configured
-  # 2. Poll DM channels with allowed users for any messages
+  # 2. Poll DM channels with allowed users for any messages, thread replies included
   #
   # A thread-scoped condition (thread_ts configured) does neither: it watches that
   # one thread and nothing else — see #process_thread_mentions.
@@ -816,19 +839,37 @@ class SlackTriggerPollerJob < ApplicationJob
 
     return process_thread_mentions(condition, bot_id: bot_id) if condition.thread_scoped?
 
-    # Part 1: Poll channel(s) for @mentions
-    if condition.channel_id.present?
-      # Single configured channel
-      process_channel_mentions(condition, bot_id: bot_id)
+    # The channels and the DMs are one ring for a catch-up (AGED_OUT_CATCH_UP_CACHE_KEY): it
+    # starts at the conversation the last pass yielded in, and what came before that goes
+    # last. Wrapping round inside either half would keep the budget from ever reaching the
+    # other. Outside a catch-up the channels go first, and the DM list is not read until they
+    # are done, so a failure to list DMs never costs the channels their poll.
+    if catch_up_in_dm?(condition)
+      resumed, earlier = split_at_catch_up(condition, dm_channels(condition, bot_id: bot_id))
+      process_dm_messages(condition, resumed)
+      process_mention_channels(condition, bot_id: bot_id)
+      process_dm_messages(condition, earlier)
+    elsif condition.channel_id.present?
+      process_mention_channels(condition, bot_id: bot_id)
+      process_dm_messages(condition, dm_channels(condition, bot_id: bot_id))
     else
-      # No channel configured — poll all channels the bot is a member of
-      process_all_channel_mentions(condition, bot_id: bot_id)
+      resumed, earlier = split_at_catch_up(condition, listed_member_channels)
+      process_all_channel_mentions(condition, resumed, bot_id: bot_id)
+      process_dm_messages(condition, dm_channels(condition, bot_id: bot_id))
+      process_all_channel_mentions(condition, earlier, bot_id: bot_id)
     end
 
-    # Part 2: Poll DM channels with allowed users
-    process_dm_messages(condition, bot_id: bot_id)
-
     condition.update!(last_polled_at: Time.current)
+  end
+
+  # Poll the configured channel for @mentions, or every channel the bot is a member of when
+  # none is configured.
+  def process_mention_channels(condition, bot_id:)
+    if condition.channel_id.present?
+      process_channel_mentions(condition, bot_id: bot_id)
+    else
+      process_all_channel_mentions(condition, listed_member_channels, bot_id: bot_id)
+    end
   end
 
   # Process a thread-scoped bot_mention condition: new replies in ONE thread that
@@ -859,7 +900,7 @@ class SlackTriggerPollerJob < ApplicationJob
   end
 
   # Process a dm_message condition: every DM the bot receives from an allowed
-  # user fires the trigger.
+  # user, top level or in a thread, fires the trigger.
   #
   # This is the DM half of bot_mention on its own, and it exists because the two
   # were only ever available welded together. A trigger that should answer DMs and
@@ -872,7 +913,7 @@ class SlackTriggerPollerJob < ApplicationJob
   # would pay twice. That does mean a dm_message condition and a bot_mention
   # condition watching the same conversation BOTH fire on it — pick one.
   def process_dm_message_condition(condition)
-    process_dm_messages(condition, bot_id: SlackService.bot_user_id)
+    process_dm_messages(condition, in_catch_up_channel_order(dm_channels(condition, bot_id: SlackService.bot_user_id)))
 
     condition.update!(last_polled_at: Time.current)
   end
@@ -919,13 +960,13 @@ class SlackTriggerPollerJob < ApplicationJob
                       condition: condition, channel_id: condition.channel_id)
   end
 
-  # Poll all channels the bot is a member of for @bot mentions from allowed users.
+  # Poll the given member channels for @bot mentions from allowed users.
   # Uses per-channel timestamps stored in condition.channel_timestamps.
   # Batches all timestamp updates into a single DB write at the end.
-  def process_all_channel_mentions(condition, bot_id:)
+  def process_all_channel_mentions(condition, channels, bot_id:)
     updated_timestamps = {}
 
-    member_channels.each do |channel|
+    channels.each do |channel|
       last_ts = condition.channel_timestamps[channel.id]
 
       all_messages = fetch_new_messages(channel.id, last_ts)
@@ -1403,7 +1444,7 @@ class SlackTriggerPollerJob < ApplicationJob
   # reads from the same `oldest:`. And it never falls back to the channel
   # cursor a fresh pass advances, because that fallback is only for a thread with no
   # cursor, and an aged-out thread is by definition a tracked one.
-  def aged_out_thread_parents(condition, channel_id, covered_parents)
+  def aged_out_thread_parents(condition, channel_id, covered_parents, budget: MAX_TRACKED_THREAD_RECHECKS)
     return [] if @fresh_pass
 
     already_covered = covered_parents.map(&:ts).to_set
@@ -1416,11 +1457,11 @@ class SlackTriggerPollerJob < ApplicationJob
     end
 
     if @aged_out_recheck_yield
-      note_aged_out_rechecks_skipped([ eligible.size, MAX_TRACKED_THREAD_RECHECKS ].min)
+      note_aged_out_rechecks_skipped([ eligible.size, budget ].min)
       return []
     end
 
-    hot, rotating = rotating_recheck_slice(condition, channel_id, eligible)
+    hot, rotating = rotating_recheck_slice(condition, channel_id, eligible, budget)
     parents = hot.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, false) } +
               rotating.map { |key| RecheckThreadParent.new(key.split(":", 2).last, nil, nil, true) }
     resume_at_yielded_thread(parents, condition, channel_id)
@@ -1441,8 +1482,8 @@ class SlackTriggerPollerJob < ApplicationJob
     start ? parents.rotate(start) : parents
   end
 
-  # This poll's slice of the channel's eligible tracked threads, at most
-  # MAX_TRACKED_THREAD_RECHECKS of them, as [hot, rotating] key lists — re-checked in
+  # This poll's slice of the channel's eligible tracked threads, at most +budget+ of
+  # them, as [hot, rotating] key lists — re-checked in
   # that order, after the recent-window parents.
   #
   # Truncating the budget — keep the 20 most-recently-active and drop the rest,
@@ -1473,19 +1514,19 @@ class SlackTriggerPollerJob < ApplicationJob
   # cursors advance could step over the same thread repeatedly. Resuming by VALUE
   # rather than by stored index is deliberate for the same reason: threads enter and
   # leave the band between polls, and a stored index would slide against them.
-  def rotating_recheck_slice(condition, channel_id, eligible)
+  def rotating_recheck_slice(condition, channel_id, eligible, budget)
     # Everything fits the budget, so everything is re-checked every poll: there is no
     # rotation, and all of it is hot.
-    return [ eligible.keys, [] ] if eligible.size <= MAX_TRACKED_THREAD_RECHECKS
+    return [ eligible.keys, [] ] if eligible.size <= budget
 
     # Tie-broken by key so that equal tracked timestamps cannot flip the hot/rest
     # split between polls and strand a thread on the seam.
     by_recency = eligible.sort_by { |key, last_reply_ts| [ -last_reply_ts.to_f, key ] }.map(&:first)
     # At least one rotating slot always survives the split. A hot band tuned up to
     # the whole budget is the truncation above under a new name.
-    hot = by_recency.first([ HOT_TRACKED_THREAD_RECHECKS, MAX_TRACKED_THREAD_RECHECKS - 1 ].min)
+    hot = by_recency.first([ HOT_TRACKED_THREAD_RECHECKS, budget / 2 ].min)
     rest = by_recency.drop(hot.size).sort
-    slots = MAX_TRACKED_THREAD_RECHECKS - hot.size
+    slots = budget - hot.size
 
     cursor = condition.thread_recheck_cursors[channel_id]
     # rest is sorted, so the resume point is a binary search. A cursor at or past
@@ -1610,7 +1651,7 @@ class SlackTriggerPollerJob < ApplicationJob
   # starts after them.
   #
   # So every caller reads this BEFORE it fires anything or moves a cursor for that
-  # channel — #process_channel_passively and #discover_thread_parents — which makes
+  # channel — #process_channel_passively, #discover_thread_parents and #read_dm — which makes
   # the failure a unit failure like any other: the channel rescue records it, no
   # cursor moves, and the deferred poll re-reads the channel whole. Do not put a
   # rescue back here, and do not add a caller that reads it after a cursor advance.
@@ -1625,15 +1666,15 @@ class SlackTriggerPollerJob < ApplicationJob
 
   # The channel's recent history as an earlier condition read it in this pass, or nil.
   #
-  # Only #process_channel_passively reads it, and only through #new_messages_from_history,
-  # which uses it for BOTH halves of that channel's poll — the new messages and the
-  # slice — so the channel cursor it returns can never get ahead of the slice its thread
+  # Only #process_channel_passively and #read_dm read it, and only through
+  # #new_messages_from_history, which uses it for BOTH halves of that conversation's poll — the new
+  # messages and the slice — so the channel cursor it returns can never get ahead of the slice its thread
   # scan saw. A caller that took a fresh conversations.history read for its new messages
   # and this older slice for its thread parents would break that: a reply landing
   # between the two reads, in a thread the slice shows without it, is then older than
   # a channel cursor that a later top-level message moved past it, and a first-sight
   # thread falls back to that cursor and skips the reply (#522's mechanism). That is why
-  # the bot_mention paths only ever read it fresh.
+  # bot_mention's channel paths only ever read it fresh.
   def memoized_recent_history(channel_id)
     @recent_history&.[](channel_id)
   end
@@ -1668,28 +1709,56 @@ class SlackTriggerPollerJob < ApplicationJob
   #
   # In catch-up order (#in_catch_up_channel_order) when the pass owes one.
   def member_channels
-    @member_channels ||= in_catch_up_channel_order(SlackService.list_member_channels)
+    in_catch_up_channel_order(listed_member_channels)
   end
 
-  # Poll DM channels with allowed users for any messages.
+  # The same list in Slack's order.
+  def listed_member_channels
+    @member_channels ||= SlackService.list_member_channels
+  end
+
+  # The DMs with allowed users, never the one with ourselves.
   #
   # This path ENUMERATES the allow-list rather than filtering with it, which is why it
   # must branch on allow_all_users? instead of just passing allowed_user_ids down: an
   # unrestricted condition has an empty list, and handing that to list_dm_channels
   # would match no DMs at all -- "everyone" would silently become "nobody".
-  def process_dm_messages(condition, bot_id:)
+  def dm_channels(condition, bot_id:)
     user_ids = condition.allow_all_users? ? nil : condition.allowed_user_ids
-    dm_channels = dm_channels_for(user_ids)
 
-    # Never poll a DM with ourselves (the unrestricted path lists every IM there is).
-    dm_channels = dm_channels.reject { |dm_channel| dm_channel.user == bot_id }
+    # The unrestricted path lists every IM there is, our own included.
+    dm_channels_for(user_ids).reject { |dm_channel| dm_channel.user == bot_id }
+  end
 
+  # Poll these DMs for any messages, top level or in a thread.
+  def process_dm_messages(condition, dm_channels)
     dm_channels.each do |dm_channel|
-      user_id = dm_channel.user
-      last_ts = condition.dm_timestamps[user_id]
+      process_dm_channel(condition, dm_channel)
+    rescue => e
+      note_unit_failure(e, "polling DMs for user #{dm_channel.user}", condition: condition, channel_id: dm_channel.id)
+    end
+  end
 
-      messages = fetch_new_messages(dm_channel.id, last_ts)
-      next if messages.empty?
+  # Poll one DM: its new top-level messages, then the replies in its threads.
+  def process_dm_channel(condition, dm_channel)
+    user_id = dm_channel.user
+    last_ts = condition.dm_timestamps[user_id]
+    read_at = format("%.6f", Time.current.to_f)
+
+    # A DM polled before its threads were walked: its threads start at the condition's previous
+    # poll. The top-level cursor cannot stand in for that. It is as old as the last top-level
+    # message, so a conversation carried on in threads would replay all of it. Written before
+    # the read, because a pass whose read fails still moves last_polled_at.
+    if last_ts.present? && condition.dm_thread_baselines[user_id].blank?
+      condition.update_dm_thread_baseline!(user_id, format("%.6f", (condition.last_polled_at || Time.current).to_f))
+    end
+
+    messages, history = read_dm(dm_channel.id, last_ts)
+    note_channel_read(condition, dm_channel.id)
+
+    if messages.any?
+      # A DM met for the first time: its threads start at this read.
+      condition.update_dm_thread_baseline!(user_id, read_at) if last_ts.blank?
 
       # Filter to only messages from the allowed user (not the bot's own messages)
       user_messages = messages.select { |msg| msg.user == user_id }
@@ -1697,11 +1766,83 @@ class SlackTriggerPollerJob < ApplicationJob
       process_messages(condition, user_messages, channel_id: dm_channel.id, dm: true)
 
       # Advance DM timestamp for this user
-      newest_ts = messages.map { |m| m.ts }.max
-      condition.update_dm_timestamp!(user_id, newest_ts)
-    rescue => e
-      note_unit_failure(e, "polling DMs for user #{user_id}")
+      condition.update_dm_timestamp!(user_id, messages.map(&:ts).max)
     end
+
+    # The first poll of a DM only baselines, for its threads as for its messages.
+    check_dm_thread_replies(condition, dm_channel, history) if last_ts.present?
+  end
+
+  # A DM's new top-level messages, and the recent-history slice its threads are found in.
+  #
+  # One conversations.history call when the slice reaches back to the cursor, and none when
+  # another condition already read this DM in this pass — the same reuse, under the same
+  # rule that both halves come from one read, as #process_channel_passively. Raises before
+  # anything fires or either cursor moves.
+  def read_dm(channel_id, last_ts)
+    return [ fetch_new_messages(channel_id, last_ts), [] ] if last_ts.blank?
+
+    history = memoized_recent_history(channel_id) || fetch_recent_history(channel_id)
+    messages = new_messages_from_history(history, last_ts)
+    return [ messages, history ] if messages
+
+    messages = fetch_new_messages(channel_id, last_ts)
+    [ messages, fetch_recent_history(channel_id) ]
+  end
+
+  # Fire on every reply the other party wrote in this DM's threads. No @mention is needed
+  # and it does not matter whether Zimmer has spoken in the thread: a DM is addressed to it.
+  #
+  # Threads are found, capped and re-checked as they are in a channel, with their cursors in
+  # the same thread_timestamps, so a thread whose latest_reply has not moved costs no Slack
+  # call, and the re-checks of aged-out threads yield to a rate limit. Their budget is
+  # smaller: see MAX_DM_THREAD_RECHECKS.
+  #
+  # A thread with no cursor of its own falls back to the DM's fixed thread baseline, never to
+  # the DM's top-level cursor. That one moves past a reply whose thread read failed, and the
+  # next poll would then skip the reply unread.
+  #
+  # Either is clamped by #backfill_baseline, so a trigger switched back on after a long gap
+  # catches up on a day of replies rather than all of them.
+  def check_dm_thread_replies(condition, dm_channel, history)
+    channel_id = dm_channel.id
+    baseline_ts = condition.dm_thread_baselines[dm_channel.user]
+    parents = history.select { |msg| msg.reply_count.to_i > 0 }
+    parents += aged_out_thread_parents(condition, channel_id, parents, budget: MAX_DM_THREAD_RECHECKS)
+    thread_ts_updates = {}
+
+    parents.each do |parent|
+      next if skip_aged_out_recheck?(parent)
+
+      thread_key = "#{channel_id}:#{parent.ts}"
+      cursor = condition.thread_timestamps[thread_key]
+      prior_ts = backfill_baseline(cursor || baseline_ts)
+
+      if parent.latest_reply.present? && parent.latest_reply <= prior_ts
+        # Tracked from here without reading it, so a later reply is still found once the
+        # parent has left recent history.
+        thread_ts_updates[thread_key] = parent.latest_reply if cursor.nil?
+        next
+      end
+
+      # Slack's oldest parameter is inclusive, so drop what is already decided.
+      replies = SlackService.get_thread_replies(channel_id, parent.ts, oldest: prior_ts).select { |reply| reply.ts > prior_ts }
+      note_channel_read(condition, channel_id)
+      next if replies.empty?
+
+      process_messages(condition, replies.select { |reply| reply.user == dm_channel.user }, channel_id: channel_id, dm: true)
+      thread_ts_updates[thread_key] = replies.map(&:ts).max
+    rescue => e
+      next if yield_aged_out_rechecks?(parent, e, condition: condition, channel_id: channel_id)
+
+      note_unit_failure(e, "checking DM thread #{parent.ts} in #{channel_id}", condition: condition, channel_id: channel_id)
+    end
+
+    return if thread_ts_updates.empty?
+
+    condition.update!(configuration: condition.configuration.merge(
+      "thread_timestamps" => condition.thread_timestamps.merge(thread_ts_updates)
+    ))
   end
 
   # Fetch new messages from a channel since a given timestamp.

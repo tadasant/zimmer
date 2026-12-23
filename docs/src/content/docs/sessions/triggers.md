@@ -77,7 +77,9 @@ selected rather than silently blanked.
 
 #### DMs: `dm_message`
 
-`dm_message` fires on **every message the bot receives in a DM** from a user the condition allows.
+`dm_message` fires on **every message the bot receives in a DM** from a user the condition allows,
+at the top level or in a thread. A reply in a thread needs no @mention, and Zimmer need not have
+spoken in the thread. The session gets the thread's `{{thread_ts}}`, so it can answer there.
 It is the DM half of `bot_mention`, available on its own.
 
 That split is the whole feature. `bot_mention` has always polled DMs — unconditionally, with no
@@ -96,13 +98,24 @@ a list of IDs and an empty list means nobody. (It still paginates every IM and f
 so the allow-list narrows what is polled, not what is fetched. The poller memoizes the result per
 run, keyed on the allow-list, so two conditions sharing one do not walk those pages twice.)
 
+DM threads are walked the way a channel's are: a thread is found through the DM's last 50 top-level
+messages, read only when its `latest_reply` has moved, tracked in `thread_timestamps`, and
+[re-checked in rotation](#re-checking-more-threads-than-one-poll-can-afford) once its parent is older
+than those 50, at most `MAX_DM_THREAD_RECHECKS` (5) per DM per full pass. Each DM also has a fixed starting point for its threads, in
+`dm_thread_baselines`, and a reply at or before it never fires. That is the moment the condition first
+polled the DM. For a DM the condition was already polling when Zimmer began walking DM threads, it is
+the condition's last poll before that. A reply more than a day old never fires either
+(`THREAD_BACKFILL_HORIZON`), so a trigger switched back on after a long gap does not answer a backlog
+of old replies in a burst. Top-level DMs have no such limit.
+
 Leave the channel blank; `dm_message` ignores `channel_id` entirely, and `thread_ts` is rejected
-(there is nothing for it to scope). `SlackTriggerHealthCheckJob` skips these conditions for the same
+(it fires on the whole DM). `SlackTriggerHealthCheckJob` skips these conditions for the same
 reason it skips an unscoped `bot_mention` — there is no single monitored source to measure staleness
 against.
 
 :::caution[A `dm_message` condition and a `bot_mention` condition both fire on the same DM]
 An unscoped `bot_mention` covers DMs unconditionally, and `dm_message` deliberately applies no mention filter.
+Both fire on thread replies too, so a `new_message` condition scoped to a DM thread overlaps them as well.
 Two conditions covering the same DM therefore each fire on it, spawning two sessions — and that
 holds whether they sit on two triggers or on the *same* one, which is the likelier mistake:
 `SlackTriggerPollerJob` iterates conditions, not triggers, and each one calls `create_session!`.
@@ -201,8 +214,8 @@ spoke. Threads the condition was tracking are forgotten; the channel sweep picks
 again from recent history. The `action_trigger` MCP tool refuses an update that drops `thread_ts`
 by omission; send `"thread_ts": ""` to clear it on purpose.
 
-`channel_id` is required with `thread_ts`. `dm_message` and both passive types still reject it: a DM
-has no thread to scope, and the passive types walk threads themselves.
+`channel_id` is required with `thread_ts`. `dm_message` and both passive types still reject it: they
+walk threads themselves.
 
 :::caution[An unscoped `bot_mention` on the same channel fires too]
 An unscoped `bot_mention` condition checks thread replies for @mentions as well, so if one watches
@@ -258,8 +271,9 @@ takes its new messages from that slice when the slice reaches back to its cursor
 one `conversations.history` call per poll, and the second condition none. When the slice does not
 reach that far — the condition's cursor is more than 50 messages behind — the condition reads its
 new messages with a separate call and then reads the slice again, so the slice is never older than
-the new messages. bot_mention conditions reuse the channel list but always read history fresh, and
-twice per channel: their thread scan and their channel cursor have to come from reads in the right
+the new messages. A DM's history is shared the same way between the `bot_mention` and `dm_message`
+conditions that watch it. In channels, bot_mention conditions reuse the channel list but always read
+history fresh, and twice per channel: their thread scan and their channel cursor have to come from reads in the right
 order, and a slice taken earlier in the poll would break that.
 
 Participation is answered without ever re-reading a thread's history. The first time a thread is
@@ -300,8 +314,8 @@ Passive listening never fires on:
   (`PASSIVE_IGNORED_SUBTYPES`). "Sam has joined the channel" is not a conversation continuing.
   Subtypes that *are* somebody talking — `file_share`, `me_message`, `thread_broadcast` — still
   fire.
-- **DMs.** Every DM to the bot is already directed at it, and a `bot_mention` condition covers DMs
-  unconditionally; firing passively there would double-spawn.
+- **DMs.** Every DM to the bot is already directed at it, and a `bot_mention` or `dm_message` condition
+  covers DMs unconditionally, thread replies included; firing passively there would double-spawn.
 - **Anything that @mentions Zimmer.** Mentions belong to `bot_mention`; the passive types own
   everything else. See below.
 
@@ -462,7 +476,7 @@ member channels walked by passive listening and *D* DM conversations polled:
 | Per pass | Fresh | Full |
 | --- | --- | --- |
 | `conversations.history` | *N* + *D*, plus one per channel-scoped `new_message` condition | the same |
-| `conversations.replies` | one per thread whose `latest_reply` moved, one per thread-scoped condition | the same, plus up to `MAX_TRACKED_THREAD_RECHECKS` (20) per channel per thread-walking condition |
+| `conversations.replies` | one per thread whose `latest_reply` moved, one per thread-scoped condition | the same, plus up to `MAX_TRACKED_THREAD_RECHECKS` (20) per channel and `MAX_DM_THREAD_RECHECKS` (5) per DM, per thread-walking condition |
 
 `conversations.history` runs three times a minute, so 3(*N* + *D*) a minute, which leaves room for
 about 16 channels with no DM polling. That depends on each channel costing one history call a pass,
@@ -515,8 +529,8 @@ channel read, still defers the poll as below.
 
 A pass that yields owes a catch-up, recorded in the Rails cache
 (`slack_trigger_poller:aged_out_catch_up_owed`) with the condition and channel it yielded in. The
-next pass, even a fresh one at :20 or :40, runs as a full pass and walks the conditions and the
-member channels starting from that spot, wrapping round. So the work the yield skipped gets the
+next pass, even a fresh one at :20 or :40, runs as a full pass and walks the conditions, and each
+one's channels and DMs as one ring, starting from that spot, wrapping round. So the work the yield skipped gets the
 `conversations.replies` budget before anything else's aged-out work, and a channel late in Slack's
 order cannot be skipped every pass under sustained pressure: each pass resumes the walk where the
 last one stopped. A full pass whose aged-out re-checks all run without a 429 clears the record. If
@@ -721,7 +735,7 @@ exactly like one the poller fired. That includes the trusted identifiers a Slack
 (`{{channel_id}}`, `{{message_ts}}`, `{{thread_ts}}`, `{{author_id}}`) and the `{{name|untrusted}}`
 fencing, so a template written for the poller behaves identically on a delivery. It serves `new_message` (a channel's top-level messages, or one
 thread's replies), `bot_mention` (one channel, every channel the bot is in, one thread, and DMs) and
-`dm_message`. It ignores edits, deletes and hidden events, and group DMs, none of which the poller
+`dm_message`. A DM fires at the top level or in a thread. It ignores edits, deletes and hidden events, and group DMs, none of which the poller
 fires on either. It never moves a condition's cursor, and it has no baseline to establish: a
 condition fires on the first message Slack delivers after it exists, where the poller's first poll
 only records where it is. The exception is the @mention that gets the bot invited to a channel. It was posted

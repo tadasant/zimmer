@@ -83,7 +83,8 @@ module McpEvents
 
       channel_id, ts, thread_ts = SlackMessage.pointer(occurrence)
       return :left_malformed if channel_id.nil?
-      # Passive listening reads public and private channels, never a DM or a group DM.
+      # Passive listening reads public and private channels, never a DM or a group DM. A DM, thread
+      # replies included, belongs to bot_mention and dm_message.
       return :not_a_channel if channel_id.start_with?("D") || data["is_dm"] == true || %w[im mpim].include?(data["channel_type"])
       # The mention listener's. Slack's own text is checked again below; this only saves the read.
       return :mention if data["mentions_bot"] == true
