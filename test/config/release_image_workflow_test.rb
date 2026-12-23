@@ -9,7 +9,7 @@ class ReleaseImageWorkflowTest < ActiveSupport::TestCase
     workflow = RELEASE_WORKFLOW.read
 
     assert_includes workflow,
-      "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages"
+      "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions"
     assert_includes workflow, "zimmer-base:content-${BASE_KEY}"
     assert_includes workflow, 'imagetools inspect "$BASE_IMAGE"'
     assert_not_includes workflow, "git diff --name-only",

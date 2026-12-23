@@ -42,7 +42,7 @@ module PiExtensions
   # `entrypoint` is relative to INSTALL_DIR/node_modules and is the file handed
   # to `pi -e`. `pending_publish` marks a package that is not on npm yet, so the
   # image cannot install it and its absence is expected rather than broken —
-  # `npm install` is all-or-nothing, and one 404 would fail the whole base image.
+  # `npm ci` is all-or-nothing, and one 404 would fail the whole base image.
   # Nothing carries the flag today; it exists so that adding an entry for a
   # package still in flight is a one-line change rather than a redesign.
   #
@@ -77,10 +77,14 @@ module PiExtensions
     def to_s = "#{package}@#{version}"
   end
 
+  # The versions, from the manifest the base image installs with `npm ci`. Read rather than
+  # restated, so that a bump of the manifest cannot leave this registry naming another version.
+  VERSIONS = JSON.parse(Rails.root.join("config/pi-extensions/package.json").read).fetch("dependencies").freeze
+
   REGISTRY = [
     Extension.new(
       package: "pi-mcp-adapter",
-      version: "2.32.1",
+      version: VERSIONS.fetch("pi-mcp-adapter"),
       entrypoint: File.join("pi-mcp-adapter", "index.ts"),
       purpose: "MCP servers (Pi has no native MCP support). Reads the .mcp.json " \
                "PiMcpConfigPostProcessor writes into the clone.",
@@ -98,7 +102,7 @@ module PiExtensions
     # with a hook that speaks only the Claude dialect.
     Extension.new(
       package: "@tadasant/pi-hooks",
-      version: "0.2.0",
+      version: VERSIONS.fetch("@tadasant/pi-hooks"),
       entrypoint: File.join("@tadasant", "pi-hooks", "extensions", "hooks.ts"),
       purpose: "Lifecycle hooks (Pi exposes lifecycle only through its TypeScript " \
                "extension API and has no hooks concept of its own).",
@@ -110,7 +114,7 @@ module PiExtensions
     # that reaches a session through a plugin rather than directly.
     Extension.new(
       package: "@tadasant/pi-plugins",
-      version: "0.2.0",
+      version: VERSIONS.fetch("@tadasant/pi-plugins"),
       entrypoint: File.join("@tadasant", "pi-plugins", "extensions", "plugins.ts"),
       purpose: "AIR Plugins — resolving a plugin manifest and activating the " \
                "skills, hooks and MCP servers it bundles. Requires pi-hooks and " \

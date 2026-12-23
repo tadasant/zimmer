@@ -14,7 +14,7 @@
 #
 # Deliberately not covered, because Dependabot cannot see the version or it is moved by hand:
 # - Dockerfile, Dockerfile.base, .github/nested-docker: the base is a build argument.
-#   Dockerfile.base's Codex, Pi and AIR CLI pins are in shell lines, and AIR's must match
+#   Dockerfile.base's Codex, Pi CLI and AIR CLI pins are in shell lines, and AIR's must match
 #   AirPrepareService::AIR_CLI_VERSION.
 # - Postgres and Redis images (compose file, workflows, config/deploy*.yml): floating
 #   major tags, kept on the major production runs.
@@ -96,6 +96,24 @@ updates:
   # rebuilt; the README there has the steps.
   - package-ecosystem: npm
     directory: "/scripts/notes-editor"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # The extensions the base image loads into every Pi session. PiExtensions reads its
+  # versions from this manifest. CI has no `pi`, so run test/integration/pi_mcp_live_test.rb
+  # and pi_hooks_and_plugins_live_test.rb against the new versions before merging.
+  - package-ecosystem: npm
+    directory: "/config/pi-extensions"
     schedule:
       interval: weekly
     cooldown:

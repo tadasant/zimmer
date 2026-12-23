@@ -484,8 +484,8 @@ Getting that path wrong is silent, which is why two checks guard it.
 `PiExtensions#resolved_paths` only passes `-e` for entrypoints that exist —
 necessary, because `pi -e <missing path>` makes Pi refuse to start altogether —
 so a path that can never exist yields a working Pi session with the extension
-simply absent. `Dockerfile.base` therefore follows each `npm install` with a
-`test -f` on the entrypoint (`npm install` reports success as soon as the tarball
+simply absent. `Dockerfile.base` therefore follows the `npm ci` with a
+`test -f` on each entrypoint (`npm ci` reports success as soon as the tarball
 unpacks, and says nothing about layout), and `pi_extensions_test.rb` asserts that
 the path the Dockerfile checks is the path the registry resolves.
 

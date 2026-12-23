@@ -26,22 +26,24 @@ class PiExtensionsTest < ActiveSupport::TestCase
     assert_empty PiExtensions.all.select(&:pending_publish?)
   end
 
-  # The Dockerfile's install line and this registry must not drift apart.
-  test "the Dockerfile installs exactly the installable extensions at their pinned versions" do
-    dockerfile = Rails.root.join("Dockerfile.base").read
+  # The image installs the manifest, so a package in one and not the other is either
+  # installed and never loaded or loaded and never there.
+  test "the manifest the image installs names exactly the installable extensions" do
+    assert_equal PiExtensions.installable.map(&:package).sort, PiExtensions::VERSIONS.keys.sort
+    assert_includes Rails.root.join("Dockerfile.base").read, "npm ci --prefix /opt/pi-extensions"
+  end
 
-    PiExtensions.installable.each do |ext|
-      assert_includes dockerfile, "#{ext.package}@#{ext.version}",
-        "Dockerfile.base must install #{ext}"
-    end
+  # An exact version, because the registry reports what it says as what is installed.
+  test "every version in the manifest is exact and is the one the lockfile installs" do
+    lock = JSON.parse(Rails.root.join("config/pi-extensions/package-lock.json").read).fetch("packages")
 
-    PiExtensions.all.select(&:pending_publish?).each do |ext|
-      assert_not_includes dockerfile, "#{ext.package}@#{ext.version}",
-        "Dockerfile.base must NOT install the unpublished #{ext} — npm install is all-or-nothing"
+    PiExtensions::VERSIONS.each do |package, version|
+      assert_match(/\A\d+\.\d+\.\d+\z/, version, package)
+      assert_equal version, lock.fetch("node_modules/#{package}").fetch("version"), package
     end
   end
 
-  # `npm install` succeeds as long as the tarball unpacked, so the image's only
+  # `npm ci` succeeds as long as the tarball unpacked, so the image's only
   # proof that an extension is actually loadable is the `test -f` on its
   # entrypoint. That check is worth nothing if it names a different path than
   # the one #resolved_paths hands to `pi -e`: the build goes green and every Pi
@@ -50,7 +52,7 @@ class PiExtensionsTest < ActiveSupport::TestCase
   # The prefix is the literal `/opt/pi-extensions` rather than INSTALL_DIR on
   # purpose. INSTALL_DIR is what THIS process reads, and PI_EXTENSIONS_DIR can
   # redirect it to somewhere a CI runner can write; the image's prefix is fixed
-  # by the Dockerfile's own `npm install --prefix`. Only `entrypoint` is shared
+  # by the Dockerfile's own `npm ci --prefix`. Only `entrypoint` is shared
   # between the two, so it is the only part worth asserting against.
   test "the Dockerfile smoke-checks the entrypoint the registry declares" do
     dockerfile = Rails.root.join("Dockerfile.base").read

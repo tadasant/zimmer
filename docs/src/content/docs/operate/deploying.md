@@ -1456,7 +1456,8 @@ bakes in:
 - The AIR CLI `@pulsemcp/air-cli@0.13.0` + adapters → `/opt/air-cli`
 - The Codex CLI `@openai/codex@0.146.0` and Claude Code (via `claude.ai/install.sh`)
 - The Pi CLI `@earendil-works/pi-coding-agent@0.84.4`, and the three Pi extensions Zimmer
-  loads into every Pi session → `/opt/pi-extensions` (see [Agent harness](/extend/agent-harness/))
+  loads into every Pi session, from `config/pi-extensions` → `/opt/pi-extensions` (see
+  [Agent harness](/extend/agent-harness/))
 
 **`Dockerfile` → `ghcr.io/tadasant/zimmer`** — the app image. Copies the app onto the base, re-runs
 `bundle install` (which catches Gemfile drift against the base), precompiles assets, drops to
@@ -1494,9 +1495,9 @@ because the "Build base image" workflow has not run since a `Dockerfile.base` ch
 answer different questions. (A third, `deploy-staging.yml`, builds its own `zimmer-base:staging` and
 never touches either of these tags.)
 
-**`release-image.yml` — the repo declared something new.** On every push to main it hashes the five
+**`release-image.yml` — the repo declared something new.** On every push to main it hashes the six
 repo inputs `Dockerfile.base` consumes — `Dockerfile.base`, `Gemfile`, `Gemfile.lock`, `mcp.json`,
-`bin/preinstall-mcp-packages` — into a content key, and looks for `zimmer-base:content-<key>`. Absent
+`bin/preinstall-mcp-packages`, `config/pi-extensions` — into a content key, and looks for `zimmer-base:content-<key>`. Absent
 means that exact declaration has never been published, so it builds and pushes the base itself before
 building the app image FROM that tag. Present means reuse. So a `Dockerfile.base` change reaches
 production on the merge that lands it, automatically, and a base build that *failed* cannot be skipped
@@ -1518,8 +1519,8 @@ that declaration built successfully and will not rebuild it, so an unverified im
 would be served to every app image until a repo input happened to change.
 
 The check itself (`.github/scripts/verify-base-image.sh`) runs inside the pulled image and asserts two
-things Dockerfile.base declares — that every `name@version` it pins resolves at that version, and that
-every path in its `test -f` smoke checks exists. `test -f` at build time says a layer was produced;
+things — that every `name@version` pinned in `Dockerfile.base` or `config/pi-extensions` resolves at
+that version, and that every path in the Dockerfile's `test -f` smoke checks exists. `test -f` at build time says a layer was produced;
 only this says the tag the release path resolves actually serves it. It refuses an empty expectation
 list, so it cannot pass by checking nothing.
 
@@ -1740,7 +1741,7 @@ means for a job.
 | `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
 | `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, `dependabot[bot]`'s dependency updates, and PRs by `tadasant-zimmer-agent[bot]`, the GitHub App agent sessions author PRs as when [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions) are on, or by any further agent App bot listed in the `AGENT_APP_BOT_LOGINS` repository variable, are left open), pointing them at the issue tracker. |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
-| `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the five base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
+| `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the six base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
 | `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, the unpinned installers. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
 | `deploy-staging.yml` | manual only | see below |
 | `teardown-staging.yml` | nightly cron + manual | `terraform destroy` of the staging droplet. The nightly run is **conditional** — it tears staging down only on the days nobody deployed to it (see [Staging is torn down on the days it is not used](#staging-is-torn-down-on-the-days-it-is-not-used)). A manual dispatch destroys unconditionally; a powered-off droplet still bills, so destroying is the only way to stop the charge. |
@@ -1757,13 +1758,13 @@ breaking one cannot hold up the rest.
 | Ecosystem | What it covers |
 | --- | --- |
 | `bundler` | the app's gems |
-| `npm` | the root, `docs/`, and `scripts/notes-editor/` (a bump there needs the [bundle rebuilt](https://github.com/tadasant/zimmer/blob/main/scripts/notes-editor/README.md)) |
+| `npm` | the root, `docs/`, `config/pi-extensions/` (a bump there needs the [live Pi tests](/sessions/runtimes/#pi-brings-no-mcp-hooks-or-plugins-of-its-own), which CI cannot run), and `scripts/notes-editor/` (a bump there needs the [bundle rebuilt](https://github.com/tadasant/zimmer/blob/main/scripts/notes-editor/README.md)) |
 | `github-actions` | the workflows |
 | `docker` | the dev container's Ruby, patch releases only |
 | `terraform` | the DigitalOcean provider, when a release falls outside `~> 2.43` |
 
 The file's header lists what is left out and why. The main gap is `Dockerfile.base`: Dependabot cannot
-read its Ruby version or the Codex, Pi and AIR CLI versions, so those move by hand. An update that would
+read its Ruby version or the Codex, Pi CLI and AIR CLI versions, so those move by hand. An update that would
 break the app is held with an `ignore` entry whose comment gives the reason.
 `test/config/dependabot_config_test.rb` fails when a lockfile is committed in a directory the file does
 not name.
@@ -1785,13 +1786,14 @@ ecosystem and directory.
 package pins the vulnerable version, the security-update job fails with `security_update_not_possible`
 and [pages #alerts](#ci-failure-alerts). Bumping the parent fixes it when a release allows the
 patched version. When none does, add an `overrides` entry to that directory's `package.json` and
-prove the build is unchanged. Three are in place:
+prove the build is unchanged. Four are in place:
 
 | Directory | Override | Pinned by | Proof it is safe |
 | --- | --- | --- | --- |
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
 | `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^6`, and `css-select` 6 wants `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
 | `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
+| `config/pi-extensions/` | `@modelcontextprotocol/client` and `core` `2.3.1` | `pi-mcp-adapter`, which pins `2.0.0` exactly. Releases up to 5.1.0 stay on a vulnerable client, so the parent fix is three majors away | `test/integration/pi_mcp_live_test.rb` passes against it, and shows the credential the old client sent to another origin staying put. The adapter's own auth-start probe still follows redirects |
 
 **Override the package that asks for the vulnerable version when a newer major of it accepts the
 patched one.** The `domutils` advisories are patched through `css-select`, not through `domutils`.

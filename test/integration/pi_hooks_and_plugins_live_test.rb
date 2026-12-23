@@ -62,8 +62,8 @@ class PiHooksAndPluginsLiveTest < ActiveSupport::TestCase
     missing = PiExtensions.missing
     unless missing.empty?
       flunk "Pi extensions missing from #{PiExtensions::INSTALL_DIR}: #{missing.map(&:to_s).join(', ')}. " \
-            "Set PI_EXTENSIONS_DIR, or `npm install --prefix <dir> " \
-            "#{PiExtensions.installable.map(&:to_s).join(' ')}`."
+            "Copy config/pi-extensions/package*.json into a directory, run `npm ci` there, and " \
+            "set PI_EXTENSIONS_DIR to it."
     end
 
     @root = Dir.mktmpdir("pi-live")

@@ -160,12 +160,13 @@ RUN set -eo pipefail; \
 #
 # Pi ships skills and nothing else — no MCP, no hooks, no plugins — so each of
 # those arrives as an extension that PiRuntimeAdapter passes with `-e`. The
-# authoritative list, including the pinned versions, is PiExtensions::REGISTRY;
-# the pi_extensions_test asserts this install line and that registry agree.
+# list is PiExtensions::REGISTRY; their versions are config/pi-extensions/package.json,
+# which PiExtensions reads too, and its lockfile pins everything they depend on. It is a
+# manifest rather than an install line so that Dependabot can read it. The pi_extensions_test
+# asserts the manifest and the registry name the same packages.
 #
-# All three are installed in one `npm install`: it is all-or-nothing, so naming a
-# package that 404s would fail the whole base image, which is why no `@tadasant`
-# package is named here before it is published.
+# `npm ci` is all-or-nothing, so naming a package that 404s would fail the whole base
+# image, which is why no `@tadasant` package goes in the manifest before it is published.
 #
 # `@tadasant/pi-plugins` bundles its own copy of `@tadasant/pi-hooks` (a
 # `bundledDependencies` entry, because Pi requires a package to bundle another
@@ -178,15 +179,16 @@ RUN set -eo pipefail; \
 # Zimmer names only one of them.
 #
 # The `test -f` lines are a smoke check on the entrypoints, not on the install:
-# `npm install` reports success as long as the tarballs unpacked, so a wrong path
+# `npm ci` reports success as long as the tarballs unpacked, so a wrong path
 # would otherwise ship an image where PiExtensions#resolved_paths silently drops
 # the extension and every Pi session runs without MCP, hooks or plugins. Each
 # path is a Pi extension source (a `.ts`, from the package's own `pi.extensions`
 # field), because Pi loads TypeScript directly — none of the three ships a usable
-# compiled entrypoint. pi_extensions_test asserts these paths and versions match
+# compiled entrypoint. pi_extensions_test asserts these paths match
 # PiExtensions::REGISTRY.
+COPY config/pi-extensions/package.json config/pi-extensions/package-lock.json /opt/pi-extensions/
 RUN set -eo pipefail; \
-    for i in 1 2 3; do npm install --prefix /opt/pi-extensions pi-mcp-adapter@2.32.1 @tadasant/pi-hooks@0.2.0 @tadasant/pi-plugins@0.2.0 && break || { echo "pi-extensions install attempt $i failed, retrying in 5s..."; sleep 5; }; done; \
+    for i in 1 2 3; do npm ci --prefix /opt/pi-extensions && break || { echo "pi-extensions install attempt $i failed, retrying in 5s..."; sleep 5; }; done; \
     test -f /opt/pi-extensions/node_modules/pi-mcp-adapter/index.ts; \
     test -f /opt/pi-extensions/node_modules/@tadasant/pi-hooks/extensions/hooks.ts; \
     test -f /opt/pi-extensions/node_modules/@tadasant/pi-plugins/extensions/plugins.ts

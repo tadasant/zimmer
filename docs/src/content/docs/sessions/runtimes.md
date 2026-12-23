@@ -264,18 +264,28 @@ silently ignores everything. `-e <path>` loads each Pi extension, once per exten
 ## Pi brings no MCP, hooks or plugins of its own
 
 Pi ships a skills mechanism and stops there. Everything else arrives as a Pi extension, installed
-into `/opt/pi-extensions` at image-build time and passed explicitly with `pi -e`:
+into `/opt/pi-extensions` at image-build time and passed explicitly with `pi -e`. The versions are in
+`config/pi-extensions/package.json`, which `PiExtensions` reads. Its lockfile pins everything they
+depend on:
 
-| Extension | Version | What it supplies |
-| --- | --- | --- |
-| `pi-mcp-adapter` | 2.32.1 | MCP servers, read from the `.mcp.json` in the clone |
-| `@tadasant/pi-hooks` | 0.2.0 | AIR lifecycle hooks |
-| `@tadasant/pi-plugins` | 0.2.0 | AIR plugins — a manifest's skills, hooks and MCP servers |
+| Extension | What it supplies |
+| --- | --- |
+| `pi-mcp-adapter` | MCP servers, read from the `.mcp.json` in the clone |
+| `@tadasant/pi-hooks` | AIR lifecycle hooks |
+| `@tadasant/pi-plugins` | AIR plugins — a manifest's skills, hooks and MCP servers |
 
 `PiExtensions` is the registry, and both `@tadasant` packages live in
 [`tadasant/pi-extensions`](https://github.com/tadasant/pi-extensions). The `0.2.0` floor is not
 cosmetic: below it a portable AIR hook loads, matches, spawns, and has everything it wrote thrown
 away, with logs indistinguishable from a hook that worked.
+
+CI has no `pi`, so run the live tests before changing any version there:
+
+```sh
+npm ci --prefix <dir>   # with config/pi-extensions/package*.json copied into <dir>
+PI_E2E=1 PI_EXTENSIONS_DIR=<dir> bin/rails test \
+  test/integration/pi_mcp_live_test.rb test/integration/pi_hooks_and_plugins_live_test.rb
+```
 
 Two consequences follow for the reader rather than the implementer.
 
