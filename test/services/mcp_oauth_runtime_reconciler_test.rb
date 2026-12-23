@@ -35,7 +35,7 @@ class McpOauthRuntimeReconcilerTest < ActiveSupport::TestCase
     end
   end
 
-  # A stand-in for a probe-only store (Pi): it can only answer for keys it is
+  # A stand-in for a probe-only store: it can only answer for keys it is
   # given, and answers {} when asked to enumerate.
   class FakeProbeReader
     attr_reader :reads, :requested
@@ -208,9 +208,9 @@ class McpOauthRuntimeReconcilerTest < ActiveSupport::TestCase
   end
 
   test "does not adopt an entry recorded against a different server URL" do
-    # Pi keys its store by the bare server name, and server_name is not unique
+    # A store may be keyed by the bare server name, and server_name is not unique
     # across rows — a server whose URL changed leaves the old row behind, and both
-    # rows probe the same keyring account.
+    # rows can probe the same entry.
     entry = RuntimeMcpTokenSnapshot.new(
       access_token: "other-row-access",
       refresh_token: "other-row-refresh",
@@ -257,7 +257,7 @@ class McpOauthRuntimeReconcilerTest < ActiveSupport::TestCase
   end
 
   test "a probe-only store is asked for exactly the keys wanted, once each" do
-    # Pi's OS credential store has no listing, so the reconciler probes it by
+    # A store with no listing is probed by
     # key. Each key costs one probe no matter how many credentials ask for it.
     entry = snapshot(
       access_token: "runtime-access-token",

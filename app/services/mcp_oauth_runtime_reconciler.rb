@@ -8,21 +8,20 @@
 #
 # Zimmer stores each MCP server's OAuth tokens in McpOauthCredential and, at every
 # spawn, writes them into the agent CLI's own credential store via a
-# RuntimeMcpCredentialWriter. But Claude Code and Pi each ship their own MCP OAuth
-# client: when an access token expires mid-session they refresh it and write the
-# NEW pair back — Claude Code to ~/.claude/.credentials.json, Pi through the MCP
-# SDK's OAuth provider, whose saveTokens lands in the OS credential store.
+# RuntimeMcpCredentialWriter. But a runtime that is handed a refresh token has its
+# own MCP OAuth client: when an access token expires mid-session, Claude Code
+# refreshes it and writes the NEW pair back to its session's credential file.
 # Providers that rotate refresh tokens (OAuth 2.1 reuse-detection: every refresh
 # mints a new refresh token and revokes the prior one) then leave Zimmer's DB
 # holding a refresh token that has already been rotated away.
 #
-# Neither runtime can be told to stop refreshing — pi-mcp-adapter's `oauth: false`
-# disables OAuth for the server outright rather than pinning the staged token, and
-# Claude Code exposes nothing at all — so "Zimmer is the sole authority" is not a
-# configuration that exists. Adopting back IS the design, and the ordering two
-# writers would otherwise lack is supplied by #adoptable? below: only a strictly
-# later access-token expiry is adopted, so the chain advances one way and a
-# re-stamp of an older pair can never win.
+# Claude Code exposes no way to turn that off, so while it holds a refresh token
+# "Zimmer is the sole authority" is not a configuration that exists for it.
+# Adopting back is the design, and the ordering two writers would otherwise lack
+# is supplied by #adoptable? below: only a strictly later access-token expiry is
+# adopted, so the chain advances one way and a re-stamp of an older pair can never
+# win. Pi is handed no refresh token (PiMcpCredentialWriter), so Zimmer IS the sole
+# authority there and its writer answers {}.
 #
 # ClaudeMcpCredentialWriter#merge_preserving_fresher! keeps that fresher on-disk
 # entry ONLY while its paired access token is still valid. Across an idle gap
@@ -48,19 +47,14 @@
 # Each runtime names its own entries, so the caller passes `runtime_key`: Claude
 # Code and Codex key by the same "server_name|hash" credential key Zimmer
 # persists (ClaudeMcpCredentialWriter#credential_key_for delegates to
-# McpOauthCredential.compute_credential_key), and Pi keys by the bare
-# `.mcp.json` server name. Codex is written-not-trusted (see
-# CodexMcpCredentialWriter), so its store never holds a newer token and
-# reconciling against it is a harmless no-op; Claude Code and Pi both refresh
-# mid-session and both need adopting back.
+# McpOauthCredential.compute_credential_key), and Pi keys by the bare server name.
 #
 # == How the store gets read ==
 #
 # A store that can be listed (one readable file) is read once and serves every
-# credential from that snapshot. A store that can only be probed by key — Pi's,
-# whose OS credential store is addressed by `sha256(server_name)` with no
-# listing — is asked per key, memoized so a repeated key costs one read. Which
-# one a reader is comes from RuntimeMcpCredentialWriter#enumerable_store?.
+# credential from that snapshot. A store that can only be probed by key is
+# asked per key, memoized so a repeated key costs one read. Which one a reader
+# is comes from RuntimeMcpCredentialWriter#enumerable_store?.
 #
 # Reading lazily also means a reconciler nobody asks anything of touches no
 # store: constructing one is free, which is what lets the injector and the cron
@@ -178,11 +172,9 @@ class McpOauthRuntimeReconciler
   # one: re-authorize, spawn, and the revoked pre-reauth token comes straight back.
   #
   # A snapshot that names a DIFFERENT server URL is not this credential's, however
-  # its key matched. Pi's store is keyed by the bare `.mcp.json` server name, and
+  # its key matched. A store may be keyed by the bare server name, and
   # `server_name` is not unique across McpOauthCredential rows — a server whose URL
-  # or headers changed leaves the old row behind — so two rows can probe one keyring
-  # account. The adapter draws the same line from its own side (`getAuthForUrl`
-  # returns nothing once the URL has moved).
+  # or headers changed leaves the old row behind — so two rows can probe one entry.
   def adoptable?(snapshot, credential)
     return false if snapshot.nil?
     return false if snapshot.access_token.blank? || snapshot.refresh_token.blank?
