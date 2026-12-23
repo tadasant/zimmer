@@ -382,7 +382,7 @@ Both roles mount the same durable named volumes, so state survives a deploy and 
   and `gh` keep using the stored login. See [GitHub tokens: one per repository
   owner](/operate/provisioning/#github-tokens-one-per-repository-owner) for the cut-over order, and
   [Staging `gh` auth](/operate/provisioning/#staging-gh-auth-the-tadasant-test-account) for staging.
-- `claude_local` → `~/.local` — where `bin/docker-entrypoint`'s background `claude update` writes.
+- `claude_local` → `~/.local` — where `bin/install-claude-code` writes.
 
 No host Docker socket is bind-mounted into either role. The `docker` commands agent sessions and
 `DockerCleanupJob` run reach the **inner** daemon `bin/docker-entrypoint` starts inside the worker
@@ -1483,11 +1483,12 @@ publish it, and confusing them is a live trap — see
 bakes in:
 
 - Gems, pre-bundled to `/usr/local/bundle` with bootsnap precompiled
-- Node.js 22, the Docker CLI, `gh`, the 1Password CLI, `uv`/`uvx`
+- Node.js 22, the Docker CLI, `gh`, the 1Password CLI
+- `uv`/`uvx` and `flyctl`, by version and SHA-256
 - Playwright + Chromium and Puppeteer + Chrome (for browser-automation MCP servers)
 - The npm and Python MCP packages listed in `mcp.json` (`bin/preinstall-mcp-packages`)
 - The AIR CLI `@pulsemcp/air-cli@0.13.0` + adapters → `/opt/air-cli`
-- The Codex CLI `@openai/codex@0.178.0` and Claude Code (via `claude.ai/install.sh`)
+- The Codex CLI `@openai/codex@0.178.0` and Claude Code (via `bin/install-claude-code`)
 - The Pi CLI `@earendil-works/pi-coding-agent@0.84.4`, and the three Pi extensions Zimmer
   loads into every Pi session, from `config/pi-extensions` → `/opt/pi-extensions` (see
   [Agent harness](/extend/agent-harness/))
@@ -1528,16 +1529,16 @@ because the "Build base image" workflow has not run since a `Dockerfile.base` ch
 answer different questions. (A third, `deploy-staging.yml`, builds its own `zimmer-base:staging` and
 never touches either of these tags.)
 
-**`release-image.yml` — the repo declared something new.** On every push to main it hashes the six
+**`release-image.yml` — the repo declared something new.** On every push to main it hashes the
 repo inputs `Dockerfile.base` consumes — `Dockerfile.base`, `Gemfile`, `Gemfile.lock`, `mcp.json`,
-`bin/preinstall-mcp-packages`, `config/pi-extensions` — into a content key, and looks for `zimmer-base:content-<key>`. Absent
+`config/pi-extensions`, and the scripts and key it runs from `bin/` and `config/claude_code` — into a content key, and looks for `zimmer-base:content-<key>`. Absent
 means that exact declaration has never been published, so it builds and pushes the base itself before
 building the app image FROM that tag. Present means reuse. So a `Dockerfile.base` change reaches
 production on the merge that lands it, automatically, and a base build that *failed* cannot be skipped
 by a later commit — the content tag is still absent.
 
 **`build-base-image.yml` — the world outside the repo changed.** A patched `ruby:3.4.13-slim`, an apt
-security update, a newer `claude` from `claude.ai/install.sh`. None of that moves the content key, so
+security update, a newer Claude Code on the stable channel. None of that moves the content key, so
 `release-image.yml` cannot see it; the monthly cron (`0 6 1 * *`) and manual dispatch exist for exactly
 this. It computes the key the same way `release-image.yml` does and promotes to `content-<key>` **and**
 `:latest`, because a refresh published anywhere else is one the app image never picks up. It builds
@@ -1750,7 +1751,32 @@ match. Nothing enforces that they agree. If they drift, the pre-baked CLI is ign
 worker `npm install`s a different version at runtime.
 :::
 
-:::caution[`bin/docker-entrypoint` backgrounds `claude update`]
+### Which Claude Code version runs
+
+In the production image, `bin/install-claude-code` is the only thing that installs one. It runs in the base image build, at
+container boot, and daily from `ClaudeCodeUpdateJob`. The CLI's own background updater is off
+(`DISABLE_AUTOUPDATER`).
+
+It follows Anthropic's `stable` channel, which is about a week behind the newest release and skips
+releases with major regressions. It never moves to an older version than the one installed.
+`ZIMMER_CLAUDE_CODE_VERSION` in the deploy's environment changes that. Both `config/deploy.*.yml` files pass
+it to the containers, but a workflow that runs the deploy has to export it to Kamal first:
+
+| Value | What is installed |
+| --- | --- |
+| unset or `stable` | the stable channel |
+| `latest` | the newest release |
+| `2.1.357` | exactly that release, newer or older |
+
+To take a release early, for a fix or a new model, deploy with its number, then remove the variable.
+The version stays until `stable` passes it.
+
+A release is used only after its checksum manifest verifies against Anthropic's signing key, kept in
+`config/claude_code/release-key.asc`, and the download matches the manifest. If either check fails, or
+the download does, the installed version stays as it was. The boot marker records a failure at boot, and
+the job logs one at WARN.
+
+:::caution[`bin/docker-entrypoint` backgrounds the Claude Code installer]
 It also backgrounds the Playwright browser install, so Rails can answer the health check instead of
 waiting behind a 30s+ network operation. The block writes a readiness marker when it finishes and
 exports `ZIMMER_BOOT_TASKS_MARKER`; the spawn path
@@ -1774,7 +1800,7 @@ means for a job.
 | `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
 | `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, `dependabot[bot]`'s dependency updates, and PRs by `tadasant-zimmer-agent[bot]`, the GitHub App agent sessions author PRs as when [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions) are on, or by any further agent App bot listed in the `AGENT_APP_BOT_LOGINS` repository variable, are left open), pointing them at the issue tracker. |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
-| `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the six base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
+| `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
 | `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, the unpinned installers. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
 | `deploy-staging.yml` | manual only | see below |
 | `teardown-staging.yml` | nightly cron + manual | `terraform destroy` of the staging droplet. The nightly run is **conditional** — it tears staging down only on the days nobody deployed to it (see [Staging is torn down on the days it is not used](#staging-is-torn-down-on-the-days-it-is-not-used)). A manual dispatch destroys unconditionally; a powered-off droplet still bills, so destroying is the only way to stop the charge. |

@@ -1104,6 +1104,7 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
             "ELICITATION_PREFER_HTTP_FALLBACK" => "true",
             "ELICITATION_TTL_MS" => (Elicitation::DEFAULT_EXPIRATION.to_i * 1000).to_s,
             "ELICITATION_SESSION_ID" => @session.id.to_s,
+            "NPM_CONFIG_BEFORE" => ReleaseCutoff.before,
             "NPM_CONFIG_CACHE" => File.join(@working_dir, ".npm-cache")
           }
         }
@@ -1260,6 +1261,44 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
     servers = read_config["mcpServers"]
     assert_equal "/operators/choice", servers.dig("a", "env", "NPM_CONFIG_CACHE")
     assert_not_equal "/operators/choice", servers.dig("b", "env", "NPM_CONFIG_CACHE")
+  end
+
+  test "post_process! holds npx and uvx servers to the release cutoff, and nothing else" do
+    freeze_time
+    write_config(
+      "context7" => { "command" => "npx", "args" => [ "-y", "@upstash/context7-mcp@latest" ] },
+      "python" => { "command" => "uvx", "args" => [ "some-mcp" ] },
+      "early" => { "command" => "npx", "args" => [ "-y", "some-mcp@1.2.3" ], "env" => { "NPM_CONFIG_BEFORE" => 1.day.ago.iso8601 } },
+      "expired" => { "command" => "npx", "args" => [ "-y", "other-mcp@1.2.3" ], "env" => { "NPM_CONFIG_BEFORE" => 1.year.ago.iso8601 } },
+      "binary" => { "command" => "some-server", "args" => [] }
+    )
+
+    build_processor.post_process!
+
+    servers = read_config["mcpServers"]
+    assert_equal ReleaseCutoff.before, servers.dig("context7", "env", "NPM_CONFIG_BEFORE")
+    assert_equal ReleaseCutoff.before, servers.dig("python", "env", "UV_EXCLUDE_NEWER")
+    assert_equal 1.day.ago.utc.iso8601, servers.dig("early", "env", "NPM_CONFIG_BEFORE")
+    assert_equal ReleaseCutoff.before, servers.dig("expired", "env", "NPM_CONFIG_BEFORE")
+    assert_empty servers.dig("binary", "env").to_h.slice("NPM_CONFIG_BEFORE", "UV_EXCLUDE_NEWER")
+  end
+
+  test "a server the pool found nothing old enough for is on the session's record until that changes" do
+    config = { "context7" => { "command" => "npx", "args" => [ "-y", "@upstash/context7-mcp@latest" ] } }
+    write_config(config)
+    NpxInstallPool.stubs(:too_new?).returns(false)
+    NpxInstallPool.stubs(:too_new?).with("@upstash/context7-mcp@latest", anything).returns(true)
+    2.times { build_processor.post_process! }
+
+    entry = @session.reload.degraded_mcp_servers.sole
+    assert_equal "context7", entry["name"]
+    assert_match(/no version of it, or of something it depends on, was published at least 7 days ago/, entry["reason"])
+    assert_equal 1, @session.logs.where("content LIKE ?", "%context7%cannot start%").count
+    assert read_config["mcpServers"].key?("context7"), "it stays configured, so it connects once a version is old enough"
+
+    NpxInstallPool.stubs(:too_new?).with("@upstash/context7-mcp@latest", anything).returns(false)
+    build_processor.post_process!
+    assert_empty @session.reload.degraded_mcp_servers
   end
 
   private

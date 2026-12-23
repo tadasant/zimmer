@@ -85,6 +85,9 @@ module ClaudeSpawnEnv
     # provides durable scheduling via ScheduleTriggerJob instead.
     env_vars["CLAUDE_CODE_DISABLE_CRON"] = "1"
 
+    # The version is chosen by bin/install-claude-code and nothing else.
+    env_vars["DISABLE_AUTOUPDATER"] = "1"
+
     # Disable Claude Code's auto-memory feature. Zimmer sessions are session-scoped —
     # nothing durable should be persisted to ~/.claude/projects/<slug>/memory/ or
     # MEMORY.md. Anything worth keeping belongs in code, CLAUDE.md, SKILL.md, a

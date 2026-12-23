@@ -694,7 +694,8 @@ would otherwise change what another session runs.
 
 `NpxInstallPoolReplenishJob` refills it every minute, with at most one `npm` install per pass. It
 rebuilds a floating spec (`@latest`) every six hours. npx still checks the registry on each launch and
-reinstalls when the copy is behind, so an old copy costs time and never holds a version back.
+reinstalls when the copy is behind, so an old copy costs time and never holds a version back. Both
+sides look only at versions published before the [release cutoff](/air/mcp-servers/#how-old-a-package-version-has-to-be).
 
 npm runs there without package scripts and without Zimmer's environment. A package that needs an
 install script is left out. One npm fails on is tried again after ten minutes. Nothing is built while
@@ -1594,11 +1595,11 @@ three runtimes include.
 The last thing the job does before launching the CLI is check that the container it is running
 in has finished its background boot tasks.
 
-`bin/docker-entrypoint` runs `claude update` and `bin/ensure-playwright-browsers` in a
+`bin/docker-entrypoint` runs `bin/install-claude-code` and `bin/ensure-playwright-browsers` in a
 backgrounded block, deliberately: they are network-bound and can take 30s+, and running them in
 the foreground would hold Rails behind them until Kamal's health check gave up. The cost is a
 window. `~/.local` is a named volume that survives the deploy, so it shadows the CLI baked into
-the new image — until `claude update` finishes, the binary on disk is the *previous* deploy's.
+the new image — until the installer finishes, the binary on disk is the *previous* deploy's.
 
 The entrypoint writes a marker file when that block completes, whatever the outcome, and exports
 its path as `ZIMMER_BOOT_TASKS_MARKER`. `BootTasksReadiness.await` blocks on the marker and the
@@ -1608,7 +1609,7 @@ spawn path reports the result into the session's log.
 | --- | --- |
 | Marker already present | Nothing. The overwhelmingly common case — the clone, `air prepare`, and MCP setup have already overlapped with the update. |
 | Marker appeared after a wait | An info line naming the wait: `Waited 4.2s for container boot tasks…` |
-| Marker says a task failed | A **warning**: the CLI may be the image's version rather than the latest. Spawns anyway. |
+| Marker says a task failed | A **warning**: the CLI may still be the previous deploy's version. Spawns anyway. |
 | Marker never appeared | A **warning** naming the deadline, in the session log and in the process log. Spawns anyway. |
 
 Three properties are deliberate, because each of their opposites is worse than a stale CLI:
@@ -1616,7 +1617,7 @@ Three properties are deliberate, because each of their opposites is worse than a
 - **Nothing here blocks Rails boot.** This is read on the spawn path only. `/up` answers on
   schedule no matter what the background block is doing.
 - **The wait is bounded, and bounded from process start rather than from the call.** If
-  `claude update` hangs the marker never lands, and after `ZIMMER_BOOT_TASKS_TIMEOUT_SECONDS`
+  the installer hangs the marker never lands, and after `ZIMMER_BOOT_TASKS_TIMEOUT_SECONDS`
   (default 120) sessions spawn regardless. Because the deadline is anchored to when the process
   booted, the mechanism is inert once the container has been up longer than that — a session
   started an hour into a deploy never waits, and never can. A worker that refuses to spawn until

@@ -81,6 +81,17 @@ class KamalDeployConfigTest < ActiveSupport::TestCase
         "The worker must not be behind kamal-proxy; only web answers the health gate."
     end
 
+    test "#{destination} hands both roles the version-choice settings of the deploy environment" do
+      settings = { "ZIMMER_CLAUDE_CODE_VERSION" => "2.1.357", "ZIMMER_RELEASE_AGE_DAYS" => "0" }
+
+      kamal_config(destination, env: settings).roles.each do |role|
+        assert_equal settings, role.env(role.hosts.first).clear.slice(*settings.keys), role.name
+      end
+      kamal_config(destination, env: settings.transform_values { nil }).roles.each do |role|
+        assert_equal [ "", "" ], role.env(role.hosts.first).clear.values_at(*settings.keys), role.name
+      end
+    end
+
     # The AGENT_ORCHESTRATOR_* -> ZIMMER_* rename finished on 2026-07-12 (#134), and the
     # dual-set names it carried were retired in #526. Nothing resolves them:
     # AppUrl reads ZIMMER_*_BASE_URL and SelfSessionInjector#api_key_var reads

@@ -83,7 +83,7 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
     assert_includes command, "--package=#{KEY}"
     assert env.key?("NPX_POOL_TEST_SECRET")
     assert_nil env["NPX_POOL_TEST_SECRET"]
-    assert_equal %w[HOME NPM_CONFIG_CACHE PATH], env.compact.keys.sort
+    assert_equal %w[HOME NPM_CONFIG_BEFORE NPM_CONFIG_CACHE PATH], env.compact.keys.sort
   ensure
     ENV.delete("NPX_POOL_TEST_SECRET")
   end
@@ -187,6 +187,29 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
     assert_equal 0, NpxInstallPool.place!([ [ @cache, KEY ] ])
   end
 
+  test "installs up to the release cutoff, and to the strictest date where entries share a package" do
+    freeze_time
+    stub_catalog("a" => npx(KEY), "b" => npx(KEY).merge("env" => { "NPM_CONFIG_BEFORE" => 1.day.ago.iso8601 }))
+    NpxInstallPool.replenish!
+    assert_equal ReleaseCutoff.before, @npm_calls.first.last["NPM_CONFIG_BEFORE"]
+  end
+
+  test "remembers that nothing was old enough, until an install works" do
+    @npm.merge!(success: false, error: "npm error notarget No matching version found for x@latest with a date before 12/16/2026")
+    NpxInstallPool.replenish!
+    assert NpxInstallPool.too_new?(KEY, ReleaseCutoff.before)
+    travel(1.hour) { assert NpxInstallPool.too_new?(KEY, ReleaseCutoff.before), "the cutoff moving on is not an exception" }
+    assert_not NpxInstallPool.too_new?(KEY, 1.day.ago.utc.iso8601), "an entry with a later date of its own may well start"
+    assert_not NpxInstallPool.too_new?("other@latest", ReleaseCutoff.before)
+    assert_not NpxInstallPool.too_new?(nil, ReleaseCutoff.before)
+
+    long_ago = Time.now - NpxInstallPool::FAILURE_AGE - 60
+    File.utime(long_ago, long_ago, File.join(@base, ".npx-installs", HASH, "too-new"))
+    @npm[:success] = true
+    NpxInstallPool.replenish!
+    assert_not NpxInstallPool.too_new?(KEY, ReleaseCutoff.before)
+  end
+
   private
 
   def npx(spec) = { "command" => "npx", "args" => [ "-y", spec ] }
@@ -205,7 +228,7 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
       end
 
       calls << [ command, env ]
-      next [ "", "npm error", result.new(false, 1, false, nil) ] unless npm[:success]
+      next [ "", npm[:error] || "npm error", result.new(false, 1, false, nil) ] unless npm[:success]
 
       specs = command.grep(/\A--package=/).map { |arg| arg.delete_prefix("--package=") }
       modules = File.join(env["NPM_CONFIG_CACHE"], "_npx", NpxInstallPool.install_hash(specs.sort.join("\n")), "node_modules")

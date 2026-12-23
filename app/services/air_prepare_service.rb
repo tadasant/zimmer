@@ -396,7 +396,7 @@ class AirPrepareService
       FileUtils.mkdir_p(staging)
 
       packages = AIR_PACKAGES
-      install_cmd = [ "npm", "install", "--prefix", staging ] + packages
+      install_cmd = [ "npm", "install", "--before", ReleaseCutoff.before, "--prefix", staging ] + packages
 
       Rails.logger.info "[AirPrepareService] Installing AIR packages: #{packages.join(', ')}"
       _stdout, stderr, status = Open3.capture3(*install_cmd)

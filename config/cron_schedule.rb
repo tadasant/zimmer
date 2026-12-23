@@ -451,7 +451,7 @@ module CronSchedule
     claude_code_update: {
       cron: "0 6 * * *", # Daily at 6:00 AM UTC
       class: "ClaudeCodeUpdateJob",
-      description: "Update Claude Code CLI to the latest version",
+      description: "Install the Claude Code release Zimmer runs (the stable channel by default)",
       environments: %i[production staging development]
     },
     status_summary_backstop: {

@@ -189,6 +189,11 @@ env:
     # How many of the `agents` threads run only turns a person is waiting on, out of the
     # same total (ConnectionBudget.agents_reserved_threads). 0 reserves none.
     GOOD_JOB_AGENTS_RESERVED_THREADS: "<%= ENV.fetch("GOOD_JOB_AGENTS_RESERVED_THREADS", "0") %>"
+    # Which Claude Code release is installed: `stable` (when empty), `latest`, or an exact
+    # version, which is how one release is taken early (bin/install-claude-code).
+    ZIMMER_CLAUDE_CODE_VERSION: <%= ENV.fetch("ZIMMER_CLAUDE_CODE_VERSION", "").to_json %>
+    # How many days old an `npx` or `uvx` package version must be (ReleaseCutoff). Empty means 7, 0 turns it off.
+    ZIMMER_RELEASE_AGE_DAYS: <%= ENV.fetch("ZIMMER_RELEASE_AGE_DAYS", "").to_json %>
     # PARALLEL_WORKERS for every agent session. Same value as production: the number is
     # about how many sessions share the droplet's vCPUs, not about the memory cap.
     ZIMMER_SESSION_PARALLEL_WORKERS: "<%= ENV.fetch("ZIMMER_SESSION_PARALLEL_WORKERS", "2") %>"

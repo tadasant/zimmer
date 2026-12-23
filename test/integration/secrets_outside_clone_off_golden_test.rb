@@ -115,6 +115,7 @@ class SecretsOutsideCloneOffGoldenTest < ActiveSupport::TestCase
   def normalize(content, repo)
     content.gsub(repo, "<WORKING_DIRECTORY>").gsub(@root, "<ROOT>")
       .gsub(ElicitationEndpoint.session_url(@session.id), "<ELICITATION_URL>")
+      .gsub(/(NPM_CONFIG_BEFORE"?\s*[:=]\s*")[^"]+/, '\1<CUTOFF>')
   end
 
   def git(repo, *args)

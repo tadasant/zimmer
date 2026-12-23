@@ -5047,7 +5047,7 @@ class AgentSessionJob < ApplicationJob
   # waited gets an info line explaining the delay; a session that spawns anyway — because
   # a boot task failed, or because the deadline passed with the marker never landing —
   # gets a warning in its own log AND in the process log, since the second case is an
-  # operator problem (a hung `claude update`) that outlives this one session.
+  # operator problem (a hung Claude Code installer) that outlives this one session.
   #
   # @param result [BootTasksReadiness::Result]
   def report_boot_tasks_readiness(result, log_buffer, runtime_label)
@@ -5470,6 +5470,10 @@ class AgentSessionJob < ApplicationJob
     end
     static_credential_failures += stderr_credential_failures
 
+    # A package with no version old enough for ReleaseCutoff has none on the next attempt
+    # either, so this is as definitive as a rejected credential.
+    too_new_failures = (other_failures - stderr_credential_failures).select { |server| ReleaseCutoff.too_new?(server["error"]) }
+
     # A REQUIRED server never takes the no-retry route, whatever its error text
     # looked like. Two reasons, and either alone would be enough:
     #
@@ -5604,10 +5608,16 @@ class AgentSessionJob < ApplicationJob
 
       degradations = mcp_degradations(newly_rejected, "their credentials were rejected")
 
+      newly_too_new = new_mcp_failures(session, too_new_failures)
+      newly_too_new.each do |server|
+        log_buffer.add("MCP server '#{server["name"]}' cannot start: #{ReleaseCutoff.explanation}.", level: "warning")
+      end
+      degradations += mcp_degradations(newly_too_new, ReleaseCutoff.explanation)
+
       # The exclusion is drawn from EVERY rejected server, not just the newly-recorded
       # ones: a verdict already on the record is still a verdict, and putting that
       # server back on the ladder is exactly what this branch exists to prevent.
-      rejected_names = static_credential_failures.filter_map { |server| server["name"] }.to_set
+      rejected_names = (static_credential_failures + too_new_failures).filter_map { |server| server["name"] }.to_set
 
       # What is left is still owed the ladder: an ordinary transient failure, or an
       # OAuth-capable server the `already_authorized` cascade above just cleared the
@@ -5633,7 +5643,7 @@ class AgentSessionJob < ApplicationJob
       # An empty failed-server set is not "nothing left to retry" — it is a flagged
       # failure that named no server, and it has always ridden the ladder. Only a set
       # whose every member reached a definitive verdict skips it.
-      nothing_left_to_retry = retryable_failures.empty? && static_credential_failures.any?
+      nothing_left_to_retry = retryable_failures.empty? && rejected_names.any?
 
       if !nothing_left_to_retry && !MCP_BUDGET.exhausted?(session)
         # Degrade and retry in the same pass. The degraded entries ride along in
