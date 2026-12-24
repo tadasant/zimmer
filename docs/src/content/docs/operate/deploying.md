@@ -1794,8 +1794,10 @@ What a refusal does depends on where it happens:
   checked and nothing is logged.
 - **A new base image build** fails, because a fresh image has no version to keep. An ordinary deploy
   reuses the existing base image and is not affected. A merge that changes a base image input
-  publishes no new image, and production stays on the image it has. The monthly refresh also fails and
-  leaves the published base image alone. Both failures reach #alerts.
+  usually publishes no new image (a cached installer layer can still let it through), and production
+  stays on the image it has. **Every later merge then fails the same way**, because the base image it
+  needs was never published, until the key is updated or that change is reverted. The monthly refresh
+  also fails and leaves the published base image alone. Both failures reach #alerts.
 
 To update the key:
 
@@ -1803,9 +1805,11 @@ To update the key:
 2. Run `gpg --show-keys config/claude_code/release-key.asc` and compare the fingerprint with the one on
    [Anthropic's setup page](https://code.claude.com/docs/en/setup). If they differ, stop.
 3. If the fingerprint is new, change `FINGERPRINT` in `bin/install-claude-code` and the one above.
-4. On Linux, check it against the real release: `HOME=$(mktemp -d) bin/install-claude-code`. Only one key is
-   accepted at a time, so this fails until the channel's current release is signed with the new key.
-5. Open a PR. Merging it builds a new base image, and the deploy brings the new key to the containers.
+4. On Linux, check it against the real release:
+   `env -u ZIMMER_CLAUDE_CODE_VERSION HOME=$(mktemp -d) bin/install-claude-code`. It leaves a download of about
+   300 MB in that directory. Only one key is accepted at a time, so this fails until the channel's current
+   release is signed with the new key. If it fails, wait: merging the new key early breaks the base image build.
+5. Once step 4 succeeds, open a PR. Merging it builds a new base image, and the deploy brings the new key to the containers.
 
 Do not work around a refusal by removing the check. A tampered release looks the same.
 

@@ -82,7 +82,7 @@ if [ ! -x "$VERSIONS/$target" ]; then
     fail "could not read the release key: $(tr '\n' ' ' <"$work/gpg.err")"
   status="$(gpg --homedir "$work/gpg" --batch --no-autostart --no-default-keyring --keyring "$work/key.gpg" --trust-model always \
     --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" 2>"$work/gpg.err")" ||
-    refuse "the manifest for $target is not signed by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
+    refuse "the manifest for $target has no valid signature by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
   # The last field of VALIDSIG is the primary key's fingerprint.
   [ "$(awk '$2 == "VALIDSIG" { print $NF }' <<<"$status")" = "$FINGERPRINT" ] ||
     refuse "the manifest for $target is signed by a different key"

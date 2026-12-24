@@ -72,14 +72,14 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
   test "a manifest edited after signing is refused" do
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     File.write(manifest("2.1.352"), File.read(manifest("2.1.352")) + " ")
-    assert_refused(/not signed by the Claude Code release key/)
+    assert_refused(/no valid signature by the Claude Code release key/)
   end
 
   test "a manifest signed by another key is refused, even when its key is the one supplied" do
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     other = make_key("two")
     publish("2.1.352", key: other)
-    assert_refused(/not signed by the Claude Code release key.*Staying on 2\.1\.350.*When the signing key changes/)
+    assert_refused(/no valid signature by the Claude Code release key.*Staying on 2\.1\.350.*When the signing key changes/)
     assert_refused(/signed by a different key/, "CLAUDE_CODE_RELEASE_KEY" => other[:file])
   end
 
@@ -91,11 +91,17 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
     sleep 2
     assert_refused(/expired or revoked/, "CLAUDE_CODE_RELEASE_KEY" => expired)
 
+    # A key of its own, so that this one is only revoked.
+    other = make_key("two")
+    publish("2.1.352", key: other)
+    trusted = { "CLAUDE_CODE_RELEASE_FINGERPRINT" => other[:fingerprint] }
     revoked = File.join(@root, "revoked.asc")
-    certificate = File.read(File.join(@key[:home], "openpgp-revocs.d", "#{@key[:fingerprint]}.rev")).sub(/^:-----BEGIN/, "-----BEGIN")
-    IO.popen([ *@key[:gpg], "--import" ], "w", err: File::NULL) { |io| io.write(certificate) }
-    system(*@key[:gpg], "--armor", "--output", revoked, "--export", exception: true)
-    assert_refused(/expired or revoked/, "CLAUDE_CODE_RELEASE_KEY" => revoked)
+    certificate = File.read(File.join(other[:home], "openpgp-revocs.d", "#{other[:fingerprint]}.rev")).sub(/^:-----BEGIN/, "-----BEGIN")
+    IO.popen([ *other[:gpg], "--import" ], "w", err: File::NULL) { |io| io.write(certificate) }
+    system(*other[:gpg], "--armor", "--output", revoked, "--export", exception: true)
+    assert_refused(/expired or revoked/, trusted.merge("CLAUDE_CODE_RELEASE_KEY" => revoked))
+    install!(trusted.merge("CLAUDE_CODE_RELEASE_KEY" => other[:file]))
+    assert_equal "2.1.352", current, "the same key before it was revoked"
   end
 
   test "a genuine manifest of another release is refused" do
