@@ -57,6 +57,10 @@ jobs:
           # packages below come from Ubuntu, and a missing one fails its own install.
           sudo apt-get update -qq || echo "apt-get update was incomplete; carrying on"
           sudo apt-get install -y -qq fuse3 jq rsync
+          # Docker's unit allows three starts a minute. A fresh runner can start it twice while
+          # booting, the sysbox package restarts it once, and so does this step, so systemd can
+          # refuse a start with nothing wrong with Docker. reset-failed clears that count.
+          sudo systemctl reset-failed docker
           # sysbox-fs occasionally times out on its first start (nestybox/sysbox#1047), which
           # the package reports as success. Starting it again is enough.
           sudo apt-get install -y -qq /tmp/sysbox.deb
@@ -65,9 +69,7 @@ jobs:
           jq '.runtimes["sysbox-runc"].path = "/usr/bin/sysbox-runc" | .features["time-namespaces"] = false' \
             /etc/docker/daemon.json > /tmp/daemon.json
           sudo install -m 0644 /tmp/daemon.json /etc/docker/daemon.json
-          # Docker's unit allows three starts a minute. A fresh runner can start it twice while
-          # booting, and the sysbox package restarts it once, so this one could be refused with
-          # nothing wrong with Docker. reset-failed clears that count.
+          # Again, because the package has just restarted Docker.
           sudo systemctl reset-failed docker
           if ! sudo systemctl restart docker; then
             echo "::error::Docker did not restart with sysbox registered. Its status and journal follow."
