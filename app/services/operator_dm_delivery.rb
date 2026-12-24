@@ -33,6 +33,9 @@ class OperatorDmDelivery
   PAGE_EVERY = 6.hours
   PAGED_CACHE_KEY = "operator_dm:failure_paged"
 
+  # A post takes seconds. A claim older than this belongs to a process that died.
+  STALE_AFTER = 1.minute
+
   class << self
     # Why a DM cannot be sent, in words an operator can act on, or nil when nothing known
     # stands in the way. Asks Slack nothing.
@@ -106,8 +109,8 @@ class OperatorDmDelivery
     unconfirmed(record, e)
   end
 
-  def unconfirmed(record, exception)
-    error = describe(exception)
+  def unconfirmed(record, cause)
+    error = cause.is_a?(Exception) ? describe(cause) : cause
     record.update!(status: "unconfirmed", error: error)
     report("may not have arrived", error)
     result("unconfirmed", error: error)
@@ -167,8 +170,11 @@ class OperatorDmDelivery
   # What to say about a key another attempt has spent.
   def already(record)
     return result("duplicate") if record.status == "sent"
+    if record.status == "sending" && record.attempted_at < STALE_AFTER.ago
+      return unconfirmed(record, "The attempt was cut off while Slack was being asked.")
+    end
 
-    result("unconfirmed", error: record.error || "An earlier attempt was still under way or was cut off.")
+    result("unconfirmed", error: record.error || "An earlier attempt is still under way.")
   end
 
   def result(status, error: nil, retryable: false)

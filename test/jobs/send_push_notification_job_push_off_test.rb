@@ -72,6 +72,20 @@ class SendPushNotificationJobPushOffTest < ActiveJob::TestCase
     assert_equal 1, @session.notifications.count
   end
 
+  test "a second, different failure minutes later is told too" do
+    run_job(:custom_message, "Quota exceeded")
+    run_job(:custom_message, "Quota exceeded")
+    run_job(:custom_message, "No usable login")
+    assert_equal 2, @posts.size
+  end
+
+  test "a job a deploy interrupted runs again" do
+    assert_enqueued_with(job: SendPushNotificationJob) do
+      SendPushNotificationJob.any_instance.stubs(:perform).raises(GoodJob::InterruptError)
+      SendPushNotificationJob.perform_now(@session.id, :session_failed)
+    end
+  end
+
   test "a DM that could not go out yet is retried and then sent once" do
     SlackService.stubs(:open_dm).raises(SlackService::TransientError, "network").then.returns(DM_CHANNEL)
     perform_enqueued_jobs { SendPushNotificationJob.perform_later(@session.id, :session_failed) }
@@ -93,7 +107,14 @@ class SendPushNotificationJobPushOffTest < ActiveJob::TestCase
     assert @session.reload.needs_input?
     assert_not @session.push_notifications_enabled?
     perform_enqueued_jobs(only: SendPushNotificationJob)
-    assert_includes @posts.sole[:text], "Stopped before its agent could run: "
+    assert_includes @posts.sole[:text], "Stopped, with no agent running: "
+  end
+
+  test "a session recovery gave up on is DMed" do
+    @session.update_columns(status: "needs_input")
+    CleanupOrphanedSessionsJob.new.send(:announce_abandoned_pause, @session)
+    perform_enqueued_jobs(only: SendPushNotificationJob)
+    assert_includes @posts.sole[:text], "Zimmer could not resume it"
   end
 
   test "with push on, that turn is announced only to the bell, as before" do

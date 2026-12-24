@@ -195,7 +195,7 @@ module Sessions
       session.start! if session.waiting? && session.may_start?
 
       # `pause` clears `running_job_id` itself, in cleanup_running_job.
-      session.stopped_without_agent = true
+      session.stopped_without_agent = session.failure_summary
       came_to_rest = session.may_pause? && session.pause!
 
       # The answer is the row, not the intent. A row that moved between the reload

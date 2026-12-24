@@ -224,7 +224,7 @@ class SettingsControllerTest < ActionDispatch::IntegrationTest
     User.admin.update!(slack_user_ids: [ "UTESTOPERATOR" ])
     get settings_path
     assert_select "#app_setting_push_notifications_enabled[checked]"
-    assert_select "[data-testid=operator-dm-status]", text: /Go to Tadas.*None sent yet/m
+    assert_select "[data-testid=operator-dm-status]", text: /DMs go to Tadas.*None sent yet/m
 
     patch app_settings_path, params: { app_setting: { push_notifications_enabled: "0" } }
     assert_not AppSetting.push_notifications_enabled?

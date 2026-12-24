@@ -989,7 +989,7 @@ under `waiting` with the wake that explains why.
 
 While [push is off](/operate/reaching-the-operator/), no `needs_input` is pushed. An agent that needs
 the operator sends one Slack DM with `send_operator_dm` before it rests. Zimmer sends the DM itself
-only for a turn that died before its agent ran.
+only for a turn that died before its agent ran, or one it gave up resuming.
 
 ### Handing back with a wake armed
 

@@ -875,6 +875,20 @@ class SlackServiceTest < ActiveSupport::TestCase
     assert_equal 1, attempts
   end
 
+  # Through the real client, whose middleware re-raises these as its own error classes.
+  test "post_message with retry_timeouts: false posts once however the network fails" do
+    SlackService.stubs(:sleep)
+    [ Net::ReadTimeout.new, Errno::ECONNRESET.new ].each do |failure|
+      SlackService.stubs(:client).returns(Slack::Web::Client.new(token: "xoxb-test"))
+      Faraday::Adapter::NetHttp.any_instance.expects(:perform_request).once.raises(failure)
+
+      assert_raises(SlackService::TransientError, failure.inspect) do
+        SlackService.post_message(channel: "C1", text: "hi", retry_timeouts: false)
+      end
+      Faraday::Adapter::NetHttp.any_instance.unstub(:perform_request)
+    end
+  end
+
   test "send_dm opens the conversation then posts into it" do
     mock_client = mock("slack_client")
     SlackService.stubs(:client).returns(mock_client)

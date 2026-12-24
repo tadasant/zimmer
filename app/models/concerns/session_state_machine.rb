@@ -3165,13 +3165,13 @@ module SessionStateMachine
 
   # Why this pause is one no agent can tell the operator about, or nil. Only while push is
   # off, when an agent's own `send_operator_dm` is otherwise how a needs_input reaches a
-  # person. The bell does not decide it: the bell opts in to a routine alert, and a turn
-  # that died before its agent ran is not one.
+  # person. The bell does not decide it: the bell opts in to a routine alert, and a session
+  # Zimmer stopped driving is not one.
   def undelivered_stop_for_operator_dm
     return unless stopped_without_agent
     return if AppSetting.push_notifications_enabled?
 
-    failure_summary.presence || "its turn never started"
+    stopped_without_agent
   end
 
   # Increment and persist the needs_input transition counter, returning the new

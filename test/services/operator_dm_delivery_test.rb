@@ -106,8 +106,10 @@ class OperatorDmDeliveryTest < ActiveSupport::TestCase
 
   test "a DM cut off mid-post is not sent again" do
     OperatorDm.create!(kind: "test", dedup_key: "key", status: "sending", attempted_at: 1.day.ago)
+    Rails.logger.expects(:error).with(regexp_matches(/may not have arrived.*cut off/))
     assert deliver.unconfirmed?
     assert_empty @posts
+    assert_equal "unconfirmed", OperatorDm.sole.status
   end
 
   test "a failure does not write over a DM another attempt sent meanwhile" do

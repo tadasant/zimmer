@@ -57,6 +57,14 @@ class SendOperatorDmTest < ActiveSupport::TestCase
     end
   end
 
+  test "a session that keeps rewording its message is stopped" do
+    5.times { |n| call(message: "attempt #{n}") }
+    text, error = call(message: "attempt 6")
+    assert error
+    assert_match(/Nothing was sent.*5 DMs/, text)
+    assert_equal 5, @posts.size
+  end
+
   test "a blank or oversized message is refused" do
     [ "  ", "x" * 3001 ].each do |message|
       _, error = call(message: message)

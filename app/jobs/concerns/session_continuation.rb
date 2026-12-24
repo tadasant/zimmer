@@ -409,6 +409,7 @@ module SessionContinuation
   def announce_abandoned_pause(session)
     return unless session.reload.resting_in_needs_input?
 
+    session.stopped_without_agent = "Its turn was interrupted and Zimmer could not resume it. Send it a message to continue."
     session.announce_deferred_needs_input!
   rescue => e
     # Best-effort, exactly as on the pause path: the session is already in the

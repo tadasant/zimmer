@@ -12,6 +12,9 @@ module Mcp
       # A retried call with the same words inside this window is the same DM.
       REPEAT_WINDOW = 1.hour
 
+      # One stop needs one DM. A session past this is looping, and rewording its message.
+      MAX_PER_HOUR = 5
+
       MESSAGE_SCHEMA = {
         type: "string",
         maxLength: OperatorDmDelivery::BODY_LIMIT,
@@ -49,6 +52,10 @@ module Mcp
           raise ToolError, "The message is too long (maximum #{OperatorDmDelivery::BODY_LIMIT} characters). Nothing was sent."
         end
 
+        if OperatorDm.where(session: session, kind: "agent", attempted_at: 1.hour.ago..).where.not(status: "failed").count >= MAX_PER_HOUR
+          raise ToolError, "Nothing was sent: this session has already sent the operator #{MAX_PER_HOUR} DMs in the last hour. #{FALLBACK}"
+        end
+
         result = OperatorDmDelivery.deliver(
           kind: "agent", session: session, body: message, window: REPEAT_WINDOW,
           dedup_key: "agent:#{session.id}:#{Digest::SHA256.hexdigest(message.squish)}"
@@ -72,7 +79,7 @@ module Mcp
         end
       end
 
-      FALLBACK = "Say in your final message what you need and that the DM did not go through, then rest in `needs_input`, " \
+      FALLBACK = "Say in your final message what you need and what happened to the DM, then rest in `needs_input`, " \
                  "which puts the session in the operator's queue."
       private_constant :FALLBACK
     end

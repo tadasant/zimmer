@@ -32,7 +32,7 @@ Subscriptions, registered phones and keys are kept, and work again when it is tu
 | --- | --- |
 | A session failed | Zimmer, by DM |
 | An MCP tool is [waiting for approval](/sessions/elicitation/#telling-you-a-prompt-is-waiting) | Zimmer, by DM |
-| A turn died before its agent ran, and rests in `needs_input` | Zimmer, by DM, whatever the session's bell says |
+| A turn died before its agent ran, or Zimmer gave up resuming an interrupted one | Zimmer, by DM, whatever the session's bell says |
 | An account outage or a provider quota wall parked a session | Zimmer, by DM |
 | The [decision digest](/operate/work-backlog/#the-decision-digest) is due | Zimmer, by DM |
 | An agent stopped because it needs the operator | The agent, with `send_operator_dm` |
@@ -58,7 +58,7 @@ It waits for Slack and says what happened:
 - **Sent**: Slack accepted it. That does not mean it was read.
 - **Already sent**: the same words for the same session went out within the last hour. Nothing was
   sent again.
-- **An error**: it was not sent, or Slack never confirmed it. The error says which, and why.
+- **An error**: the session had already sent five in the last hour, or the DM was not sent, or Slack never confirmed it. The error says which, and why.
 
 ## Who gets the DM
 
@@ -78,4 +78,5 @@ while DMs keep failing, with a WARN for each one in between.
 `OperatorDmDelivery` claims a key in `operator_dms` just before it posts, so two attempts at one DM
 cannot both send. A failure before the post, or a rate limit, is safe to try again, and
 `SendPushNotificationJob` tries five times. If Slack does not answer the post itself, the DM is
-recorded as `unconfirmed` and not sent again, because it may have arrived.
+recorded as `unconfirmed` and not sent again, because it may have arrived. A job a deploy
+interrupts runs again under the same rules.

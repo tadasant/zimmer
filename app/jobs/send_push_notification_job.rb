@@ -29,7 +29,7 @@
 #   gets a Slack DM instead (OperatorDmDelivery) for the stops no agent can report:
 #   session_failed, elicitation_pending, a custom_message (only Zimmer itself enqueues one
 #   then), and a needs_input that carries a custom_message, which is how the state machine
-#   marks a turn that stopped without its agent. An ordinary needs_input is the agent's
+#   marks a stop with no agent to report it. An ordinary needs_input is the agent's
 #   own to report, with `send_operator_dm`, and session_complete needs nobody.
 #
 # Debouncing:
@@ -52,6 +52,14 @@ class SendPushNotificationJob < ApplicationJob
   # OperatorDmDelivery has already logged each failure, so giving up is quiet.
   retry_on OperatorDmNotSent, wait: :polynomially_longer, attempts: 5 do |job, error|
     Rails.logger.warn "[SendPushNotificationJob] Gave up on the operator DM for session #{job.arguments.first}: #{error.message}"
+  end
+
+  # A deploy can end this job between the Notification row and the alert. ApplicationJob
+  # would drop it there. Running it again is safe: with push on, the row stops it; with push
+  # off, OperatorDmDelivery knows whether the DM went. The wait lets the interrupted attempt
+  # go stale, so one cut off mid-post is reported rather than taken for one still running.
+  rescue_from(GoodJob::InterruptError) do
+    retry_job(wait: OperatorDmDelivery::STALE_AFTER * 2)
   end
 
   # Don't retry if session is not found
@@ -149,17 +157,23 @@ class SendPushNotificationJob < ApplicationJob
 
   private
 
-  # The Slack DM that stands in for a push while push is off. One per Notification row,
-  # however often this job is retried.
+  # The Slack DM that stands in for a push while push is off, once however often this job is
+  # retried. A row with a transition_marker names one event, so it is the key. A row without
+  # one can stand for several events in RECENT_NOTIFICATION_WINDOW, so there the words are:
+  # a second, different failure is told, and a repeat of the first is not.
   def dm_operator(session, notification, custom_message)
     type = notification.notification_type
     return if type == "session_complete"
     return if type == "needs_input" && custom_message.blank?
 
-    result = OperatorDmDelivery.deliver(
-      kind: type, dedup_key: "notification:#{notification.id}", session: session,
-      body: dm_body(session, type, custom_message)
-    )
+    body = dm_body(session, type, custom_message)
+    dedup = if notification.transition_marker
+      { dedup_key: "notification:#{notification.id}" }
+    else
+      { dedup_key: "#{type}:#{session.id}:#{Digest::SHA256.hexdigest(body)}", window: RECENT_NOTIFICATION_WINDOW }
+    end
+
+    result = OperatorDmDelivery.deliver(kind: type, session: session, body: body, **dedup)
     raise OperatorDmNotSent, result.error if result.retryable
   end
 
@@ -168,7 +182,7 @@ class SendPushNotificationJob < ApplicationJob
     case type
     when "session_failed" then "Failed: #{build_body(session, type)}"
     when "elicitation_pending" then "Waiting for your approval: #{build_body(session, type, custom_message)}"
-    when "needs_input" then "Stopped before its agent could run: #{custom_message}"
+    when "needs_input" then "Stopped, with no agent running: #{custom_message}"
     else build_body(session, type, custom_message)
     end
   end
