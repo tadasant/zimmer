@@ -26,6 +26,7 @@ KEEP=3
 
 say() { echo "[install-claude-code] $*"; }
 fail() { say "ERROR: $*" >&2; exit 1; }
+refuse() { fail "$*. Staying on ${current:-no version}. If Anthropic changed its signing key, see 'When the signing key changes' in docs/src/content/docs/operate/deploying.md"; }
 # Gives up on a connection that stalls, because this holds a lock the other container needs.
 fetch() { curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --speed-limit 1024 --speed-time 30 "$@"; }
 
@@ -81,12 +82,12 @@ if [ ! -x "$VERSIONS/$target" ]; then
     fail "could not read the release key: $(tr '\n' ' ' <"$work/gpg.err")"
   status="$(gpg --homedir "$work/gpg" --batch --no-autostart --no-default-keyring --keyring "$work/key.gpg" --trust-model always \
     --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" 2>"$work/gpg.err")" ||
-    fail "the manifest for $target is not signed by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
+    refuse "the manifest for $target is not signed by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
   # The last field of VALIDSIG is the primary key's fingerprint.
   [ "$(awk '$2 == "VALIDSIG" { print $NF }' <<<"$status")" = "$FINGERPRINT" ] ||
-    fail "the manifest for $target is signed by a different key"
+    refuse "the manifest for $target is signed by a different key"
   # gpg exits 0 for an expired or revoked key too, but calls neither signature good.
-  grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" || fail "the release key that signed $target is expired or revoked"
+  grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" || refuse "the release key that signed $target is expired or revoked"
   # A genuine manifest for some other release proves nothing about this one.
   [ "$(jq -r .version "$work/manifest.json")" = "$target" ] || fail "the manifest is for another version"
   checksum="$(jq -er --arg p "$platform" '.platforms[$p].checksum' "$work/manifest.json")" || fail "no $platform build of $target"

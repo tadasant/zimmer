@@ -1778,6 +1778,37 @@ A release is downloaded only after its checksum manifest verifies against Anthro
 the download does, the installed version stays as it was. The boot marker records a failure at boot, and
 the job logs one at WARN.
 
+#### When the signing key changes
+
+The key is Anthropic's Claude Code release key, `31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`,
+created on 30 March 2026. It has no expiry date. Zimmer uses the copy in the repository and does not
+look for a newer one, so it learns that the key was revoked or given an expiry only when somebody
+updates that copy. If Anthropic starts signing with a new key, releases signed with it are refused
+until then.
+
+What a refusal does depends on where it happens:
+
+- **A running worker or web container** keeps the version it has, and sessions keep starting on it.
+  `ClaudeCodeUpdateJob` logs the reason at WARN each day. After a restart, each session's log also says that
+  the Claude Code update failed. If the installed version is already the one wanted, nothing is
+  checked and nothing is logged.
+- **A new base image build** fails, because a fresh image has no version to keep. An ordinary deploy
+  reuses the existing base image and is not affected. A merge that changes a base image input
+  publishes no new image, and production stays on the image it has. The monthly refresh also fails and
+  leaves the published base image alone. Both failures reach #alerts.
+
+To update the key:
+
+1. Download it: `curl -fsSL https://downloads.claude.ai/keys/claude-code.asc -o config/claude_code/release-key.asc`
+2. Run `gpg --show-keys config/claude_code/release-key.asc` and compare the fingerprint with the one on
+   [Anthropic's setup page](https://code.claude.com/docs/en/setup). If they differ, stop.
+3. If the fingerprint is new, change `FINGERPRINT` in `bin/install-claude-code` and the one above.
+4. On Linux, check it against the real release: `HOME=$(mktemp -d) bin/install-claude-code`. Only one key is
+   accepted at a time, so this fails until the channel's current release is signed with the new key.
+5. Open a PR. Merging it builds a new base image, and the deploy brings the new key to the containers.
+
+Do not work around a refusal by removing the check. A tampered release looks the same.
+
 :::caution[`bin/docker-entrypoint` backgrounds the Claude Code installer]
 It also backgrounds the Playwright browser install, so Rails can answer the health check instead of
 waiting behind a 30s+ network operation. The block writes a readiness marker when it finishes and

@@ -79,7 +79,7 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     other = make_key("two")
     publish("2.1.352", key: other)
-    assert_refused(/not signed by the Claude Code release key/)
+    assert_refused(/not signed by the Claude Code release key.*Staying on 2\.1\.350.*When the signing key changes/)
     assert_refused(/signed by a different key/, "CLAUDE_CODE_RELEASE_KEY" => other[:file])
   end
 
