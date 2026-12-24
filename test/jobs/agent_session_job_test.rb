@@ -10175,7 +10175,7 @@ class AgentSessionJobTest < ActiveJob::TestCase
     @session.reload
     assert_equal ReleaseCutoff.explanation, @session.metadata["mcp_degraded_servers"].sole["reason"]
     assert_not_equal "mcp_retry", @session.metadata["paused_by"]
-    assert_match(/'good-eggs' cannot start: no version of it/, @session.logs.pluck(:content).join("\n"))
+    assert_match(/'good-eggs' cannot start: no version that fits/, @session.logs.pluck(:content).join("\n"))
     assert_includes job.send(:build_degraded_mcp_block, @session), "good-eggs — no version of it"
   end
 
