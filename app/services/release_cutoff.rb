@@ -11,6 +11,7 @@
 # An MCP server entry that needs something newer names the exact version in its args and a
 # date in its env: `"NPM_CONFIG_BEFORE": "2026-12-23"`. The later of that date and the
 # cutoff applies, so the exception stops mattering by itself once the version is old enough.
+# A date with no time covers that whole day (UTC).
 #
 # bin/release-cutoff is the shell half, for the image build and container boot.
 module ReleaseCutoff
@@ -21,7 +22,8 @@ module ReleaseCutoff
   VARIABLES = { "npx" => "NPM_CONFIG_BEFORE", "uvx" => "UV_EXCLUDE_NEWER" }.freeze
   NPM_VARIABLE = VARIABLES.fetch("npx")
 
-  # npm and uv each say in their own words that nothing published before the date fits.
+  # npm and uv each say in their own words that nothing published before the date fits. npm
+  # says the same of a version that does not exist.
   TOO_NEW_PATTERN = Regexp.union(
     /No matching version found for \S+ with a date before/i,
     /npm error code ENOVERSIONS/,
@@ -55,12 +57,16 @@ module ReleaseCutoff
 
   # For the session's log and the agent's prompt.
   def explanation
-    "no version of it, or of something it depends on, was published at least #{days} days ago. " \
-      "It becomes available by itself once one is, or sooner if its catalog entry sets a later date"
+    "no version that fits, of it or of something it depends on, was published at least #{days} days ago. " \
+      "If the version exists, it becomes available by itself once it is that old, or sooner if its catalog " \
+      "entry sets a later date"
   end
 
   def parse(value)
-    Time.zone.parse(value) if value.present?
+    return if value.blank?
+
+    time = Time.find_zone!("UTC").parse(value)
+    value.strip.match?(/\A\d{4}-\d{2}-\d{2}\z/) ? time.end_of_day : time
   rescue ArgumentError
     nil
   end

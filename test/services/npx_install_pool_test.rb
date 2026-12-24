@@ -202,6 +202,9 @@ class NpxInstallPoolTest < ActiveSupport::TestCase
     assert_not NpxInstallPool.too_new?(KEY, 1.day.ago.utc.iso8601), "an entry with a later date of its own may well start"
     assert_not NpxInstallPool.too_new?("other@latest", ReleaseCutoff.before)
     assert_not NpxInstallPool.too_new?(nil, ReleaseCutoff.before)
+    ReleaseCutoff.stubs(:days).returns(0)
+    assert_not NpxInstallPool.too_new?(KEY, ReleaseCutoff.before), "turning the cutoff off clears it"
+    ReleaseCutoff.unstub(:days)
 
     long_ago = Time.now - NpxInstallPool::FAILURE_AGE - 60
     File.utime(long_ago, long_ago, File.join(@base, ".npx-installs", HASH, "too-new"))

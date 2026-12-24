@@ -21,7 +21,8 @@ class ReleaseCutoffTest < ActiveSupport::TestCase
 
   test "an entry's own date counts only while it is later than the cutoff" do
     travel_to Time.utc(2026, 12, 23, 12) do
-      assert_equal "2026-12-22T00:00:00Z", ReleaseCutoff.before("2026-12-22")
+      assert_equal "2026-12-22T23:59:59Z", ReleaseCutoff.before("2026-12-22"), "a version published that day is covered"
+      assert_equal "2026-12-22T09:30:00Z", ReleaseCutoff.before("2026-12-22T09:30:00Z")
       assert_equal ReleaseCutoff.before, ReleaseCutoff.before("2026-12-01")
       assert_equal ReleaseCutoff.before, ReleaseCutoff.before("soon")
     end
@@ -31,6 +32,8 @@ class ReleaseCutoffTest < ActiveSupport::TestCase
   test "recognises how npm and uv say that nothing is old enough" do
     [
       "npm error code ETARGET\nnpm error notarget No matching version found for semver@7.8.6 with a date before 8/1/2026, 12:00:00 AM.",
+      # npm's words for a version that does not exist, which `explanation` allows for.
+      "npm error code ETARGET\nnpm error notarget No matching version found for is-odd@99.9.9 with a date before 12/17/2026, 9:00:00 PM.",
       "npm error code ENOVERSIONS\nnpm error No versions available for semver",
       "hint: `postgres-mcp` was filtered by `exclude-newer` to only include packages uploaded before 2015-01-01T00:00:00Z."
     ].each { |error| assert ReleaseCutoff.too_new?(error), error }

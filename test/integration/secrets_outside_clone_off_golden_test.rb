@@ -21,6 +21,8 @@ require "tmpdir"
 # up here. When that is the only difference, regenerate with
 # `REGENERATE_SECRETS_OFF_GOLDEN=1 bin/rails test <this file>` and review the diff.
 class SecretsOutsideCloneOffGoldenTest < ActiveSupport::TestCase
+  # The date an npx server installs up to, which moves with the clock.
+  CUTOFF = /(NPM_CONFIG_BEFORE"?\s*[:=]\s*")[^"]+/n
   GOLDEN_DIR = Rails.root.join("test", "fixtures", "files", "secrets_outside_clone_off")
 
   # Fake values only. Each is distinctive so a test can search files for it.
@@ -115,7 +117,7 @@ class SecretsOutsideCloneOffGoldenTest < ActiveSupport::TestCase
   def normalize(content, repo)
     content.gsub(repo, "<WORKING_DIRECTORY>").gsub(@root, "<ROOT>")
       .gsub(ElicitationEndpoint.session_url(@session.id), "<ELICITATION_URL>")
-      .gsub(/(NPM_CONFIG_BEFORE"?\s*[:=]\s*")[^"]+/, '\1<CUTOFF>')
+      .gsub(CUTOFF, '\1<CUTOFF>')
   end
 
   def git(repo, *args)

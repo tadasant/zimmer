@@ -152,7 +152,7 @@ module NpxInstallPool
   # @param cache_key [String, nil] NpxCacheIsolator.cache_key
   # @param before [String] ISO 8601
   def too_new?(cache_key, before)
-    return false if cache_key.blank? || !enabled?
+    return false if cache_key.blank? || !enabled? || ReleaseCutoff.days.zero?
 
     tried = Time.zone.parse(File.read(File.join(root_dir, install_hash(cache_key), "too-new")))
     Time.zone.parse(before) <= [ tried, ReleaseCutoff.days.days.ago ].max

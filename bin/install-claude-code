@@ -11,8 +11,8 @@
 #   ZIMMER_CLAUDE_CODE_VERSION=latest   the newest release
 #   ZIMMER_CLAUDE_CODE_VERSION=2.1.357  exactly that release, newer or older
 #
-# A release is used only once its checksum manifest carries Anthropic's signature and the
-# download matches the manifest. On any failure the installed version stays as it was.
+# A release is installed only once its checksum manifest carries Anthropic's signature and the
+# download matches the manifest. One already on disk is not checked again. On any failure the installed version stays as it was.
 set -euo pipefail
 
 RELEASES="${CLAUDE_CODE_RELEASES_URL:-https://downloads.claude.ai/claude-code-releases}"

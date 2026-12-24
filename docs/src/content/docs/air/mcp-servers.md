@@ -616,7 +616,8 @@ gives npm and uv a date instead, and they resolve to the newest versions publish
 is seven days before the server's config is written. It applies to every entry whose `command` is `npx`
 or `uvx`, to the [ready installs](/sessions/spawning/#ready-npx-installs), and to the npm installs in the
 base image. `ReleaseCutoff` holds the rule, and `ZIMMER_RELEASE_AGE_DAYS` changes the number of days
-(`0` turns it off). Set it in the environment Kamal deploys from.
+(`0` turns it off). Set it in the environment Kamal deploys from. The base image
+is built before that and always uses seven days.
 
 **To take one version early**, name it exactly and give the entry a date of its own:
 
@@ -626,16 +627,22 @@ base image. `ReleaseCutoff` holds the rule, and `ZIMMER_RELEASE_AGE_DAYS` change
 ```
 
 For a `uvx` entry the variable is `UV_EXCLUDE_NEWER`. The later of the entry's date and the usual cutoff
-applies, so the line stops mattering once the version is a week old. The date covers the package's
+applies, so the line stops mattering once the version is a week old. A date with no
+time covers that whole day (UTC). It covers the package's
 dependencies too: they also resolve up to it.
 
 **When nothing is old enough**, such as a package first published yesterday, the server cannot start.
-The session's log says so, and the agent's prompt lists the server as unavailable with that reason.
+npm gives the same answer for a version that does
+not exist, so check the name too. The session's log says so, and the agent's prompt lists the server as unavailable with that reason.
 Zimmer does not retry it, because the next attempt would fail the same way. The server stays in the
 config, and connects in a later session once a version is old enough.
 
 Commands an agent runs itself are not covered, and neither is a server started through a wrapper such
 as `sh -c "npx …"`.
+
+**To take a new Codex, Pi or AIR release early**, change the date on its install line in `Dockerfile.base`:
+replace `$(./bin/release-cutoff)` with one after the release. Without that, a pin less than a week old
+fails the base image build, and no new image ships until the version is old enough.
 
 ## The sixteen that ship
 

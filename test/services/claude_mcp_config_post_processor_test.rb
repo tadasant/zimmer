@@ -1292,7 +1292,7 @@ class ClaudeMcpConfigPostProcessorTest < ActiveSupport::TestCase
 
     entry = @session.reload.degraded_mcp_servers.sole
     assert_equal "context7", entry["name"]
-    assert_match(/no version of it, or of something it depends on, was published at least 7 days ago/, entry["reason"])
+    assert_match(/no version that fits, of it or of something it depends on, was published at least 7 days ago/, entry["reason"])
     assert_equal 1, @session.logs.where("content LIKE ?", "%context7%cannot start%").count
     assert read_config["mcpServers"].key?("context7"), "it stays configured, so it connects once a version is old enough"
 

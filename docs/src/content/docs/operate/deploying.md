@@ -1760,7 +1760,9 @@ container boot, and daily from `ClaudeCodeUpdateJob`. The CLI's own background u
 It follows Anthropic's `stable` channel, which is about a week behind the newest release and skips
 releases with major regressions. It never moves to an older version than the one installed.
 `ZIMMER_CLAUDE_CODE_VERSION` in the deploy's environment changes that. Both `config/deploy.*.yml` files pass
-it to the containers, but a workflow that runs the deploy has to export it to Kamal first:
+it to the containers, but a workflow that runs the deploy has to export it to Kamal first. Staging's
+takes it from the `STAGING_CLAUDE_CODE_VERSION` repository variable, and `ZIMMER_RELEASE_AGE_DAYS` from
+`STAGING_RELEASE_AGE_DAYS`:
 
 | Value | What is installed |
 | --- | --- |
@@ -1771,8 +1773,8 @@ it to the containers, but a workflow that runs the deploy has to export it to Ka
 To take a release early, for a fix or a new model, deploy with its number, then remove the variable.
 The version stays until `stable` passes it.
 
-A release is used only after its checksum manifest verifies against Anthropic's signing key, kept in
-`config/claude_code/release-key.asc`, and the download matches the manifest. If either check fails, or
+A release is downloaded only after its checksum manifest verifies against Anthropic's signing key, kept in
+`config/claude_code/release-key.asc`, and installed only if it matches the manifest. If either check fails, or
 the download does, the installed version stays as it was. The boot marker records a failure at boot, and
 the job logs one at WARN.
 
@@ -1801,7 +1803,7 @@ means for a job.
 | `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, `dependabot[bot]`'s dependency updates, and PRs by `tadasant-zimmer-agent[bot]`, the GitHub App agent sessions author PRs as when [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions) are on, or by any further agent App bot listed in the `AGENT_APP_BOT_LOGINS` repository variable, are left open), pointing them at the issue tracker. |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
 | `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
-| `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, the unpinned installers. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
+| `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, Claude Code, npm packages under a pinned one. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
 | `deploy-staging.yml` | manual only | see below |
 | `teardown-staging.yml` | nightly cron + manual | `terraform destroy` of the staging droplet. The nightly run is **conditional** — it tears staging down only on the days nobody deployed to it (see [Staging is torn down on the days it is not used](#staging-is-torn-down-on-the-days-it-is-not-used)). A manual dispatch destroys unconditionally; a powered-off droplet still bills, so destroying is the only way to stop the charge. |
 | `ghcr-retention.yml` | weekly cron | prunes GHCR to ≤50 versions |
