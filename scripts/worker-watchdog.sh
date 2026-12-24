@@ -889,7 +889,7 @@ stopped_at() {
 
 recover_sysboxfs() {
   local cid="$1" full="$2" name="$3"
-  local now last="" workers runtime others pid conns started i n w lowest="" frozen stuck="" foreign=""
+  local now last="" workers runtime others pid conns started i n w undrained="" frozen stuck="" foreign=""
   now=$(date -u +%s)
 
   for n in systemctl flock awk xargs pkill; do
@@ -926,20 +926,20 @@ recover_sysboxfs() {
     [ -w "${FUSE_ROOT}/${n}/abort" ] || { refuse "FUSE connection ${n} is not under ${FUSE_ROOT}"; return; }
   done
 
-  # `lowest` holds "<connection> <fewest requests waiting>" for those never seen at zero.
+  # `undrained` holds the connections that have had requests waiting on every reading so far.
   frozen=$(tail -n +2 "$FS_FROZEN_FILE")
   for ((i = 0; i < FS_SAMPLES; i++)); do
     [ "$i" -eq 0 ] || sleep "$FS_SAMPLE_INTERVAL"
     if [ "$i" -eq 0 ]; then
-      lowest=$(for n in "$FUSE_ROOT"/*/; do n=${n%/}; echo "${n##*/}"; done)
+      undrained=$(for n in "$FUSE_ROOT"/*/; do n=${n%/}; echo "${n##*/}"; done)
     fi
-    lowest=$(for n in $lowest; do
+    undrained=$(for n in $undrained; do
       w=$(waiting_on "$n")
       [ "$w" -eq 0 ] || echo "$n"
     done)
     frozen=$(common_lines "$frozen" "$(blocked_threads "$(worker_pids "$cid" "$full")")")
   done
-  for n in $lowest; do
+  for n in $undrained; do
     if grep -qxF "$n" <<<"$conns"; then stuck="${stuck}${n} "; else foreign="${foreign}${n} "; fi
   done
   if [ -z "$frozen" ] || [ -z "$stuck" ]; then
