@@ -57,6 +57,10 @@ jobs:
           # packages below come from Ubuntu, and a missing one fails its own install.
           sudo apt-get update -qq || echo "apt-get update was incomplete; carrying on"
           sudo apt-get install -y -qq fuse3 jq rsync
+          # Docker's unit allows three starts a minute. A fresh runner can start it twice while
+          # booting, the sysbox package restarts it once, and so does this step, so systemd can
+          # refuse a start with nothing wrong with Docker. reset-failed clears that count.
+          sudo systemctl reset-failed docker
           # sysbox-fs occasionally times out on its first start (nestybox/sysbox#1047), which
           # the package reports as success. Starting it again is enough.
           sudo apt-get install -y -qq /tmp/sysbox.deb
@@ -65,9 +69,17 @@ jobs:
           jq '.runtimes["sysbox-runc"].path = "/usr/bin/sysbox-runc" | .features["time-namespaces"] = false' \
             /etc/docker/daemon.json > /tmp/daemon.json
           sudo install -m 0644 /tmp/daemon.json /etc/docker/daemon.json
-          sudo systemctl restart docker
+          # Again, because the package has just restarted Docker.
+          sudo systemctl reset-failed docker
+          if ! sudo systemctl restart docker; then
+            echo "::error::Docker did not restart with sysbox registered. Its status and journal follow."
+            systemctl status docker --no-pager -l || true
+            sudo journalctl -u docker --no-pager -n 60 || true
+            exit 1
+          fi
           sysbox-runc --version
       - name: Build the nested worker
+        id: build
         run: |
           set -euo pipefail
           docker build -q -t worker -f .github/nested-docker/Dockerfile \
@@ -75,5 +87,6 @@ jobs:
       - name: Check the nested runc wrapper
         run: .github/scripts/nested-docker-sysbox.sh
       - name: Check the nested Docker memory cap
-        if: ${{ !cancelled() }}
+        # Also after a failed wrapper check, but not without the image both checks need.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/scripts/nested-docker-memory.sh
