@@ -738,7 +738,7 @@ send_unsent_report() {
 #
 #   1. abort the connection. Every read blocked on it fails and its process is released;
 #   2. stop the worker, whose /proc files are dead from here on;
-#   3. restart sysbox;
+#   3. restart sysbox, and stop the worker now if it could not be stopped before;
 #   4. start the worker, and check that it gets answers.
 #
 # Restarting sysbox-fs while something is still blocked in it orphans that process until the
@@ -942,13 +942,27 @@ recover_sysboxfs() {
   finish_sysboxfs_recovery "$full" "$started" "$conns"
 }
 
+# `docker stop`, and wait for Docker to agree. Sets `state` for the caller.
+stop_worker() {
+  local try
+  timeout 120 docker stop "$1" >/dev/null 2>&1
+  for ((try = 0; try < 10; try++)); do
+    state=$(dk inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$1" 2>/dev/null)
+    case "$state" in false*) return 0 ;; esac
+    sleep 2
+  done
+  return 1
+}
+
 # Steps 1 to 4. Safe to run again from the top at any point.
 finish_sysboxfs_recovery() {
-  local full="$1" started="$2" conns="$3" state try others before after unit up out n
+  local full="$1" started="$2" conns="$3" state try others before after unit up out n mounted
   state=$(dk inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$full" 2>/dev/null)
 
   if [ "$state" = "true ${started}" ]; then
-    for n in $conns; do
+    # Looked up again, because the kernel gives a connection's number away once it is gone.
+    mounted=$(sysboxfs_connections "$(dk inspect -f '{{.State.Pid}}' "$full" 2>/dev/null)")
+    for n in $(common_lines "$conns" "$mounted"); do
       [ -e "${FUSE_ROOT}/${n}/abort" ] || continue
       if ! { echo 1 >"${FUSE_ROOT}/${n}/abort"; } 2>/dev/null; then
         stopped_at "could not abort FUSE connection ${n}; the worker is still running"
@@ -960,23 +974,21 @@ finish_sysboxfs_recovery() {
     # Before the worker goes down rather than after, while there is still something to lose.
     others=$(other_sysbox_containers "$full") || others="that could not be listed "
     [ -z "$others" ] || { stopped_at "container(s) ${others}started meanwhile, and restarting sysbox would break them"; return; }
-    timeout 120 docker stop "$full" >/dev/null 2>&1
-    for ((try = 0; try < 15; try++)); do
-      state=$(dk inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$full" 2>/dev/null)
-      case "$state" in false*) break ;; esac
-      sleep 2
-    done
-    case "$state" in
-      false*) step "stopped the worker" ;;
-      *) stopped_at "the worker did not stop; its /proc files are dead until it does"; return ;;
-    esac
+    if stop_worker "$full"; then
+      step "stopped the worker"
+    else
+      # Stopping a container makes sysbox ask sysbox-fs to forget it. A daemon that answers
+      # nothing at all does not answer that either, so it has to go first. What makes that safe
+      # is that nothing is blocked in it, which the next step checks again.
+      step "the worker did not stop while sysbox-fs was hung"
+    fi
   fi
 
   case "$state" in
-    false*)
-      wait_until_freed "The worker is stopped" || return
+    false* | "true ${started}")
+      wait_until_freed "The worker is down or its /proc files are dead" || return
       others=$(other_sysbox_containers "$full") || others="that could not be listed "
-      [ -z "$others" ] || { stopped_at "the worker is stopped, and container(s) ${others}run under sysbox, so restarting it would break them"; return; }
+      [ -z "$others" ] || { stopped_at "container(s) ${others}run under sysbox, so restarting it would break them"; return; }
       up=false
       for try in 1 2; do
         [ "$try" -eq 1 ] || sleep "$FS_RETRY_PAUSE"
@@ -992,8 +1004,15 @@ finish_sysboxfs_recovery() {
         [ "${after:-0}" != "0" ] && [ "$after" != "$before" ] || up=false
         [ "$up" = "false" ] || break
       done
-      [ "$up" = "true" ] || { stopped_at "the worker is stopped and sysbox did not come back"; return; }
+      [ "$up" = "true" ] || { stopped_at "sysbox did not come back"; return; }
       step "restarted sysbox"
+
+      case "$state" in
+        true*)
+          stop_worker "$full" || { stopped_at "the worker did not stop, even with sysbox restarted; its /proc files are dead until it does"; return; }
+          step "stopped the worker"
+          ;;
+      esac
 
       for try in 1 2 3; do
         [ "$try" -eq 1 ] || sleep "$FS_RETRY_PAUSE"

@@ -47,7 +47,14 @@ pages() { docker exec zimmer-web cat /tmp/pages 2>/dev/null || true; }
 outcomes() { pages | sed -n 's/^ *"outcome": "\([a-z]*\)".*/\1/p' | sort | uniq -c | awk '{ print $2 "=" $1 }' | tr '\n' ' '; }
 journal() { sudo journalctl -u "$UNIT" --no-pager -o cat --since "$1"; }
 check() { sudo systemctl start "$UNIT.service"; }
-blocked() { sudo sh -c "grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan" | grep -cv fuse_dev_ || true; }
+blocked_list() {
+  sudo sh -c "grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan" | grep -v fuse_dev_ |
+    while IFS= read -r line; do
+      task=${line%/wchan:*}
+      echo "${line} ($(sudo cat "${task}/comm" 2>/dev/null)) $(sudo cat "${task}/stack" 2>/dev/null | head -8 | tr '\n' ' ')"
+    done
+}
+blocked() { blocked_list | grep -c . || true; }
 
 # The most requests waiting on any one connection. The glob needs root as much as the files do.
 most_waiting() { sudo sh -c 'cat /sys/fs/fuse/connections/*/waiting' | sort -n | tail -1; }
@@ -91,7 +98,7 @@ hang() {
       if [ "$(most_waiting)" -gt 0 ] &&
         ! timeout 10 docker exec zimmer-worker cat /proc/sys/net/ipv4/ip_unprivileged_port_start >/dev/null 2>&1; then
         echo "deadlocked after about ${i} looks:"
-        sudo sh -c "grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan" | grep -v fuse_dev_ | head -20
+        blocked_list | head -20
         return
       fi
     fi
@@ -199,7 +206,7 @@ fi
 
 echo "--- armed: a hang on a host that has opted in (${HANG})"
 settle 1
-before=$(started) pid=$(fs_pid)
+before=$(started) pid=$(fs_pid) idle=$(blocked)
 hang
 began=$SECONDS
 blocked_agent
@@ -212,6 +219,8 @@ expect "armed: it was announced, then recovered" "pending=1 recovered=1 " "$(out
 expect "armed: the worker is the same container, restarted" "true yes" \
   "$(docker inspect -f '{{.State.Running}}' zimmer-worker) $([ "$(started)" != "$before" ] && echo yes || echo no)"
 expect "armed: sysbox-fs is a new process" yes "$([ "$(fs_pid)" != "$pid" ] && echo yes || echo no)"
+echo "blocked before the hang: ${idle}; after the recovery:"
+blocked_list
 expect "armed: nothing is left blocked on FUSE" 0 "$(blocked)"
 expect "armed: a starting process gets its answers" 0 \
   "$(timeout 20 docker exec zimmer-worker cat /proc/uptime /proc/sys/kernel/pid_max >/dev/null 2>&1; echo $?)"

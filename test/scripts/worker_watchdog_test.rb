@@ -88,6 +88,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
       restart)
         echo "restart $2" >>"$BOX/events"
         rc=$(cat "$BOX/restart_rc")
+        [ "$(cat "$BOX/stop_rc")" != until_restart ] || echo 0 >"$BOX/stop_rc"
         [ "$rc" != 0 ] || echo $(($(cat "$BOX/sysbox_pid") + 1)) >"$BOX/sysbox_pid"
         exit "$rc" ;;
       show) cat "$BOX/sysbox_pid" ;;
@@ -418,7 +419,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
   end
 
   test "each later step that fails stops there, says whether there is a worker, and is carried on" do
-    { stop_rc: [ true, "did not stop" ], restart_rc: [ false, "sysbox did not come back" ], start_rc: [ false, "will not start: no such runtime" ] }
+    { stop_rc: [ true, "did not stop, even with sysbox restarted" ], restart_rc: [ false, "sysbox did not come back" ], start_rc: [ false, "will not start: no such runtime" ] }
       .each do |step, (running, message)|
         hang
         set(step, 1)
@@ -426,8 +427,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
         assert_equal "stopped", alerts.last.dig("recovery", "outcome"), step
         assert_equal running, alerts.last.dig("container", "running"), step
         assert_includes alerts.last.dig("recovery", "steps"), message
-        refute_includes events, "start" if step == :restart_rc
-        refute_includes events, "restart sysbox.service" if step == :stop_rc
+        refute_includes events, "start" unless step == :start_rc
 
         set(step, 0)
         run_watchdog(ARMED)
@@ -435,6 +435,25 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
         FileUtils.rm_rf(@box)
         setup_box
       end
+  end
+
+  test "a worker that cannot be stopped while sysbox-fs is hung is stopped once sysbox is back" do
+    hang
+    set(:stop_rc, "until_restart")
+    3.times { run_watchdog(ARMED) }
+
+    assert_equal [ "abort", "stop", "restart sysbox.service", "stop", "start" ], events
+    assert_equal "recovered", alerts.last.dig("recovery", "outcome")
+  end
+
+  test "a recovery carried on never aborts a connection that is no longer the worker's" do
+    connection(65, waiting: 0)
+    set(:probe_rc, 1)
+    set("proc/100/mountinfo", "")
+    marker
+    run_watchdog(ARMED)
+    refute_includes events, "abort"
+    assert_equal "recovered", alerts.sole.dig("recovery", "outcome")
   end
 
   test "a recovery cut off with the worker down is finished by the next run, even if switched off since" do
