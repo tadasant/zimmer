@@ -167,6 +167,7 @@ class WorkerWedgeAlert
   # than the hang and has a different remedy, so the title says which one it is.
   def sysboxfs_title
     case recovery["outcome"]
+    when "superseded" then "sysbox-fs recovery on #{host} gave way to a deploy"
     when "recovered" then "sysbox-fs hung on #{host} and was recovered: every live session was interrupted"
     when "stopped"
       if container["running"] == false
@@ -221,7 +222,7 @@ class WorkerWedgeAlert
   end
 
   def sysboxfs_details
-    return sysboxfs_recovery_details if %w[recovered stopped].include?(recovery["outcome"])
+    return sysboxfs_recovery_details if %w[recovered stopped superseded].include?(recovery["outcome"])
 
     exec_blocked = sysboxfs["evidence"] == "exec"
     opening = if exec_blocked
@@ -249,7 +250,7 @@ class WorkerWedgeAlert
 
       #{seen}
 
-      A new agent process reads those files while starting, so expect new turns to hang with no output until their first-output limit ends them. Jobs and agents already running may be unaffected, so queue throughput can look normal.
+      #{sysboxfs_impact_sentence}
 
       Host: #{host}
       Container: #{container["name"].presence || "?"} (`#{container["id"].presence || "?"}`)
@@ -261,6 +262,19 @@ class WorkerWedgeAlert
     DETAILS
   end
 
+  # The watchdog refuses to act when it has just seen a new agent's reads answered, and it says
+  # so in the steps. Its page must not then announce that agents hang.
+  def sysboxfs_impact_sentence
+    if recovery["steps"].to_s.include?("agents can still start")
+      "New agent turns can still start. What is stuck is something else that reads those files, such as a " \
+      "nested container starting, so expect `docker` commands in sessions to hang."
+    else
+      "A new agent process reads those files while starting, so expect new turns to hang with no output until " \
+      "their first-output limit ends them. Jobs and agents already running may be unaffected, so queue " \
+      "throughput can look normal."
+    end
+  end
+
   def sysboxfs_action_sentence
     case recovery["outcome"]
     when "pending"
@@ -269,8 +283,9 @@ class WorkerWedgeAlert
         "so agents can still start."
       else
         "Automatic recovery is on for this host. If the same read stays unanswered for " \
-        "#{recovery["after_seconds"] || "?"} seconds, the watchdog will restart sysbox and the worker, which " \
-        "ends every live session. You do not need to do anything unless you want to stop that."
+        "#{recovery["after_seconds"] || "?"} seconds, and a new agent would get no answer either, the watchdog " \
+        "will restart sysbox and the worker, which ends every live session. " \
+        "You do not need to do anything unless you want to stop that."
       end
     when "refused"
       "Automatic recovery is on for this host but changed nothing " \
@@ -287,6 +302,10 @@ class WorkerWedgeAlert
       "recovery ran to its end: the steps are below. Every session that was live on the worker was " \
       "interrupted. Nothing needs doing unless this repeats: another automatic recovery is held back for a " \
       "while after this one."
+    elsif recovery["outcome"] == "superseded"
+      "sysbox-fs stopped answering in the worker. While the watchdog was recovering it, a deploy started another " \
+      "worker, so the old one was left stopped and sysbox was not restarted. If the new worker hangs too, the " \
+      "watchdog reports and recovers that one."
     elsif container["running"] == false
       "sysbox-fs stopped answering in the worker and the automatic recovery did not get to the end. " \
       "**The worker is stopped**, so no jobs and no agent sessions are running. The watchdog carries on " \

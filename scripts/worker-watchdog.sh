@@ -673,7 +673,7 @@ check_sysboxfs() {
 report_sysboxfs() {
   local cid="$1" name="$2" evidence="$3" detail="$4" persistent="$5" attempted=false running payload retrying=false
   [ ! -e "$FS_MARKER_FILE" ] || retrying=true
-  case "$RECOVERY_OUTCOME" in recovered | stopped) attempted=true ;; esac
+  case "$RECOVERY_OUTCOME" in recovered | stopped | superseded) attempted=true ;; esac
   running=$(dk inspect -f '{{.State.Running}}' "$cid" 2>/dev/null)
   case "$running" in true | false) ;; *) running=null ;; esac
   payload=$(
@@ -864,13 +864,17 @@ fs_answers() {
     done' "$FS_PROBE_NAME" >/dev/null 2>&1
 }
 
-# Would an agent that started now get the files it reads? 124 when no answer came.
+# Would an agent that started now get the files it reads? 124 when no answer came. The same
+# files as `fs_probe`, without the one only a nested container start needs.
 agent_reads_answered() {
   # shellcheck disable=SC2016  # expanded by the shell inside the container
   timeout -k 5 "$PROBE_TIMEOUT" docker exec "$1" /bin/sh -c '
     printf %s "$0" >/proc/self/comm
-    cat /proc/uptime /proc/sys/kernel/pid_max /proc/sys/vm/overcommit_memory \
-      /proc/sys/kernel/random/boot_id >/dev/null' "$FS_PROBE_NAME" agent >/dev/null 2>&1
+    for f in /proc/swaps /proc/sys/kernel/random/boot_id /proc/sys/kernel/pid_max \
+      /proc/sys/vm/overcommit_memory /sys/kernel/mm/transparent_hugepage/enabled /sys/devices/virtual/*; do
+      [ -f "$f" ] && cat "$f"
+    done >/dev/null 2>&1
+    cat /proc/uptime >/dev/null' "$FS_PROBE_NAME" agent >/dev/null 2>&1
 }
 
 # Is a worker other than this one running? That is a deploy that has replaced it.
@@ -1026,8 +1030,12 @@ finish_sysboxfs_recovery() {
   case "$state" in
     false*)
       if replaced_by_another "$full"; then
-        left_to_another_worker
-        return 0
+        # The hung sysbox-fs is still the one running, and it now serves that worker. The
+        # ordinary check watches it from here, and has to be free to act on it.
+        step "a deploy has started another worker, so sysbox was not restarted"
+        rm -f "$FS_MARKER_FILE" "$FS_ATTEMPT_FILE"
+        RECOVERY_OUTCOME="superseded"
+        return 1
       fi
       wait_until_freed "The worker is stopped" || return
       others=$(other_sysbox_containers "$full") || others="that could not be listed "
@@ -1063,7 +1071,8 @@ finish_sysboxfs_recovery() {
         [ "$try" -eq 1 ] || sleep "$FS_RETRY_PAUSE"
         # Two workers would run the same jobs with different code.
         if replaced_by_another "$full"; then
-          left_to_another_worker
+          step "a deploy has started another worker, so the old one was left stopped"
+          RECOVERY_OUTCOME="recovered"
           return 0
         fi
         out=$(timeout 90 docker start "$full" 2>&1)
@@ -1096,11 +1105,6 @@ finish_sysboxfs_recovery() {
   stopped_at "the worker is running again but sysbox-fs still does not answer in it"
 }
 
-left_to_another_worker() {
-  step "a deploy has started another worker, so the old one was left stopped"
-  RECOVERY_OUTCOME="recovered"
-}
-
 # Wait until nothing is left for a sysbox restart to orphan, anywhere on the host. The
 # connection's own count is not enough: a thread in fuse_flush waits for a lock, not a reply.
 wait_until_freed() {
@@ -1118,7 +1122,7 @@ wait_until_freed() {
 # Carry on with a recovery that began and did not finish. Fails when there is none, and the
 # ordinary checks go ahead.
 resume_sysboxfs_recovery() {
-  local full started conns name known state now
+  local full started conns name known state now running
   [ -r "$FS_MARKER_FILE" ] || return 1
   exec 9>"${STATE_DIR}/sysboxfs-lock"
   flock -n 9 || { log "a sysbox-fs recovery is running"; return 0; }
@@ -1155,7 +1159,7 @@ resume_sysboxfs_recovery() {
     forget_sysboxfs
     report_sysboxfs "${full:0:12}" "$name" unfinished "" 0
   elif [ "$LAST_REPORT" -gt 0 ] && [ $((now - LAST_REPORT)) -lt "$REALERT_INTERVAL" ] &&
-    [ "$(dk inspect -f '{{.State.Running}}' "$full" 2>/dev/null)" = "$(cat "$FS_PAGED_FILE" 2>/dev/null)" ]; then
+    { running=$(dk inspect -f '{{.State.Running}}' "$full" 2>/dev/null); [ "${running:-null}" = "$(cat "$FS_PAGED_FILE" 2>/dev/null)" ]; }; then
     # Unless the worker has gone down, or come up, since that page said otherwise.
     log "${name}: already reported $((now - LAST_REPORT))s ago -- suppressed"
   else

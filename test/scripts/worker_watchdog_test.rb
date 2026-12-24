@@ -488,6 +488,21 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     assert_empty Dir["#{@box}/state/sysboxfs-recovery*"]
   end
 
+  test "a deploy that got a worker up before sysbox was restarted is left alone, and watched" do
+    hang
+    set(:stop_rc, 1)
+    3.times { run_watchdog(ARMED) }
+    set(:stop_rc, 0)
+    # The other worker appears once the old one is down. It is not under sysbox in this list.
+    File.write("#{@box}/bin/pkill", %(#!/usr/bin/env bash\necho second >"$BOX/other_workers"\n))
+    set(:runtime, "runc")
+    run_watchdog(ARMED)
+
+    refute_includes events, "restart sysbox.service"
+    assert_equal "superseded", alerts.last.dig("recovery", "outcome")
+    assert_empty Dir["#{@box}/state/sysboxfs-{recovery,last-recovery}*"], "the new worker may need a recovery of its own"
+  end
+
   test "a page that said the worker was up is followed by one when it goes down" do
     hang(released_by_abort: false)
     armed = ARMED.merge("ZIMMER_WATCHDOG_FS_FREED_WAIT" => "1")
@@ -526,7 +541,9 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
   test "a recovery cut off before it changed anything is dropped if the hang has cleared" do
     connection(65, waiting: 0)
     marker
+    set("state/sysboxfs-last-recovery", Time.now.to_i)
     assert_includes run_watchdog(ARMED), "dropping the unfinished recovery"
+    refute File.exist?("#{@box}/state/sysboxfs-last-recovery"), "nothing was done, so nothing to cool down from"
     assert_empty events
     assert_empty Dir["#{@box}/state/sysboxfs-recovery*"]
   end
@@ -543,9 +560,15 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
   test "the report of a finished recovery is kept until it gets out" do
     hang
     2.times { run_watchdog(ARMED) }
+    # What is on disk at the moment the page goes out, in case this is where it all ends.
+    stub = File.read("#{@box}/bin/docker").sub("*worker_wedge_alert*)", '*worker_wedge_alert*) ls "$BOX/state" >"$BOX/at_alert";')
+    File.write("#{@box}/bin/docker", stub)
     set(:alert_rc, 1)
     run_watchdog(ARMED)
     assert_equal 1, alerts.size
+    at_alert = File.readlines("#{@box}/at_alert", chomp: true)
+    assert_includes at_alert, "sysboxfs-unsent"
+    refute_includes at_alert, "sysboxfs-recovery"
     set(:alert_rc, 0)
 
     run_watchdog(ARMED)

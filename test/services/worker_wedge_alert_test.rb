@@ -493,6 +493,22 @@ class WorkerWedgeAlertTest < ActiveSupport::TestCase
 
     assert_equal "sysbox-fs is not answering in the worker on zimmer-host", sent[:title]
     assert_includes sent[:details], "changed nothing (not attempted: a deploy)"
+    assert_includes sent[:details], "expect new turns to hang"
+  end
+
+  test "a page about a hang that agents can start through does not say they hang" do
+    steps = "not attempted: a new read of the files an agent starts with was answered, so agents can still start"
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("exec", 0, outcome: "refused", steps: steps)) }
+
+    assert_includes sent[:details], "New agent turns can still start"
+    assert_not_includes sent[:details], "expect new turns to hang"
+  end
+
+  test "a recovery that gave way to a deploy does not claim there is no worker" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "superseded", running: false)) }
+
+    assert_equal "sysbox-fs recovery on zimmer-host gave way to a deploy", sent[:title]
+    assert_includes sent[:details], "sysbox was not restarted"
   end
 
   test "a finished recovery says what it cost" do

@@ -744,7 +744,7 @@ container stops.
 A marker in `/var/lib/zimmer-worker-watchdog` is written before step 1. While it exists, each run of the
 watchdog carries on from where the last one stopped, including after a reboot. Switching recovery off
 does not abandon one that has begun, because it may have left the worker stopped. If a deploy has
-replaced the worker meanwhile, the old one is left stopped.
+replaced the worker meanwhile, the old one is left stopped and the new one is watched instead.
 
 You get a page when the hang is confirmed, saying a recovery is coming, and another when it finishes or
 stops. The second lists the steps. If the worker is down, its title says so.
@@ -765,7 +765,7 @@ Then, in this order:
 ```bash
 echo 1 > /sys/fs/fuse/connections/<id>/abort   # 1. fails the stuck requests; the processes are released
 rm -f /run/sysbox/sysfs.sock                   #    or a silent daemon holds up the next step,
-pkill -9 -f "sysbox-runc .* exec .*<full id>"  #    and so does each docker exec that hung
+pkill -9 -f "[s]ysbox-runc .* exec .*<full id>" #   and so does each docker exec that hung
 docker stop <worker>                           # 2. its emulated /proc files are dead from here on
 
 # The worker must be stopped, and this must print nothing. Otherwise do not go on: reboot the host.
