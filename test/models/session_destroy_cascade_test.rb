@@ -74,6 +74,8 @@ class SessionDestroyCascadeTest < ActiveSupport::TestCase
     [ "session_conversation_texts", "session_id", :cascade ],
     [ "session_event_subscriptions", "session_id", :cascade ],
     [ "session_events", "session_id", :cascade ],
+    [ "session_handoffs", "from_session_id", :cascade ],
+    [ "session_handoffs", "session_id", :cascade ],
     # Cascade: an experimental-setting label describes one session's run and is
     # meaningless without it. Unlike a usage row it records no money spent, so
     # there is nothing to preserve past the session itself.

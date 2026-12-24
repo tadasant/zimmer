@@ -12,7 +12,10 @@ module Supervisor
 
       prediction = McpServerPrediction.create!(session: sessions(:running), given_servers: [ "notion" ])
 
-      [ supervisor_mcp_server_predictions_url, supervisor_mcp_server_prediction_url(prediction), supervisor_decision_model_settings_url, supervisor_decision_model_setting_url(setting),
+      handoff = SessionHandoff.create!(session: sessions(:running), from_session: sessions(:waiting))
+
+      [ supervisor_session_handoffs_url, supervisor_session_handoff_url(handoff),
+        supervisor_mcp_server_predictions_url, supervisor_mcp_server_prediction_url(prediction), supervisor_decision_model_settings_url, supervisor_decision_model_setting_url(setting),
         supervisor_decision_model_calls_url, supervisor_decision_model_call_url(primary), supervisor_decision_model_call_url(challenger) ].each do |url|
         get url
         assert_response :success, url
