@@ -10176,7 +10176,7 @@ class AgentSessionJobTest < ActiveJob::TestCase
     assert_equal ReleaseCutoff.explanation, @session.metadata["mcp_degraded_servers"].sole["reason"]
     assert_not_equal "mcp_retry", @session.metadata["paused_by"]
     assert_match(/'good-eggs' cannot start: no version that fits/, @session.logs.pluck(:content).join("\n"))
-    assert_includes job.send(:build_degraded_mcp_block, @session), "good-eggs — no version of it"
+    assert_includes job.send(:build_degraded_mcp_block, @session), "good-eggs — no version that fits"
   end
 
   test "check_and_handle_mcp_failure degrades only the server whose credentials were rejected and retries the one that co-failed" do
