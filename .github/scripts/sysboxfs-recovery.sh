@@ -84,7 +84,9 @@ wait_for_nested() {
   done
   echo "::error::the nested dockerd did not come up"
   docker logs --tail 20 zimmer-worker || true
-  docker cp zimmer-worker:/tmp/dockerd.log - | tail -20 || true
+  docker top zimmer-worker -eo pid,ppid,stat,wchan:30,args || true
+  docker exec zimmer-worker tail -20 /tmp/dockerd.log || true
+  sudo journalctl -u sysbox-fs --no-pager -o cat | grep -v reaper | tail -30 || true
   exit 1
 }
 
