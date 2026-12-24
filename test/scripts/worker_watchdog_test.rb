@@ -341,7 +341,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
   end
 
   test "progress during the last look, or a connection that drains, calls it off" do
-    { "progress" => %(printf 'voluntary_ctxt_switches:\t9\n' >"$BOX/proc/900/task/900/status"),
+    { "progress" => %(printf 'voluntary_ctxt_switches:\t%s\n' $RANDOM$RANDOM >"$BOX/proc/900/task/900/status"),
       "drained" => %(echo 0 >"$BOX/fuse/65/waiting") }.each do |what, change|
       hang
       File.write("#{@box}/between", change)

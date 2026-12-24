@@ -99,7 +99,7 @@ hang() {
 }
 
 # An agent that was live when it happened, blocked like the ones on 2026-12-15.
-blocked_agent() { docker exec -d zimmer-worker cat /proc/uptime; }
+blocked_agent() { timeout 10 docker exec -d zimmer-worker cat /proc/uptime || true; }
 
 # until_outcome <outcome> <seconds>: check once every ten seconds until a page says so.
 until_outcome() {
@@ -125,10 +125,7 @@ exec sudo bash -c "${!#}"
 SSH
 chmod +x "$work/ssh"
 docker pull -q busybox >/dev/null
-docker run -d --name zimmer-web busybox sleep infinity >/dev/null
-docker exec zimmer-web sh -c 'mkdir -p /bin/bin && printf "#!/bin/sh\ncat >>/tmp/pages\n" >/bin/rails && chmod +x /bin/rails && ln -s /bin/rails /bin/bin/rails'
-docker rm -f zimmer-web >/dev/null
-# `docker exec <web> bin/rails` is relative, so the stand-in needs the same layout.
+# The watchdog runs `docker exec <web> bin/rails`, so the stand-in has one, relative to /app.
 docker run -d --name zimmer-web -w /app busybox sh -c \
   'mkdir -p /app/bin && printf "#!/bin/sh\ncat >>/tmp/pages\necho >>/tmp/pages\n" >/app/bin/rails && chmod +x /app/bin/rails && exec sleep 100000' >/dev/null
 PATH="$work:$PATH" ZIMMER_WATCHDOG_RECOVER=0 ZIMMER_WATCHDOG_FS_RECOVER=1 \
@@ -172,6 +169,7 @@ if [ "$HANG" = "stopped" ]; then
   deadline=$((SECONDS + 4 * AFTER))
   while [ "$SECONDS" -lt "$deadline" ]; do check; sleep 5; done
   finish_load
+  sleep 1
   sudo kill -CONT "$pid"
   show 40
   # The control: unless the checks did fail, this says nothing about what stopped a recovery.
@@ -228,14 +226,15 @@ if [ "$HANG" = "stopped" ]; then
   echo "--- cut-short: the recovery is killed once the worker is down"
   settle 1
   hang
-  for _ in $(seq 30); do
+  deadline=$((SECONDS + 300))
+  while [ "$SECONDS" -lt "$deadline" ]; do
     sudo systemctl start --no-block "$UNIT.service"
-    for _ in $(seq 40); do
-      sudo systemctl is-active --quiet "$UNIT.service" || systemctl show -p ActiveState --value "$UNIT.service" | grep -q activating || break
+    sleep 1
+    while [ "$(systemctl show -p ActiveState --value "$UNIT.service")" = "activating" ]; do
       if [ "$(docker inspect -f '{{.State.Running}}' zimmer-worker)" = "false" ]; then break 2; fi
-      sleep 0.5
+      sleep 0.2
     done
-    sleep 3
+    sleep 5
   done
   sudo systemctl kill -s KILL "$UNIT.service" || true
   sleep 2
