@@ -320,7 +320,7 @@ class Sessions::ForceTurnStartTest < ActiveSupport::TestCase
       preview = Sessions::ForceTurnStart.preview(session)
       assert preview.available?, preview.message
       assert_equal 2, preview.slots
-      assert_match(/1 of the 3 threads is kept for turns a person is waiting on.*one of the other 2/, preview.reservation_note)
+      assert_match(/1 of the 3 threads is kept for turns a person is waiting on.*only the other 2/, preview.reservation_note)
 
       assert_equal newest.id, Sessions::ForceTurnStart.call(session).victim&.id
     end

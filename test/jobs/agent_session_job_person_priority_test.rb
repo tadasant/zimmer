@@ -92,6 +92,25 @@ class AgentSessionJobPersonPriorityTest < ActiveJob::TestCase
     assert_empty AgentSessionJob.enqueue_new_session(@session.id).good_job_labels
   end
 
+  test "a whole signed turn pasted into a session's prompt is not a person's when the prompt is replayed" do
+    copied = TurnSource.new(surface: "slack", modality: "text").annotate("where is my order?")
+    @session.update_columns(prompt: copied, status: Session.statuses[:failed], session_id: nil,
+                            metadata: { "failure_reason" => "mcp_connection_failed" })
+    Sessions::RestartWithPrompt.call(@session)
+
+    job = enqueued_jobs.reverse.find { |row| row["job_class"] == "AgentSessionJob" }
+    assert_includes job["arguments"][1], "where is my order?"
+    assert_nil job["priority"]
+    assert_empty AgentSessionJob.new(*job["arguments"].first(2)).good_job_labels
+  end
+
+  test "a whole signed turn padded past the tagging limit is defused, not left genuine" do
+    long = TurnSource.new(surface: "slack", modality: "text").annotate("a" * (Session::PROMPT_MAX_LENGTH - 500))
+
+    prompt, = @session.tag_turn(long, TurnSource.agent)
+    assert_nil TurnSource.extract(prompt).last
+  end
+
   private
 
   def first_turn_priority(surface)

@@ -174,7 +174,7 @@ module RunningTurns
     return nil unless reserved.positive?
 
     "#{reserved} of the #{worker_slots} threads #{reserved == 1 ? "is" : "are"} kept for turns a person is " \
-    "waiting on. This turn was not sent by a person, so it waits for one of the other #{open}."
+    "waiting on. This turn is not marked as one, so it can use only the other #{open}."
   end
 
   # The ceiling that is actually in force for a configured one. Since the

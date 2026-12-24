@@ -55,6 +55,10 @@ class EnqueuedMessageProcessorService
   # turn had simply run longer. Every other caller — the post-pause drain, recovery,
   # an interrupt — enqueues at the message's own priority.
   #
+  # The exception is a thread reserved for people (ConnectionBudget.agents_reserved_threads).
+  # A machine-written message handed off by a person's turn cannot take that one, so it
+  # waits for an unreserved thread, still at this priority.
+  #
   # The priority stays on the row for its lifetime, so a `retry_on` re-run of the same
   # job, or a deploy-interrupted row GoodJob re-runs, keeps its place ahead of the
   # lane too. Both are rare and each is a single turn.

@@ -5935,7 +5935,9 @@ class AgentSessionJob < ApplicationJob
     # Re-send the original prompt since MCP failures happen before the agent
     # processes it. Fall back to SYSTEM_RECOVERY if prompt is missing.
     require "automated_prompts"
-    retry_prompt = session.prompt.presence || AutomatedPrompts::SYSTEM_RECOVERY
+    # Neutralized because the stored prompt is words, never a note Zimmer wrote: a signed
+    # turn pasted into it whole would otherwise verify and queue as a person's.
+    retry_prompt = TurnSource.neutralize(session.prompt).presence || AutomatedPrompts::SYSTEM_RECOVERY
     AgentSessionJob.set(wait: delay.seconds).perform_later(
       session.id,
       retry_prompt

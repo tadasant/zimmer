@@ -11,8 +11,8 @@ require "good_job/job_performer"
 # labelled ConnectionBudget::PERSON_TURN_LABEL. Every other pool is untouched, and with no
 # reservation there is no such pool.
 #
-# If GoodJob changes shape under this, the pool reads a queue nothing is enqueued on: its
-# threads sit idle and every turn still runs on the others.
+# This leans on GoodJob's private #job_query. If a GoodJob upgrade renames it, the pool takes
+# every turn and the reservation is gone, though nothing is stranded.
 # test/integration/agents_reserved_threads_test.rb fails then.
 module PersonTurnPool
   def initialize(queue_string, **)
@@ -36,7 +36,8 @@ module PersonTurnPool
   # An announcement carries a queue name and no labels, so machine-written turns wake this
   # pool too, for a look that finds nothing. A person's turn announced during that look
   # finds no idle thread and would wait for the next poll, ten seconds at worst. So a look
-  # that finds nothing is repeated if the pool was offered work while it ran.
+  # that finds nothing is repeated if the pool was offered work while it ran. What is left
+  # is the instant between the last check here and GoodJob counting the thread as idle.
   def next(&)
     return super unless @person_turns_only
 

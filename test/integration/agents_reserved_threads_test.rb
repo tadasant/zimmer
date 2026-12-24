@@ -12,26 +12,12 @@ require "test_helper"
 class AgentsReservedThreadsTest < ActiveSupport::TestCase
   self.use_transactional_tests = false
 
-  # A turn that records its session and waits.
-  module HeldTurn
-    class << self
-      attr_accessor :current
-
-      def start
-        self.current = { started: Queue.new, gates: Concurrent::Map.new }
-      end
-    end
-
-    def perform(session_id, *, **)
-      held = HeldTurn.current
-      return super if held.nil?
-
-      gate = held[:gates].compute_if_absent(session_id) { Queue.new }
-      held[:started] << session_id
-      gate.pop
-    end
+  # What stands in for a turn: it records its session and waits.
+  HELD_TURN = ->(session_id, turns) do
+    gate = turns[:gates].compute_if_absent(session_id) { Queue.new }
+    turns[:started] << session_id
+    gate.pop
   end
-  AgentSessionJob.prepend(HeldTurn)
 
   PERSON = TurnSource.new(surface: "slack", modality: "text")
   ENV_KEYS = %w[GOOD_JOB_AGENTS_THREADS GOOD_JOB_AGENTS_RESERVED_THREADS].freeze
@@ -39,14 +25,18 @@ class AgentsReservedThreadsTest < ActiveSupport::TestCase
   setup do
     clear_queue
     @previous_env = ENV.to_h.slice(*ENV_KEYS)
-    @turns = HeldTurn.start
+    @turns = turns = { started: Queue.new, gates: Concurrent::Map.new }
+    # Replaced and put back rather than prepended to: the class is shared with every other
+    # test in the process, and some of them read #perform's own signature.
+    @perform = AgentSessionJob.instance_method(:perform)
+    AgentSessionJob.define_method(:perform) { |session_id, *, **| HELD_TURN.call(session_id, turns) }
     @adapter = GoodJob::Adapter.new(execution_mode: :external)
     @next_session = 0
   end
 
   teardown do
     stop_worker
-    HeldTurn.current = nil
+    AgentSessionJob.define_method(:perform, @perform)
     ENV_KEYS.each { |key| ENV.delete(key) }
     @previous_env.each { |key, value| ENV[key] = value }
     clear_queue
@@ -180,6 +170,21 @@ class AgentsReservedThreadsTest < ActiveSupport::TestCase
     @capsule.start
     notifier = @capsule.instance_variable_get(:@notifier)
     assert notifier.listening?(timeout: 10), "the capsule never started listening"
+    wait_until_idle if rows.none?
+  end
+
+  # A starting pool looks at the queue once on its own. GoodJob drops an announcement that
+  # finds its last idle thread busy with that look, and with polling off nothing picks the
+  # row up later.
+  def wait_until_idle
+    idle_reads = 0
+    Timeout.timeout(10) do
+      until idle_reads == 4
+        schedulers = @capsule.instance_variable_get(:@multi_scheduler).stats[:schedulers]
+        idle_reads = schedulers.all? { |pool| pool[:active_threads].zero? } ? idle_reads + 1 : 0
+        sleep 0.05
+      end
+    end
   end
 
   def stop_worker

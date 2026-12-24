@@ -161,7 +161,9 @@ module Sessions
       @session.resume!
 
       prompt = if use_initial_prompt
-        @session.prompt
+        # The stored prompt is words, never a note Zimmer wrote, so a signed turn pasted
+        # into it whole must not be read as one.
+        TurnSource.neutralize(@session.prompt)
       else
         undelivered || AutomatedPrompts::SYSTEM_RECOVERY
       end

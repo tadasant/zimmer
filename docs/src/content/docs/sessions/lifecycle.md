@@ -106,7 +106,10 @@ It shortens the wait and does not remove it:
 - **A person's long turn holds a reserved thread for as long as it runs.** Once every thread is held,
   the next person waits as before. Reserve for how many people's turns overlap.
 - **Machine-written turns wait longer.** They have fewer threads, and one can queue while a reserved
-  thread is idle. The queued-for-a-worker banner says so when that is why.
+  thread is idle. The queued-for-a-worker banner on such a turn says how many threads it can use.
+- **A machine's message queued behind a person's turn may not keep its thread.** If that turn was on a
+  reserved thread, the [handoff](#a-queued-message-keeps-the-thread-it-was-handed-off-on) waits for
+  the next unreserved one, ahead of the other turns in line.
 - **Work a person's turn starts is not a person's.** A session that a Slack-started router spawns
   queues with the machine-written turns.
 - **A ceiling above the unreserved threads stops binding on machine work alone.** The spot cap and

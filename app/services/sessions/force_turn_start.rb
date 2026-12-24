@@ -339,6 +339,11 @@ module Sessions
     end
 
     # The threads the turn being forced can run on, which is what "full" is asked of.
+    #
+    # For a machine-written turn that can read full too early, since {#occupancy} counts
+    # people's turns on reserved threads as well and nothing says which those are. It would
+    # take an unreserved thread standing free beside a turn queued for it, which lasts until
+    # that thread's next look at the queue.
     def open_slots = RunningTurns.slots_open_to(queued_job)
 
     def reserved_from_this_turn? = open_slots < RunningTurns.worker_slots
