@@ -115,8 +115,13 @@ class ApnsService
     @logger = Rails.logger
   end
 
-  # @return [Hash] :sent, :failed, :disabled counts, or `skipped: true` when unconfigured
+  # @return [Hash] :sent, :failed, :disabled counts, or `skipped: true` when unconfigured or push is off
   def send_to_all(title:, body:, url: nil, data: {})
+    unless AppSetting.push_notifications_enabled?
+      @logger.info("[apns] push notifications are off; no iOS push sent")
+      return { sent: 0, failed: 0, disabled: 0, skipped: true }
+    end
+
     missing = @config.configured? ? [] : @config.missing
     recording { Apns::DeliveryReport.record_configuration(missing: missing) }
     if missing.any?

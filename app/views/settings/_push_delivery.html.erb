@@ -1,0 +1,32 @@
+<%# The deployment-wide push switch, and whether the operator DMs that replace it can be sent. %>
+<% enabled = AppSetting.push_notifications_enabled? %>
+<% blocker = OperatorDmDelivery.blocker %>
+<% last_dm = OperatorDm.latest %>
+<div class="px-4 py-5 sm:px-6 border-b border-gray-200">
+  <%= form_with url: app_settings_path, method: :patch, data: { turbo: false } do %>
+    <%= render "settings/experimental_toggle",
+          title: "Push delivery",
+          description: "Web and iPhone push, for every session. Off, Zimmer sends you a Slack DM when a session " \
+                       "fails or an approval is waiting, and agents are told to DM you when they need you. " \
+                       "The Notifications page works either way.",
+          param_name: "app_setting[push_notifications_enabled]",
+          dom_id: "app_setting_push_notifications_enabled",
+          on: enabled,
+          default_on: AppSetting.push_notifications_default,
+          first: true %>
+  <% end %>
+  <dl class="mt-2 text-sm" data-testid="operator-dm-status">
+    <dt class="font-medium text-gray-900">Slack DMs</dt>
+    <dd class="mt-1 break-words <%= blocker && !enabled ? "text-red-700" : "text-gray-500" %>">
+      <%= blocker ? "Cannot be sent. #{blocker}" : "DMs go to #{User.admin.display_name}." %>
+    </dd>
+    <dd class="mt-1 break-words <%= last_dm && %w[failed unconfirmed].include?(last_dm.status) ? "text-amber-700" : "text-gray-500" %>">
+      <% if last_dm %>
+        Last one: <%= { "sent" => "sent", "failed" => "not sent", "unconfirmed" => "may not have arrived", "sending" => "being sent" }.fetch(last_dm.status) %>,
+        <%= last_dm.attempted_at.utc.strftime("%Y-%m-%d %H:%M UTC") %><%= ". #{last_dm.error}" if last_dm.error.present? %>
+      <% else %>
+        None sent yet.
+      <% end %>
+    </dd>
+  </dl>
+</div>

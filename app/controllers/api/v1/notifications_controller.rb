@@ -94,6 +94,9 @@ class Api::V1::NotificationsController < Api::BaseController
   #
   # Queued is not accepted: `iphone_push` says how Apple answered the pushes before
   # this one (Apns::DeliveryReport), and is null when that could not be read.
+  #
+  # 409 while push notifications are off (AppSetting.push_notifications_enabled?): nothing
+  # is queued.
   def push
     unless params[:session_id].present?
       render_api_error("Missing parameter", "session_id is required", status: :unprocessable_entity)
@@ -106,6 +109,10 @@ class Api::V1::NotificationsController < Api::BaseController
     end
 
     session = Session.locate!(params[:session_id])
+
+    unless AppSetting.push_notifications_enabled?
+      return render_api_error("Push notifications are off", Mcp::Tools::SendPushNotification::PUSH_IS_OFF, status: :conflict)
+    end
 
     SendPushNotificationJob.perform_later(session.id, :custom_message, params[:message])
 

@@ -233,7 +233,7 @@ narrowed variants of the full tool, with the same name and the same action bodie
 | `quick_search_sessions` | `LiveModeSearchSessions`. Searches titles and metadata only, always includes archived sessions, always `match: "all_words"`, and returns short rows. There is no `search_contents`. |
 | `get_session` | As it is. |
 | `action_session` | `LiveModeActionSession`. `follow_up` (with `force_immediate`, and no goal or sync), `archive` (never forced), `unarchive` and `set_carplay_fit`. |
-| `send_push_notification` | As it is. It answers "queued", with how recent iPhone pushes fared. |
+| `send_push_notification` | As it is, and only while [push is on](/operate/reaching-the-operator/). It answers "queued", with how recent iPhone pushes fared. |
 
 The bridge reads the group off the catalog entry's URL in-process, so the live model cannot write
 its own `?tool_groups=`. Everywhere else a tool group is only a scoping boundary, because the fleet

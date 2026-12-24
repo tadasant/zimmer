@@ -2267,6 +2267,11 @@ class Session < ApplicationRecord
     failure_reason.present? && PRE_PROMPT_FAILURE_REASONS.include?(failure_reason)
   end
 
+  # Why the session is coming to rest with no agent to say so. Set by the code about to
+  # announce such a stop, so the announcement knows nobody but Zimmer can report it. In
+  # memory on purpose: the recorded `failure_reason` can outlive the turn that earned it.
+  attr_accessor :stopped_without_agent
+
   # Whether this session is parked in the action queue because a turn raised
   # before the agent ever started and took an undelivered prompt with it.
   #

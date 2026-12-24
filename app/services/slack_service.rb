@@ -464,7 +464,8 @@ class SlackService
 
     # retry_server_errors: false hands a server-side error straight back as a
     # TransientError, for a call that is not safe to repeat.
-    # retry_timeouts: false does the same for a timeout, which may come after the request landed.
+    # retry_timeouts: false does the same for any network failure (a timeout, a dropped
+    # connection, a 5xx), which may come after the request landed.
     def with_error_handling(retry_server_errors: true, retry_timeouts: true)
       retries = 0
 
@@ -506,7 +507,9 @@ class SlackService
         # Don't retry API errors (invalid channel, permission denied, etc.)
         raise ApiError.new("Slack API error: #{e.message}", code: e.message)
       rescue Faraday::Error => e
-        raise TransientError, "Timed out communicating with Slack: #{e.message}" if !retry_timeouts && e.is_a?(Faraday::TimeoutError)
+        # slack-ruby-client wraps a timeout, a dropped connection and a 5xx alike in its own
+        # Faraday::Error subclasses, and any of them may come after Slack took the request.
+        raise TransientError, "No clear answer from Slack: #{e.message}" unless retry_timeouts
 
         # Retry transient network errors (timeouts, connection failures, server errors)
         # with exponential backoff, so a genuinely-down endpoint is not hit at a

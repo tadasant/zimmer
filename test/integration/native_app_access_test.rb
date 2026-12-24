@@ -610,4 +610,16 @@ class NativeAppAccessTest < ActionDispatch::IntegrationTest
   def build_zimmer_session(**attrs)
     Session.create!({ git_root: "https://github.com/tadasant/zimmer.git", branch: "main", prompt: "p" }.merge(attrs))
   end
+
+  test "the push switch is read and written over app_settings, and null returns it to the default" do
+    headers = { "X-API-Key" => API_KEY }
+    read = -> { JSON.parse(response.body).dig("app_settings", "push_notifications") }
+
+    patch "/api/v1/app_settings", params: { app_settings: { push_notifications_enabled: false } }, headers: headers, as: :json
+    assert_response :success
+    assert_equal [ false, false, true ], read.call.values_at("enabled", "stored", "default")
+
+    patch "/api/v1/app_settings", params: { app_settings: { push_notifications_enabled: nil } }, headers: headers, as: :json
+    assert_equal [ true, nil ], read.call.values_at("enabled", "stored")
+  end
 end

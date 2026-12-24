@@ -218,4 +218,23 @@ class SettingsControllerTest < ActionDispatch::IntegrationTest
       { controller: "settings", action: "show" }
     )
   end
+
+  test "push can be turned off and on for the whole deployment, and the page says where DMs go" do
+    SlackService.stubs(:configured?).returns(true)
+    User.admin.update!(slack_user_ids: [ "UTESTOPERATOR" ])
+    get settings_path
+    assert_select "#app_setting_push_notifications_enabled[checked]"
+    assert_select "[data-testid=operator-dm-status]", text: /DMs go to Tadas.*None sent yet/m
+
+    patch app_settings_path, params: { app_setting: { push_notifications_enabled: "0" } }
+    assert_not AppSetting.push_notifications_enabled?
+    User.admin.update!(slack_user_ids: [])
+    OperatorDm.create!(kind: "agent", dedup_key: "k", status: "failed", error: "no ID", attempted_at: Time.current)
+    get settings_path
+    assert_select "#app_setting_push_notifications_enabled:not([checked])"
+    assert_select "[data-testid=operator-dm-status]", text: /Cannot be sent.*no Slack user ID.*Last one: not sent.*no ID/m
+
+    patch app_settings_path, params: { app_setting: { default_runtime: "", default_model: "" } }
+    assert_not AppSetting.push_notifications_enabled?, "another form must not touch it"
+  end
 end

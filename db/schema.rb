@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_221500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_225500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -181,6 +181,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_221500) do
     t.integer "warm_clone_pool_size"
     t.integer "warm_clone_pool_max_clones"
     t.boolean "mcp_server_prediction_enabled", default: false, null: false
+    t.boolean "push_notifications_enabled"
   end
 
   create_table "board_categories", force: :cascade do |t|
@@ -1257,6 +1258,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_221500) do
     t.index ["key"], name: "index_operating_cost_vendors_on_key", unique: true
   end
 
+  create_table "operator_dms", force: :cascade do |t|
+    t.bigint "session_id"
+    t.string "kind", null: false
+    t.string "dedup_key", null: false
+    t.string "status", null: false
+    t.string "error"
+    t.datetime "attempted_at", null: false
+    t.datetime "sent_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["attempted_at"], name: "index_operator_dms_on_attempted_at"
+    t.index ["dedup_key"], name: "index_operator_dms_on_dedup_key", unique: true
+    t.index ["session_id"], name: "index_operator_dms_on_session_id"
+  end
+
   create_table "outcome_analyses", force: :cascade do |t|
     t.bigint "session_id", null: false
     t.bigint "analyzer_session_id"
@@ -2103,6 +2119,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_221500) do
   add_foreign_key "operating_cost_monthly_allocations", "operating_cost_functionalities", column: "functionality_id", on_delete: :nullify
   add_foreign_key "operating_cost_observations", "operating_cost_accounts", column: "account_id", on_delete: :cascade
   add_foreign_key "operating_cost_subscriptions", "operating_cost_accounts", column: "account_id", on_delete: :cascade
+  add_foreign_key "operator_dms", "sessions", on_delete: :cascade
   add_foreign_key "outcome_analyses", "sessions", column: "analyzer_session_id", on_delete: :nullify
   add_foreign_key "outcome_analyses", "sessions", on_delete: :cascade
   add_foreign_key "outcome_analysis_batch_items", "outcome_analysis_batches", on_delete: :cascade

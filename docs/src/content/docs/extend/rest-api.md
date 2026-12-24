@@ -60,7 +60,7 @@ when it names none), and only when the token's grant belongs to the built-in cli
 | `GET /api/v1/sessions/:id/elicitations`, `PATCH /api/v1/elicitations/:id/respond` | list a session's open prompts; answer one only on a grant that acts as you (403 otherwise) — not create or poll |
 | `GET /api/v1/configs`, `/mcp_servers`, `/skills`, `/hooks`, `/plugins`, `/model_catalog_entries` | read the catalogs |
 | `GET /api/v1/me`, `/api/v1/oauth_grants`, `/api/v1/api_keys`, `POST /api/v1/sign_out_everywhere` | read who it is and both lists on any grant; revoke or re-level a connection, mint, revoke or restore a key, and sign out everywhere only on a grant that acts as you — an API key is refused every write ([the auth boundary](#the-auth-boundary-who-you-are-connections-and-keys)) |
-| `/api/v1/app_settings` | read, and write the session defaults, the experimental toggles, the decision models and the pre-warming sizes (bounded unless the grant acts as you); the MCP Apps switch and its allowlist only on a grant that acts as you (403 otherwise) |
+| `/api/v1/app_settings` | read, and write the session defaults, the experimental toggles, the push switch, the decision models and the pre-warming sizes (bounded unless the grant acts as you); the MCP Apps switch and its allowlist only on a grant that acts as you (403 otherwise) |
 
 A token issued to any other OAuth client, the app's token on an action its controller does not name,
 or on any other controller, gets the same 401 as a bad key. The
@@ -1607,7 +1607,8 @@ Both are reads, on an API key or the app's sign-in.
 sent, when this answers. `iphone_push` is `{state, message, last_accepted_at, last_refusal}`, how Apple
 answered the pushes before it: `state` is `accepted`, `refused`, `credentials_refused`, `untried`,
 `no_phones` or `not_configured`. It is `null` when that could not be read. See
-[Push notifications](/extend/ios-app/#push-notifications).
+[Push notifications](/extend/ios-app/#push-notifications). While push is
+[turned off](/operate/reaching-the-operator/) it answers 409 and queues nothing.
 
 `POST /apns_devices` (`token` hex, `environment` `sandbox`|`production`, `device_name`, `app_version`)
 → 201 `{apns_device}` · `DELETE /apns_devices/:token` → 204 · `POST /apns_devices/failure` (`stage`
@@ -1953,7 +1954,7 @@ row but are the fleet's quota posture, read with `get_spot_policy`.
 
 | Endpoint | |
 | --- | --- |
-| `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps, decision_models, prewarming}}` |
+| `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps, decision_models, push_notifications, prewarming}}` |
 | `PATCH /app_settings` | Change any subset; only the keys sent are touched. Answers as `GET` does, after the save |
 
 `session_defaults` is `{runtime, model, runtime_overridden, model_overridden, built_in: {runtime,
@@ -1965,6 +1966,10 @@ title}]}`; the allowlist can only name an eligible server, and anything else sen
 than refused, as the page drops it. `prewarming` is `{knobs, recent_decisions}`: one `{key, label,
 value, source, stored, env, env_value, default, min, max}` per knob (`source` is `setting`, `env` or
 `default`), and the five newest rows of the pre-warming decision ledger.
+
+`push_notifications` is `{enabled, stored, default, operator_dm_blocker}`; `PATCH` takes
+`push_notifications_enabled` (`null` returns it to the deployment's default). See
+[Reaching the operator](/operate/reaching-the-operator/).
 
 The `PATCH` body is `{app_settings: {default_runtime, default_model, experimental: {"<key>": bool},
 mcp_apps_enabled, mcp_apps_allowed_servers: [names], decision_model: {...}}}`, every key optional. An empty

@@ -1232,7 +1232,8 @@ module Mcp
           "",
           "- **Session ID:** #{session.id}",
           "- **Title:** #{session.title}",
-          "- **Push Notifications:** #{session.push_notifications_enabled ? 'Enabled' : 'Disabled'}"
+          "- **Push Notifications:** #{session.push_notifications_enabled ? 'Enabled' : 'Disabled'}" \
+          "#{' (push is turned off for this whole Zimmer, so this puts a row on /notifications and pushes nothing)' if session.push_notifications_enabled && !AppSetting.push_notifications_enabled?}"
         ].join("\n")
       end
 

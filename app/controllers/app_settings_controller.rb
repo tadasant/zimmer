@@ -54,6 +54,10 @@ class AppSettingsController < ApplicationController
       setting.mcp_apps_enabled = ActiveModel::Type::Boolean.new.cast(app_params[:mcp_apps_enabled])
     end
 
+    if app_params.key?(:push_notifications_enabled)
+      setting.push_notifications_enabled = ActiveModel::Type::Boolean.new.cast(app_params[:push_notifications_enabled])
+    end
+
     if app_params.key?(:mcp_apps_allowed_servers)
       submitted = Array(app_params[:mcp_apps_allowed_servers]).map(&:to_s).reject(&:blank?)
       setting.mcp_apps_allowed_servers = McpApps::Policy.sanitize_allowlist(submitted)

@@ -248,4 +248,11 @@ class WebPushServiceTest < ActiveSupport::TestCase
     assert_equal 2, result[:expired]
     assert_equal 0, PushSubscription.count
   end
+
+  test "send_to_all sends nothing while push notifications are off" do
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    WebpushConfig.stubs(:configured?).returns(true)
+    @mock_webpush.expects(:payload_send).never
+    assert @service.send_to_all(title: "t", body: "b")[:skipped]
+  end
 end

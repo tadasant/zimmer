@@ -17,6 +17,7 @@ module Mcp
         set_session_defaults
         set_experimental_setting
         set_decision_model
+        set_push_notifications
       ].freeze
 
       # Named on the audit line AppSetting writes for every settings change, so a
@@ -58,6 +59,10 @@ module Mcp
           confidence the primary model's answer must reach, stored for that model only). A provider
           whose key does not resolve is refused. `get_app_settings` lists the features and their models.
 
+        - **set_push_notifications**: Turn web and iPhone push on or off for the whole deployment
+          (requires `enabled`). Off, Zimmer DMs the operator on Slack about failed sessions and
+          pending approvals, and sessions are told to use `send_operator_dm` for the rest.
+
         Every change is echoed back as before → after, and recorded on an `[AppSettings]` audit log
         line naming this tool, the action and the calling session. A call that sets a value to what
         it already is changes nothing and says so.
@@ -93,7 +98,7 @@ module Mcp
           },
           enabled: {
             type: "boolean",
-            description: "set_experimental_setting: whether the toggle is on."
+            description: "set_experimental_setting, set_push_notifications: whether it is on."
           },
           feature: {
             type: "string",
@@ -133,6 +138,7 @@ module Mcp
         when "set_session_defaults" then set_session_defaults(args)
         when "set_experimental_setting" then set_experimental_setting(args)
         when "set_decision_model" then set_decision_model(args)
+        when "set_push_notifications" then set_push_notifications(args)
         end
       end
 
@@ -201,6 +207,23 @@ module Mcp
         "#{experimental.title} (`#{experimental.key}`) is now **#{on_off(enabled)}** (was #{on_off(before)}; " \
           "shipped default #{on_off(default)}). Sessions spawned from now on run with it #{on_off(enabled)}, " \
           "and are tagged that way for the Token Spend page."
+      end
+
+      def set_push_notifications(args)
+        raise ToolError, "Missing required parameter: enabled" if args["enabled"].nil?
+
+        enabled = ActiveModel::Type::Boolean.new.cast(args["enabled"])
+        before = AppSetting.push_notifications_enabled?
+        return "Push notifications are already **#{on_off(enabled)}** — nothing changed." if enabled == before
+
+        setting = AppSetting.editable
+        setting.policy_change_source = change_source("set_push_notifications")
+        setting.push_notifications_enabled = enabled
+        raise ToolError, "Setting not saved: #{setting.errors.full_messages.join(', ')}" unless setting.save
+
+        blocker = OperatorDmDelivery.blocker unless enabled
+        "Push notifications are now **#{on_off(enabled)}** (was #{on_off(before)})." \
+          "#{" ⚠️ Operator DMs, which take their place, cannot be sent: #{blocker}" if blocker}"
       end
 
       def session_defaults_phrase(setting)

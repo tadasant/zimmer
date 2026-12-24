@@ -7552,6 +7552,9 @@ Also:
   `RESET_TIME = 60`). A polled "Live updates paused" banner says so while it lasts, but the updates
   dropped during the window are gone — the page catches up on its next reload, not retroactively.
   ([#86](https://github.com/tadasant/zimmer/issues/86))
+- While [push is off](/operate/reaching-the-operator/), an ordinary `needs_input` alerts nobody unless
+  the agent sends the DM it is told to send. Zimmer does not check that it did. A DM sent and never
+  confirmed by Slack is not retried, so it can be lost.
 - Push notifications don't work on anything without the Push API (iOS Safari outside standalone PWA).
 - Reopening the installed PWA no longer reloads the page — Zimmer backfills the regions broadcasts
   target instead of navigating (see [Lifecycle](/sessions/lifecycle/#the-reopen-backfill)) — but

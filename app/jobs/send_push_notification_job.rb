@@ -24,6 +24,14 @@
 #                       the body and its id as the transition_marker, so each
 #                       prompt gets exactly one Notification row and one push.
 #
+# While push is off (AppSetting.push_notifications_enabled?):
+#   The Notification row and the badge are unchanged, and nothing is pushed. The operator
+#   gets a Slack DM instead (OperatorDmDelivery) for the stops no agent can report:
+#   session_failed, elicitation_pending, a custom_message (only Zimmer itself enqueues one
+#   then), and a needs_input that carries a custom_message, which is how the state machine
+#   marks a stop with no agent to report it. An ordinary needs_input is the agent's
+#   own to report, with `send_operator_dm`, and session_complete needs nobody.
+#
 # Debouncing:
 #   needs_input notifications are typically scheduled with a wait (e.g., 60s).
 #   The transition_marker is the value of session.custom_metadata["needs_input_count"]
@@ -36,6 +44,22 @@ class SendPushNotificationJob < ApplicationJob
   # this block from the serialized arguments at enqueue time.
   queue_as do
     arguments.second.to_s == "needs_input" ? :inference : :default
+  end
+
+  # The DM certainly did not go out, and trying again may work.
+  class OperatorDmNotSent < StandardError; end
+
+  # OperatorDmDelivery has already logged each failure, so giving up is quiet.
+  retry_on OperatorDmNotSent, wait: :polynomially_longer, attempts: 5 do |job, error|
+    Rails.logger.warn "[SendPushNotificationJob] Gave up on the operator DM for session #{job.arguments.first}: #{error.message}"
+  end
+
+  # A deploy can end this job between the Notification row and the alert. ApplicationJob
+  # would drop it there. Running it again is safe: with push on, the row stops it; with push
+  # off, OperatorDmDelivery knows whether the DM went. The wait lets the interrupted attempt
+  # go stale, so one cut off mid-post is reported rather than taken for one still running.
+  rescue_from(GoodJob::InterruptError) do
+    retry_job(wait: OperatorDmDelivery::STALE_AFTER * 2)
   end
 
   # Don't retry if session is not found
@@ -67,7 +91,8 @@ class SendPushNotificationJob < ApplicationJob
 
   # @param session_id [Integer] The session to notify about
   # @param notification_type [String, Symbol] Type of notification to send
-  # @param custom_message [String, nil] Custom message body (used with custom_message type)
+  # @param custom_message [String, nil] Custom message body (used with custom_message type).
+  #   On needs_input, why the turn stopped without its agent; read only while push is off.
   # @param transition_marker [Integer, nil] For needs_input: the
   #   needs_input_count value captured at enqueue time. The job no-ops if the
   #   session has transitioned out of needs_input or paused again since (the
@@ -84,6 +109,7 @@ class SendPushNotificationJob < ApplicationJob
     end
 
     session = Session.find(session_id)
+    push = AppSetting.push_notifications_enabled?
 
     if notification_type == "needs_input" && stale_needs_input_transition?(session, transition_marker)
       Rails.logger.info "[SendPushNotificationJob] Skipping stale needs_input notification for session #{session_id} (status=#{session.status}, current_marker=#{session.custom_metadata&.dig('needs_input_count').inspect}, expected=#{transition_marker.inspect})"
@@ -101,6 +127,8 @@ class SendPushNotificationJob < ApplicationJob
     notification, created = find_or_create_notification(session, notification_type, transition_marker)
     unless created
       Rails.logger.info "[SendPushNotificationJob] Skipping duplicate send for session #{session_id} (type=#{notification_type}, marker=#{transition_marker.inspect}); existing notification id=#{notification.id}"
+      # The row does not say the DM went out. OperatorDmDelivery knows, and sends nothing twice.
+      dm_operator(session, notification, custom_message) unless push
       return
     end
 
@@ -108,6 +136,8 @@ class SendPushNotificationJob < ApplicationJob
 
     # Broadcast badge update so any page showing the notification badge updates in real-time
     @broadcast_service.notification_badge(Notification.pending_count)
+
+    return dm_operator(session, notification, custom_message) unless push
 
     payload = build_payload(session, notification_type, custom_message)
 
@@ -126,6 +156,36 @@ class SendPushNotificationJob < ApplicationJob
   end
 
   private
+
+  # The Slack DM that stands in for a push while push is off, once however often this job is
+  # retried. A row with a transition_marker names one event, so it is the key. A row without
+  # one can stand for several events in RECENT_NOTIFICATION_WINDOW, so there the words are:
+  # a second, different failure is told, and a repeat of the first is not.
+  def dm_operator(session, notification, custom_message)
+    type = notification.notification_type
+    return if type == "session_complete"
+    return if type == "needs_input" && custom_message.blank?
+
+    body = dm_body(session, type, custom_message)
+    dedup = if notification.transition_marker
+      { dedup_key: "notification:#{notification.id}" }
+    else
+      { dedup_key: "#{type}:#{session.id}:#{Digest::SHA256.hexdigest(body)}", window: RECENT_NOTIFICATION_WINDOW }
+    end
+
+    result = OperatorDmDelivery.deliver(kind: type, session: session, body: body, **dedup)
+    raise OperatorDmNotSent, result.error if result.retryable
+  end
+
+  # Says what happened, because the DM's heading is only the session's title.
+  def dm_body(session, type, custom_message)
+    case type
+    when "session_failed" then "Failed: #{build_body(session, type)}"
+    when "elicitation_pending" then "Waiting for your approval: #{build_body(session, type, custom_message)}"
+    when "needs_input" then "Stopped, with no agent running: #{custom_message}"
+    else build_body(session, type, custom_message)
+    end
+  end
 
   # The same notification to Zimmer's iOS app, through APNs. Best-effort and
   # independent of the web push: a failure here is logged and never raised, so it

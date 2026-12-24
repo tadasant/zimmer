@@ -29,6 +29,8 @@ module Mcp
           is also recorded on every session as it runs, which is what the Token Spend page compares
           cohorts by.
 
+        - **Push notifications** — whether Zimmer pushes at all, and whether operator DMs can be sent.
+
         Not here either: the MCP Apps master switch and its per-server allowlist, on the same page
         and the same row. Trusting a server to put HTML on an operator's page is a statement only a
         human can make, so it stays on `/settings`.
@@ -55,6 +57,8 @@ module Mcp
           *experimental_lines,
           "",
           *decision_model_lines,
+          "",
+          *push_notification_lines,
           "",
           "Change these with `action_app_settings`. The spot/priority policy on the same row is read " \
           "with `get_spot_policy`, and the pre-warming pool sizes with `get_prewarming_report`."
@@ -112,6 +116,19 @@ module Mcp
         providers = DecisionModels.providers.map { |name, adapter| "`#{name}` (#{adapter.configured? ? 'key set' : "#{adapter::API_KEY_VARIABLE} not set"}; models: #{adapter.models.join(', ')})" }
         lines << "- **Providers:** #{providers.join('; ')}"
         lines
+      end
+
+      def push_notification_lines
+        stored = AppSetting.current(context: "Mcp::Tools::GetAppSettings").push_notifications_enabled
+        last = OperatorDm.latest
+        [
+          "### Push notifications", "",
+          "- **Push:** **#{on_off(AppSetting.push_notifications_enabled?)}** — " \
+          "#{stored.nil? ? "this deployment's default" : "operator override; this deployment's default is #{on_off(AppSetting.push_notifications_default)}"}. " \
+          "Change it with `action_app_settings` `set_push_notifications`.",
+          "- **Operator DMs:** #{OperatorDmDelivery.blocker || "can be sent to #{User.admin.display_name}"}",
+          "- **Last operator DM:** #{last ? [ last.status, last.attempted_at.utc.iso8601, last.error ].compact.join(', ') : 'none yet'}"
+        ]
       end
 
       def on_off(value)

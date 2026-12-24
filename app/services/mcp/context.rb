@@ -115,7 +115,14 @@ module Mcp
     # else, whatever `?tool_groups=` asks for: the groups can narrow it to none
     # (`live_mode` swaps in its prompt-only variant, which is not kept), never widen it.
     def tools
-      @tools ||= begin
+      @tools ||= callable_tools.select(&:offered?)
+    end
+
+    # #tools, plus any a setting has switched off (Tool.offered?). A client lists the tools
+    # once and may call one long after it left the list; it is then answered by the tool,
+    # which says what to use instead, rather than told that no such tool exists.
+    def callable_tools
+      @callable_tools ||= begin
         tools = Registry.tools_for(@tool_groups, self_session_scope: self_session_scope)
         quick_router_only? ? tools.select { |tool| tool == Tools::QuickRouter } : tools
       end

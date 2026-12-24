@@ -192,9 +192,14 @@ class AppSetting < ApplicationRecord
     mcp_server_prediction_enabled
     slack_fast_route_deliver_enabled
     extension_states
+    push_notifications_enabled
     mcp_apps_enabled
     mcp_apps_allowed_servers
   ].freeze
+
+  # What this deployment does about push while nobody has set it on the Settings page.
+  # Unset or unrecognised is on.
+  PUSH_NOTIFICATIONS_ENV_KEY = "ZIMMER_PUSH_NOTIFICATIONS_ENABLED"
 
   # What #policy_change_source says when nobody set one. A write with no named
   # surface is still recorded — an unattributed change is the one you most want
@@ -326,6 +331,11 @@ class AppSetting < ApplicationRecord
       DEFAULT_SLACK_FAST_ROUTE_DELIVER_ENABLED
     end
     alias_method :slack_fast_route_deliver_enabled?, :slack_fast_route_deliver_enabled
+
+    # No persisted row exists, so nobody has set push here: the environment decides.
+    def push_notifications_enabled
+      nil
+    end
 
     # No persisted row exists, so MCP Apps resolves to off with nothing opted in
     # — the same answer a fresh row gives, and the only one a settings read that
@@ -481,6 +491,21 @@ class AppSetting < ApplicationRecord
     def mcp_tool_search_enabled?
       current(context: "AppSetting.mcp_tool_search_enabled?").mcp_tool_search_enabled?
     end
+
+    # Whether Zimmer delivers push notifications (web push and APNs) at all. Off, nothing
+    # is pushed, SendPushNotificationJob sends the operator a Slack DM about the stops no
+    # agent can report, and sessions are told to DM about the rest (OperatorDmDelivery).
+    # The rows on /notifications and the badge are not push and do not depend on this.
+    #
+    # The Settings page's value, then the environment's, then on.
+    def push_notifications_enabled?
+      stored = current(context: "AppSetting.push_notifications_enabled?").push_notifications_enabled
+      stored.nil? ? push_notifications_default : stored
+    end
+
+    def push_notifications_default
+      !%w[0 false off no].include?(ENV[PUSH_NOTIFICATIONS_ENV_KEY].to_s.strip.downcase)
+    end
   end
 
   # Whether the extension with `id` is enabled on this row, defaulting to
@@ -502,6 +527,12 @@ class AppSetting < ApplicationRecord
   # any other extension's stored state.
   def set_extension_enabled(id, value)
     self.extension_states = (extension_states || {}).merge(id.to_s => !!value)
+  end
+
+  # What the Settings page saved about push: true, false, or nil for "not set here". Read
+  # AppSetting.push_notifications_enabled? for the answer. Nil too before the migration.
+  def push_notifications_enabled
+    self[:push_notifications_enabled] if has_attribute?(:push_notifications_enabled)
   end
 
   # Whether MCP tool search is on for this row. Returns the shipped default when

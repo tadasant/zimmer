@@ -3144,7 +3144,9 @@ module SessionStateMachine
   # before this counter had two consumers, where a failed bump meant no push.
   def enqueue_debounced_needs_input_push_notification(marker)
     return if marker.nil?
-    return unless push_notifications_enabled?
+
+    stop = undelivered_stop_for_operator_dm
+    return unless push_notifications_enabled? || stop
 
     # The NEEDS_INPUT_DEBOUNCE wait is long enough that the AASM
     # state-transition transaction commits before the worker dequeues the
@@ -3154,11 +3156,22 @@ module SessionStateMachine
     # deferred — the wait window is what guarantees the marker is committed.
     SendPushNotificationJob
       .set(wait: NEEDS_INPUT_DEBOUNCE)
-      .perform_later(id, :needs_input, nil, marker)
+      .perform_later(id, :needs_input, stop, marker)
   rescue => e
     # Log-only, as with the failure push: best-effort delivery, and the homepage
     # action queue is the durable surface for a session needing input.
     report_swallowed_side_effect(__method__, e, alert: false)
+  end
+
+  # Why this pause is one no agent can tell the operator about, or nil. Only while push is
+  # off, when an agent's own `send_operator_dm` is otherwise how a needs_input reaches a
+  # person. The bell does not decide it: the bell opts in to a routine alert, and a session
+  # Zimmer stopped driving is not one.
+  def undelivered_stop_for_operator_dm
+    return unless stopped_without_agent
+    return if AppSetting.push_notifications_enabled?
+
+    stopped_without_agent
   end
 
   # Increment and persist the needs_input transition counter, returning the new

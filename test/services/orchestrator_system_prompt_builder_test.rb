@@ -873,4 +873,21 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
 
     refute_includes prompt, "approval gate"
   end
+
+  test "with push off, a session is told to DM the operator once and rest; with push on, nothing changes" do
+    %w[claude codex].each do |runtime|
+      refute_includes OrchestratorSystemPromptBuilder.build(session: @session, runtime: runtime), "send_operator_dm"
+    end
+
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    %w[claude codex].each do |runtime|
+      prompt = OrchestratorSystemPromptBuilder.build(session: @session, runtime: runtime)
+      section = prompt[/## Reaching the Operator.*?(?=\n## )/m]
+      assert_includes section, "one Slack DM with `send_operator_dm`"
+      assert_includes section, "Do not DM about progress, finished work, or a PR waiting on the merge gate"
+      assert_includes section, "rest in `needs_input`"
+      refute_includes section, "Tadas"
+      refute_includes prompt, "send_push_notification"
+    end
+  end
 end

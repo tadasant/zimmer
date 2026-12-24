@@ -717,7 +717,12 @@ class HealthMonitorService
     when Apns::DeliveryReport::UNTRIED then report[:configured] ? :healthy : :unknown
     else :healthy
     end
-    report.merge(status: HealthStatus.new(status: level, message: report[:message]))
+    return report.merge(status: HealthStatus.new(status: level, message: report[:message])) if AppSetting.push_notifications_enabled?
+
+    # What Apple last said is history while nothing is being pushed.
+    message = "Push notifications are turned off (Settings → Notifications), so nothing is sent. " \
+              "When last on: #{report[:message]}"
+    report.merge(status: HealthStatus.new(status: :unknown, message: message))
   rescue StandardError => e
     raise if @raise_unreadable
 

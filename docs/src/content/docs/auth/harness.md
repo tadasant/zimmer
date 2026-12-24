@@ -789,7 +789,8 @@ So a spawn refused for want of a token also raises `PoolOutageAlert`, which need
 
 - an **ERROR** record, which ships to the obs stack and pages `#alerts` through the Grafana rule on
   Zimmer's error records, and
-- a **push notification** (web push and APNs), attached to the session that was refused.
+- a **push notification** (web push and APNs), attached to the session that was refused, or a
+  [Slack DM to the operator](/operate/reaching-the-operator/) while push is off.
 
 Both carry one line per account in the pool saying what it needs. An account whose organization
 disabled Claude Code is named as exactly that, because re-authenticating cannot fix it — someone has

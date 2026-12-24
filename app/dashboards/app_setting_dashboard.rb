@@ -46,6 +46,9 @@ class AppSettingDashboard < Administrate::BaseDashboard
     slack_fast_route_shadow_enabled: Field::Boolean,
     mcp_server_prediction_enabled: Field::Boolean,
     slack_fast_route_deliver_enabled: Field::Boolean,
+    # Whether anything is pushed at all. Blank means "not set here":
+    # ZIMMER_PUSH_NOTIFICATIONS_ENABLED, then on. /settings is the surface for it.
+    push_notifications_enabled: Field::Boolean,
     # The MCP Apps trust boundary: the master switch, and the JSONB list of MCP
     # servers whose `ui://` fragments may be rendered. /settings is the
     # purpose-built surface for both. See McpApps::Policy.
