@@ -11,9 +11,9 @@ class McpConfinedSessionTest < ActionDispatch::IntegrationTest
   ROOTS = NoBuiltinTools::ROOTS
   NAMED = "general-agent"
   OTHER = "zimmer"
-  SELF_SURFACE = %w[get_session get_configs get_session_provenance action_session send_push_notification
+  SELF_SURFACE = %w[get_session get_configs get_session_provenance action_session send_push_notification send_operator_dm
                     wake_me_up_later wake_me_up_when_session_changes_state get_costs].freeze
-  CONFINED_SURFACE = %w[get_session get_session_provenance action_session send_push_notification
+  CONFINED_SURFACE = %w[get_session get_session_provenance action_session send_push_notification send_operator_dm
                         wake_me_up_later get_costs].freeze
 
   setup do
@@ -75,6 +75,7 @@ class McpConfinedSessionTest < ActionDispatch::IntegrationTest
       "get_session_provenance" => [ :session_id, {} ],
       "get_costs" => [ :session_id, {} ],
       "send_push_notification" => [ :session_id, { message: "hi" } ],
+      "send_operator_dm" => [ :session_id, { message: "hi" } ],
       "wake_me_up_later" => [ :session_id, { wake_at: 1.hour.from_now.utc.strftime("%FT%T"), prompt: "do it" } ]
     }
     assert_no_enqueued_jobs do
@@ -165,6 +166,10 @@ class McpConfinedSessionTest < ActionDispatch::IntegrationTest
     assert_enqueued_with(job: SendPushNotificationJob, args: [ @own.id, :custom_message, "need you" ]) do
       call(@own, "send_push_notification", message: "need you")
     end
+
+    OperatorDmDelivery.expects(:deliver).with { |**dm| dm[:session] == @own && dm[:body] == "need you" }
+      .returns(OperatorDmDelivery::Result.new(status: "sent", recipient: "Tadas", error: nil, retryable: false))
+    assert_includes call(@own, "send_operator_dm", message: "need you"), "DM sent"
 
     call(@own, "get_costs")
     @own.reload.update_column(:status, "needs_input")

@@ -379,6 +379,9 @@ notification tag, because Zimmer's pushes otherwise share one and each replaces 
 The iOS push says only "Decisions are waiting on you", because an APNs alert is readable by Apple and
 a reason stays on the server. Tapping it opens the app, not the Issues view.
 
+While [push is off](/operate/reaching-the-operator/), the digest is a Slack DM to the operator, with
+the same rows and a link to the Issues view. Slack accepting it counts as the delivery.
+
 **A delivery is the only thing that renews a hold.** When a push reaches at least one device, each row
 it listed gets a fresh `HOLD_DURATION` (14 days) and a new `hold_digested_at`, if the sweep has read
 the row in the last 2 days and it reads what it read when the hold was recorded, or a moving PR is

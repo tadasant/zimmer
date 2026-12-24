@@ -322,16 +322,17 @@
       </div>
 
       <!-- Notifications Section -->
-      <div class="bg-white shadow-sm rounded-lg border border-gray-200">
+      <div id="notification-settings" class="bg-white shadow-sm rounded-lg border border-gray-200">
         <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
           <h2 class="text-lg font-medium text-gray-900">Notifications</h2>
-          <p class="mt-1 text-sm text-gray-500">Configure how you receive notifications</p>
+          <p class="mt-1 text-sm text-gray-500">How Zimmer reaches you when a session needs you</p>
         </div>
+        <%= render "settings/push_delivery" %>
         <div class="px-4 py-5 sm:px-6" data-controller="push-subscription">
           <div class="flex items-center justify-between">
             <div class="flex-1 min-w-0 pr-4">
-              <p class="text-sm font-medium text-gray-900">Push Notifications</p>
-              <p class="text-sm text-gray-500">Receive notifications when agent sessions need your attention</p>
+              <p class="text-sm font-medium text-gray-900">This browser</p>
+              <p class="text-sm text-gray-500">Subscribe this browser to push. It receives nothing while push is off for this Zimmer.</p>
             </div>
             <div class="flex-shrink-0">
               <!-- Toggle Switch -->

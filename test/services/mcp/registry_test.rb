@@ -47,7 +47,7 @@ class Mcp::RegistryTest < ActiveSupport::TestCase
   test "self_session exposes exactly the self-management surface" do
     names = Mcp::Registry.tools_for([ "self_session" ]).map(&:tool_name)
 
-    assert_equal %w[get_session get_session_provenance get_configs action_session send_push_notification
+    assert_equal %w[get_session get_session_provenance get_configs action_session send_push_notification send_operator_dm
                     wake_me_up_later wake_me_up_when_session_changes_state get_costs].sort, names.sort
   end
 
@@ -96,7 +96,7 @@ class Mcp::RegistryTest < ActiveSupport::TestCase
     names = Mcp::Registry::ALL_TOOLS.map { |d| d.klass.constantize.tool_name }
 
     assert_equal names.uniq.size, names.size, "duplicate tool names: #{names.tally.select { |_, c| c > 1 }.keys}"
-    assert_equal 66, names.size
+    assert_equal 67, names.size
   end
 
   # A spawn, so it rides with start_session; a session managing itself has no

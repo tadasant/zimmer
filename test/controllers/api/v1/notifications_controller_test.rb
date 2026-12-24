@@ -286,4 +286,13 @@ class Api::V1::NotificationsControllerTest < ActionDispatch::IntegrationTest
       }, headers: @headers
     end
   end
+
+  test "push is refused, and queues nothing, while push notifications are off" do
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    assert_no_enqueued_jobs(only: SendPushNotificationJob) do
+      post api_v1_notifications_push_path, params: { session_id: @session.id, message: "Hi" }, headers: @headers
+    end
+    assert_response :conflict
+    assert_includes response.body, "Push notifications are off"
+  end
 end

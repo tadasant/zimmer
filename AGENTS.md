@@ -123,6 +123,7 @@ same PR.** If it introduces a limitation, a hack, or a known-broken edge, add it
 | `db/post_deploy/**`, `PostDeployTask*` | `operate/deploying.md` (One-time post-deploy tasks) |
 | `config/initializers/otel_logs_exporter.rb`, `config/initializers/sentry.rb`, `lib/tasks/obs.rake` | `operate/observability.md` |
 | `docs/scripts/generate-icons.mjs`, `docs/scripts/zimmer-icon-source.jpg`, `public/icons/**`, `public/favicon.ico`, `docs/public/*.png`, `public/manifest.json` | `meta/contributing.md` |
+| `OperatorDmDelivery`, `AppSetting.push_notifications_enabled?` | `operate/reaching-the-operator.md` |
 | `config.public_file_server.headers` | `operate/deploying.md` |
 | a migration that removes a column | `operate/deploying.md` (Dropping a column takes two deploys) |
 | a migration that renames a column or table, or drops a table | `operate/deploying.md` (Renames and table drops expand before they contract) |

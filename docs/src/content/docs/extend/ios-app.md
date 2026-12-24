@@ -935,6 +935,8 @@ neither can say whether that push is accepted. Both say how the pushes before it
 needs a person can use another route. An environment with no phone left to push to is ignored there.
 Whether push is configured is what the last push found, so that a report never waits on the secret
 store: a key placed or corrected shows from the next push, and until one has recorded it, it reads *not known*.
+While push is [turned off for the deployment](/operate/reaching-the-operator/), nothing is sent to
+Apple, and those three say so.
 A push that gets no answer from Apple (a timeout, a refused connection) is only a WARN in the log.
 
 The build signs in the `aps-environment` entitlement only when the `testflight` environment's

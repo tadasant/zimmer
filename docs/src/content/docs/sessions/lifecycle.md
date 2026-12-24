@@ -987,6 +987,10 @@ consistent rather than removing a property Zimmer reliably had. The answer itsel
 it is in the transcript, which the session page streams live, and the session stays on the homepage
 under `waiting` with the wake that explains why.
 
+While [push is off](/operate/reaching-the-operator/), no `needs_input` is pushed. An agent that needs
+the operator sends one Slack DM with `send_operator_dm` before it rests. Zimmer sends the DM itself
+only for a turn that died before its agent ran.
+
 ### Handing back with a wake armed
 
 The re-sleep is right for a router asked a question mid-wait. It is wrong for a session whose
@@ -1912,7 +1916,8 @@ Cleans up the running job, fires `session_failed` triggers, enqueues a push noti
 that bypasses the per-session opt-in, reports the failure when a trigger created the session, and
 — like `pause` — enqueues a [Status summary](/sessions/status-summary/) refresh. The reasoning
 behind the unconditional push: by the time `fail!` fires, retries are already exhausted, so this is
-a final non-self-resolving event. A silent status flip would be worse than an unwanted push.
+a final non-self-resolving event. A silent status flip would be worse than an unwanted push. While
+[push is off](/operate/reaching-the-operator/), the same job sends the operator a Slack DM instead.
 
 A status-summary fork that fails is harvested (recording the failure on the source session's
 summary) instead of notifying, exactly as on `pause`.

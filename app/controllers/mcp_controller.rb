@@ -171,9 +171,13 @@ class McpController < Api::BaseController
       title: Mcp::SERVER_TITLE,
       version: Mcp::SERVER_VERSION,
       instructions: instructions,
-      tools: mcp_context.tools,
+      tools: mcp_context.callable_tools,
       server_context: mcp_context
     ).tap do |server|
+      if mcp_context.callable_tools.size > mcp_context.tools.size
+        # Asked for a listing and for a call alike; only a call names a tool.
+        server.tools_list_handler { |params| params&.key?(:name) ? mcp_context.callable_tools : mcp_context.tools }
+      end
       next unless Mcp::EventsExtension.offered?(mcp_context)
 
       Mcp::EventsExtension.install(server, mcp_context, mcp_name: request.headers["Mcp-Name"],

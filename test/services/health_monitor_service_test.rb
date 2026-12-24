@@ -3583,4 +3583,9 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
       limits.nil? ? assert_nil(health[:unenforced_limits]) : assert_equal(limits, health[:unenforced_limits])
     end
   end
+
+  test "push health says push is off rather than reporting on Apple" do
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    assert_match(/turned off/, HealthMonitorService.new.push_health[:status].message)
+  end
 end

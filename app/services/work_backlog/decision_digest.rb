@@ -22,6 +22,9 @@ module WorkBacklog
   # of those needs anything here to notice it. A delivery that reaches no device
   # logs an ERROR on that tick, which is the page for a row already paged for.
   #
+  # While push notifications are off, the digest is a Slack DM to the operator instead
+  # (OperatorDmChannel), and Slack accepting it is the receipt.
+  #
   # The receipt is only as good as a push service accepting the message. The limits
   # of that are recorded in limitations.md rather than papered over here.
   #
@@ -67,14 +70,31 @@ module WorkBacklog
     # constructed is one failed channel rather than an aborted digest.
     CHANNELS = { web_push: -> { WebPushService.new }, ios: -> { ApnsService.new } }.freeze
 
+    # The one route while push notifications are off. The date in the payload's tag makes
+    # a second run on the same day the same DM.
+    class OperatorDmChannel
+      def send_to_all(title:, body:, url:, data:)
+        result = OperatorDmDelivery.deliver(
+          kind: NOTIFICATION_TYPE, dedup_key: data[:tag], heading: title, body: body, path: url
+        )
+        return { sent: 1 } if result.sent? || result.duplicate?
+
+        { sent: 0, error: result.error }
+      end
+    end
+
+    OPERATOR_DM_CHANNELS = { operator_dm: -> { OperatorDmChannel.new } }.freeze
+
+    def self.default_channels = AppSetting.push_notifications_enabled? ? CHANNELS : OPERATOR_DM_CHANNELS
+
     # `outcome` is :nothing_owed, :not_due, :delivered or :failed.
     Result = Data.define(:outcome, :rows, :renewed)
 
     class << self
       # @param now [Time]
-      # @param channels [Hash{Symbol => #call}] see CHANNELS
+      # @param channels [Hash{Symbol => #call}] see CHANNELS and OPERATOR_DM_CHANNELS
       # @return [Result]
-      def deliver!(now: Time.current, channels: CHANNELS)
+      def deliver!(now: Time.current, channels: default_channels)
         rows = WorkBacklogItem.decision_owed(now: now).to_a
         return Result.new(outcome: :nothing_owed, rows: 0, renewed: 0) if rows.empty?
         return Result.new(outcome: :not_due, rows: rows.size, renewed: 0) unless rows.any? { |row| due?(row, now) }
@@ -179,7 +199,7 @@ module WorkBacklog
         soonest = rows.map(&:held_until).min
         message = "[WorkBacklog::DecisionDigest] #{rows.size} owed decision(s) reached no device " \
                   "(#{failures.join('; ')}). Nothing was renewed, so these holds lapse back into Stranded, the first at " \
-                  "#{soonest.utc.iso8601}. Check the VAPID keys, the APNs key and that a device is subscribed; " \
+                  "#{soonest.utc.iso8601}. Check the VAPID keys, the APNs key and that a device is subscribed, or, with push off, the operator DM line on the Settings page; " \
                   "the decisions are on the Issues page under Awaiting your decision."
         if Rails.cache.write(FAILURE_PAGED_CACHE_KEY, true, expires_in: CADENCE, unless_exist: true)
           Rails.logger.error(message)

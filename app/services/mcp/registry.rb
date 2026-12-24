@@ -190,6 +190,10 @@ module Mcp
       # Notifications
       Definition.new(klass: "Mcp::Tools::GetNotifications", group: "notifications", write: false),
       Definition.new(klass: "Mcp::Tools::SendPushNotification", group: "notifications", write: true, composite_groups: %w[self_session live_mode], self_only: "Mcp::Tools::SelfOnlySendPushNotification"),
+      # In self_session because any session can need the operator, and most hold no Slack
+      # server. The one in the catalog reads every DM and the member directory; this one
+      # sends a message to one person Zimmer picks.
+      Definition.new(klass: "Mcp::Tools::SendOperatorDm", group: "notifications", write: true, composite_groups: %w[self_session], self_only: "Mcp::Tools::SelfOnlySendOperatorDm"),
       Definition.new(klass: "Mcp::Tools::ActionNotification", group: "notifications", write: true),
 
       # Triggers

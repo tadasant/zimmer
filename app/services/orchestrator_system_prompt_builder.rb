@@ -39,6 +39,7 @@ class OrchestratorSystemPromptBuilder
       session_context_section,
       mcp_servers_section,
       operating_principles_section,
+      operator_dm_section,
       guidelines_section,
       self_only_section
     ].compact
@@ -47,6 +48,22 @@ class OrchestratorSystemPromptBuilder
   end
 
   private
+
+  # Only while push notifications are off, when nothing else reaches the operator about an
+  # ordinary stop. With push on, the bell does.
+  def operator_dm_section
+    return nil if AppSetting.push_notifications_enabled?
+
+    <<~SECTION.strip
+      ## Reaching the Operator
+
+      Push notifications are turned off on this deployment, so nobody is alerted when you come to rest in `needs_input`. When you need the operator to act before your work can proceed, send them one Slack DM with `send_operator_dm` on Zimmer's self-session MCP server, saying what you need from them. Then come to rest in `needs_input`. Zimmer picks the recipient and adds the link to this session.
+
+      - Do not DM about progress, finished work, or a PR waiting on the merge gate. If you are archiving, or sleeping on a machine, there is nothing to send.
+      - One DM per stop. Put everything you need in it. Zimmer sends its own DM when a session fails or an MCP tool is waiting for approval, so do not send one for those.
+      - If the tool returns an error, the operator has not been told. Say so in your final message and rest in `needs_input` anyway.
+    SECTION
+  end
 
   # Last, because it overrides advice above that names tools such a session is not given
   # (Mcp::SelfOnly). Conditional on the server it holds: a full Zimmer server attached to

@@ -137,6 +137,9 @@ Every elicitation, whatever created it, gets a row on `/notifications` and a pus
 type `elicitation_pending` from an `after_create_commit`, so a new creation path cannot skip it.
 Unlike the `needs_input` push, it does not depend on the session's push opt-in.
 
+While [push is off](/operate/reaching-the-operator/), the same job sends the operator a Slack DM
+instead, with the first 150 characters of the prompt and a link to the session.
+
 The elicitation's id is the notification's `transition_marker`, so each prompt gets one row and one
 push. A retried job finds that row and stops. A second prompt on the same session a few minutes later,
 such as a retry after a decline, gets its own row and push; the 15-minute window the job uses to

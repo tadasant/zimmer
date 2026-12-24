@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+module Mcp
+  module Tools
+    # Sends the operator a Slack DM about a session (OperatorDmDelivery).
+    #
+    # Narrow on purpose, because every session holds it: the caller writes the message and
+    # nothing else. Zimmer decides who gets it and adds the link to the session.
+    class SendOperatorDm < Tool
+      tool_name "send_operator_dm"
+
+      # A retried call with the same words inside this window is the same DM.
+      REPEAT_WINDOW = 1.hour
+
+      MESSAGE_SCHEMA = {
+        type: "string",
+        maxLength: OperatorDmDelivery::BODY_LIMIT,
+        description: "What the operator needs to do, and why work cannot proceed without it. Plain text. " \
+                     "Zimmer adds the session's title and a link to it."
+      }.freeze
+
+      description <<~DESC
+        Send this Zimmer deployment's operator a Slack DM saying that a session needs them to act before its work can proceed.
+
+        Send one DM, saying what you need, then rest in `needs_input`. Not for progress, finished work, or a PR waiting on the merge gate.
+
+        You cannot choose the recipient. Zimmer sends it to the operator and adds the session's title and link.
+
+        **What the answer means:** this waits for Slack. "Sent" means Slack accepted the message, not that it was read. An error means it did not go out: nobody has been told, so do not proceed as if they were. The same message for the same session within an hour is sent once, so a retry is safe.
+      DESC
+
+      input_schema({
+        type: "object",
+        properties: {
+          session_id: {
+            oneOf: [ { type: "string" }, { type: "number" } ],
+            description: "The session that needs the operator: ID (numeric) or slug. Defaults to the calling session."
+          },
+          message: MESSAGE_SCHEMA
+        },
+        required: [ "message" ]
+      })
+
+      def call(args)
+        session = requester_session(args)
+        message = require_arg(args, :message).to_s.strip
+        raise ToolError, "Missing required parameter: message" if message.empty?
+        if message.length > OperatorDmDelivery::BODY_LIMIT
+          raise ToolError, "The message is too long (maximum #{OperatorDmDelivery::BODY_LIMIT} characters). Nothing was sent."
+        end
+
+        result = OperatorDmDelivery.deliver(
+          kind: "agent", session: session, body: message, window: REPEAT_WINDOW,
+          dedup_key: "agent:#{session.id}:#{Digest::SHA256.hexdigest(message.squish)}"
+        )
+        answer(result, session)
+      end
+
+      private
+
+      def answer(result, session)
+        case result.status
+        when "sent"
+          "DM sent to #{result.recipient} on Slack, linking session #{session.id}. Slack accepted it; that does not mean it was read."
+        when "duplicate"
+          "Already sent: #{result.recipient} was sent this same message for session #{session.id} within the last hour. Nothing was sent again."
+        when "unconfirmed"
+          raise ToolError, "The DM may not have arrived: #{result.error} Zimmer will not send the same message again within the hour, " \
+                           "because it may have been delivered. #{FALLBACK}"
+        else
+          raise ToolError, "The DM was NOT sent. Nobody has been told. Reason: #{result.error} #{FALLBACK}"
+        end
+      end
+
+      FALLBACK = "Say in your final message what you need and that the DM did not go through, then rest in `needs_input`, " \
+                 "which puts the session in the operator's queue."
+      private_constant :FALLBACK
+    end
+  end
+end

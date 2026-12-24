@@ -320,4 +320,21 @@ class Mcp::Tools::AppSettingsTest < ActiveSupport::TestCase
     assert_includes line, "#{Mcp::Tools::ActionAppSettings::CHANGE_SOURCE} set_session_defaults"
     assert_includes line, 'default_model "opus" -> "sonnet"'
   end
+
+  # --- push notifications ------------------------------------------------------
+
+  test "set_push_notifications flips push and warns when the DMs that replace it cannot be sent" do
+    SlackService.stubs(:configured?).returns(false)
+    assert_match(/Push:\*\* \*\*on\*\* — this deployment's default/, get_settings)
+    assert_raises(Mcp::ToolError) { action(action: "set_push_notifications") }
+    assert_match(/already \*\*on/, action(action: "set_push_notifications", enabled: true))
+
+    out = action(action: "set_push_notifications", enabled: false)
+    assert_match(/now \*\*off\*\*.*cannot be sent: Slack is not configured/, out)
+    assert_not AppSetting.push_notifications_enabled?
+    assert_match(/Push:\*\* \*\*off\*\* — operator override/, get_settings)
+
+    assert_match(/now \*\*on\*\*/, action(action: "set_push_notifications", enabled: true))
+    assert AppSetting.push_notifications_enabled?
+  end
 end
