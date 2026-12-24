@@ -397,21 +397,22 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
   end
 
   test "sysbox is never restarted while something is still blocked after the abort" do
+    armed = ARMED.merge("ZIMMER_WATCHDOG_FS_FREED_WAIT" => "1")
     hang(released_by_abort: false)
-    3.times { run_watchdog(ARMED) }
+    3.times { run_watchdog(armed) }
     assert_equal [ "abort" ], events
     assert_equal "stopped", alerts.last.dig("recovery", "outcome")
     assert_includes alerts.last.dig("recovery", "steps"), "reboot the host"
     count = alerts.size
 
-    run_watchdog(ARMED)
+    run_watchdog(armed)
     refute_includes events, "restart sysbox.service"
     assert_equal count, alerts.size, "the same stop is throttled like any other repeat"
 
     release_stuck_probe
     set("fuse/65/waiting", 0)
     set(:probe_rc, 1)
-    run_watchdog(ARMED)
+    run_watchdog(armed)
     assert_equal [ "stop", "restart sysbox.service", "start" ], events.last(3)
     assert_equal "recovered", alerts.last.dig("recovery", "outcome")
   end
@@ -481,7 +482,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
 
   ARMED = {
     "ZIMMER_WATCHDOG_FS_RECOVER" => "1", "ZIMMER_WATCHDOG_FS_RECOVER_AFTER" => "0",
-    "ZIMMER_WATCHDOG_FS_SAMPLES" => "3", "ZIMMER_WATCHDOG_FS_FREED_WAIT" => "1"
+    "ZIMMER_WATCHDOG_FS_SAMPLES" => "3", "ZIMMER_WATCHDOG_FS_FREED_WAIT" => "20"
   }.freeze
 
   # The probe hangs, on a connection that never drains.

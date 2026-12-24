@@ -49,6 +49,9 @@ journal() { sudo journalctl -u "$UNIT" --no-pager -o cat --since "$1"; }
 check() { sudo systemctl start "$UNIT.service"; }
 blocked() { sudo sh -c "grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan" | grep -cv fuse_dev_ || true; }
 
+# The most requests waiting on any one connection. The glob needs root as much as the files do.
+most_waiting() { sudo sh -c 'cat /sys/fs/fuse/connections/*/waiting' | sort -n | tail -1; }
+
 # settle <armed: 0 or 1>: a fresh worker and a watchdog that remembers nothing.
 settle() {
   docker rm -f zimmer-worker >/dev/null 2>&1 || true
@@ -85,7 +88,7 @@ hang() {
     if [ "$(blocked)" -gt 0 ]; then
       sleep 20
       # Still the same one twenty seconds later, by the kernel's own account.
-      if [ "$(sudo cat /sys/fs/fuse/connections/*/waiting | sort -n | tail -1)" -gt 0 ] &&
+      if [ "$(most_waiting)" -gt 0 ] &&
         ! timeout 10 docker exec zimmer-worker cat /proc/sys/net/ipv4/ip_unprivileged_port_start >/dev/null 2>&1; then
         echo "deadlocked after about ${i} looks:"
         sudo sh -c "grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan" | grep -v fuse_dev_ | head -20
@@ -149,7 +152,7 @@ if [ "$HANG" = "stopped" ]; then
   most=0
   for _ in $(seq 10); do
     check
-    now=$(sudo cat /sys/fs/fuse/connections/*/waiting | sort -n | tail -1)
+    now=$(most_waiting)
     [ "$now" -le "$most" ] || most=$now
     sleep 8
   done
