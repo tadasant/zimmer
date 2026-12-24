@@ -11,6 +11,7 @@ class SlackFastRouteScoringJob < ApplicationJob
   def perform
     scored = SlackFastRoute::Scorer.run
     DecisionModelCall.drop_stale_replays
+    SessionHandoff.prune
     Rails.logger.info "[SlackFastRouteScoringJob] Judged #{scored} fast-route decision(s)" if scored.positive?
   end
 end

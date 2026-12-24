@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_23_221500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_221500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1479,6 +1479,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_221500) do
     t.index ["setting_key", "source"], name: "index_session_experimental_flags_on_key_and_source"
   end
 
+  create_table "session_handoffs", force: :cascade do |t|
+    t.bigint "session_id", null: false
+    t.bigint "from_session_id", null: false
+    t.datetime "created_at", null: false
+    t.index ["created_at"], name: "index_session_handoffs_on_created_at"
+    t.index ["from_session_id", "created_at"], name: "index_session_handoffs_on_from_session_id_and_created_at"
+    t.index ["session_id"], name: "index_session_handoffs_on_session_id"
+  end
+
   create_table "session_status_summaries", force: :cascade do |t|
     t.bigint "session_id", null: false
     t.text "summary"
@@ -2107,6 +2116,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_23_221500) do
   add_foreign_key "session_event_subscriptions", "sessions", on_delete: :cascade
   add_foreign_key "session_events", "sessions", on_delete: :cascade
   add_foreign_key "session_experimental_flags", "sessions", on_delete: :cascade
+  add_foreign_key "session_handoffs", "sessions", column: "from_session_id", on_delete: :cascade
+  add_foreign_key "session_handoffs", "sessions", on_delete: :cascade
   add_foreign_key "session_status_summaries", "sessions", column: "fork_session_id", on_delete: :nullify
   add_foreign_key "session_status_summaries", "sessions", on_delete: :cascade
   add_foreign_key "session_token_usages", "sessions", on_delete: :nullify

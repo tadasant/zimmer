@@ -15,13 +15,17 @@ module SlackFastRoute
   # - Not a pick of a session that had finished, by either model: deliver would leave it to the router, so
   #   it says nothing about deliver's accuracy. The health report counts them apart (`finished_verdicts`).
   #
+  # `right` and `wrong` judge the sessions a model picked, which is what deliver would act on. Naming none
+  # when the router did send the message to a session the model was offered is `missed`: the router handles
+  # it, so it costs time, not a misroute, and is not part of the percentage.
+  #
   # A model's pick is the session it named at or above its own floor (DecisionModelSetting#floor_for),
   # or no pick. Against each verdict:
   #
   #   right                     picking the chosen session, or another the router reached, is right
   #   wrong                     picking the corrected session, or another the router reached, is right
   #   wrong, nowhere named      picking the session judged wrong is wrong; anything else is not judged
-  #   no_route / abstain_ok     the router sent the message to no session in the thread: no pick is right
+  #   no_route / abstain_ok     the router sent the message to no session in the thread: any pick is wrong
   #   abstain_missed            the router sent it to a candidate: picking one it reached is right
   class ModelComparison
     def self.summary(window: 7.days)
@@ -52,18 +56,18 @@ module SlackFastRoute
     private
 
     def row(role, label, calls, results)
-      judged = calls.filter_map { |call| results[call.id] }
-      right = judged.count(:right)
+      found = calls.filter_map { |call| results[call.id] }
+      right, wrong = found.count(:right), found.count(:wrong)
       latencies = calls.filter_map(&:latency_ms).sort
       {
         role: role, model: label, calls: calls.size, errors: calls.count { |call| call.error.present? }, last_error: DecisionModelCall.last_error(calls),
-        judged: judged.size, right: right, wrong: judged.size - right,
-        right_pct: judged.empty? ? nil : (100.0 * right / judged.size).round(1),
+        judged: right + wrong, right: right, wrong: wrong, missed: found.count(:missed),
+        right_pct: right + wrong == 0 ? nil : (100.0 * right / (right + wrong)).round(1),
         median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2]
       }
     end
 
-    # @return [Hash{Integer => Symbol}] call id => :right or :wrong, for the calls that count
+    # @return [Hash{Integer => Symbol}] call id => :right, :wrong, :missed or :declined, for the calls that count
     def judge(primaries, challengers)
       each = (primaries + challengers).to_h { |call| [ call.id, result_of(call) ] }.compact
       paired = challengers.select { |call| each[call.id] && each[call.primary_call_id] }
@@ -79,8 +83,15 @@ module SlackFastRoute
       pick = pick_of(call)
       return nil if pick && Array(decision.finished_ids).include?(pick)
 
+      return declined(decision) if pick.nil?
+
       right = right?(decision, pick)
       right.nil? ? nil : (right ? :right : :wrong)
+    end
+
+    # What naming no session was worth.
+    def declined(decision)
+      (Array(decision.router_target_ids).map(&:to_i) & Array(decision.candidate_ids)).any? ? :missed : :declined
     end
 
     def pick_of(call)
@@ -89,7 +100,7 @@ module SlackFastRoute
       id if id && answer["confidence"].to_f >= @setting.floor_for(call.provider, call.model)
     end
 
-    # true, false, or nil (not judgeable)
+    # Whether +pick+, a session, was right: true, false, or nil (not judgeable)
     def right?(decision, pick)
       reached = Array(decision.router_target_ids).map(&:to_i)
       case decision.verdict
@@ -101,7 +112,7 @@ module SlackFastRoute
 
         [ decision.corrected_session_id, *reached ].compact.include?(pick)
       when "no_route", "abstain_ok"
-        pick.nil?
+        false
       when "abstain_missed"
         reached.include?(pick)
       end

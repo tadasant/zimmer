@@ -274,7 +274,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   # --- the scorer -----------------------------------------------------------------------------
 
-  def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 12.minutes.ago)
+  def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 20.minutes.ago)
     SlackFastRouteDecision.create!(
       mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
       candidate_ids: candidates || [ chosen&.id ].compact,
@@ -305,7 +305,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     chosen = sessions(:needs_input)
     right = decision(outcome: "chosen", chosen: chosen, router: router)
     SessionUncleLink.create!(session: owner, uncle_session: router, source: "follow_up")
-    SessionUncleLink.create!(session: chosen, uncle_session: owner, source: "follow_up")
+    SessionUncleLink.create!(session: chosen, uncle_session: owner, source: "follow_up", created_at: 18.minutes.ago)
 
     SlackFastRoute::Scorer.run
     assert_equal "right", right.reload.verdict
@@ -319,6 +319,31 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     SlackFastRoute::Scorer.run
     assert_equal "wrong", wrong.reload.verdict
     assert_equal elsewhere.id, wrong.corrected_session_id
+  end
+
+  test "a message sent on to a session through a link that already existed still counts" do
+    router = router_at_rest
+    owner, worker = sessions(:waiting), sessions(:needs_input)
+    worker.update_columns(parent_session_id: owner.id, created_at: 1.day.ago)
+    picked = decision(outcome: "chosen", chosen: worker, router: router)
+    SessionUncleLink.create!(session: owner, uncle_session: router, source: "follow_up", created_at: 1.day.ago)
+
+    Sessions::RecordUncleEdge.call(junior: owner, acting_session_id: router.id, source: "follow_up")
+    Sessions::RecordUncleEdge.call(junior: worker, acting_session_id: owner.id, source: "follow_up")
+    SessionHandoff.update_all(created_at: 19.minutes.ago)
+
+    SlackFastRoute::Scorer.run
+    assert_equal "right", picked.reload.verdict
+    assert_equal [ owner.id, worker.id ].sort, picked.router_target_ids.sort
+  end
+
+  test "naming no session is missed when the router sent the message to one on offer, and never part of the percentage" do
+    offered = sessions(:needs_input)
+    missed = decision(outcome: "abstained", chosen: nil, router: router_at_rest, candidates: [ offered.id ])
+    missed.update!(verdict: "abstain_missed", router_target_ids: [ offered.id ])
+    ledger(missed, "s_#{offered.id}", confidence: 0.6)
+
+    assert_equal [ 0, 1, nil ], SlackFastRoute::ModelComparison.summary.sole.values_at(:judged, :missed, :right_pct)
   end
 
   test "a delivery the router moved is wrong, and one it left alone is unchecked" do
@@ -385,7 +410,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     corrected.update!(verdict: "wrong", corrected_session: elsewhere, router_target_ids: [ elsewhere.id ])
     ledger(corrected, "s_#{elsewhere.id}", primary: ledger(corrected, "s_#{picked.id}"), **jev)
 
-    # The router sent it nowhere: abstaining is right, and so is a pick below the floor.
+    # The router sent it nowhere: naming none is no pick, and neither is one below the floor.
     nowhere = decision(outcome: "abstained", chosen: nil, router: router, candidates: [ picked.id ])
     nowhere.update!(verdict: "abstain_ok")
     ledger(nowhere, "s_#{picked.id}", confidence: 0.4, primary: ledger(nowhere, "none"), **jev)
@@ -398,9 +423,9 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     ledger(failed, nil, primary: ledger(failed, "s_#{picked.id}"), error: "TypeSafe answered 529", **jev)
 
     primary, challenger = SlackFastRoute::ModelComparison.summary
-    assert_equal [ "primary", "openai/gpt-6-luna", 5, 2, 1, 1 ], primary.values_at(:role, :model, :calls, :right, :wrong, :errors)
-    assert_equal [ "challenger", "typesafe/jev-1.16.0", 4, 3, 0, 1 ], challenger.values_at(:role, :model, :calls, :right, :wrong, :errors)
-    assert_equal [ 66.7, 100.0 ], [ primary[:right_pct], challenger[:right_pct] ]
+    assert_equal [ "primary", "openai/gpt-6-luna", 5, 1, 1, 1 ], primary.values_at(:role, :model, :calls, :right, :wrong, :errors)
+    assert_equal [ "challenger", "typesafe/jev-1.16.0", 4, 2, 0, 1 ], challenger.values_at(:role, :model, :calls, :right, :wrong, :errors)
+    assert_equal [ 50.0, 100.0 ], [ primary[:right_pct], challenger[:right_pct] ]
   end
 
   test "a model chosen after a comparison ended is scored on its own" do
@@ -468,7 +493,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     ledger(mention, "s_#{picked.id}", primary: ledger(mention, "s_#{picked.id}"), provider: "typesafe", model: "jev-1.16.0")
 
     rows = SlackFastRoute::ModelComparison.summary
-    assert_equal [ [ false, "primary", 1, 0 ], [ false, "challenger", 1, 0 ], [ true, "primary", 0, 1 ], [ true, "challenger", 1, 0 ] ],
+    assert_equal [ [ false, "primary", 1, 0 ], [ false, "challenger", 1, 0 ], [ true, "primary", 0, 1 ], [ true, "challenger", 0, 0 ] ],
       rows.map { |row| row.values_at(:passive, :role, :right, :wrong) }
     summary = SlackFastRouteDecision.summary
     assert_equal [ 1, { "right" => 1 } ], summary.values_at(:total, :verdicts), "the headline is what deliver could act on"

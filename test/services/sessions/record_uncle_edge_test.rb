@@ -60,6 +60,21 @@ class Sessions::RecordUncleEdgeTest < ActiveSupport::TestCase
     assert_not edge?(target, actor)
   end
 
+  test "every message is a handoff, where the edge is written once and never to a descendant" do
+    parent = create_session
+    child = create_session(parent: parent)
+    3.times { record(child, parent.id) }
+    record(child, child.id)
+    record(child, "no-such-session")
+
+    assert_equal [ [ child.id, parent.id ] ] * 3, SessionHandoff.pluck(:session_id, :from_session_id)
+    assert_not edge?(child, parent)
+
+    SessionHandoff.first.update!(created_at: 15.days.ago)
+    SessionHandoff.prune
+    assert_equal 2, SessionHandoff.count
+  end
+
   test "a declared id given as a string is accepted" do
     actor = create_session
     target = create_session

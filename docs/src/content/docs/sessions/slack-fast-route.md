@@ -179,7 +179,7 @@ Then each pick gets a verdict:
   a session-stamped connection records only its own session's verdict.
 - **From `SlackFastRouteScoringJob`** otherwise, every 10 minutes, once the router is at rest. Where a
   router sent a message is already on record: a session it starts has it as parent, and a session it
-  follows up gets an uncle link from it. A fresh router usually hands the message to the thread's
+  follows up is recorded as a handoff from it. A fresh router usually hands the message to the thread's
   owner, which forwards it to a worker, so the owner's own sends in the next 15 minutes count too.
 - **From a person**, by editing the row at `/supervisor/slack_fast_route_decisions`.
 
@@ -198,7 +198,9 @@ section (`slack_fast_route_health`).
 
 With a [challenger](/sessions/decision-models/#challengers) set, the card also scores each model on the same
 shadow messages. A pick counts as right when it is the session the message belonged in, or another session
-the router sent it to. When the router sent the message to nobody in the thread, picking nobody is right.
+the router sent it to. The percentage covers picks only, because a pick is what deliver would act on. When a
+model names nobody although the router did send the message to a session it was offered, that is **missed**: the
+router handles it, so it costs time and is not a misroute.
 
 ## Where it runs
 
