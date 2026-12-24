@@ -51,6 +51,22 @@ case "$RECOVER" in
     ;;
 esac
 
+# Recovery of a hung sysbox-fs, which ends every live session on the worker, so it is off unless
+# declared here. It lives in the same managed file, so it can only be declared together with
+# ZIMMER_WATCHDOG_RECOVER: writing that file for this alone would also decide the other.
+FS_RECOVER="${ZIMMER_WATCHDOG_FS_RECOVER:-}"
+case "$FS_RECOVER" in
+  '' | 0 | 1) ;;
+  *)
+    echo "::error::ZIMMER_WATCHDOG_FS_RECOVER must be 0, 1, or unset (got '${FS_RECOVER}')"
+    exit 2
+    ;;
+esac
+if [ -n "$FS_RECOVER" ] && [ -z "$RECOVER" ]; then
+  echo "::error::ZIMMER_WATCHDOG_FS_RECOVER needs ZIMMER_WATCHDOG_RECOVER declared as well (0 or 1): the deploy then manages the whole settings file"
+  exit 2
+fi
+
 [ -r "$WATCHDOG_SRC" ] || { echo "::error::missing ${WATCHDOG_SRC}"; exit 1; }
 
 # accept-new + /dev/null: a rebuilt droplet has a new host key and staging pins none.
@@ -114,6 +130,12 @@ if [ -z "$RECOVER" ]; then
 #
 # Set to 0 to detect and alert without ever touching the container.
 #ZIMMER_WATCHDOG_RECOVER=1
+#
+# Set to 1 to recover a hung sysbox-fs by restarting sysbox and the worker, which ends every
+# live session on it.
+#ZIMMER_WATCHDOG_FS_RECOVER=0
+#ZIMMER_WATCHDOG_FS_RECOVER_AFTER=300
+#ZIMMER_WATCHDOG_FS_RECOVER_COOLDOWN=21600
 #ZIMMER_WATCHDOG_FAILURES_TO_ACT=3
 #ZIMMER_WATCHDOG_FS_FAILURES_TO_ACT=3
 #ZIMMER_WATCHDOG_PROBE_TIMEOUT=20
@@ -127,8 +149,9 @@ else
   # The heredoc below is deliberately UNQUOTED, because ${RECOVER} has to expand. That
   # makes every `$`, backtick and backslash in the prose expand locally too, so keep the
   # comment text free of them -- and note it is only safe to interpolate RECOVER at all
-  # because the case statement above narrowed it to the literal 0 or 1.
+  # because the case statement above narrowed it to the literal 0 or 1, FS_RECOVER included.
   echo "Asserting ZIMMER_WATCHDOG_RECOVER=${RECOVER} in /etc/default/zimmer-worker-watchdog"
+  echo "Asserting ZIMMER_WATCHDOG_FS_RECOVER=${FS_RECOVER:-0} in /etc/default/zimmer-worker-watchdog"
   run 'cat > /etc/default/.zimmer-worker-watchdog.new && chmod 0644 /etc/default/.zimmer-worker-watchdog.new && mv /etc/default/.zimmer-worker-watchdog.new /etc/default/zimmer-worker-watchdog' <<DEFAULTS
 # Zimmer worker watchdog -- MANAGED BY THE DEPLOY (scripts/install-worker-watchdog.sh).
 # Edits here are overwritten on the next converge; change the deploy instead.
@@ -139,11 +162,17 @@ else
 # already passed by the time the restart lands -- so production declares 0.
 ZIMMER_WATCHDOG_RECOVER=${RECOVER}
 #
+# 1 = recover a hung sysbox-fs by restarting sysbox and the worker, which ends every live
+# session on it; 0 = report it only.
+ZIMMER_WATCHDOG_FS_RECOVER=${FS_RECOVER:-0}
+#
 # The rest are the script's own defaults; uncomment to override.
 #ZIMMER_WATCHDOG_FAILURES_TO_ACT=3
 #ZIMMER_WATCHDOG_FS_FAILURES_TO_ACT=3
 #ZIMMER_WATCHDOG_PROBE_TIMEOUT=20
 #ZIMMER_WATCHDOG_REALERT_INTERVAL=3600
+#ZIMMER_WATCHDOG_FS_RECOVER_AFTER=300
+#ZIMMER_WATCHDOG_FS_RECOVER_COOLDOWN=21600
 DEFAULTS
 fi
 
@@ -159,8 +188,9 @@ Type=oneshot
 EnvironmentFile=-/etc/default/zimmer-worker-watchdog
 ExecStart=/usr/local/sbin/zimmer-worker-watchdog
 # The probe's own timeouts bound each docker call; this bounds the whole run, so a
-# stuck invocation can never overlap the next tick.
-TimeoutStartSec=600
+# stuck invocation can never overlap the next tick. Long enough for a sysbox-fs recovery whose
+# steps all need their retries; one cut off anyway is finished by the next run.
+TimeoutStartSec=1800
 UNIT
 
 run "cat > /etc/systemd/system/zimmer-worker-watchdog.timer" <<UNIT
