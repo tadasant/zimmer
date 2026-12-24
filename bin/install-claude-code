@@ -74,10 +74,13 @@ if [ ! -x "$VERSIONS/$target" ]; then
   fetch "$RELEASES/$target/manifest.json" -o "$work/manifest.json" || fail "no manifest for $target"
   fetch "$RELEASES/$target/manifest.json.sig" -o "$work/manifest.json.sig" || fail "no signature for $target"
 
+  # The key is read from a file, not imported: importing starts a gpg agent, which fails where
+  # its socket path would be over 107 characters.
   mkdir -m 700 "$work/gpg"
-  gpg --homedir "$work/gpg" --batch --quiet --import "$KEY" 2>"$work/gpg.err" ||
-    fail "could not import the release key: $(tr '\n' ' ' <"$work/gpg.err")"
-  status="$(gpg --homedir "$work/gpg" --batch --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" 2>"$work/gpg.err")" ||
+  gpg --homedir "$work/gpg" --batch --dearmor <"$KEY" >"$work/key.gpg" 2>"$work/gpg.err" ||
+    fail "could not read the release key: $(tr '\n' ' ' <"$work/gpg.err")"
+  status="$(gpg --homedir "$work/gpg" --batch --no-autostart --no-default-keyring --keyring "$work/key.gpg" --trust-model always \
+    --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" 2>"$work/gpg.err")" ||
     fail "the manifest for $target is not signed by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
   # The last field of VALIDSIG is the primary key's fingerprint.
   [ "$(awk '$2 == "VALIDSIG" { print $NF }' <<<"$status")" = "$FINGERPRINT" ] ||

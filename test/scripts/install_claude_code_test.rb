@@ -14,7 +14,8 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
     skip "Linux only" unless Etc.uname[:sysname] == "Linux" && PLATFORM
     skip "needs gpg and jq" unless system("command -v gpg jq >/dev/null")
 
-    @root = Dir.mktmpdir("icc")
+    # Long enough that gpg-agent could not make its socket in here: the script must not need one.
+    @root = Dir.mktmpdir("install-claude-code-test")
     @home = File.join(@root, "home")
     @releases = File.join(@root, "releases")
     FileUtils.mkdir_p([ @home, @releases ])
@@ -36,6 +37,10 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
     assert_match(/Installed 2\.1\.352 \(was none/, install!)
     assert_equal "claude 2.1.352", `#{launcher}`.strip
     assert_match(/Already on 2\.1\.352/, install!)
+  end
+
+  test "an empty setting, which is how an unset one reaches the container, means stable" do
+    assert_match(/Installed 2\.1\.352 \(was none, from stable\)/, install!("ZIMMER_CLAUDE_CODE_VERSION" => ""))
   end
 
   test "an exact version is taken early, and stable does not undo it until it passes it" do
@@ -89,7 +94,7 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
   test "says why the key could not be read" do
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     broken = File.join(@root, "broken.asc").tap { |path| File.write(path, "not a key") }
-    assert_refused(/could not import the release key: gpg: no valid OpenPGP data/, "CLAUDE_CODE_RELEASE_KEY" => broken)
+    assert_refused(/could not read the release key: gpg: no valid OpenPGP data/, "CLAUDE_CODE_RELEASE_KEY" => broken)
   end
 
   test "an unreachable channel and a name that is not a version leave things as they are" do

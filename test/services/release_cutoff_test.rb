@@ -10,6 +10,8 @@ class ReleaseCutoffTest < ActiveSupport::TestCase
     ENV[ReleaseCutoff::DAYS_VARIABLE] = nil
     travel_to Time.utc(2026, 12, 23, 12) do
       assert_equal "2026-12-16T12:00:00Z", ReleaseCutoff.before
+      ENV[ReleaseCutoff::DAYS_VARIABLE] = ""
+      assert_equal "2026-12-16T12:00:00Z", ReleaseCutoff.before, "how an unset setting reaches the container"
       ENV[ReleaseCutoff::DAYS_VARIABLE] = "3"
       assert_equal "2026-12-20T12:00:00Z", ReleaseCutoff.before
       ENV[ReleaseCutoff::DAYS_VARIABLE] = "0"

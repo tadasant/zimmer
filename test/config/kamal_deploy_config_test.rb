@@ -87,8 +87,12 @@ class KamalDeployConfigTest < ActiveSupport::TestCase
       kamal_config(destination, env: settings).roles.each do |role|
         assert_equal settings, role.env(role.hosts.first).clear.slice(*settings.keys), role.name
       end
-      kamal_config(destination, env: settings.transform_values { nil }).roles.each do |role|
-        assert_equal [ "", "" ], role.env(role.hosts.first).clear.values_at(*settings.keys), role.name
+      # Unset, or empty as an unset repository variable arrives. Empty is the default to
+      # what reads each one (install_claude_code_test, release_cutoff_test).
+      [ nil, "" ].each do |unset|
+        kamal_config(destination, env: settings.transform_values { unset }).roles.each do |role|
+          assert_equal [ "", "" ], role.env(role.hosts.first).clear.values_at(*settings.keys), role.name
+        end
       end
     end
 
