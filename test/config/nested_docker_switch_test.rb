@@ -144,6 +144,21 @@ class NestedDockerSwitchTest < ActiveSupport::TestCase
       "times apart in size; one of them is not sized for the box it runs on"
   end
 
+  # Nested Docker's cap sits inside the sessions pool (tadasant/zimmer#1899). At or above the
+  # pool it never fires, and one image build can then use up what every session shares.
+  test "nested Docker's memory cap is below the sessions pool, which is below the worker's cap" do
+    CAPS.each_key do |destination|
+      config = deploy_config(destination)
+      clear = config.dig("env", "clear")
+      nested, pool = clear.values_at("ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB", "ZIMMER_SESSIONS_MEMORY_MAX_MB").map { |mb| Integer(mb) }
+      worker = Integer(config.dig("servers", "worker", "options", "memory")[/\A(\d+)g\z/, 1]) * 1024
+
+      assert_operator nested, :>, 0, destination
+      assert_operator nested, :<, pool, destination
+      assert_operator pool, :<, worker, destination
+    end
+  end
+
   # Arming the switch sets `user: "0:0"`, and Docker derives HOME from --user: uid 0 resolves
   # to /root. That becomes the CONTAINER's environment, which is what PID 1 (docker-init --
   # every role sets `init: true`) and every `docker exec -u 1000` inherit, none of which ever

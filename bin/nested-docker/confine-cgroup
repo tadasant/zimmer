@@ -1,0 +1,36 @@
+#!/usr/bin/env -S ruby --disable=gems
+# frozen_string_literal: true
+
+# confine-cgroup <config.json> <parent>
+#
+# Makes sure an OCI config's container starts inside the cgroup <parent>, which carries the
+# memory cap on nested Docker (bin/docker-entrypoint creates it, tadasant/zimmer#1899).
+#
+# dockerd's --cgroup-parent already puts containers and BuildKit steps there, so this changes
+# nothing for them. It is for the ones that ask for another place: `docker run
+# --cgroup-parent`, `docker build --cgroup-parent`, or `cgroup_parent` in a compose file.
+# Left alone, those are charged to the worker's own cap, where the kernel may kill the Rails
+# worker. The container keeps its own name and its own limits.
+#
+# A guardrail and not a boundary: a privileged container can still move itself.
+
+require "json"
+
+path, parent = ARGV.fetch(0), File.expand_path(ARGV.fetch(1), "/")
+config = JSON.parse(File.read(path, encoding: "UTF-8"))
+linux = (config["linux"] ||= {})
+
+requested = linux["cgroupsPath"].to_s
+# runc reads a relative path as relative to its own cgroup, which is not inside <parent>.
+exit 0 if requested.start_with?("/") && File.expand_path(requested).start_with?("#{parent}/")
+
+# Docker and BuildKit both end the path with the container's id. With no path at all runc
+# would use the id, which the config does not carry; the bundle directory is named after it.
+name = File.basename(File.expand_path(requested, "/"))
+name = File.basename(File.dirname(File.realpath(path))) if name == "/"
+linux["cgroupsPath"] = File.join(parent, name)
+
+# Renamed into place, so runc reads either the old config or the new one.
+replacement = "#{path}.zimmer"
+File.write(replacement, JSON.generate(config), perm: File.stat(path).mode & 0o777)
+File.rename(replacement, path)

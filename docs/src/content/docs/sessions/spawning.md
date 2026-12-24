@@ -1037,10 +1037,12 @@ protects the host; this is the layer underneath it.
 flowchart TD
   host["Worker container cgroup — memory.max 10g<br/>protects the host"]
   host --> parent["/zimmer.sessions<br/>the delegated parent, uid 1000"]
-  parent --> app["/zimmer.sessions/app<br/>Rails worker, dockerd, containerd"]
+  host --> dockerd["/init.scope<br/>dockerd, containerd"]
+  parent --> app["/zimmer.sessions/app<br/>Rails worker"]
   parent --> pool["/zimmer.sessions/sessions<br/>memory.max 6g — all sessions together"]
-  pool --> s1["…/session-12398<br/>memory.max 4g"]
-  pool --> s2["…/session-12401<br/>memory.max 4g"]
+  pool --> s1["…/shared/session-12398<br/>memory.max 4g"]
+  pool --> s2["…/shared/session-12401<br/>memory.max 4g"]
+  pool --> nested["…/shared/nested-docker<br/>memory.max 3g — containers and build steps"]
   s1 --> a1["claude → MCP servers → tool subprocesses"]
   s2 --> a2["claude → MCP servers → tool subprocesses"]
 ```
@@ -1088,10 +1090,11 @@ deliberately: one session dies with an attributable cause and a recovery prompt,
 the worker dying and taking all of them.
 
 **The margin under the container cap is the sizing constraint, not the pool itself.** 6144 MB
-leaves 4096 MB of the container's 10240 for the two things that must survive a pile-up, both
-of which live *outside* the pool: the Rails worker in the `app` sibling (943 MB anon at the
-kill, ~1.6 GiB measured with three sessions) and the inner `dockerd` with the dev stacks it
-runs (~1.5 GiB in the same task dump). A pool sized so that sessions can sit just under it
+leaves 4096 MB of the container's 10240 for what must survive a pile-up and lives *outside* the
+pool: the Rails worker in the `app` sibling (943 MB anon at the kill, ~1.6 GiB measured with
+three sessions) and the inner `dockerd` and `containerd`. The containers and image builds they run
+are inside the pool, under
+[a cap of their own](/operate/nested-docker/#nested-dockers-memory-is-capped-inside-the-sessions-pool). A pool sized so that sessions can sit just under it
 while the *container* cap fires anyway would be decorative — that OOM selects across the whole
 container and takes the worker, which is #981 recurring with the new mechanism working exactly
 as designed. The pool has to fire first.
@@ -1128,7 +1131,7 @@ deploy time, never on the box.
 | A **tool subprocess** — the agent survives | `SessionMemoryWatch` (driven from the monitor loop, every 10s) notices `memory.events`' `oom_kill` counter move and writes a session log saying the limit was reached and that the agent's bare `Killed` / exit 137 is this, not a bug in its command. |
 | The **agent process** itself | `ProcessLifecycleManager#handle_signal_death` reads the same counter. A count that moved *since the last observation* is this death, so the session log names the bound instead of hedging "likely OOM", and the resume carries `AutomatedPrompts.memory_limit_recovery` — which tells the agent what the limit was and to stream large output rather than hold it, instead of nudging it to re-run the command that just died. |
 | Anything, seen from outside | The cgroup is named `session-<id>`, so the kernel's own `oom-kill:` line carries `oom_memcg=/zimmer.sessions/sessions/shared/session-12398`. That is the attribution #815 could not establish: on a shared-cgroup worker there was no path from "a process was OOM-killed" to "this session did it". |
-| The **shared pool** ran out, not this session | `memory.events`' `oom` counter moves on the cgroup whose *own* limit was exceeded, and cgroup v2 propagates events upward only — so a session whose `oom_kill` moved while its `oom` did not was killed by an ancestor's limit, which here is the pool. Both readers use that rather than comparing usage fractions (`memory.peak` is a lifetime mark on a cgroup reused across every turn; `memory.current` is read after the victim's memory was freed). A session killed at 300 MB of its 4 GB is not told to allocate less, and its resume prompt says to re-run rather than not to. `SessionMemoryWatch` also warns once, before any kill, when the pool passes 90%. |
+| The **shared pool** ran out, not this session | `memory.events`' `oom` counter moves on the cgroup whose *own* limit was exceeded, and cgroup v2 propagates events upward only — so a session whose `oom_kill` moved while its `oom` did not was killed by an ancestor's limit, which here is the pool. Both readers use that rather than comparing usage fractions (`memory.peak` is a lifetime mark on a cgroup reused across every turn; `memory.current` is read after the victim's memory was freed). A session killed at 300 MB of its 4 GB is not told to allocate less, and its resume prompt says to re-run rather than not to. `SessionMemoryWatch` also warns once, before any kill, when the pool passes 90%, not counting page cache the kernel would drop first. |
 
 There is deliberately **no `memory.high`** watermark. It would reclaim and throttle before
 the hard limit, which sounds gentler — but the memory at issue is anonymous and the worker
@@ -1216,6 +1219,7 @@ flowchart TD
   pool --> boosted
   shared --> a
   shared --> b
+  shared --> n["nested-docker — 3g"]
   boosted --> c
 ```
 
@@ -1224,7 +1228,8 @@ With one, the boosted session's cgroup moves into `boosted` with the boost as it
 and everyone in `shared` is capped together at what is left. The kernel enforces that, so the
 reservation holds against sessions that were already running as well as ones that start
 later. The pool, the container cap and the worker's 4 GiB margin do not move, because both tiers
-sit inside the pool. The other sessions pay for the boost by sharing less while it lasts.
+sit inside the pool. The other sessions pay for the boost by sharing less while it lasts, and so do
+nested containers and builds, whichever session started them.
 
 - **One at a time.** A second boost is refused, and the refusal names the session that holds the
   current one.
@@ -1238,7 +1243,7 @@ sit inside the pool. The other sessions pay for the boost by sharing less while 
 - **A deployment whose pool cannot pay for one refuses it.** Staging's 1 GiB pool leaves nothing
   after the 1 GiB floor, so every grant is refused there with the reason.
 - **It kills nobody when it starts.** The cap on `shared` is never written below what those
-  sessions already hold, because lowering a `memory.max` under the current charge makes the
+  sessions already hold (page cache aside), because lowering a `memory.max` under the current charge makes the
   kernel OOM-kill on the spot. It ratchets down towards its target as they free memory, and the
   session page says how much of the boost is reserved so far. The same ratchet never *loosens* a
   bound that is already at or above its target, so a session sitting just under its boost does

@@ -104,13 +104,16 @@
 #   sessions                memory.max 6g (root-owned, unchanged)
 #   |-- shared              memory.max max, or pool - boost while a boost is held
 #   |   |-- session-12398   memory.max 4g
-#   |   `-- session-12401   memory.max 4g
+#   |   |-- session-12401   memory.max 4g
+#   |   `-- nested-docker   memory.max 3g (root-owned; bin/docker-entrypoint)
 #   `-- boosted
 #       `-- session-25433   memory.max = the boost
 #
 # Without a boost, `shared` carries no cap of its own and the pool is the bound, exactly as
 # before. With one, the kernel itself enforces the reservation: everyone else together can
 # reach only what the boost left them, so the boosted session can always allocate its share.
+# "Everyone else" includes every nested container and image build, whichever session started
+# them (tadasant/zimmer#1899).
 # The protection the pool gives the Rails worker is untouched, because both tiers are inside
 # it. What the other sessions give up is the boost's size, which is the trade being made on
 # purpose and the reason a boost is explicit, single and expires.
@@ -201,7 +204,13 @@ class SessionMemoryCgroup
 
   # What #stats answers. `nil` fields mean "could not read", which is different from
   # zero and is reported as such rather than papered over with a default.
-  Stats = Struct.new(:current_bytes, :peak_bytes, :oom_kills, :limit_bytes, keyword_init: true) do
+  Stats = Struct.new(:current_bytes, :peak_bytes, :oom_kills, :limit_bytes, :inactive_file_bytes, keyword_init: true) do
+    # What is charged here that the kernel would not simply drop under pressure: usage
+    # without inactive page cache.
+    def held_bytes
+      current_bytes && [ current_bytes - inactive_file_bytes.to_i, 0 ].max
+    end
+
     def oom_killed?
       oom_kills.to_i.positive?
     end
@@ -223,8 +232,8 @@ class SessionMemoryCgroup
 
     # `memory.events` is a flat "key value" table; oom_kill counts tasks the kernel
     # killed in this cgroup and its descendants, and never decreases.
-    def read_event_at(dir, key)
-      File.foreach(File.join(dir, "memory.events")) do |line|
+    def read_event_at(dir, key, file: "memory.events")
+      File.foreach(File.join(dir, file)) do |line|
         name, value = line.split
         return Integer(value, exception: false) if name == key
       end
@@ -238,7 +247,8 @@ class SessionMemoryCgroup
         current_bytes: read_integer_at(dir, "memory.current"),
         peak_bytes: read_integer_at(dir, "memory.peak"),
         oom_kills: read_event_at(dir, "oom_kill"),
-        limit_bytes: read_integer_at(dir, "memory.max")
+        limit_bytes: read_integer_at(dir, "memory.max"),
+        inactive_file_bytes: read_event_at(dir, "inactive_file", file: "memory.stat")
       )
     end
   end
@@ -325,7 +335,9 @@ class SessionMemoryCgroup
     # without killing anything to get there.
     #
     # Never below the current charge plus SHARED_CAP_SLACK_BYTES: lowering a `memory.max`
-    # under the charge makes the kernel OOM-kill on the spot. And never LOOSENED while the
+    # under the charge makes the kernel OOM-kill on the spot. Inactive page cache is left out
+    # of that charge, because the kernel drops it rather than killing for it, and one image
+    # build can leave gigabytes of it on `shared` that nothing would otherwise free. And never LOOSENED while the
     # value in force is already at or above the target — otherwise a cgroup sitting just
     # under its bound would have the bound pushed up by the slack on every call, and creep
     # past it a step a minute. So the result only ever moves towards the target.
@@ -333,7 +345,7 @@ class SessionMemoryCgroup
     # @return [Integer]
     def ratcheted_max(path, target_bytes)
       existing = read_integer_at(path, "memory.max")
-      current = read_integer_at(path, "memory.current").to_i
+      current = stats_at(path).held_bytes.to_i
       desired = [ target_bytes, current + SHARED_CAP_SLACK_BYTES ].max
       return existing if existing && desired > existing && existing >= target_bytes
 

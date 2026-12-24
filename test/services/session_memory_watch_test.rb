@@ -74,9 +74,21 @@ class SessionMemoryWatchTest < ActiveSupport::TestCase
   end
 
   # The pool every session on the worker shares, which is `@parent` itself.
-  def write_pool(current:, limit: 6 * 1024 * 1024 * 1024)
+  def write_pool(current:, limit: 6 * 1024 * 1024 * 1024, inactive_file: 0)
+    File.write(File.join(@parent, "memory.stat"), "anon 1\nactive_file 2\ninactive_file #{inactive_file}\n")
     File.write(File.join(@parent, "memory.current"), current.to_s)
     File.write(File.join(@parent, "memory.max"), limit.nil? ? "max" : limit.to_s)
+  end
+
+  # An image build leaves gigabytes of page cache charged to the pool, which the kernel drops
+  # before it kills anything.
+  test "a pool filled by page cache is not reported as pressure" do
+    write_cgroup(current: 1024, peak: 1024)
+    write_pool(current: 6 * 1024 * 1024 * 1024, inactive_file: 3 * 1024 * 1024 * 1024)
+
+    SessionMemoryWatch.new(@session).check(@buffer)
+
+    assert_empty @buffer.entries
   end
 
   test "reports an OOM kill in the session's own cgroup, and says what it means" do

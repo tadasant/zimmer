@@ -582,6 +582,19 @@ class SessionMemoryCgroupTest < ActiveSupport::TestCase
     assert_equal 2 * gib, SessionMemoryCgroup.cap_shared!(2 * gib), "a smaller boost gives the room back at once"
   end
 
+  # A `docker build` leaves its page cache on `shared` after it finishes. The kernel drops that
+  # for the asking, so it must not hold up what a boost reserves.
+  test "cap_shared! does not wait for page cache the kernel would drop" do
+    gib = 1024 * 1024 * 1024
+    shared = SessionMemoryCgroup.shared_path
+    SessionMemoryCgroup.ensure_tier!(shared)
+    File.write(File.join(shared, "memory.max"), "max")
+    File.write(File.join(shared, "memory.current"), (4 * gib).to_s)
+    File.write(File.join(shared, "memory.stat"), "anon #{gib / 2}\ninactive_file #{7 * gib / 2}\n")
+
+    assert_equal 1 * gib, SessionMemoryCgroup.cap_shared!(1 * gib)
+  end
+
   test "enclosing_stats is the shared tier's while its cap is the tighter one, the pool's otherwise" do
     gib = 1024 * 1024 * 1024
     File.write(File.join(@parent, "memory.max"), (6 * gib).to_s)
