@@ -224,6 +224,13 @@ module Mcp
       ),
       Definition.new(klass: "Mcp::Tools::GetSpotPolicy", group: "health", write: false),
       Definition.new(klass: "Mcp::Tools::ActionSpotPolicy", group: "health", write: true),
+      # Which account the fleet runs on: the same posture question, so the same
+      # group. The unscoped surface carries the switch, which is how a router gets
+      # it; `health_readonly` gets the list alone, and self_session gets neither —
+      # one session managing itself has no business moving every other session.
+      # The other account verbs (add, delete, log in) have no tool on any group.
+      Definition.new(klass: "Mcp::Tools::GetInferenceAccounts", group: "health", write: false),
+      Definition.new(klass: "Mcp::Tools::SwitchInferenceAccount", group: "health", write: true),
 
       # Gate decisions — the pr-merge-gate / issue-work-gate ledger.
       #

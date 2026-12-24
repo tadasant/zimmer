@@ -1760,6 +1760,9 @@ control that combines with the others, and each persists exactly as pressing **A
 | Set the backlog top-up ceiling, stretch and cooldown | Backlog top-up card on `/inference` | `action_spot_policy` (`set_top_up`) |
 | One-click promote a genesis (non-trigger kinds only) | `/inference` | `action_spot_policy` (`promote_genesis` / `demote_genesis`) |
 | Reset all genesis classes | `/inference` | `action_spot_policy` (`reset_genesis_classes`) |
+| Read the inference accounts: which is current, their status and quota windows | Accounts on `/inference` | `get_inference_accounts` |
+| Switch the current inference account | **Switch** on `/inference` | `switch_inference_account` |
+| Add, delete or log in an inference account | `/inference` | none; a person does these |
 | Set a trigger's class | Trigger edit form | `action_trigger` (`scheduling_class`) |
 | Read a trigger's class | Trigger page, `/triggers` badge | `search_triggers`, `get_spot_policy` |
 | Choose a class when spawning | **Scheduling class** on the new-session form; **Run as spot** on every Quick Router surface | `start_session` (`scheduling_class`) |

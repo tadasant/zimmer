@@ -8372,8 +8372,9 @@ hour after the last transcript entry can still throw away a cache that some side
 
 Each quota rotation and each rebalance re-ranks `priority` by `ClaudeAccountScore`, so a priority
 set by hand lasts only until the next one. There is no way to pin an account's position. A manual
-**Switch** on /inference holds off rebalancing for 24 hours (`AccountRebalanceService::MANUAL_HOLD`);
-after that the pool may move again.
+switch, from /inference, the iOS app or a session's `switch_inference_account`, holds off rebalancing
+for 24 hours (`AccountRebalanceService::MANUAL_HOLD`); after that the pool may move again. Choosing
+the account that is already current starts no hold.
 
 ## A held spot session has exactly one thread back to life
 

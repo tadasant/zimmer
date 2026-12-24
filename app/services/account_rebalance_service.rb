@@ -23,7 +23,8 @@
 #    prompt cache is per account and lives an hour; a switch inside that window
 #    throws away every session's cache, and one after it throws away nothing,
 #    because the cache is already gone.
-# 3. **No human switched the pool in the last MANUAL_HOLD.**
+# 3. **Nobody switched the pool on purpose in the last MANUAL_HOLD** — a person
+#    on /inference or in the app, or a session with `switch_inference_account`.
 # 4. **The current account has a fresh reading**, so the comparison is between
 #    two numbers rather than a number and a guess.
 # 5. **Some other account is eligible** — active, credentialed, freshly read,
@@ -62,8 +63,9 @@ class AccountRebalanceService
   # Off switch, for an operator who wants the pool to move only on quota walls.
   ENABLED = ENV.fetch("CLAUDE_REBALANCE_ENABLED", "true") != "false"
 
-  # How long a human's Switch on /inference holds the pool against a rebalance.
-  # Someone who picked an account by hand had a reason the score cannot see, and
+  # How long a deliberate switch — a person's on /inference, a session's over MCP —
+  # holds the pool against a rebalance.
+  # Whoever picked the account had a reason the score cannot see, and
   # undoing it an hour later without a word would be the sweep overruling them.
   MANUAL_HOLD = 24.hours
 
@@ -119,7 +121,7 @@ class AccountRebalanceService
     # A current account that cannot serve at all — benched, refused, or labelled
     # out of quota — is worth nothing to stay on, whatever its last reading says,
     # and the sampler stops reading a needs_reauth one, so waiting for a fresh
-    # reading would wait forever. It also outranks a human's manual pick: the
+    # reading would wait forever. It also outranks a manual pick: the
     # pick has stopped working.
     unusable = current.present? && (!current.active? || current.credential_rejected?)
     current_value = unusable ? 0.0 : current && scores[current.id].value
@@ -221,8 +223,8 @@ class AccountRebalanceService
     nil
   end
 
-  # When a human's most recent Switch stops holding the pool, or nil when the
-  # pool's last move was not a human's or the hold has run out.
+  # When the most recent manual switch stops holding the pool, or nil when the
+  # pool's last move was not a manual one or the hold has run out.
   def manual_hold_until(now)
     latest = AccountRotationEvent.for_runtime(RUNTIME).order(created_at: :desc).first
     return nil unless latest&.source == "manual"
