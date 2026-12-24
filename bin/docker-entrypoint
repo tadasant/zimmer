@@ -185,25 +185,6 @@ if [ "$(id -u)" = "0" ]; then
     if ! /rails/bin/block-metadata-service; then
       echo "Warning: could not block the cloud metadata service (169.254.169.254) for agent sessions" >&2
     fi
-
-    # --group 1000 hands the socket to the group the app runs as; without it the
-    # socket is root-only and every `docker` call after the privilege drop fails.
-    #
-    # The PATH is for dockerd alone: it finds `runc` there, and the one in this directory
-    # keeps a container start from hanging the sysbox-fs that agent turns also depend on.
-    # bin/nested-docker/runc says how.
-    PATH="/rails/bin/nested-docker:$PATH" dockerd --group 1000 >/tmp/dockerd.log 2>&1 &
-
-    # Wait, but never forever: a session that finds no daemon gets a clear error
-    # from `docker` itself, which beats the container never becoming healthy.
-    for _ in $(seq 1 30); do
-      [ -S /var/run/docker.sock ] && break
-      sleep 1
-    done
-    if [ ! -S /var/run/docker.sock ]; then
-      echo "Warning: nested dockerd did not come up in 30s; see /tmp/dockerd.log" >&2
-      tail -5 /tmp/dockerd.log >&2 2>/dev/null || true
-    fi
   fi
 
   # ---------------------------------------------------------------------------
@@ -226,9 +207,13 @@ if [ "$(id -u)" = "0" ]; then
   #   <container cgroup>                    memory.max 10g (Kamal, protects the host)
   #   `-- zimmer.sessions                   the delegated parent, uid 1000
   #       |-- app                           this process, and everything it execs
-  #       `-- sessions                      memory.max 7g, the aggregate bound
-  #           |-- session-12398             memory.max 4g
-  #           `-- session-12401             memory.max 4g
+  #       `-- sessions                      memory.max 6g, the aggregate bound
+  #           `-- shared                    every session without a memory boost
+  #               |-- session-12398         memory.max 4g
+  #               |-- session-12401         memory.max 4g
+  #               `-- nested-docker         memory.max 3g, root-owned
+  #                   |-- <container id>
+  #                   `-- buildkit/<id>     one `docker build` step
   #
   # Both children are load-bearing rather than tidiness.
   #
@@ -252,9 +237,18 @@ if [ "$(id -u)" = "0" ]; then
   # exactly as it did before -- unbounded -- and SessionMemoryCgroup.available?
   # reports false rather than erroring on the spawn path.
   #
-  # Runs AFTER the dockerd block on purpose: dockerd stays in the cgroup it was
-  # started in, so the inner daemon and the containers it manages are not caught
-  # up in a subtree meant for session processes.
+  # `nested-docker` is the --cgroup-parent of the inner dockerd (tadasant/zimmer#1899).
+  # Without it, containers and BuildKit steps are charged to the container's own cap,
+  # and one parallel `docker build` can reach it and take the Rails worker. It is inside
+  # the pool, not beside it, so that one number still bounds everything a session can
+  # start: two caps would have to sum to less than the container's. And it is in `shared`
+  # because that is the tier SessionMemoryBoost caps at "pool minus boost"; anywhere else
+  # in the pool, containers would spend memory a boost had promised to one session.
+  #
+  # The order below matters. The tree is built, THEN dockerd starts, THEN this shell moves
+  # into `app` and the tree is handed over. dockerd therefore keeps the cgroup the
+  # container started in: outside the pool, so a full pool cannot kill it, and outside
+  # `app`. And its parent cgroup is capped before the first container can start.
   # ---------------------------------------------------------------------------
   # One variable, read here and by SessionMemoryCgroup, so the entrypoint cannot delegate
   # a directory the app then does not look in. The cgroup filesystem root is its parent by
@@ -273,9 +267,9 @@ if [ "$(id -u)" = "0" ]; then
   # 6144 MB is derived from THIS container's 10 GiB cap, and the arithmetic has to leave a
   # real margin or the pool is decorative: 10240 - 6144 = 4096 MB for everything outside
   # the pool, against ~1.6 GiB measured for the Rails worker in the `app` sibling and
-  # ~1.5 GiB for the inner dockerd and the dev stacks it runs (also outside the pool). A
-  # residual too tight to hold those is a pool that never fires while the CONTAINER cap
-  # does -- which selects across the whole container and takes the worker, the exact
+  # the inner dockerd and containerd beside it. The containers and builds they run are inside
+  # the pool. A residual too tight to hold those is a pool that never fires while the
+  # CONTAINER cap does -- which selects across the whole container and takes the worker, the exact
   # failure this exists to stop. Override at deploy time.
   #
   # `0` means no aggregate cap. The pool is still created, so per-session bounds keep
@@ -283,27 +277,38 @@ if [ "$(id -u)" = "0" ]; then
   # of the spawn path, because the break-glass there has to be able to remove the `sh`
   # wrapper and there is no wrapper to remove here.
   zimmer_sessions_max_mb="${ZIMMER_SESSIONS_MEMORY_MAX_MB:-6144}"
-  # Converted to bytes ONCE, here, and everything downstream gates on the number rather
-  # than on the string. Three bash arithmetic traps meet in this one expression and each
-  # of them writes a plausible-looking `memory.max` that is catastrophically wrong:
+  # The cap on nested Docker, in MB: every container and every build step together, inside
+  # the pool above. Half of production's pool. An `.agent-containers` stack is ~700 MB, so
+  # four fit, and a runaway build still leaves the sessions half. `0` means no cap of its
+  # own: the pool's still applies.
+  zimmer_nested_max_mb="${ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB:-3072}"
+
+  # Prints a number of MB as bytes, or 0 (with a message) when it is not a number.
+  #
+  # Converted ONCE, here, and everything downstream gates on the number rather than on the
+  # string. Three bash arithmetic traps meet in this one expression and each of them writes
+  # a plausible-looking `memory.max` that is catastrophically wrong:
   #
   #   "7168MB"  a non-numeric operand is read as a VARIABLE NAME, which is empty, which is 0
   #   "00"      all digits, not string-equal to "0", and arithmetically 0
   #   "010"     a leading zero is octal, so this is 8 MiB rather than 10
   #
-  # A pool at `memory.max = 0` OOM-kills every session the instant it allocates, which is
-  # far worse than no cap at all. `10#` forces base 10; the `case` rejects anything that is
-  # not a run of digits before `10#` can complain about it; and the `-le 0` test below is
-  # what catches "00" without special-casing it.
-  case "$zimmer_sessions_max_mb" in
-    "" | *[!0-9]*)
-      echo "ZIMMER_SESSIONS_MEMORY_MAX_MB='$zimmer_sessions_max_mb' is not a non-negative" >&2
-      echo "integer; the sessions pool will carry no aggregate cap. Per-session bounds are" >&2
-      echo "unaffected. Use 0 to mean this deliberately." >&2
-      zimmer_sessions_max_mb=0
-      ;;
-  esac
-  zimmer_sessions_max_bytes=$(( 10#$zimmer_sessions_max_mb * 1024 * 1024 ))
+  # A cgroup at `memory.max = 0` OOM-kills everything in it the instant it allocates, which
+  # is far worse than no cap at all. `10#` forces base 10; the `case` rejects anything that
+  # is not a run of digits before `10#` can complain about it; and the `-le 0` tests on the
+  # result are what catch "00" without special-casing it.
+  zimmer_mb_to_bytes() { # <variable name> <value> <what goes without a cap>
+    case "$2" in
+      "" | *[!0-9]*)
+        echo "$1='$2' is not a non-negative integer; $3 will carry no" >&2
+        echo "aggregate cap. Every other bound is unaffected. Use 0 to mean this deliberately." >&2
+        echo 0
+        ;;
+      *) echo $(( 10#$2 * 1024 * 1024 )) ;;
+    esac
+  }
+  zimmer_sessions_max_bytes="$(zimmer_mb_to_bytes ZIMMER_SESSIONS_MEMORY_MAX_MB "$zimmer_sessions_max_mb" "the sessions pool")"
+  zimmer_nested_max_bytes="$(zimmer_mb_to_bytes ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB "$zimmer_nested_max_mb" "nested Docker")"
   # Says which step gave up, and gives up. Silence here would be the worst of the
   # options: the app would run every session unbounded -- the exact state #815 is
   # about -- with nothing in the boot log to say why.
@@ -315,7 +320,7 @@ if [ "$(id -u)" = "0" ]; then
     return 1
   }
 
-  zimmer_delegate_cgroups() {
+  zimmer_create_cgroups() {
     local fs_root
     fs_root="$(dirname "$zimmer_cgroup_root")"
     [ -d "$fs_root" ] || { zimmer_cgroup_skip "no $fs_root"; return; }
@@ -363,7 +368,46 @@ if [ "$(id -u)" = "0" ]; then
       echo "reach the container cap and put the Rails worker in the OOM victim pool" >&2
       echo "(tadasant/zimmer#981)." >&2
     fi
+  }
 
+  # The inner dockerd's --cgroup-parent: a cgroup in the pool's `shared` tier with a cap of
+  # its own, so a build that runs away fails by itself before it fills the pool that every
+  # session shares. Only the --cgroup-parent is the protection for the Rails worker; the cap
+  # is the protection for the other sessions, so a cap that cannot be written warns and
+  # keeps the parent.
+  #
+  # Sets zimmer_nested_cgroup to the path dockerd wants (relative to the cgroup root), or
+  # leaves it empty, in which case dockerd starts as it would without any of this.
+  zimmer_nested_cgroup=""
+  zimmer_create_nested_docker_cgroup() {
+    local shared="$zimmer_cgroup_root/sessions/shared"
+    local nested="$shared/nested-docker"
+    if ! { mkdir -p "$nested" && echo "+memory" > "$shared/cgroup.subtree_control"; } 2>/dev/null; then
+      return 1
+    fi
+
+    # The app creates `shared` when nested Docker is off, caps it while a boost is held and
+    # puts session cgroups in it (SessionMemoryCgroup), so it gets the same files here that
+    # it would own if it had. `nested-docker` itself stays root's.
+    chown 1000 "$shared" "$shared/cgroup.procs" "$shared/cgroup.threads" \
+      "$shared/cgroup.subtree_control" "$shared/memory.max" 2>/dev/null || return 1
+    # The mode the app's own umask gives it under per-session uids: session names and
+    # container pids are not for other sessions to list.
+    chmod 700 "$shared" 2>/dev/null || return 1
+
+    if [ "$zimmer_nested_max_bytes" -le 0 ]; then
+      echo "Nested Docker has no memory cap of its own (ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB=0);" >&2
+      echo "it shares the sessions pool's." >&2
+    elif echo "$zimmer_nested_max_bytes" > "$nested/memory.max" 2>/dev/null; then
+      echo "Nested containers and image builds share a memory cap of $zimmer_nested_max_bytes bytes ($nested)." >&2
+    else
+      echo "Warning: could not write the memory cap on $nested. Nested containers and" >&2
+      echo "image builds are bounded only by the sessions pool, so one build can fill it." >&2
+    fi
+    zimmer_nested_cgroup="${nested#"$(dirname "$zimmer_cgroup_root")"}"
+  }
+
+  zimmer_enter_and_delegate_cgroups() {
     # Move this shell in BEFORE handing the parent over, because the chown is what
     # SessionMemoryCgroup.available? reads. Chowning first and failing here would
     # leave uid 1000 able to CREATE session cgroups but unable to move anything into
@@ -398,8 +442,49 @@ if [ "$(id -u)" = "0" ]; then
 
     echo "Per-session memory bounds are available (delegated $zimmer_cgroup_root to uid 1000)." >&2
   }
-  if [ "$zimmer_role" = worker ]; then
-    zimmer_delegate_cgroups || true
+  zimmer_cgroups_created=""
+  if [ "$zimmer_role" = worker ] && zimmer_create_cgroups; then
+    zimmer_cgroups_created=1
+  fi
+
+  if [ "${ZIMMER_NESTED_DOCKER:-0}" = "1" ] && [ "$zimmer_role" = worker ]; then
+    zimmer_dockerd_args=()
+    if [ -n "$zimmer_cgroups_created" ] && zimmer_create_nested_docker_cgroup; then
+      zimmer_dockerd_args=(--cgroup-parent "$zimmer_nested_cgroup")
+      # --cgroup-parent is only a default, which `docker run --cgroup-parent` and a compose
+      # file's `cgroup_parent` override. bin/nested-docker/runc reads this and puts such a
+      # container back.
+      export ZIMMER_NESTED_DOCKER_CGROUP="$zimmer_nested_cgroup"
+    else
+      echo "Warning: nested Docker has NO memory bound: its cgroup could not be set up under" >&2
+      echo "$zimmer_cgroup_root. A container or image build that runs away can reach this" >&2
+      echo "container's own cap and put the Rails worker in the OOM victim pool" >&2
+      echo "(tadasant/zimmer#1899)." >&2
+    fi
+
+    # --group 1000 hands the socket to the group the app runs as; without it the
+    # socket is root-only and every `docker` call after the privilege drop fails.
+    #
+    # The PATH is for dockerd alone: it finds `runc` there, and the one in this directory
+    # keeps a container start from hanging the sysbox-fs that agent turns also depend on.
+    # bin/nested-docker/runc says how.
+    PATH="/rails/bin/nested-docker:$PATH" dockerd --group 1000 "${zimmer_dockerd_args[@]}" >/tmp/dockerd.log 2>&1 &
+    unset ZIMMER_NESTED_DOCKER_CGROUP
+
+    # Wait, but never forever: a session that finds no daemon gets a clear error
+    # from `docker` itself, which beats the container never becoming healthy.
+    for _ in $(seq 1 30); do
+      [ -S /var/run/docker.sock ] && break
+      sleep 1
+    done
+    if [ ! -S /var/run/docker.sock ]; then
+      echo "Warning: nested dockerd did not come up in 30s; see /tmp/dockerd.log" >&2
+      tail -5 /tmp/dockerd.log >&2 2>/dev/null || true
+    fi
+  fi
+
+  if [ -n "$zimmer_cgroups_created" ]; then
+    zimmer_enter_and_delegate_cgroups || true
   fi
 
   # ---------------------------------------------------------------------------

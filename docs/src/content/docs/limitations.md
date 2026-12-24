@@ -3497,23 +3497,16 @@ that does it has known limits:
   an attributable cause and a retry, rather than all of them plus the worker. Because that pool cap
   is absolute, **admitting more sessions cannot endanger the worker through session memory** — it
   spends pool headroom instead. That is why the thread count could go 8 → 12.
-- **Read that narrowly, because one path is outside the pool.** It covers the session process and
-  its descendants, which `SessionMemoryCgroup`'s `sh` wrapper puts inside the pool. It does **not**
-  cover what a session starts through the **inner dockerd**: `bin/docker-entrypoint` runs the cgroup
-  delegation *after* the dockerd block on purpose, so the daemon and the `.agent-containers` dev
-  stacks it manages stay in the container cgroup — alongside the worker, in the victim set the
-  container cap selects from. That path is bounded by `GOOD_JOB_AGENTS_THREADS` and nothing else,
-  and raising the thread count raises the number of sessions that can hold a stack at once. It is
-  the residual risk in this ceiling. Measured live, dockerd plus its stacks was 63 MB against a
-  4096 MB residual, so there is real room — but the term is not capped, and a fleet that leans on
-  nested Docker should re-derive it rather than assume this measurement.
+- **Nested Docker spends the same pool.** Containers and `docker build` steps a session starts sit
+  inside it, under a cap of their own (`ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB`, 3072), so more threads
+  mean more sessions that can hold a dev stack out of the same 6 GiB. See
+  [Nested Docker's memory is capped inside the sessions pool](/operate/nested-docker/#nested-dockers-memory-is-capped-inside-the-sessions-pool).
 - **The counter-intuitive part: do not raise the pool to match the threads.** The pool is sized from
-  what must survive a pile-up, not from how many sessions are admitted. Two tenants live outside it
-  and both must fit in the residual — the Rails worker (~1.6 GiB measured) and the inner dockerd
-  with the dev stacks it runs (~1.5 GiB), about 3.1 GiB together. At 6144 the residual is 4096 MB
-  and covers that; at 7168 it would be 3072 MB, *under* the measured need, so the **container** cap
-  would fire first — and that OOM selects across the whole container and takes the worker, which is
-  #981 recurring with the new mechanism working exactly as designed. The pool must fire first.
+  what must survive a pile-up, not from how many sessions are admitted. The Rails worker (~1.6 GiB
+  measured) and the inner `dockerd` and `containerd` live outside it, and must fit in what is left:
+  4096 MB at 6144. Every MB added to the pool comes out of that. Once they need more than they have,
+  the **container** cap fires first, and that OOM selects across the whole container and takes the
+  worker, which is #981 again. The pool must fire first.
 - **So what the thread count actually costs, memory-wise, is concurrent-heavy-work headroom.**
   Measured on the live worker at 12 session cgroups: pool `anon` 3154 MB of the 6144 cap, ~263 MB
   per session, leaving ~3.0 GB — roughly five concurrent capped test suites at ~560 MB each. The
@@ -8838,7 +8831,8 @@ between `terraform apply` and the step, on a box with no worker to orphan yet.
 ## CI cannot test the nested-Docker path, only the shape of it
 
 One workflow, `nested-docker-sysbox.yml`, installs sysbox on a runner to check the nested `runc`
-wrapper. It does not start the worker image. The test suite has no sysbox runtime and no user
+wrapper and the memory cap on nested Docker. It runs the real entrypoint, but in a small stand-in
+image with no app in it. It does not start the worker image. The test suite has no sysbox runtime and no user
 namespace, so nothing in it can start the
 worker the way production starts it under `ZIMMER_NESTED_DOCKER=1`. What the suite covers
 is the config resolution (`test/config/nested_docker_switch_test.rb`) and the entrypoint's
@@ -8885,12 +8879,10 @@ Three further gaps in what the bound covers, all by design:
 - **It is not a sandbox.** An agent runs as the same uid that owns the delegated subtree, so
   it can move itself out of its own cgroup. This is a guardrail against a runaway command, not
   a boundary against a hostile one — Zimmer has no such boundary anywhere.
-- **Inner Docker containers escape it**, and they escape the shared pool too. A container an
-  agent starts through the nested `dockerd` is placed in a cgroup by that daemon, which lives
-  outside `zimmer.sessions` entirely. Its memory is charged to the worker container, not to the
-  session that asked for it and not to the pool
-  ([#981](https://github.com/tadasant/zimmer/issues/981)) — which is why the pool is sized to
-  leave the dev stacks room under the container cap rather than to account for them.
+- **Nested containers and builds are not charged to the session that started them.** They share one
+  cap of their own inside the pool, so one session's build can use up what another session's dev
+  stack needed, and the kernel may kill the other session's container. The edges of that cap are in
+  [its own section](#nested-dockers-memory-cap-is-shared-and-does-not-cover-dockerd-itself).
 - **The pool decides who dies, not how much is asked for.** `ZIMMER_SESSIONS_MEMORY_MAX_MB`
   keeps a pile-up of in-budget sessions from reaching the container cap and putting the Rails
   worker in the victim pool. It does not keep the pile-up from happening: at the load that
@@ -8899,16 +8891,16 @@ Three further gaps in what the bound covers, all by design:
   and not built, because today's telemetry says a headroom gate would be closed for much of
   the day at current demand. `ZIMMER_SESSION_PARALLEL_WORKERS` reduces the demand instead, and
   it is a mitigation rather than a bound.
-- **CI cannot test the enforcement**, only the plumbing — same reason as
-  [CI cannot test the nested-Docker path](/limitations/#ci-cannot-test-the-nested-docker-path-only-the-shape-of-it).
-  The kernel half is verified on staging.
+- **The app's CI does not test the enforcement of a session's own bound**, only the plumbing. The
+  kernel half is verified on staging. The pool's cap and nested Docker's are exercised under a real
+  sysbox by `.github/workflows/nested-docker-sysbox.yml`.
 
 ### 🔴 A contained session kill still looks like an incident to the fleet alert
 
-The success case of a per-session bound is a kernel `oom-kill:` line. The fleet's
-`fleet_cgroup_oom_kill` alert counts those lines unfiltered, so a session whose runaway command
-was killed *inside its own cgroup* — harming nothing, needing no human — pages `#alerts` at
-critical exactly like the uncontained container-cap kill the alert was built for.
+The success case of a memory bound is a kernel `oom-kill:` line. The fleet's
+`fleet_cgroup_oom_kill` alert counts those lines. It leaves out kills whose paths name a session's own
+cgroup, but a contained kill under any other bound — nested Docker's, or the shared pool's — can page
+`#alerts` at critical exactly like the uncontained container-cap kill the alert was built for.
 
 Measured on staging: two contained kills left the worker container's `memory.current` unchanged
 (1.259 GB before, 1.259 GB after) and its `memory.events.local` `oom_kill` at 0, while its
@@ -8916,15 +8908,31 @@ Measured on staging: two contained kills left the worker container's `memory.cur
 
 The distinction is in the line itself, which is why the cgroups are named after the session:
 `oom_memcg=/zimmer.sessions/sessions/shared/session-12398` is contained,
-`oom_memcg=/system.slice/docker-….scope` is not. `oom_memcg=/zimmer.sessions/sessions` — the
+`oom_memcg=/system.slice/docker-….scope` is not. A path ending in
+`/zimmer.sessions/sessions/shared/nested-docker` is nested Docker's own cap, and is contained too. `oom_memcg=/zimmer.sessions/sessions` — the
 shared pool — is a third case: contained in the sense that the Rails worker survives it, and
 worth a human's attention in the sense that the box is over-subscribed.
 
-The filter belongs to the alert rule, which lives in the `obs` stack rather than in this
-repo, so it is not fixed here — tracked in a private repo. Until it is, expect a page the first
-time a production session hits its bound.
+The filter belongs to the alert rule, which lives in the `obs` stack rather than in this repo.
 
 ---
+
+## Nested Docker's memory cap is shared, and does not cover dockerd itself
+
+[Nested containers and image builds share one cap](/operate/nested-docker/#nested-dockers-memory-is-capped-inside-the-sessions-pool)
+inside the sessions pool. What it leaves open:
+
+- **A build that needs more than the cap fails.** 3 GiB in production. The step ends with `Killed` or
+  exit code 137, and nothing on the session page says why: the kill is in nested Docker's cgroup, not
+  the session's. Run fewer stages or processes at once, or build elsewhere.
+- **The daemon's own memory is outside it.** `dockerd` and `containerd` stay outside the pool so that a
+  full pool cannot kill them. Unpacking, compressing and exporting image layers happens inside those
+  processes, so that memory counts against the worker container's cap and nothing smaller.
+- **A boost shrinks it.** While one session holds a
+  [memory boost](/sessions/spawning/#a-one-off-memory-boost), every other session *and all nested
+  containers* share what is left, which can be 1 GiB. That includes containers the boosted session
+  itself started.
+- **It is not a sandbox.** A privileged container can move its own processes to another cgroup.
 
 ## A memory boost is bounded by the pool, and staging's pool pays for none
 

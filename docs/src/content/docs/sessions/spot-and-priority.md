@@ -419,19 +419,16 @@ pool's `memory.max` is absolute, admitting more sessions no longer endangers the
 session memory*; it spends pool headroom instead. That is what let the thread count go **8 → 12**:
 overshoot costs one session, which GoodJob retries, where it once cost every session plus the worker.
 
-One path stays outside the pool, and the qualifier above is doing real work. `bin/docker-entrypoint`
-runs the cgroup delegation *after* starting the inner dockerd, deliberately — so the daemon and the
-`.agent-containers` dev stacks it manages are charged to the container cgroup, alongside the worker.
-`GOOD_JOB_AGENTS_THREADS` is the only thing bounding that path, which is the residual risk in raising
-it. See [nested Docker](/operate/nested-docker/) for the accounting.
+Dev stacks and image builds spend the same pool, under
+[a cap of their own](/operate/nested-docker/#nested-dockers-memory-is-capped-inside-the-sessions-pool).
+Only the inner `dockerd` and `containerd` processes stay outside it.
 
 **The counter-intuitive corollary: do not raise the pool to match the threads.** The pool is sized
-from what must survive a pile-up, not from how many sessions are admitted. Two tenants live outside
-it and both have to fit in the residual — the Rails worker (~1.6 GiB measured) and the inner dockerd
-with the dev stacks it runs (~1.5 GiB), ~3.1 GiB together. At 6144 the residual is 4096 MB and covers
-that. At 7168 it would be 3072 MB — *under* the measured need — so the **container** cap would fire
-first, and that OOM selects across the whole container and takes the worker. The pool has to fire
-first, so 6144 stayed put when the threads moved.
+from what must survive a pile-up, not from how many sessions are admitted. The Rails worker
+(~1.6 GiB measured) and the inner `dockerd` and `containerd` live outside it, and have to fit in the
+4096 MB that 6144 leaves. If they do not, the **container** cap fires first, and that OOM selects
+across the whole container and takes the worker. The pool has to fire first, so 6144 stayed put when
+the threads moved.
 
 What the thread count costs is headroom for concurrent heavy work. Measured on the live worker at 12
 session cgroups: pool `anon` 3154 MB of the 6144 cap, ~263 MB per session, leaving ~3.0 GB — about

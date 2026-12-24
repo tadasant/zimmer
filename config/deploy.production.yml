@@ -166,12 +166,10 @@ servers:
       # only thing limiting how often the pool is exhausted is the `agents` lane's own
       # width: GOOD_JOB_AGENTS_THREADS (8) is the admission control.
       #
-      # It is also the ONLY bound on the one path the pool does not cover. The inner
-      # dockerd starts before the cgroup delegation, so it and the `.agent-containers` dev
-      # stacks it runs are charged to THIS cgroup rather than to the pool -- alongside the
-      # worker, in the victim set this cap selects from. See
-      # config/connection_budget.rb for the measurements and
-      # docs/operate/nested-docker.md for the dev-stack accounting.
+      # This 10g is also the only bound on the inner dockerd and containerd processes, which stay
+      # outside the pool so that a full pool cannot kill them. The containers and image
+      # builds they run are inside it (ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB, below). See
+      # docs/operate/nested-docker.md.
       memory: 10g
 
 ssh:
@@ -257,11 +255,10 @@ env:
     # 6144 is what is left of the 10g (10240 MB) cap once the residual is big enough to
     # hold the two things that must survive a pile-up, both of which live OUTSIDE this pool:
     # the Rails worker in the `app` sibling (943 MB anon at the kill, ~1.6 GiB measured with
-    # three sessions) and the inner dockerd with the dev stacks it runs (dockerd starts
-    # before the delegation block, so it and its containers stay in the container cgroup;
-    # ~1.5 GiB of node and postgres in the same task dump). That is ~3.1 GiB, so the
-    # residual has to be comfortably above it -- 4096 MB, not the ~3 GiB that a 7168 pool
-    # would leave.
+    # three sessions) and the inner dockerd and containerd. The containers and image builds
+    # they run are INSIDE the pool, under a cap of their own (below). What stays outside is
+    # the daemon itself, including the memory it uses to pack and unpack image layers, which
+    # nothing caps. So the residual is kept well above the worker's own peak.
     #
     # The margin is the whole point rather than caution. A pool sized so that sessions can
     # sit just under it while the CONTAINER cap fires anyway is decorative: the container
@@ -275,8 +272,8 @@ env:
     # half that reduces the demand rather than choosing the victim.
     #
     # DO NOT RAISE THIS TO MATCH GOOD_JOB_AGENTS_THREADS. That is the intuitive move and it
-    # is backwards. At 7168 the residual drops to 3072 MB, under the ~3.1 GiB the two
-    # outside-pool tenants are measured at, so the CONTAINER cap fires first -- and it
+    # is backwards. Every MB added here comes out of what the worker and the inner dockerd
+    # have left, and once they need more than that the CONTAINER cap fires first -- and it
     # selects across the whole container, taking the worker. That is #981 again, with this
     # mechanism working exactly as designed. This number is sized from what must SURVIVE a
     # pile-up, never from how many sessions are admitted into one.
@@ -291,11 +288,20 @@ env:
     # ONE session with an attributable cause and a retry, which is the designed degradation
     # rather than a fault.
     #
-    # The dev stacks are the exception and they are NOT in this pool -- see the `memory:`
-    # comment above. Nothing here bounds them.
+    # Dev stacks and image builds spend this pool too, up to the cap below.
     #
     # 0 means no aggregate cap, with per-session bounds left in force -- the break-glass.
     ZIMMER_SESSIONS_MEMORY_MAX_MB: "<%= ENV.fetch("ZIMMER_SESSIONS_MEMORY_MAX_MB", "6144") %>"
+    # The cap on nested Docker, in MB: every container and every `docker build` step
+    # together, in one cgroup inside the pool above (tadasant/zimmer#1899). On 2026-12-23
+    # they had no bound but the 10g cap: one parallel build put ~7.6 GB into the container
+    # and the kernel killed the Rails worker. Being inside the pool is what protects the
+    # worker. This number protects the other sessions: a runaway build fails at 3 GiB, by
+    # itself, and leaves them the rest of the pool. An `.agent-containers` stack is ~700 MB,
+    # so four fit. A build that needs more has to run fewer steps at once, or elsewhere.
+    #
+    # 0 means no cap of its own; the pool's still applies.
+    ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB: "<%= ENV.fetch("ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB", "3072") %>"
     # PARALLEL_WORKERS for every agent session, capping the test workers a session's Rails
     # suite forks. 41 `ruby` processes at 215-350 MB apiece were 8.7 of the 9.5 GB anon at
     # #981's kill: each session sizes `parallelize(workers: :number_of_processors)` off the

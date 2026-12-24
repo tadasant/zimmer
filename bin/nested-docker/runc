@@ -13,6 +13,9 @@
 # OCI config and into a hook that writes them with a plain open(2), which sysbox does not
 # trap. The container ends up with the same values. Everything else goes straight to runc.
 #
+# It also moves a container that asked for a cgroup of its own choosing back under the one that
+# caps nested Docker's memory. bin/nested-docker/confine-cgroup says why.
+#
 # If the config cannot be rewritten, it logs that and runs runc on the original one, so the
 # rewrite cannot stop a container from starting. The log is a file because stderr here belongs
 # to the container being started. A hook that fails does fail the container, as runc's own
@@ -48,12 +51,25 @@ for arg in "$@"; do
   fi
 done
 
-if [ -n "$subcommand" ] && [ -f "$bundle/config.json" ]; then
+# rewrite <what failing means> <script> <arguments...>
+rewrite() {
+  failure="$1"
+  script="$2"
+  shift 2
   # The image's own Ruby, and nothing from the worker's environment that changes how it runs.
   if ! error="$(env -u RUBYOPT -u RUBYLIB LC_ALL=C.UTF-8 PATH="/usr/local/bin:$PATH" \
-    "$here/defer-net-sysctls" "$bundle/config.json" 2>&1)"; then
-    printf '%s could not defer the network sysctls, so runc wrote them itself: %s\n' \
-      "$(date -u +%FT%TZ)" "$error" 2>/dev/null >>"$log" || true
+    "$here/$script" "$@" 2>&1)"; then
+    printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "$failure" "$error" 2>/dev/null >>"$log" || true
+  fi
+}
+
+if [ -n "$subcommand" ] && [ -f "$bundle/config.json" ]; then
+  rewrite "could not defer the network sysctls, so runc wrote them itself" \
+    defer-net-sysctls "$bundle/config.json"
+  # Set by bin/docker-entrypoint when it could set up the capped cgroup.
+  if [ -n "${ZIMMER_NESTED_DOCKER_CGROUP:-}" ]; then
+    rewrite "could not check the container's cgroup, so it may be outside the memory cap" \
+      confine-cgroup "$bundle/config.json" "$ZIMMER_NESTED_DOCKER_CGROUP"
   fi
 fi
 
