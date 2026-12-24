@@ -692,18 +692,83 @@ enough.
 
 ### Recovering a hung sysbox-fs
 
-This needs root on the host. The host's kernel log has `blocked for more than 122 seconds` for
-`sysbox-fs` and `runc` in `fuse_flush`; `docker exec` into the worker may still work. A connection whose
-`waiting` count stays above zero is a stuck one:
+Every way of clearing this ends every live session on the worker. `zimmer-worker-watchdog`
+[reports it](#when-sysbox-fs-stops-answering) on any host, and clears it only on a host that opted in.
+
+#### Letting the watchdog do it
+
+Off by default, on every host. Turn it on where the watchdog is installed, by declaring both settings:
 
 ```bash
-grep -H . /sys/fs/fuse/connections/*/waiting
-echo 1 > /sys/fs/fuse/connections/<id>/abort   # fails the stuck requests; the processes exit
+ZIMMER_WATCHDOG_RECOVER=0 ZIMMER_WATCHDOG_FS_RECOVER=1 \
+  bash scripts/install-worker-watchdog.sh <host>
 ```
 
-Aborting the connection also ends the worker's emulated `/proc` files, so recreate the worker
-container afterwards. Abort first: restarting `sysbox-fs` while processes are still blocked in it
-leaves them blocked. If aborting does not release them, reboot the host.
+`ZIMMER_WATCHDOG_RECOVER` is the separate switch for [a wedged worker](#when-the-worker-wedges). The
+installer wants both because it then manages the whole settings file. A deploy that declares only that
+one sets this to `0`, so an edit made on the host does not survive.
+
+The trade is a hang of about six to eight minutes that ends every live session, against one that lasts
+until somebody with root on the host turns up. During the hang no new turn can start anyway. Turns
+already running can carry on, and those are what a recovery costs. An interrupted turn resumes the way
+it does after a deploy.
+
+**When it acts.** A busy `sysbox-fs` also has blocked threads and waiting requests whenever you look, so
+all of these have to hold:
+
+| Check | What it rules out |
+| --- | --- |
+| New reads are not answered, on three checks in a row | A few processes stuck on a FUSE mount while agents can still start |
+| One thread has been blocked on the *same* read for `ZIMMER_WATCHDOG_FS_RECOVER_AFTER` (300s). Its context-switch counts have not moved, so it has not run in between | A slow `sysbox-fs`, where each look finds a thread blocked, but on a different read |
+| The worker's own `sysbox-fs` connection has requests waiting on each of 15 readings over half a minute | A connection that drains |
+| No other FUSE connection on the host is stuck the same way | A session's own broken FUSE mount |
+| The worker is the only one running, and the only container under sysbox | A deploy partway through; breaking somebody else's container |
+| No recovery started in the last `ZIMMER_WATCHDOG_FS_RECOVER_COOLDOWN` (6 hours) | A hang that keeps coming back ending everyone's sessions over and over |
+
+If any fails, nothing is changed. The first refusal for a hang is paged with its reason, and the checks
+run again every minute.
+
+**What it does.** The order is the safety property. Restarting `sysbox-fs` while a process is still
+blocked in it leaves that process blocked until the host reboots.
+
+| Step | If it fails, it stops with |
+| --- | --- |
+| 1. Abort the worker's FUSE connection, then wait up to a minute until nothing on the host is blocked on FUSE | the worker running with dead `/proc` files. Sysbox is not restarted. This is the case that needs a reboot |
+| 2. `docker stop` the worker, and look again for anything blocked | the worker running with dead `/proc` files |
+| 3. `systemctl restart sysbox`, and check that `sysbox-fs` is a new process | the worker stopped |
+| 4. `docker start` the worker, and read from `sysbox-fs` inside it | the worker stopped, or running and still not answered |
+
+A marker in `/var/lib/zimmer-worker-watchdog` is written before step 1. While it exists, each run of the
+watchdog carries on from where the last one stopped, including after a reboot. Switching recovery off
+does not abandon one that has begun, because it may have left the worker stopped. If a deploy has
+replaced the worker meanwhile, the recovery is dropped.
+
+You get a page when the hang is confirmed, saying a recovery is coming, and another when it finishes or
+stops. The second lists the steps. If the worker is down, its title says so.
+
+#### Doing it by hand
+
+This needs root on the host. The host's kernel log has `blocked for more than 122 seconds` for
+`sysbox-fs` and `runc` in `fuse_flush`; `docker exec` into the worker may still work. Find the worker's
+connection. It is the number after `0:` on the `sysboxfs` lines, and its `waiting` count stays above zero:
+
+```bash
+grep sysboxfs /proc/$(docker inspect -f '{{.State.Pid}}' <worker>)/mountinfo
+grep -H . /sys/fs/fuse/connections/*/waiting
+```
+
+Then, in this order:
+
+```bash
+echo 1 > /sys/fs/fuse/connections/<id>/abort   # 1. fails the stuck requests; the processes are released
+docker stop <worker>                           # 2. its emulated /proc files are dead from here on
+
+# Must print nothing. If it keeps printing, do not go on: reboot the host.
+grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan | grep -v fuse_dev_
+
+systemctl restart sysbox                       # 3.
+docker start <worker>                          # 4.
+```
 
 ## When the worker wedges
 
@@ -763,7 +828,7 @@ detection needs no Rails and delivery needs no secret on the host.
 | --- | --- |
 | `scripts/worker-watchdog.sh` | the probe, installed as `/usr/local/sbin/zimmer-worker-watchdog` |
 | `scripts/install-worker-watchdog.sh <host>` | the converge installer (unit + timer), run by `Deploy staging` |
-| `/etc/default/zimmer-worker-watchdog` | per-host settings; `ZIMMER_WATCHDOG_RECOVER=0` turns recovery off |
+| `/etc/default/zimmer-worker-watchdog` | per-host settings; `ZIMMER_WATCHDOG_RECOVER=0` turns this recovery off, and `ZIMMER_WATCHDOG_FS_RECOVER=1` turns on [the one for a hung sysbox-fs](#letting-the-watchdog-do-it) |
 | `/var/lib/zimmer-worker-watchdog/incidents/` | one JSON record per incident, for forensics |
 | `journalctl -u zimmer-worker-watchdog` | every probe, healthy or not |
 
@@ -898,15 +963,19 @@ for the previous one before starting another, and while it is still there counts
 There is never more than one stuck probe per container, and it exits when its read returns. If the
 container's processes cannot be listed, the check is skipped and the journal says so.
 
-The watchdog does not restart anything here, whatever `ZIMMER_WATCHDOG_RECOVER` says, and the ladder
+By default the watchdog restarts nothing here, whatever `ZIMMER_WATCHDOG_RECOVER` says, and the ladder
 above does not apply. The container is not wedged, and ending a session does not release its blocked
 processes. Do not restart `sysbox-fs` on its own either: as above, that orphans whatever is blocked in
 it until the host reboots. [Recovering a hung sysbox-fs](#recovering-a-hung-sysbox-fs) is what clears
-it. That recreates the worker and ends every live session, so it is a person's call.
+it, by hand or, on a host that opted in, by the watchdog. It ends every live session, so whether a
+machine may decide that is the operator's choice.
 
 `scripts/worker-watchdog-fuse_test.py` checks the kernel side of this against a real FUSE mount that
 stops answering. It needs root on a throwaway machine, so the `watchdog-fuse-hang` CI job runs it.
 Never run it on a worker.
+`.github/scripts/sysboxfs-recovery.sh` checks the recovery under a real sysbox, Docker and systemd, in the
+`nested-docker-sysbox.yml` workflow. It covers a stopped `sysbox-fs`, a slow one and a busy one, on hosts that did and
+did not opt in, and a recovery killed while the worker is down.
 
 ## Kernel requirements
 
