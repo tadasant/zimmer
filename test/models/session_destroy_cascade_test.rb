@@ -53,6 +53,7 @@ class SessionDestroyCascadeTest < ActiveSupport::TestCase
     # the record that a person approved a merge (MergeAttestation).
     [ "merge_attestations", "session_id", :nullify ],
     [ "notifications", "session_id", :cascade ],
+    [ "operator_dms", "session_id", :cascade ],
     # An analysis describes one transcript, so it goes when that transcript does;
     # the session that PRODUCED it is nullified instead, because the finding
     # outlives the worker that found it.
