@@ -2551,7 +2551,7 @@ reaches a box that already exists. Same shape as `Clear forced root-password exp
 Production's deploy lives in the private companion repo, and it does not reach its droplet the way
 the step above does: it goes over the tailnet with a generated ssh config, because its runner
 hygiene check forbids the key and the `Host *` stanza in the shared runner `$HOME` that a bare `ssh
-root@host` depends on. Two environment variables are the whole interface for that, and both are
+root@host` depends on. Three environment variables are the whole interface for that, and all are
 inert when unset — staging's `bash scripts/install-worker-watchdog.sh "$STAGING_HOST"` above is
 unaffected by their existence.
 
@@ -2559,9 +2559,12 @@ unaffected by their existence.
 | --- | --- |
 | `ZIMMER_WATCHDOG_SSH_EXTRA` | Extra arguments for every `ssh` the installer runs, split on whitespace. `-F <config>` is the motivating case. They go *first*, ahead of the installer's own options, because ssh takes the first value it obtains for an option — so a caller can override `ConnectTimeout` or the host-key policy and cannot be overridden by them. |
 | `ZIMMER_WATCHDOG_RECOVER` | `0` or `1`, rewritten into `/etc/default/zimmer-worker-watchdog` on **every** run. Unset — staging, and any host nobody has declared a value for — keeps the old behaviour: seed the commented template if the file is absent, then never touch it again, so an operator's edit survives a deploy. |
+| `ZIMMER_WATCHDOG_FS_RECOVER` | `1` lets the watchdog [recover a hung sysbox-fs](/operate/nested-docker/#letting-the-watchdog-do-it), which ends every live session on the worker. Needs `ZIMMER_WATCHDOG_RECOVER` declared too, and is written as `0` whenever that is declared without it. |
 
 Recovery is the setting production cares about. It restarts the worker container, and on a host
 running real agent sessions that kills every one of them, so production runs detect-and-alert only.
+A hung `sysbox-fs` is a separate decision with its own switch, because there the worker cannot start
+new turns until it is restarted.
 A value that merely *starts* right is not enough — it has to be re-asserted, including on a droplet
 rebuilt from scratch and on one somebody edited by hand:
 

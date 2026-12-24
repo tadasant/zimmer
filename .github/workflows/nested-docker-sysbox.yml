@@ -1,7 +1,7 @@
 name: Nested Docker under sysbox
 
-# Runs bin/nested-docker/runc, and the memory cap bin/docker-entrypoint puts on nested
-# Docker, under the sysbox version the deploy pins, on a disposable runner. The rest of CI has no sysbox. Not on every PR: it downloads sysbox and installs
+# Runs bin/nested-docker/runc, the memory cap bin/docker-entrypoint puts on nested Docker, and
+# the worker watchdog's recovery of a hung sysbox-fs, under the sysbox version the deploy pins, on a disposable runner. The rest of CI has no sysbox. Not on every PR: it downloads sysbox and installs
 # Docker from its apt repository, so it runs on changes to what it covers, and weekly because
 # Docker's and runc's releases can change the behaviour without a commit here.
 on:
@@ -18,6 +18,9 @@ on:
       - ".github/nested-docker/**"
       - ".github/scripts/nested-docker-sysbox.sh"
       - ".github/scripts/nested-docker-memory.sh"
+      - ".github/scripts/sysboxfs-recovery.sh"
+      - "scripts/worker-watchdog.sh"
+      - "scripts/install-worker-watchdog.sh"
       - ".github/workflows/nested-docker-sysbox.yml"
   push:
     branches: [main]
@@ -29,6 +32,9 @@ on:
       - ".github/nested-docker/**"
       - ".github/scripts/nested-docker-sysbox.sh"
       - ".github/scripts/nested-docker-memory.sh"
+      - ".github/scripts/sysboxfs-recovery.sh"
+      - "scripts/worker-watchdog.sh"
+      - "scripts/install-worker-watchdog.sh"
       - ".github/workflows/nested-docker-sysbox.yml"
 
 permissions:
@@ -41,7 +47,7 @@ concurrency:
 jobs:
   nested_docker_sysbox:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned sysbox
@@ -90,3 +96,7 @@ jobs:
         # Also after a failed wrapper check, but not without the image both checks need.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: .github/scripts/nested-docker-memory.sh
+      - name: Recover a hung sysbox-fs, and leave a busy one alone
+        # Last, because it stops and restarts the runner's sysbox.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: .github/scripts/sysboxfs-recovery.sh

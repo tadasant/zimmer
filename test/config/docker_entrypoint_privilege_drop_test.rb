@@ -756,14 +756,17 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
         #!/bin/bash
         {
           echo "ARGV $*"
+          echo "STALE $(ls "#{dir}" | grep -E '^docker\.(pid|sock)$' | tr '\n' ' ')"
           echo "CGROUP-ENV ${ZIMMER_NESTED_DOCKER_CGROUP-unset}"
           echo "APP-MOVED $([ -s "#{cgroupfs}/zimmer.sessions/app/cgroup.procs" ] && echo yes || echo no)"
           echo "CAP $(cat "#{cgroupfs}/zimmer.sessions/sessions/shared/nested-docker/memory.max" 2>/dev/null || echo none)"
         } > "#{record}"
         : > "#{socket}"
       SH
+      FileUtils.touch([ socket, "#{dir}/docker.pid" ])
       write_stub dir, "entrypoint", File.read(ENTRYPOINT)
         .gsub("-S /var/run/docker.sock", "-e #{socket}")
+        .gsub("rm -f /var/run/docker.sock /var/run/docker.pid", "rm -f #{socket} #{dir}/docker.pid")
         .gsub("/tmp/dockerd.log", File.join(dir, "dockerd.log"))
         .gsub("/rails/bin/block-metadata-service", "true")
 
@@ -780,6 +783,16 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
   end
 
   def real_sleep = %w[/usr/bin/sleep /bin/sleep].find { |p| File.executable?(p) }
+
+  # `docker start` of a container that was killed. dockerd refuses to start over a pid file
+  # whose pid is alive, and the wait for it would take the old socket for a running daemon.
+  test "dockerd does not start on top of what an unclean stop left behind" do
+    Dir.mktmpdir do |cgroupfs|
+      fake_cgroupfs(cgroupfs)
+      _, _, dockerd = run_nested_entrypoint(cgroupfs)
+      assert_match(/^STALE $/, dockerd)
+    end
+  end
 
   test "dockerd puts nested containers and builds under a capped cgroup in the pool's shared tier" do
     Dir.mktmpdir do |cgroupfs|

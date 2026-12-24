@@ -8807,7 +8807,23 @@ upstream lands in [#421](https://github.com/tadasant/zimmer/issues/421) — see
 
 On a nested-Docker worker, agent processes and the containers they start depend on the same
 `sysbox-fs` process on the host. If it deadlocks, every agent turn and every `docker` command on the
-worker hangs until somebody with root on the host aborts the connection.
+worker hangs. How long depends on the host:
+
+- **By default, until somebody with root on it clears the hang.** The watchdog pages within minutes and
+  changes nothing.
+- **With `ZIMMER_WATCHDOG_FS_RECOVER=1`, usually six to ten minutes.** The watchdog then
+  [restarts sysbox and the worker](/operate/nested-docker/#letting-the-watchdog-do-it), which ends every
+  live session on it.
+
+Automatic recovery has gaps of its own:
+
+- It does not act while a new agent process would still get its answers, so a hang that only stops nested
+  containers from starting lasts until someone clears it.
+- It does not act on a second hang within six hours, or when another container on the host runs under
+  sysbox.
+- If aborting the connection does not release what is blocked, it stops there and the host needs a reboot.
+- It does not hold off a deploy. One that tries to start a new worker during the minute or two of a
+  recovery can fail, and has to be run again.
 
 `bin/nested-docker/runc` removes the step in an ordinary container start that led to it, and the
 sysbox pin carries upstream's fixes for the deadlocks it has fixed. Sharing itself is unchanged: a sysctl outside
@@ -8843,7 +8859,7 @@ between `terraform apply` and the step, on a box with no worker to orphan yet.
 ## CI cannot test the nested-Docker path, only the shape of it
 
 One workflow, `nested-docker-sysbox.yml`, installs sysbox on a runner to check the nested `runc`
-wrapper and the memory cap on nested Docker. It runs the real entrypoint, but in a small stand-in
+wrapper, the memory cap on nested Docker, and the recovery of a hung `sysbox-fs`. It runs the real entrypoint, but in a small stand-in
 image with no app in it. It does not start the worker image. The test suite has no sysbox runtime and no user
 namespace, so nothing in it can start the
 worker the way production starts it under `ZIMMER_NESTED_DOCKER=1`. What the suite covers
