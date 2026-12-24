@@ -763,11 +763,11 @@ class DockerEntrypointPrivilegeDropTest < ActiveSupport::TestCase
         } > "#{record}"
         : > "#{socket}"
       SH
+      FileUtils.touch([ socket, "#{dir}/docker.pid" ])
       write_stub dir, "entrypoint", File.read(ENTRYPOINT)
         .gsub("-S /var/run/docker.sock", "-e #{socket}")
         .gsub("rm -f /var/run/docker.sock /var/run/docker.pid", "rm -f #{socket} #{dir}/docker.pid")
         .gsub("/tmp/dockerd.log", File.join(dir, "dockerd.log"))
-      FileUtils.touch([ socket, "#{dir}/docker.pid" ])
         .gsub("/rails/bin/block-metadata-service", "true")
 
       Dir.mktmpdir do |app_home|

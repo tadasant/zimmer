@@ -227,8 +227,8 @@ expect "armed: sysbox-fs is a new process" yes "$([ "$(fs_pid)" != "$pid" ] && e
 echo "blocked before the hang: ${idle}; after the recovery:"
 blocked_list
 # The new worker reads and writes these files while it boots, so one look proves nothing.
-for _ in $(seq 20); do [ "$(blocked)" != 0 ] || break; sleep 0.5; done
-expect "armed: nothing stays blocked on FUSE" 0 "$(blocked)"
+for _ in $(seq 20); do left=$(blocked); [ "$left" != 0 ] || break; sleep 0.5; done
+expect "armed: nothing stays blocked on FUSE" 0 "$left"
 expect "armed: a starting process gets its answers" 0 \
   "$(timeout 20 docker exec zimmer-worker cat /proc/uptime /proc/sys/kernel/pid_max >/dev/null 2>&1; echo $?)"
 wait_for_nested
