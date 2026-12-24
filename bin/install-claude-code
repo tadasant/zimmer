@@ -85,6 +85,8 @@ if [ ! -x "$VERSIONS/$target" ]; then
   # The last field of VALIDSIG is the primary key's fingerprint.
   [ "$(awk '$2 == "VALIDSIG" { print $NF }' <<<"$status")" = "$FINGERPRINT" ] ||
     fail "the manifest for $target is signed by a different key"
+  # gpg exits 0 for an expired or revoked key too, but calls neither signature good.
+  grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" || fail "the release key that signed $target is expired or revoked"
   # A genuine manifest for some other release proves nothing about this one.
   [ "$(jq -r .version "$work/manifest.json")" = "$target" ] || fail "the manifest is for another version"
   checksum="$(jq -er --arg p "$platform" '.platforms[$p].checksum' "$work/manifest.json")" || fail "no $platform build of $target"

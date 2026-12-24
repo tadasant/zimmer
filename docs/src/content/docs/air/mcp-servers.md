@@ -641,7 +641,8 @@ Commands an agent runs itself are not covered, and neither is a server started t
 as `sh -c "npx …"`.
 
 **To take a new Codex, Pi or AIR release early**, change the date on its install line in `Dockerfile.base`:
-replace `$(./bin/release-cutoff)` with one after the release. Without that, a pin less than a week old
+replace `$(./bin/release-cutoff)` with the day after the release, and put it back once the
+version is a week old. Without that, a pin less than a week old
 fails the base image build, and no new image ships until the version is old enough.
 
 ## The sixteen that ship

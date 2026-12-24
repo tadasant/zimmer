@@ -75,12 +75,27 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
     assert_refused(/not signed by the Claude Code release key/)
   end
 
-  test "a manifest signed by another key is refused, even one that is imported" do
+  test "a manifest signed by another key is refused, even when its key is the one supplied" do
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     other = make_key("two")
     publish("2.1.352", key: other)
     assert_refused(/not signed by the Claude Code release key/)
     assert_refused(/signed by a different key/, "CLAUDE_CODE_RELEASE_KEY" => other[:file])
+  end
+
+  test "an expired or revoked release key is refused" do
+    install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
+    expired = File.join(@root, "expired.asc")
+    system(*@key[:gpg], "--passphrase", "", "--quick-set-expire", @key[:fingerprint], "seconds=1", exception: true)
+    system(*@key[:gpg], "--armor", "--output", expired, "--export", exception: true)
+    sleep 2
+    assert_refused(/expired or revoked/, "CLAUDE_CODE_RELEASE_KEY" => expired)
+
+    revoked = File.join(@root, "revoked.asc")
+    certificate = File.read(File.join(@key[:home], "openpgp-revocs.d", "#{@key[:fingerprint]}.rev")).sub(/^:-----BEGIN/, "-----BEGIN")
+    IO.popen([ *@key[:gpg], "--import" ], "w", err: File::NULL) { |io| io.write(certificate) }
+    system(*@key[:gpg], "--armor", "--output", revoked, "--export", exception: true)
+    assert_refused(/expired or revoked/, "CLAUDE_CODE_RELEASE_KEY" => revoked)
   end
 
   test "a genuine manifest of another release is refused" do
