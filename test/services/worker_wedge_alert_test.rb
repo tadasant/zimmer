@@ -451,7 +451,8 @@ class WorkerWedgeAlertTest < ActiveSupport::TestCase
     assert_equal "sysbox-fs is not answering in the worker on zimmer-host", sent[:title]
     assert_includes sent[:details], "`docker exec` into it works"
     assert_includes sent[:details], "got no answer (no answer within 20s)"
-    assert_includes sent[:details], WorkerWedgeAlert::SYSBOXFS_RUNBOOK
+    assert_includes sent[:details], WorkerWedgeAlert::SYSBOXFS_RECOVERY_RUNBOOK
+    assert_includes sent[:details], "automatic recovery is not switched on"
     assert_includes sent[:details], "Do not restart sysbox-fs on its own"
     assert_not_includes sent[:details], "OOM"
   end
@@ -470,16 +471,87 @@ class WorkerWedgeAlertTest < ActiveSupport::TestCase
     assert_includes sent[:details], "not proof"
   end
 
+  test "a hang that is about to be recovered says so, and that it ends every session" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "pending", after_seconds: 300)) }
+
+    assert_includes sent[:details], "unanswered for 300 seconds"
+    assert_includes sent[:details], "ends every live session"
+    assert_not_includes sent[:details], "took no action"
+  end
+
+  test "waiting processes alone are not announced as about to be recovered" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("waiting_processes", 8, outcome: "pending")) }
+
+    assert_includes sent[:details], "does not act on this"
+    assert_not_includes sent[:details], "will restart"
+  end
+
+  test "a refused recovery carries its reason and claims no change" do
+    sent = capture_alert do
+      WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "refused", steps: "not attempted: a deploy"))
+    end
+
+    assert_equal "sysbox-fs is not answering in the worker on zimmer-host", sent[:title]
+    assert_includes sent[:details], "changed nothing (not attempted: a deploy)"
+    assert_includes sent[:details], "expect new turns to hang"
+  end
+
+  test "a page about a hang that agents can start through does not say they hang" do
+    steps = "not attempted: a new read of the files an agent starts with was answered, so agents can still start"
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("exec", 0, outcome: "refused", steps: steps)) }
+
+    assert_includes sent[:details], "New agent turns can still start"
+    assert_not_includes sent[:details], "expect new turns to hang"
+  end
+
+  test "a recovery that gave way to a deploy does not claim there is no worker" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "superseded", running: false)) }
+
+    assert_equal "sysbox-fs recovery on zimmer-host gave way to a deploy", sent[:title]
+    assert_includes sent[:details], "sysbox was not restarted"
+  end
+
+  test "a finished recovery says what it cost" do
+    sent = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "recovered", steps: "restarted sysbox")) }
+
+    assert_includes sent[:title], "was recovered"
+    assert_includes sent[:details], "interrupted"
+    assert_includes sent[:details], "Steps: restarted sysbox"
+  end
+
+  test "a recovery that stopped with the worker down is titled as an outage" do
+    down = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "stopped", running: false)) }
+    assert_equal "No worker running on zimmer-host: sysbox-fs recovery stopped partway", down[:title]
+    assert_includes down[:details], "The worker is stopped"
+  end
+
+  test "a recovery that stopped with the worker up does not claim it is down" do
+    up = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "stopped")) }
+    assert_equal "sysbox-fs recovery stopped partway on zimmer-host", up[:title]
+    assert_not_includes up[:details], "The worker is stopped"
+    assert_includes up[:details], "needs a person"
+  end
+
+  test "a stopped recovery that will be carried on says so, and a long list of steps keeps its end" do
+    sent = capture_alert do
+      WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "stopped", retrying: true, steps: "#{"x" * 5000} the reason"))
+    end
+    assert_includes sent[:details], "tries to carry on every minute"
+    assert_not_includes sent[:details], "needs a person"
+    assert_includes sent[:details], "the reason"
+    assert_operator sent[:details].length, :<, WorkerWedgeAlert::MAX_DETAILS_CHARS
+  end
+
   private
 
-  def sysboxfs_payload(evidence, waiting)
+  def sysboxfs_payload(evidence, waiting, outcome: "disabled", steps: "", running: true, after_seconds: 300, retrying: false)
     {
       schema: 1, kind: "sysboxfs_hung", host: "zimmer-host", detected_at: "2026-12-15T10:27:00Z",
-      container: { id: "8f1c", name: "zimmer-worker", running: true },
+      container: { id: "8f1c", name: "zimmer-worker", running: running },
       sysboxfs: {
         evidence: evidence, detail: "no answer within 20s", consecutive_failures: 3, waiting_processes: waiting
       },
-      recovery: { attempted: false, outcome: "skipped", steps: "" }
+      recovery: { attempted: false, outcome: outcome, after_seconds: after_seconds, retrying: retrying, steps: steps }
     }.to_json
   end
 

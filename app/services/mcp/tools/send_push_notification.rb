@@ -40,7 +40,16 @@ module Mcp
         required: [ "session_id", "message" ]
       })
 
+      # Said when push is off, to a client that listed the tools before it was.
+      PUSH_IS_OFF = "Push notifications are turned off on this Zimmer deployment. Nothing was queued or sent, and nobody " \
+                    "has been told. If the operator must act before work can proceed, use `send_operator_dm`, which sends " \
+                    "them a Slack DM."
+
+      def self.offered? = AppSetting.push_notifications_enabled?
+
       def call(args)
+        raise ToolError, PUSH_IS_OFF unless self.class.offered?
+
         session = find_session(args["session_id"])
         message = require_arg(args, :message)
 

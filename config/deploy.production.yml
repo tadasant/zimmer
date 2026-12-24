@@ -388,6 +388,10 @@ env:
     # (/live, the Inference page's Pi tab) link this console to set it instead.
     ZIMMER_STORE_CONSOLE_URL: https://strad.tadasant.com/ui/secrets
     ZIMMER_STORE_CONSOLE_STORE_NAME: Zimmer production
+    # Push notifications are off here; the operator is reached by Slack DM instead
+    # (OperatorDmDelivery). This is only the default: the Settings page's switch, once
+    # used, wins over it with no deploy. Remove the line to go back to on.
+    ZIMMER_PUSH_NOTIFICATIONS_ENABLED: "false"
     # The repository owner the default GH_TOKEN belongs to (GithubTokens). Every other
     # owner needs its own GH_TOKEN__<OWNER> in the store, or git fails closed for it.
     # Inert until a token is seeded: with no token map the stored `gh auth login`

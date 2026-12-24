@@ -25,8 +25,8 @@ module Mcp
       @allowed_agent_roots = []
     end
 
-    def tools
-      @tools ||= TOOLS.map(&:constantize)
+    def callable_tools
+      @callable_tools ||= TOOLS.map(&:constantize)
     end
 
     # Restricted to no agent root at all: nothing on this connection spawns by root.

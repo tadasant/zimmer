@@ -1135,6 +1135,7 @@ class AgentSessionJob < ApplicationJob
           # `needs_input` the recovery carve-out would otherwise have swallowed.
           if restart.abandoned?
             session.merge_metadata!("failure_reason" => "unstarted_turn_not_recoverable")
+            session.stopped_without_agent = "The turn stopped before its agent started, and restarting it did not help."
             session.update!(running_job_id: nil)
             # No `announce_deferred_needs_input!` here, and the absent marker is why:
             # `announcement_deferred_to_recovery_sweep?` reads `paused_by`, so without
@@ -4846,6 +4847,7 @@ class AgentSessionJob < ApplicationJob
   # @return [Boolean] always true — the session is at rest and this job must stand down
   def park_abandoned_unstarted_turn(session, log_buffer)
     session.merge_metadata!("failure_reason" => "unstarted_turn_not_recoverable")
+    session.stopped_without_agent = "The turn stopped before its agent started, and restarting it did not help."
     session.update_columns(running_job_id: nil)
     session.reload
     session.pause! if session.may_pause?

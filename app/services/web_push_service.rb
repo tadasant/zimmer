@@ -4,6 +4,7 @@
 # to all active PushSubscription records. Handles errors gracefully:
 # - 410 Gone: Subscription expired, automatically deleted
 # - Network errors: Logged but don't crash the caller
+# - Push notifications off (AppSetting.push_notifications_enabled?): nothing is sent
 #
 # Usage:
 #   service = WebPushService.new
@@ -32,6 +33,11 @@ class WebPushService
   # @param data [Hash] Additional data to include in the payload
   # @return [Hash] Results with :sent, :failed, :expired counts
   def send_to_all(title:, body:, url: nil, data: {})
+    unless AppSetting.push_notifications_enabled?
+      @logger.info "[WebPushService] Push notifications are off, sending nothing"
+      return { sent: 0, failed: 0, expired: 0, skipped: true }
+    end
+
     unless WebpushConfig.configured?
       @logger.warn "[WebPushService] VAPID keys not configured, skipping push notifications"
       return { sent: 0, failed: 0, expired: 0, skipped: true }

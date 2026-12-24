@@ -98,6 +98,7 @@ module Sessions
     end
 
     def call
+      record_handoff
       # A savepoint, because the follow-up doors call this inside the delivery's
       # own transaction (Sessions::DeliverFollowUp). Without it a failed INSERT
       # aborts that outer transaction, and the rescue below would swallow the
@@ -124,6 +125,16 @@ module Sessions
     private
 
     attr_reader :junior, :source
+
+    # Every message, where the edge below is written once per pair at most (SessionHandoff). In its own
+    # savepoint, for the reason the edge has one.
+    def record_handoff
+      return if uncle.nil? || uncle.id == junior.id
+
+      ActiveRecord::Base.transaction(requires_new: true) { SessionHandoff.create!(session_id: junior.id, from_session_id: uncle.id) }
+    rescue StandardError => e
+      Rails.logger.warn "[Sessions::RecordUncleEdge] Could not record the handoff ##{@acting_session_id} → ##{junior.id}: #{e.class}: #{e.message}"
+    end
 
     # The declared actor, or nil. A blank, unparseable, or unknown id is "no
     # actor" rather than an error — see the class comment.

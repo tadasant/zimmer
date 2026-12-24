@@ -162,6 +162,7 @@ export default defineConfig({
             { label: "The private companion repo", slug: "operate/companion-repo" },
             { label: "Background jobs", slug: "operate/background-jobs" },
             { label: "Removing text from sessions", slug: "operate/removing-text" },
+            { label: "Reaching the operator", slug: "operate/reaching-the-operator" },
             { label: "Observability", slug: "operate/observability" },
             { label: "Token spend", slug: "operate/costs" },
             { label: "Operating costs", slug: "operate/operating-costs" },

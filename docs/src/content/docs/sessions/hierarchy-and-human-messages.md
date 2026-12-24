@@ -408,6 +408,9 @@ is blind to rather than rendering the silence as an absence. An ID that belongs 
 author, and one ID cannot belong to two humans (the model rejects the collision, which would
 otherwise make an author depend on row order).
 
+The admin's first Slack user ID is also where Zimmer sends
+[operator DMs](/operate/reaching-the-operator/#who-gets-the-dm).
+
 A Slack trigger's `allowed_user_ids` answers a *different* question. "May fire this trigger" is not
 "is one of the named humans", so the author resolves independently.
 

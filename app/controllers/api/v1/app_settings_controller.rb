@@ -43,6 +43,8 @@ class Api::V1::AppSettingsController < Api::BaseController
   #   - default_runtime: a runtime id from `runtimes`; "" clears the override, null leaves it
   #   - default_model: a model id valid for that runtime; "" clears the override, null leaves it
   #   - experimental: { "<key>": true|false, ... } keyed as `experimental[].key`
+  #   - push_notifications_enabled: whether Zimmer pushes at all; null returns it to the
+  #     deployment's own default
   #   - mcp_apps_enabled: the master switch (a person's sign-in only)
   #   - mcp_apps_allowed_servers: [names] from `mcp_apps.eligible_servers`;
   #     anything else is dropped, as the page drops it (a person's sign-in only)
@@ -95,6 +97,10 @@ class Api::V1::AppSettingsController < Api::BaseController
           setting.public_send(:"#{entry.attribute}=", enabled)
         end
       end
+    end
+
+    if attrs.key?("push_notifications_enabled")
+      setting.push_notifications_enabled = ActiveModel::Type::Boolean.new.cast(attrs["push_notifications_enabled"])
     end
 
     if attrs.key?("mcp_apps_enabled")
@@ -211,6 +217,12 @@ class Api::V1::AppSettingsController < Api::BaseController
             challenger_provider: choice.challenger_provider, challenger_model: choice.challenger_model,
             overridden: choice.persisted?, updated_by: choice.updated_by }
         end
+      },
+      push_notifications: {
+        enabled: AppSetting.push_notifications_enabled?,
+        stored: setting.push_notifications_enabled,
+        default: AppSetting.push_notifications_default,
+        operator_dm_blocker: OperatorDmDelivery.blocker
       },
       prewarming: {
         knobs: PrewarmingKnobs.resolve_all(setting: setting).map do |knob|

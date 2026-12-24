@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 require "support/work_backlog_helpers"
 
 # The digest that carries owed decisions to their owner. The load-bearing rule is
@@ -213,6 +214,26 @@ class WorkBacklog::DecisionDigestTest < ActiveSupport::TestCase
       assert_equal :failed, result.outcome
     end
     assert_match(/ERROR.*reached no device.*web_push.*ios/, @log.string)
+  end
+
+  test "with push off the digest is a DM to the operator, and that delivery renews the hold" do
+    held_row
+    extend OperatorDmTestHelpers
+    set_up_operator
+    turn_push_off
+
+    assert_equal :delivered, WorkBacklog::DecisionDigest.deliver!.outcome
+    assert_match(/\A\*1 decision waiting on you\*\n.*\n<.*\/issues\|/m, @posts.sole[:text])
+  end
+
+  test "with push off and no way to DM, nothing is renewed and the ERROR says why" do
+    held_row
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    SlackService.stubs(:configured?).returns(false)
+
+    result = with_log { WorkBacklog::DecisionDigest.deliver! }
+    assert_equal [ :failed, 0 ], [ result.outcome, result.renewed ]
+    assert_match(/ERROR.*reached no device.*Slack is not configured/, @log.string)
   end
 
   # A renewal says the evidence was read and has not changed. Nobody read this

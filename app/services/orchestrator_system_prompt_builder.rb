@@ -39,13 +39,44 @@ class OrchestratorSystemPromptBuilder
       session_context_section,
       mcp_servers_section,
       operating_principles_section,
-      guidelines_section
+      operator_dm_section,
+      guidelines_section,
+      self_only_section
     ].compact
 
     sections.join("\n\n")
   end
 
   private
+
+  # Only while push notifications are off, when nothing else reaches the operator about an
+  # ordinary stop. With push on, the bell does.
+  def operator_dm_section
+    return nil if AppSetting.push_notifications_enabled?
+
+    <<~SECTION.strip
+      ## Reaching the Operator
+
+      Push notifications are turned off on this deployment, so nobody is alerted when you come to rest in `needs_input`. When you need the operator to act before your work can proceed, send them one Slack DM with `send_operator_dm` on Zimmer's self-session MCP server, saying what you need from them. Then come to rest in `needs_input`. Zimmer picks the recipient and adds the link to this session.
+
+      - Do not DM about progress, finished work, or a PR waiting on the merge gate. If you are archiving, or sleeping on a machine, there is nothing to send.
+      - One DM per stop. Put everything you need in it. Zimmer sends its own DM when a session fails or an MCP tool is waiting for approval, so do not send one for those.
+      - If the tool returns an error, the operator has not been told. Say so in your final message and rest in `needs_input` anyway.
+    SECTION
+  end
+
+  # Last, because it overrides advice above that names tools such a session is not given
+  # (Mcp::SelfOnly). Conditional on the server it holds: a full Zimmer server attached to
+  # the root has them all.
+  def self_only_section
+    return nil unless NoBuiltinTools.may_apply_to?(@session)
+
+    <<~SECTION.strip
+      ## This Session Reaches Only Itself
+
+      This agent root runs without built-in tools. If `#{SelfSessionInjector::SELF_SESSION_SERVER_NAME}` is your only Zimmer server, its tools work on this session and no other, and these are not available: `get_configs`, `wake_me_up_when_session_changes_state`, and the `message_parent` action. Ignore the advice above to use them. Finish by archiving yourself, or by calling `rest_in_needs_input` when you need a person.
+    SECTION
+  end
 
   def orchestrator_context_section
     <<~SECTION.strip

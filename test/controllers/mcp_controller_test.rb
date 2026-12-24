@@ -369,7 +369,7 @@ class McpControllerTest < ActionDispatch::IntegrationTest
   test "tools/list is scoped by tool_groups" do
     tools = rpc("tools/list", path: "/mcp?tool_groups=self_session")["result"]["tools"].map { |t| t["name"] }
 
-    assert_equal %w[get_session get_session_provenance get_configs action_session send_push_notification
+    assert_equal %w[get_session get_session_provenance get_configs action_session send_push_notification send_operator_dm
                     wake_me_up_later wake_me_up_when_session_changes_state get_costs].sort, tools.sort
     refute_includes tools, "start_session"
   end
@@ -552,5 +552,20 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     # A token in the query string or the body is not one.
     post "#{path}&browser_link_token=#{link.mcp_token}", params: call.merge(browser_link_token: link.mcp_token), headers: { "X-API-Key" => api_key }, as: :json
     assert JSON.parse(response.body).dig("result", "isError")
+  end
+
+  test "with push off, send_push_notification leaves the list and a client that still calls it is told why" do
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    path = "/mcp?tool_groups=self_session"
+    tools = rpc("tools/list", path: path)["result"]["tools"].map { |t| t["name"] }
+    assert_not_includes tools, "send_push_notification"
+    assert_includes tools, "send_operator_dm"
+
+    result = rpc("tools/call", { "name" => "send_push_notification",
+                                 "arguments" => { "session_id" => sessions(:running).id, "message" => "hi" } }, path: path)["result"]
+    assert result["isError"], result.inspect
+    assert_match(/turned off.*send_operator_dm/, result["content"].first["text"])
+
+    assert_not rpc("tools/call", { "name" => "get_session", "arguments" => { "id" => sessions(:running).id } }, path: path)["result"]["isError"]
   end
 end

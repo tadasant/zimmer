@@ -68,7 +68,11 @@ module Mcp
     DOMAIN_GROUPS = (BASE_GROUPS + OPT_IN_GROUPS).freeze
     VALID_GROUPS = (DOMAIN_GROUPS + DOMAIN_GROUPS.map { |g| "#{g}_readonly" } + COMPOSITE_GROUPS).freeze
 
-    Definition = Struct.new(:klass, :group, :write, :composite_groups, :composite_overrides, keyword_init: true) do
+    # `self_only` is the class a confined connection gets in place of this tool when it
+    # would have come through `self_session` (Context#self_session_scope). Nil means such
+    # a connection does not get the tool, so a tool added to the group stays out of its
+    # reach until somebody writes a self-only version.
+    Definition = Struct.new(:klass, :group, :write, :composite_groups, :composite_overrides, :self_only, keyword_init: true) do
       def write? = write
       def composite_groups = self[:composite_groups] || []
       def composite_overrides = self[:composite_overrides] || {}
@@ -87,13 +91,13 @@ module Mcp
         composite_groups: %w[live_mode],
         composite_overrides: { "live_mode" => "Mcp::Tools::LiveModeSearchSessions" }
       ),
-      Definition.new(klass: "Mcp::Tools::GetSession", group: "sessions", write: false, composite_groups: %w[self_session live_mode]),
+      Definition.new(klass: "Mcp::Tools::GetSession", group: "sessions", write: false, composite_groups: %w[self_session live_mode], self_only: "Mcp::Tools::SelfOnlyGetSession"),
       Definition.new(klass: "Mcp::Tools::GetConfigs", group: "sessions", write: false, composite_groups: %w[self_session]),
       # In self_session as well as sessions: with provenance offered on demand
       # rather than injected, the filtered self-session server is the only
       # surface every session carries, so a tool only on the full `zimmer`
       # server would leave those sessions no way to read their own record.
-      Definition.new(klass: "Mcp::Tools::GetSessionProvenance", group: "sessions", write: false, composite_groups: %w[self_session]),
+      Definition.new(klass: "Mcp::Tools::GetSessionProvenance", group: "sessions", write: false, composite_groups: %w[self_session], self_only: "Mcp::Tools::SelfOnlyGetSessionProvenance"),
       Definition.new(klass: "Mcp::Tools::GetTranscriptArchive", group: "sessions", write: false),
       # The Outcomes view's read side. Here rather than beside its write in
       # `outcome_analyses`: a read starts nothing, so it belongs on every surface
@@ -165,7 +169,8 @@ module Mcp
           "self_session" => "Mcp::Tools::SelfSessionActionSession",
           # follow_up, archive (never forced), unarchive, set_carplay_fit.
           "live_mode" => "Mcp::Tools::LiveModeActionSession"
-        }
+        },
+        self_only: "Mcp::Tools::SelfOnlyActionSession"
       ),
       Definition.new(klass: "Mcp::Tools::ManageEnqueuedMessages", group: "sessions", write: true),
       # Your board's manually-managed categories, and putting a session in one.
@@ -184,7 +189,11 @@ module Mcp
 
       # Notifications
       Definition.new(klass: "Mcp::Tools::GetNotifications", group: "notifications", write: false),
-      Definition.new(klass: "Mcp::Tools::SendPushNotification", group: "notifications", write: true, composite_groups: %w[self_session live_mode]),
+      Definition.new(klass: "Mcp::Tools::SendPushNotification", group: "notifications", write: true, composite_groups: %w[self_session live_mode], self_only: "Mcp::Tools::SelfOnlySendPushNotification"),
+      # In self_session because any session can need the operator, and most hold no Slack
+      # server. The one in the catalog reads every DM and the member directory; this one
+      # sends a message to one person Zimmer picks.
+      Definition.new(klass: "Mcp::Tools::SendOperatorDm", group: "notifications", write: true, composite_groups: %w[self_session], self_only: "Mcp::Tools::SelfOnlySendOperatorDm"),
       Definition.new(klass: "Mcp::Tools::ActionNotification", group: "notifications", write: true),
 
       # Triggers
@@ -192,7 +201,7 @@ module Mcp
       Definition.new(klass: "Mcp::Tools::ActionTrigger", group: "triggers", write: true),
       Definition.new(klass: "Mcp::Tools::ListMcpEventSources", group: "triggers", write: false),
       Definition.new(klass: "Mcp::Tools::CompareTriggerFires", group: "triggers", write: false),
-      Definition.new(klass: "Mcp::Tools::WakeMeUpLater", group: "triggers", write: true, composite_groups: %w[self_session]),
+      Definition.new(klass: "Mcp::Tools::WakeMeUpLater", group: "triggers", write: true, composite_groups: %w[self_session], self_only: "Mcp::Tools::SelfOnlyWakeMeUpLater"),
       Definition.new(klass: "Mcp::Tools::WakeMeUpWhenSessionChangesState", group: "triggers", write: true, composite_groups: %w[self_session]),
 
       # Health
@@ -220,7 +229,8 @@ module Mcp
         group: "health",
         write: false,
         composite_groups: %w[self_session],
-        composite_overrides: { "self_session" => "Mcp::Tools::SelfSessionGetCosts" }
+        composite_overrides: { "self_session" => "Mcp::Tools::SelfSessionGetCosts" },
+        self_only: "Mcp::Tools::SelfOnlyGetCosts"
       ),
       Definition.new(klass: "Mcp::Tools::GetSpotPolicy", group: "health", write: false),
       Definition.new(klass: "Mcp::Tools::ActionSpotPolicy", group: "health", write: true),
@@ -473,10 +483,20 @@ module Mcp
     end
 
     # The tool classes enabled for the given groups, in catalog order.
-    def tools_for(groups)
+    #
+    # @param self_session_scope [Symbol] what the `self_session` group is worth on this
+    #   connection (Context#self_session_scope). :confined swaps each tool the group alone
+    #   would bring for its self-only version, or drops it. :closed drops them all. A tool
+    #   another named group brings is unaffected.
+    def tools_for(groups, self_session_scope: :open)
+      groups -= [ "self_session" ] unless self_session_scope == :open
+
       ALL_TOOLS.filter_map do |definition|
-        next unless include?(definition, groups)
-        resolve_class(definition, groups)
+        if include?(definition, groups)
+          resolve_class(definition, groups)
+        elsif self_session_scope == :confined
+          definition.self_only&.constantize
+        end
       end
     end
 

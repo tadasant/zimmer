@@ -30,6 +30,11 @@ module Mcp
       description
     end
 
+    # Whether this tool is listed on a connection that has it. A tool a setting has switched
+    # off answers false: it leaves the list, and a client that still holds it can still call
+    # it and be told why (Context#callable_tools).
+    def self.offered? = true
+
     # What an interrupt says when the session already had a turn on its way
     # (Sessions::Result#joined_upcoming_turn?). The message has not run yet.
     UPCOMING_TURN_NOTE = "The session already has a turn waiting to start. The message is queued ahead of it: " \

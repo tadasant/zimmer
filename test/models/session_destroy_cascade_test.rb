@@ -53,6 +53,7 @@ class SessionDestroyCascadeTest < ActiveSupport::TestCase
     # the record that a person approved a merge (MergeAttestation).
     [ "merge_attestations", "session_id", :nullify ],
     [ "notifications", "session_id", :cascade ],
+    [ "operator_dms", "session_id", :cascade ],
     # An analysis describes one transcript, so it goes when that transcript does;
     # the session that PRODUCED it is nullified instead, because the finding
     # outlives the worker that found it.
@@ -73,6 +74,8 @@ class SessionDestroyCascadeTest < ActiveSupport::TestCase
     [ "session_conversation_texts", "session_id", :cascade ],
     [ "session_event_subscriptions", "session_id", :cascade ],
     [ "session_events", "session_id", :cascade ],
+    [ "session_handoffs", "from_session_id", :cascade ],
+    [ "session_handoffs", "session_id", :cascade ],
     # Cascade: an experimental-setting label describes one session's run and is
     # meaningless without it. Unlike a usage row it records no money spent, so
     # there is nothing to preserve past the session itself.

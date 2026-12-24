@@ -2335,6 +2335,13 @@ that leaves:
 - **MCP servers are as powerful as they are.** A stdio server runs as the session's user, and one that
   offers a shell or file access gives the agent exactly that. So does one that can change the
   session's servers. A Zimmer server that can start sessions can start one on a root that has its tools.
+- **Its Zimmer server knows it by its URL.** The `self_session` tools reach only the calling session, and
+  the caller is the `session_id` in the URL Zimmer wrote into the session's config. The API key behind it is
+  shared by every session. The agent cannot change that URL, because it has no shell and no file access. An
+  attached MCP server that can read the config file, or send requests with that key, gets around it.
+- **What it writes about itself is read elsewhere.** Its title, notes, transcript and final message are
+  visible to sessions on other roots that look at it, and its notifications reach your phone. Treat them as
+  text from whoever it was talking to.
 - **The repository's hooks still run.** They are shell commands Claude Code runs itself, from
   `.claude/settings.json`. The agent cannot edit them without file access, but whoever can push to the
   repository can.
@@ -7545,6 +7552,9 @@ Also:
   `RESET_TIME = 60`). A polled "Live updates paused" banner says so while it lasts, but the updates
   dropped during the window are gone — the page catches up on its next reload, not retroactively.
   ([#86](https://github.com/tadasant/zimmer/issues/86))
+- While [push is off](/operate/reaching-the-operator/), an ordinary `needs_input` alerts nobody unless
+  the agent sends the DM it is told to send. Zimmer does not check that it did. A DM sent and never
+  confirmed by Slack is not retried, so it can be lost.
 - Push notifications don't work on anything without the Push API (iOS Safari outside standalone PWA).
 - Reopening the installed PWA no longer reloads the page — Zimmer backfills the regions broadcasts
   target instead of navigating (see [Lifecycle](/sessions/lifecycle/#the-reopen-backfill)) — but
@@ -8812,7 +8822,23 @@ upstream lands in [#421](https://github.com/tadasant/zimmer/issues/421) — see
 
 On a nested-Docker worker, agent processes and the containers they start depend on the same
 `sysbox-fs` process on the host. If it deadlocks, every agent turn and every `docker` command on the
-worker hangs until somebody with root on the host aborts the connection.
+worker hangs. How long depends on the host:
+
+- **By default, until somebody with root on it clears the hang.** The watchdog pages within minutes and
+  changes nothing.
+- **With `ZIMMER_WATCHDOG_FS_RECOVER=1`, usually six to ten minutes.** The watchdog then
+  [restarts sysbox and the worker](/operate/nested-docker/#letting-the-watchdog-do-it), which ends every
+  live session on it.
+
+Automatic recovery has gaps of its own:
+
+- It does not act while a new agent process would still get its answers, so a hang that only stops nested
+  containers from starting lasts until someone clears it.
+- It does not act on a second hang within six hours, or when another container on the host runs under
+  sysbox.
+- If aborting the connection does not release what is blocked, it stops there and the host needs a reboot.
+- It does not hold off a deploy. One that tries to start a new worker during the minute or two of a
+  recovery can fail, and has to be run again.
 
 `bin/nested-docker/runc` removes the step in an ordinary container start that led to it, and the
 sysbox pin carries upstream's fixes for the deadlocks it has fixed. Sharing itself is unchanged: a sysctl outside
@@ -8848,7 +8874,7 @@ between `terraform apply` and the step, on a box with no worker to orphan yet.
 ## CI cannot test the nested-Docker path, only the shape of it
 
 One workflow, `nested-docker-sysbox.yml`, installs sysbox on a runner to check the nested `runc`
-wrapper and the memory cap on nested Docker. It runs the real entrypoint, but in a small stand-in
+wrapper, the memory cap on nested Docker, and the recovery of a hung `sysbox-fs`. It runs the real entrypoint, but in a small stand-in
 image with no app in it. It does not start the worker image. The test suite has no sysbox runtime and no user
 namespace, so nothing in it can start the
 worker the way production starts it under `ZIMMER_NESTED_DOCKER=1`. What the suite covers
@@ -10681,8 +10707,9 @@ Other edges, known and left:
 - **A misroute can still be acted on.** The router interrupts the wrong session and says so in the
   thread, but a reply that session already posted stays posted.
 - **The scorer reads intent from lineage.** A shadow pick is `right` only when the router (or the owner
-  router it handed to, within 15 minutes) followed up or started the chosen session. A forward through
-  an uncle link that already existed leaves no new record, and such a pick stays unjudged.
+  router it handed to, within 15 minutes) followed up or started the chosen session. A follow-up sent
+  without `acting_session_id` leaves no record, and a pick it would have confirmed is judged wrong or not
+  at all. A message telling a session to ignore something counts like any other.
 - **Top-level messages and a DM's opening line never take the fast route**, because they have no
   thread with sessions in it. Passive-listener replies are scored in shadow and never delivered.
 - **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model

@@ -388,7 +388,8 @@ module Mcp
         counts = ->(hash) { (hash || {}).sort_by { |key, count| [ -count, key ] }.map { |key, count| "#{key} #{count}" }.join(", ").presence || "none" }
         latency = route[:median_latency_ms] ? "; median model time #{route[:median_latency_ms]}ms" : ""
         models = Array(route[:models]).map do |row|
-          right = row[:right_pct] ? "#{row[:right_pct]}% right of #{row[:judged]} judged" : "none judged yet"
+          right = row[:right_pct] ? "#{row[:right_pct]}% right of #{row[:judged]} judged picks" : "no picks judged yet"
+          right += ", #{row[:missed]} missed (named none)" if row[:missed].to_i.positive?
           "  - #{row[:passive] ? 'passive replies' : 'mentions and DMs'}, #{row[:role]} `#{row[:model]}`: #{row[:calls]} calls, #{right}, #{row[:errors]} errors" \
             "#{"; median #{row[:median_latency_ms]}ms" if row[:median_latency_ms]}#{decision_model_error(row)}"
         end

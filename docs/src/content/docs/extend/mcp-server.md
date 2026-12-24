@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 68 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 69 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -86,7 +86,7 @@ session gets exactly the surface it should have and no more.
 
 | URL | Tools |
 | --- | --- |
-| `/mcp` | The default surface — 33 tools; the opt-in groups are not among them |
+| `/mcp` | The default surface — 34 tools; the opt-in groups are not among them |
 | `/mcp?tool_groups=sessions` | Session orchestration: spawn, search, inspect, act on other sessions |
 | `/mcp?tool_groups=self_session` | Self-management: the 8 tools a session needs to run itself |
 | `/mcp?tool_groups=gate_decisions` | The [gate decision ledger](/operate/gate-decisions/): search past ratings, read the human corrections, record one |
@@ -101,7 +101,7 @@ session gets exactly the surface it should have and no more.
 | `/mcp?tool_groups=operating_costs` | [Operating costs](/operate/operating-costs/): what running the deployment costs in real money, by functionality, vendor and root, and the one write that records bills, subscriptions and credits |
 | `/mcp?tool_groups=merge_attestations` | [Merge approvals across deployments](/auth/merge-attestations/): which session here holds a PR, and the one write that accepts another Zimmer's signed human approval for it |
 | `/mcp?tool_groups=browser_page` | The page in the calling session's browser tab, through the [browser extension's interactive mode](/extend/browser-extension/#interactive-mode): `list_page_tools` (the WebMCP tools the page offers), `call_page_tool` (run one in the tab), `read_page` (the page as text, with references) and `act_on_page` (click, type or navigate through the DOM). Zimmer writes it into a session's runtime config as `zimmer-browser-page`, and only for a session that has a browser link |
-| `/mcp?tool_groups=live_mode` | [The Live Mode assistant's surface](/sessions/live/#the-live_mode-surface): `quick_router` (prompt only), `get_user_view`, `quick_search_sessions` (no transcript scan), `get_session`, a four-action `action_session` and `send_push_notification` |
+| `/mcp?tool_groups=live_mode` | [The Live Mode assistant's surface](/sessions/live/#the-live_mode-surface): `quick_router` (prompt only), `get_user_view`, `quick_search_sessions` (no transcript scan), `get_session`, a four-action `action_session` and, while push is on, `send_push_notification` |
 | `/mcp?tool_groups=triggers_readonly,health_readonly` | Any combination; `_readonly` drops the write tools |
 | `/mcp?tool_groups=self_session&session_id=42` | Names the calling session, so self-management tools can default to it |
 
@@ -113,7 +113,8 @@ not carry `record_gate_decision`. An unknown group is dropped with a warning rat
 the connection.
 
 `self_session` is the important one. It is **auto-injected into every session** (see below) and
-carries `get_session`, `get_session_provenance`, `get_configs`, `send_push_notification`,
+carries `get_session`, `get_session_provenance`, `get_configs`, `send_operator_dm`, `send_push_notification` (while
+[push is on](/operate/reaching-the-operator/)),
 `wake_me_up_later`, `wake_me_up_when_session_changes_state`, a **restricted `action_session`** —
 the same tool name, but its `action` enum is narrowed to `update_notes`, `update_title`, `set_heartbeat`,
 `set_carplay_fit`, `pause_into_spot_queue`, `rest_in_needs_input`, `message_parent`, `fast_route_verdict`,
@@ -203,6 +204,20 @@ With `allowed_agent_roots` set, the connection is locked to those [agent roots](
   absent one without offering it as a choice. → [Availability, and what an agent is
   offered](/air/mcp-servers/#availability-and-what-an-agent-is-offered)
 
+### On a root without built-in tools
+
+A session whose root is named in
+[`ZIMMER_NO_BUILTIN_TOOLS_ROOTS`](/operate/deploying/#agent-roots-without-built-in-tools) gets a
+**self-only** version of this group: `get_session`, `get_session_provenance`, `action_session`,
+`send_operator_dm`, `send_push_notification`, `wake_me_up_later` and `get_costs`, under the same names. Each acts on the
+session in the connection's `session_id`. Naming another session is refused, and so is an argument the
+tool does not declare.
+
+`Mcp::Context#self_session_scope` decides per request, and `Mcp::Registry` picks the classes. A
+definition names its version in `self_only:`. A `self_session` tool without one is not offered to these
+sessions, so adding a tool to the group does not widen what they reach. The version prepends
+`Mcp::SelfOnly`, which does the refusing. The session's system prompt says which tools it lacks.
+
 ## What Zimmer injects into every session
 
 `SelfSessionInjector` + the runtime config post-processors write these entries into a session's
@@ -232,12 +247,12 @@ production.
 
 ## The tool surface
 
-68 tools, sixteen domains — 33 of them on the unscoped surface.
+69 tools, sixteen domains — 34 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
 | `sessions` | `quick_search_sessions`, `get_session`, `get_session_provenance`, `get_configs`, `get_transcript_archive`, `get_user_view`, `quick_router`, `start_session`, `action_session`, `manage_enqueued_messages`, `manage_models`, `manage_board_categories`, `respond_to_elicitation`, `get_outcome_analysis`, `get_cycle_time`, `save_outcome_analysis` |
-| `notifications` | `get_notifications`, `send_push_notification`, `action_notification` |
+| `notifications` | `get_notifications`, `send_operator_dm` ([a Slack DM to the operator](/operate/reaching-the-operator/#send_operator_dm)), `send_push_notification` (listed while push is on), `action_notification` |
 | `triggers` | `search_triggers`, `action_trigger`, `list_mcp_event_sources`, `compare_trigger_fires`, `wake_me_up_later`, `wake_me_up_when_session_changes_state` |
 | `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`) |
 | `gate_decisions` (opt-in) | `search_gate_decisions`, `get_gate_decision_feedback`, `record_gate_decision` |
@@ -492,7 +507,8 @@ saves through the same model validation the form uses, so a pair the page refuse
 with the same message; `set_experimental_setting` takes a key from `ExperimentalSettingsRegistry`,
 the list the page renders, so an unregistered extension has no key and cannot be written; and
 `set_decision_model` picks the model, challenger and floor behind one
-[decision-model](/sessions/decision-models/) feature. Those
+[decision-model](/sessions/decision-models/) feature. `set_push_notifications` turns
+[push](/operate/reaching-the-operator/) on or off for the whole deployment. The rest of those
 values are what every *later* session is created under, so a session holding the write can change
 the harness its successors run in. That is why the group is not in `health` beside the spot
 policy that shares its row, not in the base set, and never in `self_session`: a connection has to
@@ -783,7 +799,8 @@ Zimmer's server publishes [MCP Events](/sessions/mcp-events-spec-pin/) (SEP-3415
 read sessions — it carries `get_session`, so the default surface, `sessions`, `sessions_readonly`,
 `self_session` and `live_mode` — finds `io.modelcontextprotocol/events` in its `initialize` capabilities and can call
 `events/list` and `events/poll`. Any other connection is offered nothing and answers `events/*` with
-Method not found. A connection fenced by `allowed_agent_roots` gets those roots' events and no others.
+Method not found. So is a [self-only](#on-a-root-without-built-in-tools) `self_session` connection. A
+connection fenced by `allowed_agent_roots` gets those roots' events and no others.
 
 | Event | Title | Fires when | Filters |
 | --- | --- | --- | --- |

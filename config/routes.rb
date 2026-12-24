@@ -17,6 +17,7 @@ Rails.application.routes.draw do
     # Read-only: the iOS app registers and unregisters its own phones.
     resources :apns_devices, only: [ :index, :show ]
     resources :apns_delivery_statuses, only: [ :index, :show ]
+    resources :operator_dms, only: [ :index, :show ]
     resources :app_settings
     resources :catalog_pins
     resources :claude_accounts
@@ -104,6 +105,7 @@ Rails.application.routes.draw do
     resources :decision_model_settings, only: [ :index, :show ]
     resources :decision_model_calls, only: [ :index, :show ]
     resources :mcp_server_predictions, only: [ :index, :show ]
+    resources :session_handoffs, only: [ :index, :show ]
     # The pre-warming decision ledger (PrewarmingDecision). Read-only: rows are
     # appended by the Settings page, REST and `set_prewarming_knobs`.
     resources :prewarming_decisions, only: [ :index, :show ]

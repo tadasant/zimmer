@@ -5,7 +5,8 @@ module Mcp
   # `events/list` / `events/poll` over SessionEvents.
   #
   # Offered exactly to a connection that can already read sessions (it carries
-  # `get_session`), since an event says nothing that tool does not. A connection
+  # `get_session`), since an event says nothing that tool does not. The self-only
+  # `get_session` does not count: it reads one session, and events cover them all. A connection
   # fenced to some agent roots gets those roots' events and no others. A
   # connection that is not offered it declares no extension and answers
   # `events/*` with Method not found, as the SEP asks.
@@ -17,7 +18,7 @@ module Mcp
     module_function
 
     def offered?(context)
-      context.tools.any? { |tool| tool <= Tools::GetSession }
+      context.tools.any? { |tool| tool <= Tools::GetSession && !(tool <= SelfOnly) }
     end
 
     def capabilities(server)

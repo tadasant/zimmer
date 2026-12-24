@@ -243,7 +243,8 @@ class InstallWorkerWatchdogTest < ActiveSupport::TestCase
 
       defaults = host.read(DEFAULTS_PATH)
       assert_match(/^#ZIMMER_WATCHDOG_RECOVER=1$/, defaults)
-      refute_match(/^ZIMMER_WATCHDOG_RECOVER=/, defaults, "the seeded template must not set anything")
+      assert_match(/^#ZIMMER_WATCHDOG_FS_RECOVER=0$/, defaults)
+      refute_match(/^ZIMMER_WATCHDOG_/, defaults, "the seeded template must not set anything")
     end
   end
 
@@ -305,6 +306,29 @@ class InstallWorkerWatchdogTest < ActiveSupport::TestCase
       assert_match(/must be 0, 1, or unset/, out)
       assert_empty host.ssh_option_lists, "the host must not be touched after a bad declaration"
       refute host.exist?(INSTALLED_PATH)
+    end
+  end
+
+  test "sysbox-fs recovery is off unless the deploy declares it, and a hand edit does not outlive that" do
+    with_host do |host|
+      host.write(DEFAULTS_PATH, "ZIMMER_WATCHDOG_FS_RECOVER=1\n")
+      assert_equal 0, host.converge(env: { "ZIMMER_WATCHDOG_RECOVER" => "0" }).first
+      assert_match(/^ZIMMER_WATCHDOG_FS_RECOVER=0$/, host.read(DEFAULTS_PATH))
+
+      env = { "ZIMMER_WATCHDOG_RECOVER" => "0", "ZIMMER_WATCHDOG_FS_RECOVER" => "1" }
+      assert_equal 0, host.converge(env: env).first
+      assert_match(/^ZIMMER_WATCHDOG_RECOVER=0$/, host.read(DEFAULTS_PATH))
+      assert_match(/^ZIMMER_WATCHDOG_FS_RECOVER=1$/, host.read(DEFAULTS_PATH))
+    end
+  end
+
+  test "a bad or lone ZIMMER_WATCHDOG_FS_RECOVER is rejected before anything is touched" do
+    [ { "ZIMMER_WATCHDOG_RECOVER" => "0", "ZIMMER_WATCHDOG_FS_RECOVER" => "yes" },
+      { "ZIMMER_WATCHDOG_FS_RECOVER" => "1" } ].each do |env|
+      with_host do |host|
+        assert_equal 2, host.converge(env: env).first
+        assert_empty host.ssh_option_lists
+      end
     end
   end
 

@@ -598,7 +598,30 @@ on the new name.
 A session that records no root is judged by its repository. If any named root uses the same repository
 and subdirectory, the session gets no built-in tools, because Zimmer cannot tell that it is not on it.
 
-A process already running when you deploy keeps its tools until it exits. How it works is in
+**Its Zimmer server reaches only itself.** Every session gets `zimmer-self-session`, and elsewhere those
+tools take any session's id. On a named root they work on the calling session and refuse every other. It can:
+
+- read its own status, notes and transcript with `get_session`, and what people said to it with
+  `get_session_provenance`. Neither shows its parent, other sessions, or what people said to them;
+- archive itself, rest in `needs_input`, wait in the spot queue, and set its own title, notes, heartbeat
+  and CarPlay fit;
+- wake itself later, send you a notification about itself, and read its own cost.
+
+It is not offered `get_configs`, `wake_me_up_when_session_changes_state`, `message_parent` or
+`fast_route_verdict`, and it cannot poll [session events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events). It ends by
+archiving or by resting in `needs_input`, so don't build a flow that waits for it to message its parent.
+
+Zimmer decides this on every request, so it covers sessions that are already running when you deploy. If it cannot
+tell which root a session is on, it treats the session as if it were on a named one. That includes a
+session whose root has left the catalog, and every session while the catalog cannot be read. While the
+variable is set, an API-key connection to `/mcp?tool_groups=self_session` that names no session, or one
+that does not exist, gets none of these tools.
+
+This covers the `self_session` tools and nothing else. A Zimmer server you attach to the root, or the
+`zimmer` server a root with `default_subagent_roots` gets, keeps the reach it has on any root. Attach one
+only if the session should have that reach.
+
+A process already running when you deploy keeps its built-in tools until it exits. How it works is in
 [Spawning](/sessions/spawning/#a-root-can-go-without-built-in-tools), and what it does not cover is in
 [Limitations](/limitations/#a-root-without-built-in-tools-is-not-a-sandbox).
 
@@ -2528,7 +2551,7 @@ reaches a box that already exists. Same shape as `Clear forced root-password exp
 Production's deploy lives in the private companion repo, and it does not reach its droplet the way
 the step above does: it goes over the tailnet with a generated ssh config, because its runner
 hygiene check forbids the key and the `Host *` stanza in the shared runner `$HOME` that a bare `ssh
-root@host` depends on. Two environment variables are the whole interface for that, and both are
+root@host` depends on. Three environment variables are the whole interface for that, and all are
 inert when unset — staging's `bash scripts/install-worker-watchdog.sh "$STAGING_HOST"` above is
 unaffected by their existence.
 
@@ -2536,9 +2559,12 @@ unaffected by their existence.
 | --- | --- |
 | `ZIMMER_WATCHDOG_SSH_EXTRA` | Extra arguments for every `ssh` the installer runs, split on whitespace. `-F <config>` is the motivating case. They go *first*, ahead of the installer's own options, because ssh takes the first value it obtains for an option — so a caller can override `ConnectTimeout` or the host-key policy and cannot be overridden by them. |
 | `ZIMMER_WATCHDOG_RECOVER` | `0` or `1`, rewritten into `/etc/default/zimmer-worker-watchdog` on **every** run. Unset — staging, and any host nobody has declared a value for — keeps the old behaviour: seed the commented template if the file is absent, then never touch it again, so an operator's edit survives a deploy. |
+| `ZIMMER_WATCHDOG_FS_RECOVER` | `1` lets the watchdog [recover a hung sysbox-fs](/operate/nested-docker/#letting-the-watchdog-do-it), which ends every live session on the worker. Needs `ZIMMER_WATCHDOG_RECOVER` declared too, and is written as `0` whenever that is declared without it. |
 
 Recovery is the setting production cares about. It restarts the worker container, and on a host
 running real agent sessions that kills every one of them, so production runs detect-and-alert only.
+A hung `sysbox-fs` is a separate decision with its own switch, because there the worker cannot start
+new turns until it is restarted.
 A value that merely *starts* right is not enough — it has to be re-asserted, including on a droplet
 rebuilt from scratch and on one somebody edited by hand:
 

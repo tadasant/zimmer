@@ -270,4 +270,11 @@ class ApnsServiceTest < ActiveSupport::TestCase
       refute_equal first, ApnsService.provider_token(@config)
     end
   end
+
+  test "sends nothing while push notifications are off" do
+    AppSetting.editable.update!(push_notifications_enabled: false)
+    transport = FakeTransport.new
+    assert ApnsService.new(config: @config, transport: transport).send_to_all(**@payload)[:skipped]
+    assert_empty transport.requests
+  end
 end
