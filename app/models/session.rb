@@ -2219,9 +2219,10 @@ class Session < ApplicationRecord
 
     # A prompt at the length limit stays untagged rather than growing past it: a
     # spot-gate requeue writes the delivered text back to the queue, whose
-    # validation would then refuse it. The source is still recorded.
+    # validation would then refuse it. The source is still recorded. A note pasted into it
+    # is still defused, as #annotate would have done.
     updates = { LAST_TURN_SOURCE_KEY => source.to_h }
-    return [ prompt, updates ] if prompt.length > PROMPT_MAX_LENGTH - TURN_SOURCE_NOTE_ALLOWANCE
+    return [ TurnSource.neutralize(prompt), updates ] if prompt.length > PROMPT_MAX_LENGTH - TURN_SOURCE_NOTE_ALLOWANCE
 
     [ source.annotate(prompt), updates ]
   end

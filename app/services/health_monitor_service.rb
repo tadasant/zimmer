@@ -2569,8 +2569,43 @@ class HealthMonitorService
   # turn has started or ended. Both are read because a turn that started and ended inside
   # the window has left no claim behind, and any turn that ends hands its thread on.
   #
+  # With threads reserved for people the last part holds only among the turns that can use
+  # the thread, and people's turns coming and going on the reserved ones would hide a pool
+  # of hung machine-written turns. So the question is asked of the machine-written turns
+  # alone first, then of the lane.
+  #
   # @return [HealthStatus, nil]
   def agents_lane_not_starting(queue_stats)
+    machine_turns_not_starting || agents_lane_idle(queue_stats)
+  end
+
+  # @return [HealthStatus, nil] nil whenever no thread is reserved
+  def machine_turns_not_starting
+    reserved = ConnectionBudget.agents_reserved_threads
+    return nil unless reserved.positive?
+
+    turns = GoodJob::Job.where(queue_name: AGENTS_LANE, retried_good_job_id: nil)
+                        .where("labels IS NULL OR NOT (labels && ARRAY[?]::text[])", [ ConnectionBudget::PERSON_TURN_LABEL ])
+    ready = ready_scope(turns.where(finished_at: nil, locked_by_id: nil))
+    waiting_since = ready.minimum(Arel.sql("COALESCE(scheduled_at, created_at)"))
+    return nil if waiting_since.nil? || waiting_since > AGENTS_IDLE_START_AGE.ago
+
+    held = turns.where(finished_at: nil).where.not(locked_by_id: nil)
+    newest = held.maximum(Arel.sql("COALESCE(performed_at, locked_at, created_at)"))
+    return nil if newest && newest > AGENTS_IDLE_START_AGE.ago
+    return nil if turns.exists?(finished_at: AGENTS_IDLE_START_AGE.ago..)
+
+    message = "Agents lane not starting machine-written work: #{ready.count} turn(s) waiting, the oldest for " \
+              "#{format_wait(Time.current - waiting_since)}, and none has started or ended in " \
+              "#{format_wait(AGENTS_IDLE_START_AGE)}; #{held.count} running"
+    message += ", the newest for #{format_wait(Time.current - newest)}" if newest
+    message += "; #{reserved} of the lane's #{self.class.lane_thread_counts[AGENTS_LANE]} threads run only people's turns"
+    message += ". Halted on purpose: agents is paused" if paused_queues.include?(AGENTS_LANE)
+
+    HealthStatus.new(status: :warning, code: AGENTS_IDLE_CODE, message: "#{message}.")
+  end
+
+  def agents_lane_idle(queue_stats)
     waiting = (queue_stats[:oldest_ready_age_seconds_by_queue] || {})[AGENTS_LANE]
     return nil if waiting.nil? || waiting < AGENTS_IDLE_START_AGE
 

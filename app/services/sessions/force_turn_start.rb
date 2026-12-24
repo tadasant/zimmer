@@ -61,6 +61,13 @@ module Sessions
   #     rule would call an hours-old turn "started 20 seconds ago" and pick it as
   #     the one with the least to lose, which is the opposite of the truth.
   #
+  # With GOOD_JOB_AGENTS_RESERVED_THREADS set, a seventh: **a person's turn, when the
+  # turn being forced is not one**. Nothing records which pool a turn's thread belongs
+  # to, and a person's turn may be on a reserved one, which would stand idle once freed
+  # while the forced turn went on waiting. A machine-written turn is never on one. For the
+  # same reason "the pool is full" is asked of the threads open to the turn being forced
+  # (RunningTurns.slots_open_to) rather than of all of them.
+  #
   # Plus a {COOLDOWN}: a session that was forced out in the last few minutes is
   # skipped in favour of the next candidate. Without it, forcing twice in a row
   # kills the same session both times — it is re-queued by the first force, picks
@@ -143,7 +150,10 @@ module Sessions
     # button is pressed, Sessions::HaltRunningTurn re-checks the victim under its
     # own row lock, and a turn that ended in between changes the answer. The
     # flash reports what actually happened.
-    Preview = Data.define(:available, :victim, :victim_age, :message) do
+    #
+    # `slots` is how many threads this turn can run on, and `reservation_note` says why
+    # that is fewer than the pool when it is.
+    Preview = Data.define(:available, :victim, :victim_age, :message, :slots, :reservation_note) do
       def available? = available
     end
 
@@ -256,10 +266,11 @@ module Sessions
     def preview
       return nil unless queued_turn_ready?
 
+      pool = { slots: open_slots, reservation_note: RunningTurns.reservation_note(queued_job) }
       victim = choose_victim
-      return Preview.new(available: false, victim: nil, victim_age: nil, message: no_victim_message) if victim.nil?
+      return Preview.new(available: false, victim: nil, victim_age: nil, message: no_victim_message, **pool) if victim.nil?
 
-      Preview.new(available: true, victim: victim, victim_age: victim_turn_age(victim), message: nil)
+      Preview.new(available: true, victim: victim, victim_age: victim_turn_age(victim), message: nil, **pool)
     end
 
     private
@@ -296,13 +307,14 @@ module Sessions
     # sentence: a pool with a free thread needs no force at all, and a pool with no
     # stoppable turn on it cannot be helped by one.
     def no_victim_message
-      if occupancy < RunningTurns.worker_slots
-        "Nothing to force: #{occupancy} of Zimmer's #{RunningTurns.worker_slots} worker threads are busy, " \
+      if occupancy < open_slots
+        "Nothing to force: #{occupancy} of Zimmer's #{open_slots} worker threads are busy, " \
         "so a thread is already free and session #{session.id}'s turn starts on GoodJob's next poll."
       else
-        "Nothing to force: all #{RunningTurns.worker_slots} worker threads are busy, but none of the turns " \
+        "Nothing to force: all #{open_slots} worker threads are busy, but none of the turns " \
         "on them can be stopped right now — they are being set up, already parked, re-attached by a " \
-        "recovery rather than started, or were forced out in the last #{COOLDOWN.inspect}. Session " \
+        "recovery rather than started, #{"a person's and so possibly on a reserved thread, " if reserved_from_this_turn?}" \
+        "or were forced out in the last #{COOLDOWN.inspect}. Session " \
         "#{session.id} keeps its place in the queue."
       end
     end
@@ -315,15 +327,29 @@ module Sessions
     # a free thread means GoodJob's next poll starts this turn anyway, and
     # stopping somebody for a thread that was already coming is pure loss.
     def choose_victim
-      return nil if occupancy < RunningTurns.worker_slots
+      return nil if occupancy < open_slots
 
-      candidate_turns.find { |_job, candidate| stoppable?(candidate) }&.last
+      candidate_turns.find { |job, candidate| frees_a_usable_thread?(job) && stoppable?(candidate) }&.last
     rescue StandardError => e
       # Every failure direction in this class is "force nothing". A read that
       # cannot be made is not evidence that a turn may be stopped.
       Rails.logger.warn("[Sessions::ForceTurnStart] Could not choose a victim for session " \
                         "#{session&.id} (#{e.class}: #{e.message}) — forcing nothing")
       nil
+    end
+
+    # The threads the turn being forced can run on, which is what "full" is asked of.
+    #
+    # For a machine-written turn that can read full too early, since {#occupancy} counts
+    # people's turns on reserved threads as well and nothing says which those are. It would
+    # take an unreserved thread standing free beside a turn queued for it, which lasts until
+    # that thread's next look at the queue.
+    def open_slots = RunningTurns.slots_open_to(queued_job)
+
+    def reserved_from_this_turn? = open_slots < RunningTurns.worker_slots
+
+    def frees_a_usable_thread?(job)
+      !reserved_from_this_turn? || !AgentSessionJob.person_turn_row?(job)
     end
 
     def stoppable?(candidate)

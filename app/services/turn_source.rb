@@ -64,7 +64,8 @@ TurnSource = Data.define(:surface, :modality, :client_version, :live_conversatio
 
   # Surfaces a person writes into and then waits on. Narrower than "not a machine":
   # `api`, `mcp` and `unknown` are as likely to be a script as a person. Orders the
-  # `agents` queue (AgentSessionJob::PERSON_JOB_PRIORITY) and gates nothing.
+  # `agents` queue (AgentSessionJob::PERSON_JOB_PRIORITY), decides which turns may use its
+  # reserved threads (ConnectionBudget.agents_reserved_threads), and grants nothing else.
   const_set(:PERSON_SURFACES, %w[web ios carplay browser_extension slack].freeze)
 
   modality_labels = {

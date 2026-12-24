@@ -84,7 +84,7 @@ module ConnectionBudget
   # on a number nobody chose. Base 10 is explicit because `Integer("010")` is otherwise
   # 8, and a zero-padded thread count silently shrinking the pool is exactly the class of
   # surprise this file exists to end.
-  def int_env(key, default)
+  def int_env(key, default, minimum: 1)
     raw = ENV[key]
     return default if raw.nil? || raw.strip.empty?
 
@@ -93,7 +93,10 @@ module ConnectionBudget
     rescue ArgumentError
       raise ArgumentError, "#{key}=#{raw.inspect} is not an integer"
     end
-    raise ArgumentError, "#{key}=#{raw.inspect} must be a positive integer" unless value.positive?
+    if value < minimum
+      wanted = minimum.zero? ? "zero or a positive integer" : "a positive integer"
+      raise ArgumentError, "#{key}=#{raw.inspect} must be #{wanted}"
+    end
 
     value
   end
@@ -291,9 +294,44 @@ module ConnectionBudget
     }
   end
 
-  # The `agents:8;pollers:3;...` string GoodJob wants.
+  # The label AgentSessionJob puts on a turn a person is waiting on, and the pool that
+  # runs only turns carrying it. The pool reads the `agents` queue like the other one; it
+  # is not a queue name, and nothing is ever enqueued on it.
+  # config/initializers/good_job_person_turn_pool.rb teaches GoodJob what it means.
+  PERSON_TURN_LABEL = "person_turn"
+  PERSON_TURN_POOL = "agents+#{PERSON_TURN_LABEL}"
+
+  # How many of the `agents` threads take no machine-written turn, so that a person's
+  # turn finds one free when wakes, agent follow-ups and spawned sessions hold the rest.
+  #
+  # Carved OUT of GOOD_JOB_AGENTS_THREADS: the lane's total, the pool that serves it and
+  # the server-side budget are the same at every value. A person's turn may use any
+  # `agents` thread, a machine-written one only the unreserved ones, so at least one has
+  # to stay unreserved. A value that leaves none fails the boot of both roles, which
+  # stops a deploy at its health gate with the old containers still working.
+  def agents_reserved_threads
+    reserved = int_env("GOOD_JOB_AGENTS_RESERVED_THREADS", 0, minimum: 0)
+    total = good_job_queue_threads.fetch(:agents)
+    return reserved if reserved < total
+
+    raise ArgumentError, "GOOD_JOB_AGENTS_RESERVED_THREADS=#{reserved} must be less than " \
+                         "GOOD_JOB_AGENTS_THREADS (#{total}), or machine-written turns have no thread to run on"
+  end
+
+  # The `agents:8;pollers:3;...` string GoodJob wants. With a reservation the `agents`
+  # total is split over two pools, `agents:6;agents+person_turn:2;...`.
+  #
+  # The order of those two is load-bearing. GoodJob offers each new job to the pools in
+  # turn and stops at the first with a free thread that reads the job's queue, without
+  # asking whether that thread will find the job. The reserved pool listed first would
+  # swallow the announcement of a machine-written turn and leave it to the next poll.
   def good_job_queues
-    good_job_queue_threads.map { |queue, threads| "#{queue}:#{threads}" }.join(";")
+    reserved = agents_reserved_threads
+    good_job_queue_threads.flat_map do |queue, threads|
+      next "#{queue}:#{threads}" unless queue == :agents && reserved.positive?
+
+      [ "#{queue}:#{threads - reserved}", "#{PERSON_TURN_POOL}:#{reserved}" ]
+    end.join(";")
   end
 
   def good_job_scheduler_threads

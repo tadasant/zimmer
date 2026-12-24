@@ -321,11 +321,12 @@ module Sessions
       ]
 
       force = Sessions::ForceTurnStart.preview(session)
+      body << force.reservation_note if force&.reservation_note
       action = nil
       if force&.available?
         victim = force.victim
         age = force.victim_age ? "#{distance_of_time_in_words(force.victim_age)} ago" : "an unknown time ago"
-        body << "All #{slots} threads are busy. Force takes one by stopping the turn that started most recently — " \
+        body << "All #{force.slots} threads are busy. Force takes one by stopping the turn that started most recently — " \
                 "session ##{victim.id}, #{victim.priority_class}, started #{age}. That turn is not cancelled: it is " \
                 "put straight back in the queue and runs again as soon as a thread frees up. What it loses is the " \
                 "tool call it is in the middle of."

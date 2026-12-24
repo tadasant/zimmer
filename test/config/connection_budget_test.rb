@@ -24,7 +24,7 @@ class ConnectionBudgetTest < ActiveSupport::TestCase
   # them -- and red on the machines where it is actually run.
   KNOBS = %w[
     RAILS_ENV RAILS_MAX_THREADS DB_POOL CABLE_DB_POOL
-    GOOD_JOB_AGENTS_THREADS GOOD_JOB_POLLERS_THREADS
+    GOOD_JOB_AGENTS_THREADS GOOD_JOB_AGENTS_RESERVED_THREADS GOOD_JOB_POLLERS_THREADS
     GOOD_JOB_TRIGGERS_THREADS GOOD_JOB_AUTH_THREADS GOOD_JOB_INFERENCE_THREADS
     GOOD_JOB_MAINTENANCE_THREADS GOOD_JOB_DEFAULT_THREADS
   ].freeze
@@ -190,6 +190,53 @@ class ConnectionBudgetTest < ActiveSupport::TestCase
       as_worker("GOOD_JOB_AGENTS_THREADS" => nonsense) do
         assert_raises(ArgumentError) { ConnectionBudget.good_job_queue_threads }
       end
+    end
+  end
+
+  # --- Threads reserved for turns a person is waiting on ------------------------
+
+  test "nothing is reserved by default, and the queue string has no second agents pool" do
+    [ {}, { "GOOD_JOB_AGENTS_RESERVED_THREADS" => "" }, { "GOOD_JOB_AGENTS_RESERVED_THREADS" => "0" } ].each do |env|
+      as_worker(**env) do
+        assert_equal 0, ConnectionBudget.agents_reserved_threads
+        assert_equal "agents:8;pollers:3;triggers:2;auth:2;inference:2;maintenance:4;default:4",
+                     ConnectionBudget.good_job_queues
+      end
+    end
+  end
+
+  test "a reservation comes out of the agents total and moves no other number" do
+    numbers = lambda do
+      [ ConnectionBudget.good_job_queue_threads, ConnectionBudget.good_job_scheduler_threads,
+        ConnectionBudget.primary_pool, ConnectionBudget.required_backends ]
+    end
+    baseline = as_worker("GOOD_JOB_AGENTS_THREADS" => 14) { numbers.call }
+
+    as_worker("GOOD_JOB_AGENTS_THREADS" => 14, "GOOD_JOB_AGENTS_RESERVED_THREADS" => 2) do
+      assert_equal baseline, numbers.call
+      # In this order: GoodJob offers a new row to the first pool that reads its queue.
+      assert ConnectionBudget.good_job_queues.start_with?("agents:12;agents+person_turn:2;pollers:3;"),
+             ConnectionBudget.good_job_queues
+      assert_equal ConnectionBudget.good_job_scheduler_threads,
+                   ConnectionBudget.good_job_queues.scan(/:(\d+)/).flatten.sum(&:to_i)
+    end
+  end
+
+  test "a reservation that is not a number, is negative, or leaves machine turns no thread is refused" do
+    [ "-1", "abc", "1.5", "8", "9" ].each do |bad|
+      [ :as_web, :as_worker ].each do |role|
+        send(role, "GOOD_JOB_AGENTS_RESERVED_THREADS" => bad) do
+          error = assert_raises(ArgumentError) { ConnectionBudget.good_job_queues }
+          assert_includes error.message, "GOOD_JOB_AGENTS_RESERVED_THREADS"
+        end
+      end
+    end
+
+    as_worker("GOOD_JOB_AGENTS_RESERVED_THREADS" => "7") do
+      assert ConnectionBudget.good_job_queues.start_with?("agents:1;agents+person_turn:7;")
+    end
+    as_worker("GOOD_JOB_AGENTS_THREADS" => "1", "GOOD_JOB_AGENTS_RESERVED_THREADS" => "1") do
+      assert_raises(ArgumentError) { ConnectionBudget.good_job_queues }
     end
   end
 

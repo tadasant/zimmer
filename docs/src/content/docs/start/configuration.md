@@ -124,6 +124,13 @@ the number of connections the database must be able to serve. `DB_POOL` and `CAB
 the derived pools directly, but read [the connection
 budget](/operate/deploying/#the-database-connection-budget) before you do.
 
+`GOOD_JOB_AGENTS_RESERVED_THREADS` (default `0`) keeps that many of the `GOOD_JOB_AGENTS_THREADS`
+threads for turns a person is waiting on. It comes out of the total, so no pool or budget moves. It
+must be less than the total: a negative number, something that is not a number, or a value that would
+leave machine-written turns no thread stops Zimmer from booting, with an error naming the variable.
+What it does and what it does not is in [Threads kept for
+people](/sessions/lifecycle/#threads-kept-for-people).
+
 ### Observability
 
 `SENTRY_DSN_BACKEND`, `OTEL_SERVICE_NAME`, `OTEL_LOGS_EXPORTER_ENDPOINT`,

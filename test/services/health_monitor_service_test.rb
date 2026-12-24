@@ -2057,6 +2057,29 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_includes status.message, "8 running"
   end
 
+  test "people's turns on reserved threads do not hide machine turns that are not starting" do
+    register_workers
+    enqueue_lane("agents", 4, head_waiting_for: 20.minutes)
+    claim_lane("agents", 6, running_for: 25.minutes, job_class: "AgentSessionJob")
+    person = { queue_name: "agents", labels: [ ConnectionBudget::PERSON_TURN_LABEL ] }
+    insert_good_jobs(1) { person.merge(finished_at: 2.minutes.ago) }
+    insert_good_jobs(1) { person.merge(locked_by_id: SecureRandom.uuid, locked_at: 1.minute.ago, performed_at: 1.minute.ago) }
+
+    refute @service.system_health[:status].warning?, "with no reservation a turn that ends hands its thread on"
+
+    ConnectionBudget.stub(:agents_reserved_threads, 2) do
+      status = @service.system_health[:status]
+
+      assert_equal HealthMonitorService::AGENTS_IDLE_CODE, status.code
+      assert_includes status.message, "4 turn(s) waiting, the oldest for 20m"
+      assert_includes status.message, "6 running, the newest for 25m"
+      assert_includes status.message, "2 of the lane's 8 threads run only people's turns"
+
+      insert_good_jobs(1) { { queue_name: "agents", finished_at: 2.minutes.ago } }
+      refute @service.system_health[:status].warning?, "a machine turn that ended handed its thread on"
+    end
+  end
+
   test "an agents lane nobody is claiming from is named too" do
     register_workers
     enqueue_lane("agents", 1, head_waiting_for: 16.minutes)

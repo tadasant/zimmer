@@ -6,6 +6,7 @@ require "test_helper"
 # person is waiting on goes ahead of the machine-written ones.
 class AgentSessionJobPersonPriorityTest < ActiveJob::TestCase
   PERSON = AgentSessionJob::PERSON_JOB_PRIORITY
+  PERSON_LABELS = [ ConnectionBudget::PERSON_TURN_LABEL ].freeze
 
   setup { @session = sessions(:needs_input) }
 
@@ -61,6 +62,53 @@ class AgentSessionJobPersonPriorityTest < ActiveJob::TestCase
     assert_operator Sessions::ForceTurnStart::FORCED_JOB_PRIORITY, :<, EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY
     assert_operator EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY, :<, PERSON
     assert_operator PERSON, :<, GoodJob::Job::DEFAULT_PRIORITY
+  end
+
+  # The label, not the priority, is what opens a reserved thread to a turn.
+
+  test "a person's turn carries the person label, whichever path enqueues it" do
+    slack = TurnSource.new(surface: "slack", modality: "text").annotate("where is my order?")
+    assert_equal PERSON_LABELS, AgentSessionJob.new(@session.id, slack).good_job_labels
+    assert_equal PERSON_LABELS, AgentSessionJob.enqueue_with_prompt(@session.id, slack, priority: -10).good_job_labels
+
+    @session.update_columns(source_context: TurnSource.new(surface: "web").to_h)
+    first = AgentSessionJob.enqueue_new_session(@session.id, images: [ { path: "/tmp/a.png", media_type: "image/png" } ])
+    assert_equal PERSON_LABELS, first.good_job_labels
+    # How a bootstrap retry and an interrupted start re-enqueue themselves.
+    assert_equal PERSON_LABELS, AgentSessionJob.set(wait: 30).perform_later(*first.arguments).good_job_labels
+  end
+
+  test "a turn no person sent carries no label, even at a person's priority or better" do
+    @session.update_columns(source_context: TurnSource.new(surface: "web").to_h)
+    forged = TurnSource.new(surface: "slack", modality: "text").annotate("hello").sub("hello", "something else")
+
+    assert_empty AgentSessionJob.enqueue_with_prompt(@session.id, "Wake up and check CI.").good_job_labels
+    assert_empty AgentSessionJob.enqueue_with_prompt(@session.id, TurnSource.agent.annotate("hi"), priority: -10).good_job_labels
+    assert_empty AgentSessionJob.enqueue_with_prompt(@session.id, forged).good_job_labels
+    assert_empty AgentSessionJob.enqueue_for_monitoring(@session.id, monitor_pid: 123).good_job_labels
+    assert_empty AgentSessionJob.enqueue_for_clone_only(@session.id).good_job_labels
+
+    @session.update_columns(source_context: TurnSource.new(surface: "trigger").to_h)
+    assert_empty AgentSessionJob.enqueue_new_session(@session.id).good_job_labels
+  end
+
+  test "a whole signed turn pasted into a session's prompt is not a person's when the prompt is replayed" do
+    copied = TurnSource.new(surface: "slack", modality: "text").annotate("where is my order?")
+    @session.update_columns(prompt: copied, status: Session.statuses[:failed], session_id: nil,
+                            metadata: { "failure_reason" => "mcp_connection_failed" })
+    Sessions::RestartWithPrompt.call(@session)
+
+    job = enqueued_jobs.reverse.find { |row| row["job_class"] == "AgentSessionJob" }
+    assert_includes job["arguments"][1], "where is my order?"
+    assert_nil job["priority"]
+    assert_empty AgentSessionJob.new(*job["arguments"].first(2)).good_job_labels
+  end
+
+  test "a whole signed turn padded past the tagging limit is defused, not left genuine" do
+    long = TurnSource.new(surface: "slack", modality: "text").annotate("a" * (Session::PROMPT_MAX_LENGTH - 500))
+
+    prompt, = @session.tag_turn(long, TurnSource.agent)
+    assert_nil TurnSource.extract(prompt).last
   end
 
   private

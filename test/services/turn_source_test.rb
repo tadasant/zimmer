@@ -192,6 +192,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/services/sessions/interrupt_with_follow_up.rb
     app/services/sessions/message_parent.rb
     app/services/sessions/queue_follow_up.rb
+    app/services/sessions/restart_with_prompt.rb
     app/services/text_removals/documents.rb
     app/services/sessions/record_carplay_engagement.rb
     app/services/slack_fast_route/delivery.rb
