@@ -147,6 +147,8 @@ class McpConfinedSessionTest < ActionDispatch::IntegrationTest
     speak(@own, "a whole spoken sentence", channel: HumanMessage::LIVE_MODE, provenance: { "relayed_message" => "the part passed on" })
     text = call(@own, "get_session_provenance")
     assert_includes text, "said to me"
+    author = User.first
+    assert_includes text, "- **[here]** #{author.display_name} (`#{author.key}`) via web_ui, at "
     assert_includes text, "the part passed on"
     [ "said to the parent", "a whole spoken sentence", "Parent secret title", "##{@parent.id}", "### People" ].each { |leak| assert_not_includes text, leak }
   end
