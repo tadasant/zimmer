@@ -737,7 +737,7 @@ container stops.
 | Step | If it fails, it stops with |
 | --- | --- |
 | 1. Abort the worker's FUSE connection, then wait up to a minute until nothing on the host is blocked on FUSE | the worker running with dead `/proc` files. Sysbox is not restarted. This is the case that needs a reboot |
-| 2. `docker stop` the worker, and look again for anything blocked | the worker running with dead `/proc` files. `sysbox-fs`'s socket is removed first, because a daemon that answers nothing would hold up the stop too |
+| 2. `docker stop` the worker, and look again for anything blocked | the worker running with dead `/proc` files. `sysbox-fs`'s socket is removed and hung `docker exec`s are killed first, because a daemon that answers nothing would hold up the stop too |
 | 3. `systemctl restart sysbox`, and check that `sysbox-fs` is a new process | the worker stopped |
 | 4. `docker start` the worker, and read from `sysbox-fs` inside it | the worker stopped, or running and still not answered |
 
@@ -764,7 +764,8 @@ Then, in this order:
 
 ```bash
 echo 1 > /sys/fs/fuse/connections/<id>/abort   # 1. fails the stuck requests; the processes are released
-rm -f /run/sysbox/sysfs.sock                   #    or a silent daemon holds up the next step
+rm -f /run/sysbox/sysfs.sock                   #    or a silent daemon holds up the next step,
+pkill -9 -f "sysbox-runc .* exec .*<full id>"  #    and so does each docker exec that hung
 docker stop <worker>                           # 2. its emulated /proc files are dead from here on
 
 # The worker must be stopped, and this must print nothing. Otherwise do not go on: reboot the host.

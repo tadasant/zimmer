@@ -892,7 +892,7 @@ recover_sysboxfs() {
   local now last="" workers runtime others pid conns started i n w lowest="" frozen stuck="" foreign=""
   now=$(date -u +%s)
 
-  for n in systemctl flock awk xargs; do
+  for n in systemctl flock awk xargs pkill; do
     command -v "$n" >/dev/null 2>&1 || { refuse "${n} is not on this host"; return; }
   done
   [ ! -r "$FS_ATTEMPT_FILE" ] || read -r last <"$FS_ATTEMPT_FILE"
@@ -1012,6 +1012,10 @@ finish_sysboxfs_recovery() {
     # nothing does not answer that either. Without its socket the question fails at once and the
     # stop goes on. The daemon is about to be replaced, and the new one makes its own socket.
     rm -f "$FS_SOCKET"
+    # Each `docker exec` that was hanging, the probes included, is a sysbox-runc on the host that
+    # had already connected and waits for its answer. While there is one, containerd never sees
+    # the container exit. They wait on a socket and not on FUSE, so they can be killed.
+    pkill -9 -f "sysbox-runc .* exec .*${full}" 2>/dev/null
     if ! stop_worker "$full"; then
       stopped_at "the worker did not stop; its /proc files are dead until it does"
       return

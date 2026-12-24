@@ -122,7 +122,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     @box = Dir.mktmpdir("worker-watchdog")
     FileUtils.mkdir_p([ "#{@box}/bin", "#{@box}/proc", "#{@box}/cgroup/docker/#{FULL_ID}/init.scope", "#{@box}/state" ])
     File.write("#{@box}/bin/docker", "#!/usr/bin/env bash\n#{DOCKER_STUB}")
-    { logger: "exit 0", umount: %(echo "umount $*" >>"$BOX/events"), systemctl: SYSTEMCTL_STUB, sleep: SLEEP_STUB, kernel: KERNEL_STUB }.each do |name, body|
+    { logger: "exit 0", pkill: %(echo "$*" >>"$BOX/pkills"), umount: %(echo "umount $*" >>"$BOX/events"), systemctl: SYSTEMCTL_STUB, sleep: SLEEP_STUB, kernel: KERNEL_STUB }.each do |name, body|
       File.write("#{@box}/bin/#{name}", "#!/usr/bin/env bash\n#{body}\n")
     end
     FileUtils.chmod(0o755, Dir["#{@box}/bin/*"])
@@ -302,6 +302,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     4.times { run_watchdog(ARMED) }
 
     assert_equal [ "abort", "stop", "restart sysbox.service", "start" ], events
+    assert_equal "-9 -f sysbox-runc .* exec .*#{FULL_ID}\n", File.read("#{@box}/pkills")
     assert_equal "recovered", alerts.last.dig("recovery", "outcome")
     assert_match(/aborted.*stopped the worker.*restarted sysbox.*started the worker.*answers/, alerts.last.dig("recovery", "steps"))
     assert_empty Dir["#{@box}/state/sysboxfs-recovery*"]
