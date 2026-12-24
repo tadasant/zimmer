@@ -466,6 +466,11 @@ if [ "$(id -u)" = "0" ]; then
       echo "(tadasant/zimmer#1899)." >&2
     fi
 
+    # A container that did not stop cleanly comes back with its old pid files, and dockerd
+    # refuses to start while the pid in one belongs to any live process. Pids repeat from one
+    # boot of a container to the next, so that is likely. Nothing can be running it yet.
+    rm -f /var/run/docker.pid /var/run/docker/containerd/containerd.pid
+
     # --group 1000 hands the socket to the group the app runs as; without it the
     # socket is root-only and every `docker` call after the privilege drop fails.
     #

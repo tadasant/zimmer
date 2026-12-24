@@ -122,7 +122,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     @box = Dir.mktmpdir("worker-watchdog")
     FileUtils.mkdir_p([ "#{@box}/bin", "#{@box}/proc", "#{@box}/cgroup/docker/#{FULL_ID}/init.scope", "#{@box}/state" ])
     File.write("#{@box}/bin/docker", "#!/usr/bin/env bash\n#{DOCKER_STUB}")
-    { logger: "exit 0", systemctl: SYSTEMCTL_STUB, sleep: SLEEP_STUB, kernel: KERNEL_STUB }.each do |name, body|
+    { logger: "exit 0", umount: %(echo "umount $*" >>"$BOX/events"), systemctl: SYSTEMCTL_STUB, sleep: SLEEP_STUB, kernel: KERNEL_STUB }.each do |name, body|
       File.write("#{@box}/bin/#{name}", "#!/usr/bin/env bash\n#{body}\n")
     end
     FileUtils.chmod(0o755, Dir["#{@box}/bin/*"])
@@ -444,6 +444,19 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
 
     assert_equal [ "abort", "stop", "restart sysbox.service", "stop", "start" ], events
     assert_equal "recovered", alerts.last.dig("recovery", "outcome")
+  end
+
+  test "the dead mount a killed sysbox-fs leaves for the worker is removed, and no other" do
+    FileUtils.mkdir_p("#{@box}/proc/1")
+    set("proc/1/mountinfo", <<~MOUNTS)
+      20 1 0:65 / /var/lib/sysboxfs/#{FULL_ID} rw shared:9 - fuse sysboxfs rw,user_id=0
+      21 1 0:66 / /var/lib/sysboxfs/another rw shared:9 - fuse sysboxfs rw,user_id=0
+      22 1 8:1 / /data/#{FULL_ID} rw - ext4 /dev/sda1 rw
+    MOUNTS
+    hang
+    3.times { run_watchdog(ARMED) }
+
+    assert_equal [ "abort", "stop", "restart sysbox.service", "umount -l /var/lib/sysboxfs/#{FULL_ID}", "start" ], events
   end
 
   test "a recovery carried on never aborts a connection that is no longer the worker's" do

@@ -29,6 +29,9 @@ AFTER=45
 failures=0
 work=$(mktemp -d)
 load_pids=()
+worker_options=()
+# Stock runc for the nested containers, in place of the wrapper that avoids the deadlock.
+[ "$HANG" = "stopped" ] || worker_options=(-v /dev/null:/rails/bin/nested-docker/runc)
 
 [ "${GITHUB_ACTIONS:-}" = "true" ] || { echo "this breaks the machine it runs on; CI only"; exit 1; }
 
@@ -65,8 +68,8 @@ settle() {
   sudo rm -rf "$STATE"
   docker exec zimmer-web rm -f /tmp/pages
   docker run -d --init --name zimmer-worker --label service=zimmer --label role=worker \
-    --runtime=sysbox-runc --restart unless-stopped worker \
-    sh -c "PATH=\"${NESTED_PATH-/rails/bin/nested-docker:}\$PATH\" exec dockerd >/tmp/dockerd.log 2>&1" >/dev/null
+    --runtime=sysbox-runc --user 0:0 --restart unless-stopped -e ZIMMER_NESTED_DOCKER=1 "${worker_options[@]}" \
+    worker /rails/bin/docker-entrypoint sleep infinity >/dev/null
   wait_for_nested
   docker save busybox | timeout 120 docker exec -i zimmer-worker docker load >/dev/null
   printf '%s\n' "ZIMMER_WATCHDOG_FS_RECOVER=$1" "ZIMMER_WATCHDOG_FS_RECOVER_AFTER=$AFTER" \
@@ -80,6 +83,8 @@ wait_for_nested() {
     sleep 1
   done
   echo "::error::the nested dockerd did not come up"
+  docker logs --tail 20 zimmer-worker || true
+  docker cp zimmer-worker:/tmp/dockerd.log - | tail -20 || true
   exit 1
 }
 
@@ -221,11 +226,13 @@ expect "armed: the worker is the same container, restarted" "true yes" \
 expect "armed: sysbox-fs is a new process" yes "$([ "$(fs_pid)" != "$pid" ] && echo yes || echo no)"
 echo "blocked before the hang: ${idle}; after the recovery:"
 blocked_list
-expect "armed: nothing is left blocked on FUSE" 0 "$(blocked)"
+# The new worker reads and writes these files while it boots, so one look proves nothing.
+for _ in $(seq 20); do [ "$(blocked)" != 0 ] || break; sleep 0.5; done
+expect "armed: nothing stays blocked on FUSE" 0 "$(blocked)"
 expect "armed: a starting process gets its answers" 0 \
   "$(timeout 20 docker exec zimmer-worker cat /proc/uptime /proc/sys/kernel/pid_max >/dev/null 2>&1; echo $?)"
+wait_for_nested
 if [ "$HANG" = "stopped" ]; then
-  wait_for_nested
   expect "armed: nested containers start again" ok \
     "$(timeout 120 docker exec zimmer-worker docker run --rm busybox echo ok)"
 fi

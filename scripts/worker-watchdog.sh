@@ -1014,6 +1014,15 @@ finish_sysboxfs_recovery() {
           ;;
       esac
 
+      # A sysbox-fs that had to be killed leaves its dead mount for this container on the host,
+      # and the new one cannot register the container over it. The container is not running, so
+      # no mount of its own can be in use.
+      awk -v id="$full" '{ for (i = 7; i < NF; i++) if ($i == "-") break
+           if ($(i + 2) == "sysboxfs" && index($5, id)) print $5 }' "${PROC_ROOT}/1/mountinfo" 2>/dev/null |
+        while IFS= read -r n; do
+          timeout "$DOCKER_TIMEOUT" umount -l "$n" 2>/dev/null && log "recovery: removed the dead sysbox-fs mount ${n}"
+        done
+
       for try in 1 2 3; do
         [ "$try" -eq 1 ] || sleep "$FS_RETRY_PAUSE"
         out=$(timeout 90 docker start "$full" 2>&1)
