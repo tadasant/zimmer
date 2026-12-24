@@ -116,9 +116,37 @@ module Mcp
     # (`live_mode` swaps in its prompt-only variant, which is not kept), never widen it.
     def tools
       @tools ||= begin
-        tools = Registry.tools_for(@tool_groups)
+        tools = Registry.tools_for(@tool_groups, self_session_scope: self_session_scope)
         quick_router_only? ? tools.select { |tool| tool == Tools::QuickRouter } : tools
       end
+    end
+
+    # What the `self_session` group is worth on this connection.
+    #
+    #   :open      every self-management tool, on whichever session a call names
+    #   :confined  the calling session's agent root runs without built-in tools
+    #              (NoBuiltinTools), so its tools reach that session only (Mcp::SelfOnly)
+    #   :closed    the caller cannot be told, so it gets none of the group's tools
+    #
+    # Always :open where the deployment names no such root. Where it does, an API-key
+    # connection has to say which session it was written for, because one that does not
+    # could be a confined session's. An OAuth grant and a Live Mode conversation are
+    # neither, so they need not.
+    #
+    # The session comes from the connection's URL, which Zimmer writes and an agent with no
+    # shell or file access cannot change. It is no proof against a caller that can compose
+    # its own request.
+    #
+    # @return [Symbol]
+    def self_session_scope
+      @self_session_scope ||= resolve_self_session_scope
+    end
+
+    # The one session a :confined connection reaches, nil on any other connection.
+    #
+    # @return [Session, nil]
+    def confined_session
+      @confined_session if self_session_scope == :confined
     end
 
     # Whether this connection's grant reaches `quick_router` and nothing else.
@@ -198,6 +226,28 @@ module Mcp
     end
 
     private
+
+    def resolve_self_session_scope
+      return :open unless @tool_groups.include?("self_session") && NoBuiltinTools.configured?
+
+      if @self_session_id.nil?
+        return :open if oauth? || @live_conversation
+
+        Rails.logger.warn("[Mcp::Context] self_session connection names no calling session; offering it none of the group's tools")
+        return :closed
+      end
+
+      session = Session.find_by(id: @self_session_id)
+      if session.nil?
+        Rails.logger.warn("[Mcp::Context] self_session connection names session #{@self_session_id}, which does not exist; " \
+                          "offering it none of the group's tools")
+        return :closed
+      end
+      return :open unless NoBuiltinTools.may_apply_to?(session)
+
+      @confined_session = session
+      :confined
+    end
 
     # Said once per delivery, and logged: until this existed a declined capture
     # left no trace anywhere, and a person could approve the same PR by voice

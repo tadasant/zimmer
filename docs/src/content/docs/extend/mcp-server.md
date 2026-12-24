@@ -203,6 +203,20 @@ With `allowed_agent_roots` set, the connection is locked to those [agent roots](
   absent one without offering it as a choice. → [Availability, and what an agent is
   offered](/air/mcp-servers/#availability-and-what-an-agent-is-offered)
 
+### On a root without built-in tools
+
+A session whose root is named in
+[`ZIMMER_NO_BUILTIN_TOOLS_ROOTS`](/operate/deploying/#agent-roots-without-built-in-tools) gets a
+**self-only** version of this group: `get_session`, `get_session_provenance`, `action_session`,
+`send_push_notification`, `wake_me_up_later` and `get_costs`, under the same names. Each acts on the
+session in the connection's `session_id`. Naming another session is refused, and so is an argument the
+tool does not declare.
+
+`Mcp::Context#self_session_scope` decides per request, and `Mcp::Registry` picks the classes. A
+definition names its version in `self_only:`. A `self_session` tool without one is not offered to these
+sessions, so adding a tool to the group does not widen what they reach. The version prepends
+`Mcp::SelfOnly`, which does the refusing.
+
 ## What Zimmer injects into every session
 
 `SelfSessionInjector` + the runtime config post-processors write these entries into a session's
@@ -783,7 +797,8 @@ Zimmer's server publishes [MCP Events](/sessions/mcp-events-spec-pin/) (SEP-3415
 read sessions — it carries `get_session`, so the default surface, `sessions`, `sessions_readonly`,
 `self_session` and `live_mode` — finds `io.modelcontextprotocol/events` in its `initialize` capabilities and can call
 `events/list` and `events/poll`. Any other connection is offered nothing and answers `events/*` with
-Method not found. A connection fenced by `allowed_agent_roots` gets those roots' events and no others.
+Method not found. So is a [self-only](#on-a-root-without-built-in-tools) `self_session` connection. A
+connection fenced by `allowed_agent_roots` gets those roots' events and no others.
 
 | Event | Title | Fires when | Filters |
 | --- | --- | --- | --- |

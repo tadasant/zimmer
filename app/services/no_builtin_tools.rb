@@ -22,6 +22,10 @@
 #   named.
 # * Session creation, so that an unsupported runtime is refused where it is chosen.
 #
+# * The self-management tools of Zimmer's own MCP server, which every session carries.
+#   They reach any session on other roots, and only the caller's here
+#   (Mcp::Context#self_session_scope).
+#
 # Every doubt is resolved by refusing: an operator who named a root would never notice a
 # session on it that quietly had its usual tools.
 module NoBuiltinTools
@@ -50,6 +54,22 @@ module NoBuiltinTools
 
     warn_unknown(named)
     (root_names(session) & named.flat_map { |name| spellings(name) }).any?
+  end
+
+  # Whether `session` is on a named root, or its root cannot be told. For a check that has
+  # to fail closed, where #applies_to? answers false for a root the catalog cannot place.
+  def may_apply_to?(session, env = ENV)
+    return false unless configured?(env)
+
+    AgentRootsConfig.memoized { applies_to?(session, env) || !root_resolved?(session) }
+  rescue StandardError => e
+    Rails.logger.error("[NoBuiltinTools] Could not resolve the agent root of session #{session&.id}: #{e.class}: #{e.message}")
+    true
+  end
+
+  # Whether the catalog has at least one root this session could be on.
+  def root_resolved?(session)
+    root_names(session).any? { |name| AgentRootsConfig.find(name) }
   end
 
   # Every name the session's root may go by.
