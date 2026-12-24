@@ -59,6 +59,18 @@ class AgentProcessReport
     @published["processes"] if usable?
   end
 
+  # The memory limits set on the worker that it cannot enforce. Known whenever the worker
+  # published recently, whether or not it could read its processes. Where there is no
+  # separate worker, this process is the one to ask.
+  #
+  # @return [Hash{String=>Integer}, nil] variable => megabytes; nil when not known
+  def unenforced_memory_limits
+    return SessionMemoryCgroup.unenforced_limits unless expected?
+    return nil if published_at.nil? || (@now - published_at).abs > MAX_AGE
+
+    @published["unenforced_memory_limits"]
+  end
+
   # What in a usable reading needs someone's attention, if anything.
   def fault_code
     return nil unless usable?

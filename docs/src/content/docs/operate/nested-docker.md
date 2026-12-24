@@ -152,10 +152,12 @@ worker in the OOM victim pool on 2026-09-05
 `dockerd`: possible only because the container's root is not the host's.
 
 Like the dockerd block, it is contained in the `id -u = 0` branch, so `web` never runs it — and
-unlike the dockerd block it never refuses to start. Every step tolerates failure, because an
-unbounded session is exactly what every deployment had before, and a guardrail that blocks the
-boot is a worse outage than the one it prevents. The mechanism is in
+unlike the dockerd block it never refuses to start. Every step tolerates failure, because a
+guardrail that blocks the boot is a worse outage than the one it prevents. The mechanism is in
 [Each session gets its own memory bound](/sessions/spawning/#each-session-gets-its-own-memory-bound).
+A worker without nested Docker has no such cgroups; there
+[sessions are killed before the worker](/sessions/spawning/#without-session-cgroups-sessions-are-killed-before-the-worker)
+instead.
 
 ### Nested Docker's memory is capped inside the sessions pool
 

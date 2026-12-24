@@ -1151,6 +1151,48 @@ back). Without that, a session that OOMs, idles, and OOMs again loses the second
 Where this is **not** in force, and what it is not, is in
 [Limitations](/limitations/#a-sessions-memory-bound-needs-the-nested-docker-worker).
 
+### Without session cgroups, sessions are killed before the worker
+
+Session cgroups need the [nested-Docker worker](/operate/nested-docker/). Under plain `runc`
+`/sys/fs/cgroup` is read-only, so the container's own limit is the only one. When sessions fill
+it, the kernel picks a victim from every process in the container, and by size that is usually the
+Rails worker. Losing it interrupts every running turn
+([#1898](https://github.com/tadasant/zimmer/issues/1898)).
+
+So on those workers the runtime's argv is wrapped in a different small `sh` (`SessionOomPreference`).
+It raises its own `oom_score_adj` by 500 and then `exec`s the real command. No privilege is needed to
+raise it, and the agent's children inherit it, as does a session that
+[runs as its own uid](#a-session-can-run-as-its-own-uid). The worker keeps its own value. If the
+write fails, the command runs anyway and the runtime's stderr log says so.
+
+- **It chooses who dies and limits nothing.** Sessions can still fill the container. Among them the
+  kernel picks by size, so the session it kills may not be the one that grew.
+- **It is a head start of half the container's memory, not a guarantee.** A worker larger than the
+  biggest session process by more than that is still the victim. At that size the worker is what is
+  filling the container, and killing every session first would only delay losing it.
+- **`ZIMMER_SESSION_MEMORY_MAX_MB=0` turns this off too.** That setting takes the `sh` wrapper out of
+  the spawn path, whichever wrapper it is.
+
+Reporting is weaker here, because no counter belongs to a session. The container's own
+`memory.events` says that the kernel killed something and not what (`WorkerOomKills`):
+
+| What the kernel killed | What the session page says |
+| --- | --- |
+| The **agent process** | If the process got a SIGKILL and the container's `oom_kill` count moved within the last 30 seconds, the log says it was *probably* out of memory and that Zimmer cannot confirm it. The resume carries `AutomatedPrompts::WORKER_MEMORY_RECOVERY`, which says the same. If the count did not move, the log keeps the general "likely OOM or external kill". |
+| **Anything else** in the container, another session's agent included | Every session still running at its next check, within ten seconds, gets a warning that the worker ran out of memory, that Zimmer cannot tell whose process was killed, and that a bare `Killed` or status 137 just now is probably this. |
+
+A session whose turn ends before that check is not told. These are log entries, so the page shows them
+at the **Show Logs** level.
+
+A runtime binary that is missing does not fail the spawn itself: the `sh` starts, cannot `exec` it
+and exits 127, which is handled as a failed turn. The cgroup wrapper behaves the same way.
+
+`/health` shows a line in **Process Health** when `ZIMMER_SESSION_MEMORY_MAX_MB` or
+`ZIMMER_SESSIONS_MEMORY_MAX_MB` is set and the worker cannot enforce it. The worker publishes that
+with its agent processes, because the web container never has session cgroups. It is
+`session_memory_health` in `GET /api/v1/health` and a **Session memory** line in `get_system_health`,
+and it does not change the overall status.
+
 ### A one-off memory boost
 
 The defaults stay conservative, and some work does not fit them. Session 25433 rebuilt a Rust
@@ -1228,8 +1270,11 @@ from a shared one. While a boost is held, the "shared" bound for every other ses
 Three alternatives were weighed and rejected. **Holding other sessions' turns** while a boost
 runs only holds sessions that have not started yet, so it cannot stop the running ones from
 growing into the boost, which is what killed 25433. **Making the boosted session the last OOM
-victim** (`oom_score_adj` on everyone else) keeps the boost by killing other sessions' work,
-with nothing on their pages to say why. **`memory.min`** protects memory from reclaim, and
+victim** (`oom_score_adj` on everyone else) keeps the boost by killing other sessions' work: it
+reserves nothing, and they lose turns so that one session can grow. (Zimmer does use `oom_score_adj`
+[where there are no session cgroups](#without-session-cgroups-sessions-are-killed-before-the-worker),
+for a different choice: every session equally, ahead of the worker whose loss interrupts them all.)
+**`memory.min`** protects memory from reclaim, and
 anonymous memory on a swapless worker is not reclaimable anyway, so it has no say in which
 process the OOM killer picks.
 

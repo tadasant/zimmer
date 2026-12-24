@@ -2853,8 +2853,8 @@ class AgentSessionJob < ApplicationJob
         check_and_update_status_if_turn_completed(session, process_pid, log_buffer) unless poll_result == :unchanged
 
         # 6a. Report anything the session's own memory bound has done to it. Self-
-        # throttling to every 10 seconds, and a no-op where per-session cgroups are
-        # unavailable. This is the only thing that tells a session its TOOL SUBPROCESS
+        # throttling to every 10 seconds, and limited to what the whole worker's kill
+        # count can say where per-session cgroups are unavailable. This is the only thing that tells a session its TOOL SUBPROCESS
         # was OOM-killed — the agent survives that, so no exit path ever sees it.
         memory_watch.check(log_buffer)
 

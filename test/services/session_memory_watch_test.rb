@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 require "tmpdir"
 
 # The reporting half of the per-session memory bound (tadasant/zimmer#815).
@@ -326,5 +327,59 @@ class SessionMemoryWatchTest < ActiveSupport::TestCase
 
     assert_nothing_raised { watch.check(@buffer) }
     assert_empty @buffer.entries
+  end
+
+  # --- no session cgroups: the container's counter is all there is (#1898) ---
+
+  def with_worker_wide_watch(applies: true)
+    WorkerOomKills.stubs(:container_cgroup).returns(@tmp)
+    SessionOomPreference.stubs(:applies?).returns(applies)
+    without_delegated_cgroup_parent do
+      worker_kills(4)
+      yield SessionMemoryWatch.new(@session)
+    end
+  ensure
+    WorkerOomKills.reset!
+  end
+
+  def worker_kills(count) = File.write(File.join(@tmp, "memory.events"), "oom_kill #{count}\n")
+
+  test "without session cgroups, a kill in the worker is reported once and pinned on nobody" do
+    with_worker_wide_watch do |watch|
+      watch.check(@buffer)
+      assert_empty @buffer.entries, "kills from before the turn are not news"
+
+      worker_kills(5)
+      tick_again(watch)
+      tick_again(watch)
+
+      assert_equal 1, @buffer.entries.size
+      assert_equal "warning", @buffer.entries.first[:level]
+      assert_match(/the kernel killed 1 process\(es\) in it/, @buffer.contents)
+      assert_match(/cannot tell whether any of them belonged to this session/, @buffer.contents)
+    end
+  end
+
+  test "without session cgroups, a kill the exit handler reported is not reported again" do
+    with_worker_wide_watch do |watch|
+      worker_kills(5)
+      WorkerOomKills.observe
+      WorkerOomKills.mark_reported(@session.id)
+      tick_again(watch)
+      assert_empty @buffer.entries
+
+      worker_kills(6)
+      tick_again(watch)
+      assert_equal 1, @buffer.entries.size, "a later kill is still news"
+    end
+  end
+
+  test "without session cgroups and without the preference, the watch reports nothing" do
+    with_worker_wide_watch(applies: false) do |watch|
+      worker_kills(5)
+      watch.check(@buffer)
+
+      assert_empty @buffer.entries
+    end
   end
 end

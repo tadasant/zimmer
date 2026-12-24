@@ -2882,6 +2882,64 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
     end
   end
 
+  # #1898: no session cgroups, so the only counter is the container's. It says that
+  # something was OOM-killed, never what, and the messages must not claim more.
+  def with_worker_wide_kills(before:, after:)
+    Dir.mktmpdir("container-cgroup") do |dir|
+      events = File.join(dir, "memory.events")
+      File.write(events, "oom_kill #{before}\n")
+      WorkerOomKills.reset!
+      WorkerOomKills.stubs(:container_cgroup).returns(dir)
+      SessionOomPreference.stubs(:applies?).returns(true)
+      without_delegated_cgroup_parent do
+        WorkerOomKills.observe
+        File.write(events, "oom_kill #{after}\n")
+        yield
+      end
+    end
+  ensure
+    WorkerOomKills.reset!
+  end
+
+  def exit_with(status)
+    @mock_cli_adapter.execute_hook = ->(_opts) { { pid: 12_345, stderr_log_path: "/tmp/test-clone/claude_stderr.log" } }
+    manager = create_manager
+    manager.spawn(prompt: "Hello", working_dir: "/tmp/test-clone")
+    manager.handle_exit(status, working_dir: "/tmp/test-clone")
+    @log_buffer.flush
+    [ @mock_cli_adapter.resumed_sessions.last[:prompt], @session.logs.reload.map(&:content).join("\n") ]
+  end
+
+  test "without session cgroups, a SIGKILL beside a kernel OOM kill is reported as probable, not certain" do
+    [ MockProcessManager::MockStatus.signaled(9), MockProcessManager::MockStatus.new(137) ].each do |status|
+      with_worker_wide_kills(before: 2, after: 3) do
+        prompt, logs = exit_with(status)
+
+        assert_equal AutomatedPrompts::WORKER_MEMORY_RECOVERY, prompt
+        assert_match(/probably out of memory: the kernel killed 1 process\(es\) in this worker/, logs)
+        assert_match(/cannot confirm/, logs)
+        assert_equal 3, WorkerOomKills.take_reported(@session.id), "the watch must not report this kill again"
+      end
+    end
+  end
+
+  test "without session cgroups, a SIGKILL with no kernel OOM kill beside it is not blamed on memory" do
+    with_worker_wide_kills(before: 3, after: 3) do
+      prompt, logs = exit_with(MockProcessManager::MockStatus.signaled(9))
+
+      assert_equal AutomatedPrompts::SYSTEM_RECOVERY, prompt
+      assert_match(/likely OOM or external kill/, logs)
+    end
+  end
+
+  test "without session cgroups, a signal the OOM killer does not send is not blamed on memory" do
+    with_worker_wide_kills(before: 0, after: 1) do
+      prompt, = exit_with(MockProcessManager::MockStatus.signaled(11))
+
+      assert_equal AutomatedPrompts::SYSTEM_RECOVERY, prompt
+    end
+  end
+
   # #981: the same SIGKILL, from the bound one level up. The session was inside its own
   # limit and did nothing wrong, so the advice has to be the opposite of the one above —
   # re-run it — and the session log must not claim a limit the session never reached.

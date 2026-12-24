@@ -67,4 +67,9 @@ Rails.application.configure do
   # (#1095). `:none` builds HostProcessDiscovery::None, which sees nothing; a test
   # of the scanner itself constructs a HostProcessDiscovery and injects it.
   config.x.host_process_discovery = :none
+
+  # SessionOomPreference wraps every agent argv on a Linux host without session cgroups,
+  # which CI is and a Mac is not. A path that does not exist turns it off, so a test that
+  # asserts an argv means the same on both. A test of the wrapper stubs `score_file`.
+  config.x.session_oom_score_file = "/nonexistent/oom_score_adj"
 end

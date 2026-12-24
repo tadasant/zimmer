@@ -413,15 +413,21 @@ module CliSpawnEnv
   # reasons it can be unavailable.
   #
   # Called after the adapter has validated the command, so the wrapper is never what a
-  # validation sees. Best-effort in both directions: no session id, no cgroup support, a
-  # bound disabled by configuration, or a cgroup that could not be created all return the
-  # command untouched, and the session runs unbounded rather than not at all.
+  # validation sees. Best-effort in both directions: no session id, a bound disabled by
+  # configuration, or a cgroup that could not be created all return the command untouched,
+  # and the session runs unbounded rather than not at all.
+  #
+  # A container with no cgroup support has no bound to apply either, and there the kernel
+  # would pick the Rails worker when sessions fill it. The command, session id or not, is wrapped to make the
+  # session the preferred victim instead (SessionOomPreference).
   #
   # Relies on the including adapter exposing `@zimmer_session_id`.
   #
   # @param command [Array<String>] the argv the adapter built
   # @return [Array<String>] argv to hand Process.spawn
   def apply_session_memory_cgroup(command)
+    return SessionOomPreference.wrap(command) if SessionOomPreference.applies?
+
     cgroup = SessionMemoryCgroup.for(@zimmer_session_id)
     return command if cgroup.nil?
 
@@ -450,7 +456,8 @@ module CliSpawnEnv
   # The order matters. The cgroup wrapper's shell runs first, still as uid 1000, because
   # only uid 1000 may write the delegated `cgroup.procs`; it then execs `setpriv`, which
   # changes uid and execs the runtime. One pid throughout, so the process group, the
-  # recorded pid and every signal path are unchanged.
+  # recorded pid and every signal path are unchanged. SessionOomPreference's wrapper takes
+  # the same place where there are no cgroups: the uid change keeps the raised score.
   #
   # With ZIMMER_SESSION_UID unset this is exactly #apply_session_memory_cgroup.
   #

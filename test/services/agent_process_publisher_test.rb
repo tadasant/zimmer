@@ -125,4 +125,14 @@ class AgentProcessPublisherTest < ActiveSupport::TestCase
     assert_not AgentProcessPublisher.should_start?(worker: true, mode: :async)
     assert_not AgentProcessPublisher.should_start?
   end
+
+  test "publishes the memory limits the worker does not enforce, even when a reading is stuck" do
+    AgentProcessReport.stubs(:expected?).returns(true)
+    limits = { "ZIMMER_SESSION_MEMORY_MAX_MB" => 4096 }
+    SessionMemoryCgroup.stubs(:unenforced_limits).returns(limits)
+    AgentProcessPublisher.new(reader: StuckReader.new(@release), deadline: 0.05).publish
+
+    assert_equal limits, AgentProcessReport.current.unenforced_memory_limits
+    travel(3.minutes) { assert_nil AgentProcessReport.current.unenforced_memory_limits }
+  end
 end

@@ -41,8 +41,10 @@
 #     is the spot gate's, which priority work never consults — the very sessions that
 #     were running beside 25433.
 #   * Making the boosted session the last OOM victim (`oom_score_adj` on everyone else).
-#     Keeps the boost by killing other sessions' work when the pool fills, with nothing to
-#     say why on their pages.
+#     Keeps the boost by killing other sessions' work when the pool fills, which reserves
+#     nothing: they lose turns so that one session can grow. SessionOomPreference does use
+#     `oom_score_adj`, for a different choice and only where there are no session cgroups:
+#     every session equally, ahead of the Rails worker, whose loss interrupts them all.
 #   * `memory.min` on the boosted cgroup. Protects memory from RECLAIM, and anonymous
 #     memory on a swapless worker is not reclaimable anyway; it has no say in which
 #     process the OOM killer picks.

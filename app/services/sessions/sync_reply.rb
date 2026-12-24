@@ -103,6 +103,7 @@ module Sessions
       AutomatedPrompts::SYSTEM_RECOVERY,
       AutomatedPrompts::MEMORY_LIMIT_RECOVERY_TEMPLATE,
       AutomatedPrompts::SHARED_MEMORY_LIMIT_RECOVERY_TEMPLATE,
+      AutomatedPrompts::WORKER_MEMORY_RECOVERY,
       AutomatedPrompts::LOST_CLONE_RECOVERY_TEMPLATE
     ].map { |template| template.split("%{").first.squish.first(160) }.freeze
 

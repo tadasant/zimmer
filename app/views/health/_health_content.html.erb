@@ -54,6 +54,12 @@
 
       <%= render "health/worker_agent_processes", worker: health_report[:process_health][:worker] %>
 
+      <% if health_report.dig(:session_memory_health, :status)&.warning? %>
+        <p class="mb-4 rounded-md bg-yellow-50 p-3 text-sm text-yellow-800 break-words" data-session-memory-limits="unenforced">
+          <%= health_report[:session_memory_health][:status].message %>
+        </p>
+      <% end %>
+
       <% if health_report[:process_health][:orphaned_processes].any? %>
         <div class="mb-4">
           <h4 class="text-sm font-medium text-gray-700 mb-2">Orphaned Processes</h4>

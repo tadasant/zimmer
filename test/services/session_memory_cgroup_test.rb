@@ -632,4 +632,24 @@ class SessionMemoryCgroupTest < ActiveSupport::TestCase
       ENV[key] = value
     end
   end
+
+  test "unenforced limits are the ones set where no session cgroup can be made" do
+    session = "ZIMMER_SESSION_MEMORY_MAX_MB"
+    pool = "ZIMMER_SESSIONS_MEMORY_MAX_MB"
+    previous = ENV.values_at(session, pool)
+    ENV[pool] = "6144"
+
+    with_delegated_cgroup_parent { assert_empty SessionMemoryCgroup.unenforced_limits }
+    without_delegated_cgroup_parent do
+      assert_equal({ session => 4096, pool => 6144 }, SessionMemoryCgroup.unenforced_limits)
+      ENV[pool] = "0"
+      ENV.delete(session)
+      assert_empty SessionMemoryCgroup.unenforced_limits, "a default nobody set is not a configured limit"
+      ENV[pool] = "6144"
+      ENV[session] = "0"
+      assert_empty SessionMemoryCgroup.unenforced_limits, "switched off on purpose"
+    end
+  ensure
+    ENV[session], ENV[pool] = previous
+  end
 end

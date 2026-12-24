@@ -44,12 +44,24 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     end
   end
 
-  test "spawn_process leaves Codex's command alone where there is no cgroup to enter" do
+  test "spawn_process leaves Codex's command alone where there is no cgroup to enter and no OOM score to raise" do
     without_delegated_cgroup_parent do
       @adapter.zimmer_session_id = 5151
       @adapter.send(:spawn_process, [ "codex", "exec" ], working_dir: @test_dir)
 
       assert_equal [ "codex", "exec" ], @mock_process_manager.spawned_processes.first[:command]
+    end
+  end
+
+  # #1898: with no cgroup, the session is made the kernel's preferred OOM victim instead.
+  test "spawn_process raises the OOM score where there is no cgroup to enter" do
+    without_delegated_cgroup_parent do
+      SessionOomPreference.stub(:applies?, true) do
+        @adapter.zimmer_session_id = 5152
+        @adapter.send(:spawn_process, [ "codex", "exec" ], working_dir: @test_dir)
+      end
+
+      assert_equal SessionOomPreference.wrap([ "codex", "exec" ]), @mock_process_manager.spawned_processes.first[:command]
     end
   end
 
