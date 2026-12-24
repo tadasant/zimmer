@@ -204,6 +204,8 @@ FS_PROBE_NAME="zimmer-fsprobe"
 PROC_ROOT="${ZIMMER_WATCHDOG_PROC_ROOT:-/proc}"
 CGROUP_ROOT="${ZIMMER_WATCHDOG_CGROUP_ROOT:-/sys/fs/cgroup}"
 FUSE_ROOT="${ZIMMER_WATCHDOG_FUSE_ROOT:-/sys/fs/fuse/connections}"
+# Where sysbox-runc asks sysbox-fs to add or forget a container.
+FS_SOCKET="${ZIMMER_WATCHDOG_FS_SOCKET:-/run/sysbox/sysfs.sock}"
 
 TAG="zimmer-worker-watchdog"
 
@@ -748,8 +750,10 @@ send_unsent_report() {
 # Then, in this order, which is what makes it safe:
 #
 #   1. abort the connection. Every read blocked on it fails and its process is released;
-#   2. stop the worker, whose /proc files are dead from here on;
-#   3. restart sysbox, and stop the worker now if it could not be stopped before;
+#   2. stop the worker, whose /proc files are dead from here on. sysbox-mgr gives its files
+#      their owners back as it stops, so this has to come before sysbox restarts: skipped, the
+#      next start shifts them twice and the worker comes up with owners it cannot map;
+#   3. restart sysbox;
 #   4. start the worker, and check that it gets answers.
 #
 # Restarting sysbox-fs while something is still blocked in it orphans that process until the
@@ -1004,23 +1008,24 @@ finish_sysboxfs_recovery() {
     # Before the worker goes down rather than after, while there is still something to lose.
     others=$(other_sysbox_containers "$full") || others="that could not be listed "
     [ -z "$others" ] || { stopped_at "container(s) ${others}started meanwhile, and restarting sysbox would break them"; return; }
-    if stop_worker "$full"; then
-      step "stopped the worker"
-    else
-      # Stopping a container makes sysbox ask sysbox-fs to forget it. A daemon that answers
-      # nothing at all does not answer that either, so it has to go first. What makes that safe
-      # is that nothing is blocked in it, which the next step checks again.
-      step "the worker did not stop while sysbox-fs was hung"
+    # Stopping a container makes sysbox ask sysbox-fs to forget it, and a daemon that answers
+    # nothing does not answer that either. Without its socket the question fails at once and the
+    # stop goes on. The daemon is about to be replaced, and the new one makes its own socket.
+    rm -f "$FS_SOCKET"
+    if ! stop_worker "$full"; then
+      stopped_at "the worker did not stop; its /proc files are dead until it does"
+      return
     fi
+    step "stopped the worker"
   fi
 
   case "$state" in
-    false* | "true ${started}")
-      if [ "${state%% *}" = "false" ] && replaced_by_another "$full"; then
+    false*)
+      if replaced_by_another "$full"; then
         left_to_another_worker
         return 0
       fi
-      wait_until_freed "The worker is down or its /proc files are dead" || return
+      wait_until_freed "The worker is stopped" || return
       others=$(other_sysbox_containers "$full") || others="that could not be listed "
       [ -z "$others" ] || { stopped_at "container(s) ${others}run under sysbox, so restarting it would break them"; return; }
       up=false
@@ -1040,13 +1045,6 @@ finish_sysboxfs_recovery() {
       done
       [ "$up" = "true" ] || { stopped_at "sysbox did not come back"; return; }
       step "restarted sysbox"
-
-      case "$state" in
-        true*)
-          stop_worker "$full" || { stopped_at "the worker did not stop, even with sysbox restarted; its /proc files are dead until it does"; return; }
-          step "stopped the worker"
-          ;;
-      esac
 
       # A sysbox-fs that had to be killed leaves its dead mount for this container on the host,
       # and the new one cannot register the container over it. The container is not running, so

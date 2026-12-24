@@ -225,6 +225,8 @@ show 60
 expect "armed: it was announced, then recovered" "pending=1 recovered=1 " "$(outcomes)"
 expect "armed: the worker is the same container, restarted" "true yes" \
   "$(docker inspect -f '{{.State.Running}}' zimmer-worker) $([ "$(started)" != "$before" ] && echo yes || echo no)"
+expect "armed: the worker's files kept their owners" "0 1000 " \
+  "$(docker exec zimmer-worker stat -c %u /var/lib/docker /home/rails | tr '\n' ' ')"
 expect "armed: sysbox-fs is a new process" yes "$([ "$(fs_pid)" != "$pid" ] && echo yes || echo no)"
 echo "blocked before the hang: ${idle}; after the recovery:"
 blocked_list

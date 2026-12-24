@@ -730,13 +730,15 @@ If any fails, nothing is changed. The first refusal for a hang is paged with its
 run again every minute.
 
 **What it does.** The order is the safety property. Restarting `sysbox-fs` while a process is still
-blocked in it leaves that process blocked until the host reboots.
+blocked in it leaves that process blocked until the host reboots. Restarting sysbox while the worker is
+still up breaks the owners of the files in its writable layer, because sysbox gives those back as a
+container stops.
 
 | Step | If it fails, it stops with |
 | --- | --- |
 | 1. Abort the worker's FUSE connection, then wait up to a minute until nothing on the host is blocked on FUSE | the worker running with dead `/proc` files. Sysbox is not restarted. This is the case that needs a reboot |
-| 2. `docker stop` the worker, and look again for anything blocked | the same. A stop that fails is not the end: a `sysbox-fs` that answers nothing at all holds up `docker stop` too, so the worker is stopped after step 3 instead |
-| 3. `systemctl restart sysbox`, and check that `sysbox-fs` is a new process | the worker stopped, or running with dead `/proc` files if it could not be stopped before or after |
+| 2. `docker stop` the worker, and look again for anything blocked | the worker running with dead `/proc` files. `sysbox-fs`'s socket is removed first, because a daemon that answers nothing would hold up the stop too |
+| 3. `systemctl restart sysbox`, and check that `sysbox-fs` is a new process | the worker stopped |
 | 4. `docker start` the worker, and read from `sysbox-fs` inside it | the worker stopped, or running and still not answered |
 
 A marker in `/var/lib/zimmer-worker-watchdog` is written before step 1. While it exists, each run of the
@@ -762,12 +764,13 @@ Then, in this order:
 
 ```bash
 echo 1 > /sys/fs/fuse/connections/<id>/abort   # 1. fails the stuck requests; the processes are released
+rm -f /run/sysbox/sysfs.sock                   #    or a silent daemon holds up the next step
 docker stop <worker>                           # 2. its emulated /proc files are dead from here on
 
-# Must print nothing. If it keeps printing, do not go on: reboot the host.
+# The worker must be stopped, and this must print nothing. Otherwise do not go on: reboot the host.
 grep -sHE '^(request_wait_answer|_*fuse_)' /proc/[0-9]*/task/*/wchan | grep -v fuse_dev_
 
-systemctl restart sysbox                       # 3. if the worker did not stop, stop it after this
+systemctl restart sysbox                       # 3.
 docker start <worker>                          # 4.
 ```
 

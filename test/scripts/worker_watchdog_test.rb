@@ -30,7 +30,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
       stop)
         kernel
         echo "stop" >>"$BOX/events"
-        [ "$(cat "$BOX/stop_rc")" = 0 ] || exit 1
+        [ "$(cat "$BOX/stop_rc")" = 0 ] && [ ! -e "$BOX/sysfs.sock" ] || exit 1
         echo false >"$BOX/running" ;;
       start)
         echo "start" >>"$BOX/events"
@@ -89,7 +89,6 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
       restart)
         echo "restart $2" >>"$BOX/events"
         rc=$(cat "$BOX/restart_rc")
-        [ "$(cat "$BOX/stop_rc")" != until_restart ] || echo 0 >"$BOX/stop_rc"
         [ "$rc" != 0 ] || echo $(($(cat "$BOX/sysbox_pid") + 1)) >"$BOX/sysbox_pid"
         exit "$rc" ;;
       show) cat "$BOX/sysbox_pid" ;;
@@ -422,7 +421,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
   end
 
   test "each later step that fails stops there, says whether there is a worker, and is carried on" do
-    { stop_rc: [ true, "did not stop, even with sysbox restarted" ], restart_rc: [ false, "sysbox did not come back" ], start_rc: [ false, "will not start: no such runtime" ] }
+    { stop_rc: [ true, "did not stop" ], restart_rc: [ false, "sysbox did not come back" ], start_rc: [ false, "will not start: no such runtime" ] }
       .each do |step, (running, message)|
         hang
         set(step, 1)
@@ -431,6 +430,8 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
         assert_equal running, alerts.last.dig("container", "running"), step
         assert_includes alerts.last.dig("recovery", "steps"), message
         refute_includes events, "start" unless step == :start_rc
+        # A worker that is still up when sysbox restarts comes back with broken file owners.
+        refute_includes events, "restart sysbox.service" if step == :stop_rc
 
         set(step, 0)
         run_watchdog(ARMED)
@@ -440,12 +441,13 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
       end
   end
 
-  test "a worker that cannot be stopped while sysbox-fs is hung is stopped once sysbox is back" do
+  # The stub's `docker stop` fails while the socket is there, as it does on a frozen daemon.
+  test "the hung daemon's socket is taken away, so that it cannot hold up docker stop" do
     hang
-    set(:stop_rc, "until_restart")
+    set("sysfs.sock", "")
     3.times { run_watchdog(ARMED) }
 
-    assert_equal [ "abort", "stop", "restart sysbox.service", "stop", "start" ], events
+    assert_equal [ "abort", "stop", "restart sysbox.service", "start" ], events
     assert_equal "recovered", alerts.last.dig("recovery", "outcome")
   end
 
@@ -613,7 +615,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     env = {
       "PATH" => "#{@box}/bin:#{ENV['PATH']}", "BOX" => @box, "ZIMMER_WATCHDOG_STATE_DIR" => "#{@box}/state",
       "ZIMMER_WATCHDOG_PROC_ROOT" => "#{@box}/proc", "ZIMMER_WATCHDOG_CGROUP_ROOT" => "#{@box}/cgroup",
-      "ZIMMER_WATCHDOG_FUSE_ROOT" => "#{@box}/fuse"
+      "ZIMMER_WATCHDOG_FUSE_ROOT" => "#{@box}/fuse", "ZIMMER_WATCHDOG_FS_SOCKET" => "#{@box}/sysfs.sock"
     }.merge(extra)
     output, status = Open3.capture2e(env, "bash", SCRIPT.to_s)
     assert status.success?, output

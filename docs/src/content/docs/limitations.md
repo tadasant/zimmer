@@ -8815,8 +8815,8 @@ Automatic recovery has gaps of its own:
 - It does not act on a second hang within six hours, or when another container on the host runs under
   sysbox.
 - If aborting the connection does not release what is blocked, it stops there and the host needs a reboot.
-- It does not hold off a deploy. One that starts a new worker while sysbox is restarting can end up with a
-  broken worker, which the watchdog then reports.
+- It does not hold off a deploy. One that tries to start a new worker during the minute or two of a
+  recovery can fail, and has to be run again.
 
 `bin/nested-docker/runc` removes the step in an ordinary container start that led to it, and the
 sysbox pin carries upstream's fixes for the deadlocks it has fixed. Sharing itself is unchanged: a sysctl outside
