@@ -598,7 +598,30 @@ on the new name.
 A session that records no root is judged by its repository. If any named root uses the same repository
 and subdirectory, the session gets no built-in tools, because Zimmer cannot tell that it is not on it.
 
-A process already running when you deploy keeps its tools until it exits. How it works is in
+**Its Zimmer server reaches only itself.** Every session gets `zimmer-self-session`, and elsewhere those
+tools take any session's id. On a named root they work on the calling session and refuse every other. It can:
+
+- read its own status, notes and transcript with `get_session`, and what people said to it with
+  `get_session_provenance`. Neither shows its parent, other sessions, or what people said to them;
+- archive itself, rest in `needs_input`, wait in the spot queue, and set its own title, notes, heartbeat
+  and CarPlay fit;
+- wake itself later, send you a notification about itself, and read its own cost.
+
+It is not offered `get_configs`, `wake_me_up_when_session_changes_state`, `message_parent` or
+`fast_route_verdict`, and it cannot poll [session events](/extend/mcp-server/#mcp-events-what-sessions-do-as-events). It ends by
+archiving or by resting in `needs_input`, so don't build a flow that waits for it to message its parent.
+
+Zimmer decides this on every request, so it covers sessions that are already running when you deploy. If it cannot
+tell which root a session is on, it treats the session as if it were on a named one. That includes a
+session whose root has left the catalog, and every session while the catalog cannot be read. While the
+variable is set, an API-key connection to `/mcp?tool_groups=self_session` that names no session, or one
+that does not exist, gets none of these tools.
+
+This covers the `self_session` tools and nothing else. A Zimmer server you attach to the root, or the
+`zimmer` server a root with `default_subagent_roots` gets, keeps the reach it has on any root. Attach one
+only if the session should have that reach.
+
+A process already running when you deploy keeps its built-in tools until it exits. How it works is in
 [Spawning](/sessions/spawning/#a-root-can-go-without-built-in-tools), and what it does not cover is in
 [Limitations](/limitations/#a-root-without-built-in-tools-is-not-a-sandbox).
 

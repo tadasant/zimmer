@@ -2335,6 +2335,13 @@ that leaves:
 - **MCP servers are as powerful as they are.** A stdio server runs as the session's user, and one that
   offers a shell or file access gives the agent exactly that. So does one that can change the
   session's servers. A Zimmer server that can start sessions can start one on a root that has its tools.
+- **Its Zimmer server knows it by its URL.** The `self_session` tools reach only the calling session, and
+  the caller is the `session_id` in the URL Zimmer wrote into the session's config. The API key behind it is
+  shared by every session. The agent cannot change that URL, because it has no shell and no file access. An
+  attached MCP server that can read the config file, or send requests with that key, gets around it.
+- **What it writes about itself is read elsewhere.** Its title, notes, transcript and final message are
+  visible to sessions on other roots that look at it, and its notifications reach your phone. Treat them as
+  text from whoever it was talking to.
 - **The repository's hooks still run.** They are shell commands Claude Code runs itself, from
   `.claude/settings.json`. The agent cannot edit them without file access, but whoever can push to the
   repository can.

@@ -11,8 +11,9 @@ require "mcp"
 #   POST /mcp?tool_groups=self_session&session_id=42
 #
 # `session_id` names the session the entry was written for, so a tool that acts
-# on "the calling session" can default to it. It is a default, never a scope:
-# tool_groups and allowed_agent_roots remain the only things that govern reach.
+# on "the calling session" can default to it. It widens nothing. It narrows one
+# thing: where that session's agent root runs without built-in tools, the
+# self_session tools reach that session only (Mcp::Context#self_session_scope).
 #
 # The protocol itself (JSON-RPC framing, version negotiation, tools/list,
 # tools/call, ping, notifications) is the official MCP Ruby SDK's. This controller
@@ -187,6 +188,12 @@ class McpController < Api::BaseController
       "Enabled tool groups: #{mcp_context.tool_groups.join(', ')}."
     if mcp_context.quick_router_only?
       return "#{Mcp::Tools::QuickRouter::SERVER_INSTRUCTIONS} This connection can call `quick_router` and nothing else."
+    end
+    case mcp_context.self_session_scope
+    when :confined
+      text += " The self-management tools reach only session #{mcp_context.confined_session.id}, the one this connection belongs to."
+    when :closed
+      text += " This connection does not name a calling session that exists, so the self_session tools are withheld."
     end
     return text unless quick_router_nudge?
 
