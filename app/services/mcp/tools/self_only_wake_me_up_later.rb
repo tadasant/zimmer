@@ -24,6 +24,12 @@ module Mcp
         properties: WakeMeUpLater.input_schema_value.to_h[:properties].merge(session_id: SelfOnly::SESSION_ID_SCHEMA),
         required: [ "wake_at", "prompt" ]
       })
+
+      # The inherited receipt names a tool this connection does not have.
+      def call(args)
+        super
+        "## Wake-Up Scheduled\n\nIt is set for #{args['wake_at']} (#{args['timezone'].presence || 'UTC'}). End your turn now."
+      end
     end
   end
 end

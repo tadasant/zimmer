@@ -67,9 +67,14 @@ module NoBuiltinTools
     true
   end
 
-  # Whether the catalog has at least one root this session could be on.
+  # Whether the catalog says which root the session is on. A recorded root has to be there
+  # itself: one that was renamed or removed is not settled by another root that happens to
+  # share the repository. With none recorded, the roots of that repository are the candidates.
   def root_resolved?(session)
-    root_names(session).any? { |name| AgentRootsConfig.find(name) }
+    recorded = recorded_root(session)
+    return AgentRootsConfig.find(recorded).present? if recorded
+
+    root_names(session).any?
   end
 
   # Every name the session's root may go by.

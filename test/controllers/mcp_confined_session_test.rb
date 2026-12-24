@@ -135,9 +135,10 @@ class McpConfinedSessionTest < ActionDispatch::IntegrationTest
   end
 
   test "it can read a reply in its own transcript" do
-@own.update!(transcript: { type: "user", message: { role: "user", content: "yes, go ahead" } }.to_json + "\n")
+    @own.update!(transcript: { type: "user", message: { role: "user", content: "yes, go ahead" } }.to_json + "\n")
     text = call(@own, "get_session", transcript_last_messages: 5)
     assert_includes text, "yes, go ahead"
+    assert_not_includes call(@own, "get_session", include_transcript: true), '"type"'
   end
 
   test "its provenance is only what a human sent to it" do
@@ -186,6 +187,33 @@ class McpConfinedSessionTest < ActionDispatch::IntegrationTest
     assert_equal CONFINED_SURFACE.sort, tool_names(@other).sort
     @other.update_columns(metadata: {})
     assert_equal CONFINED_SURFACE.sort, tool_names(@other).sort
+  end
+
+  test "a session whose recorded root has left the catalog is confined, even if another root shares its repository" do
+    @other.update_columns(metadata: @other.metadata.merge("agent_root_key" => "gone"))
+    ENV[ROOTS] = "not-in-this-repository"
+    assert_equal CONFINED_SURFACE.sort, tool_names(@other).sort
+  end
+
+  test "the system prompt says which tools a confined session lacks, and only to such a session" do
+    heading = "## This Session Reaches Only Itself"
+    assert_includes OrchestratorSystemPromptBuilder.build(session: @own), heading
+    assert_not_includes OrchestratorSystemPromptBuilder.build(session: @other), heading
+    ENV.delete(ROOTS)
+    assert_not_includes OrchestratorSystemPromptBuilder.build(session: @own), heading
+  end
+
+  test "archiving over a queued message is refused until forced" do
+    @own.enqueued_messages.create!(content: "one more thing", position: 1, status: "pending")
+    call(@own, "action_session", error: true, action: "archive")
+    assert_not @own.reload.archived?
+    call(@own, "action_session", action: "archive", force: true)
+    assert @own.reload.archived?
+  end
+
+  test "it is offered no resources or prompts" do
+    assert_empty rpc(@own, "resources/list").dig("result", "resources").to_a
+    assert_empty rpc(@own, "prompts/list").dig("result", "prompts").to_a
   end
 
   test "a session is confined when resolving its root raises" do

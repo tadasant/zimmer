@@ -44,6 +44,12 @@ module Mcp
       def allowed_actions
         ACTIONS
       end
+
+      # The inherited receipt names actions this connection does not have.
+      def pause_into_spot_queue(session, args)
+        super
+        "## Parked In The Spot Queue\n\nEnd your turn now. Zimmer resumes this session when there is quota and a free slot."
+      end
     end
   end
 end

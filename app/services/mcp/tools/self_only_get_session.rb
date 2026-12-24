@@ -11,7 +11,7 @@ module Mcp
     class SelfOnlyGetSession < GetSession
       prepend SelfOnly
 
-      TRANSCRIPT_PARAMS = (TRANSCRIPT_SLICE_PARAMS + %w[include_transcript transcript_conversation_only]).freeze
+      TRANSCRIPT_PARAMS = (TRANSCRIPT_SLICE_PARAMS - %w[transcript_format] + %w[include_transcript transcript_conversation_only]).freeze
 
       tool_name "get_session"
       annotations(**READ_ONLY)
@@ -53,6 +53,11 @@ module Mcp
       end
 
       private
+
+      # Never the stored JSONL, which carries paths and other details of the runtime.
+      def transcript_slice(session, args)
+        super(session, args.merge("transcript_format" => "text"))
+      end
 
       def transcript_requested?(args)
         truthy?(args["include_transcript"]) || truthy?(args["transcript_conversation_only"]) ||

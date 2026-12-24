@@ -215,7 +215,7 @@ tool does not declare.
 `Mcp::Context#self_session_scope` decides per request, and `Mcp::Registry` picks the classes. A
 definition names its version in `self_only:`. A `self_session` tool without one is not offered to these
 sessions, so adding a tool to the group does not widen what they reach. The version prepends
-`Mcp::SelfOnly`, which does the refusing.
+`Mcp::SelfOnly`, which does the refusing. The session's system prompt says which tools it lacks.
 
 ## What Zimmer injects into every session
 
