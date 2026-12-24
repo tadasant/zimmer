@@ -6,7 +6,8 @@
 # pair, and never for a session's own descendant, so a second message, or one to a child, leaves no new
 # link. SlackFastRoute::Scorer needs exactly that answer, and these rows are it.
 #
-# Written by Sessions::RecordUncleEdge, which every such message passes through, and kept only as long
+# Written by Sessions::RecordUncleEdge, which every follow-up and interrupt that names its sender passes through (a report to a
+# parent does not), and kept only as long
 # as the scorer looks back.
 class SessionHandoff < ApplicationRecord
   RETENTION = 14.days

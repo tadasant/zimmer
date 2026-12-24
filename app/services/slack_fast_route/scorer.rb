@@ -7,7 +7,7 @@ module SlackFastRoute
   # Where a router sends a message is on record without asking it: a session it starts has it as
   # parent, and each session it follows up is a SessionHandoff from it (`acting_session_id`). A fresh
   # router on a thread usually hands the message to the thread's owner router, which forwards it to
-  # a worker, so the owner's own sends in the next FORWARD_WINDOW count too.
+  # a worker, so the owner's own sends in the SEND_WINDOW after that count too.
   #
   # Shadow mode is the honest measurement: the router never heard of the choice. In deliver mode the
   # router was told, and a router that sent the message somewhere other than the chosen session
@@ -17,9 +17,10 @@ module SlackFastRoute
     SETTLE_AFTER = 3.hours
     # Rows older than this are left unjudged rather than read against sessions long since moved on.
     MAX_AGE = 7.days
-    FORWARD_WINDOW = 15.minutes
+    # How long the router has to send the message on, and then the session it reached to forward it.
+    SEND_WINDOW = 15.minutes
     # Not before the owner's own sends are all in: judging earlier would miss a late one for good.
-    MIN_AGE = FORWARD_WINDOW
+    MIN_AGE = 2 * SEND_WINDOW
     AT_REST = %w[needs_input archived failed].freeze
 
     def self.run(now: Time.current)
@@ -45,8 +46,9 @@ module SlackFastRoute
       return false if router.nil?
       return false unless AT_REST.include?(router.status) || @decision.created_at <= @now - SETTLE_AFTER
 
-      direct = sends_of(router, since: @decision.created_at)
-      reached = direct + direct.flat_map { |id| forwards_of(id) }
+      sends = sends_of(router)
+      direct = sends.keys.sort_by { |id| sends[id] }
+      reached = direct + sends.flat_map { |id, at| forwards_of(id, at) }
       verdict, corrected = judge(direct.uniq, reached.uniq)
       return false if verdict.nil?
 
@@ -78,19 +80,27 @@ module SlackFastRoute
       end
     end
 
-    # Sessions +session+ started or sent a message to after +since+.
-    def sends_of(session, since:) = sent_by(session.id, since..) - [ session.id ]
+    # Where the router sent the message: { session id => when }. Bounded, because a router that stays on
+    # may be given another message to route.
+    def sends_of(router)
+      sent_by(router.id, @decision.created_at..(@decision.created_at + SEND_WINDOW)).except(router.id)
+    end
 
-    # What a session the router handed the message to did with it next.
-    def forwards_of(session_id)
-      sent_by(session_id, @decision.created_at..(@decision.created_at + FORWARD_WINDOW)) - [ @decision.router_session_id ]
+    # What a session the router handed the message to did with it next: from when it got it, until
+    # another session sent it something else to deal with.
+    def forwards_of(session_id, received_at)
+      till = received_at + SEND_WINDOW
+      interrupted = SessionHandoff.where(session_id: session_id, created_at: received_at..till)
+        .where.not(from_session_id: @decision.router_session_id).minimum(:created_at)
+      sent_by(session_id, received_at..(interrupted || till)).except(@decision.router_session_id).keys
     end
 
     # The uncle links cover messages from before SessionHandoff recorded them.
     def sent_by(session_id, window)
-      (Session.where(parent_session_id: session_id, created_at: window).pluck(:id) +
-        SessionHandoff.where(from_session_id: session_id, created_at: window).pluck(:session_id) +
-        SessionUncleLink.where(uncle_session_id: session_id, created_at: window).pluck(:session_id)).uniq
+      sent = Session.where(parent_session_id: session_id, created_at: window).pluck(:id, :created_at) +
+        SessionHandoff.where(from_session_id: session_id, created_at: window).pluck(:session_id, :created_at) +
+        SessionUncleLink.where(uncle_session_id: session_id, created_at: window).pluck(:session_id, :created_at)
+      sent.sort_by(&:last).reverse.to_h
     end
 
     def owner_of?(router_id, chosen_id)

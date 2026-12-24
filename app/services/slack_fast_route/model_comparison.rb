@@ -17,7 +17,8 @@ module SlackFastRoute
   #
   # `right` and `wrong` judge the sessions a model picked, which is what deliver would act on. Naming none
   # when the router did send the message to a session the model was offered is `missed`: the router handles
-  # it, so it costs time, not a misroute, and is not part of the percentage.
+  # it, so it costs time, not a misroute, and is not part of the percentage. So a model that names a
+  # session only when it is easy can have the better percentage: read it with the number of picks.
   #
   # A model's pick is the session it named at or above its own floor (DecisionModelSetting#floor_for),
   # or no pick. Against each verdict:
@@ -91,7 +92,7 @@ module SlackFastRoute
 
     # What naming no session was worth.
     def declined(decision)
-      (Array(decision.router_target_ids).map(&:to_i) & Array(decision.candidate_ids)).any? ? :missed : :declined
+      (Array(decision.router_target_ids).map(&:to_i) & (Array(decision.candidate_ids) - Array(decision.finished_ids))).any? ? :missed : :declined
     end
 
     def pick_of(call)

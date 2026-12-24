@@ -180,7 +180,8 @@ Then each pick gets a verdict:
 - **From `SlackFastRouteScoringJob`** otherwise, every 10 minutes, once the router is at rest. Where a
   router sent a message is already on record: a session it starts has it as parent, and a session it
   follows up is recorded as a handoff from it. A fresh router usually hands the message to the thread's
-  owner, which forwards it to a worker, so the owner's own sends in the next 15 minutes count too.
+  owner, which forwards it to a worker, so what the owner sends in the 15 minutes after
+  getting it counts too, until another message reaches the owner.
 - **From a person**, by editing the row at `/supervisor/slack_fast_route_decisions`.
 
 | Verdict | Meaning |

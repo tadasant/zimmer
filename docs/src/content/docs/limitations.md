@@ -10694,7 +10694,7 @@ Other edges, known and left:
 - **The scorer reads intent from lineage.** A shadow pick is `right` only when the router (or the owner
   router it handed to, within 15 minutes) followed up or started the chosen session. A follow-up sent
   without `acting_session_id` leaves no record, and a pick it would have confirmed is judged wrong or not
-  at all.
+  at all. A message telling a session to ignore something counts like any other.
 - **Top-level messages and a DM's opening line never take the fast route**, because they have no
   thread with sessions in it. Passive-listener replies are scored in shadow and never delivered.
 - **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model

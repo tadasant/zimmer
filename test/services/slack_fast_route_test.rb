@@ -274,7 +274,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   # --- the scorer -----------------------------------------------------------------------------
 
-  def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 20.minutes.ago)
+  def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 40.minutes.ago)
     SlackFastRouteDecision.create!(
       mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
       candidate_ids: candidates || [ chosen&.id ].compact,
@@ -284,7 +284,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   def router_at_rest
     router = sessions(:archived)
-    router.update_columns(created_at: 30.minutes.ago)
+    router.update_columns(created_at: 50.minutes.ago)
     router
   end
 
@@ -292,7 +292,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     router = router_at_rest
     chosen = sessions(:needs_input)
     row = decision(outcome: "chosen", chosen: chosen, router: router)
-    SessionUncleLink.create!(session: chosen, uncle_session: router, source: "follow_up")
+    SessionUncleLink.create!(session: chosen, uncle_session: router, source: "follow_up", created_at: 39.minutes.ago)
 
     assert_equal 1, SlackFastRoute::Scorer.run
     assert_equal [ "right", "scorer" ], row.reload.values_at(:verdict, :verdict_source)
@@ -304,17 +304,17 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     owner = sessions(:waiting)
     chosen = sessions(:needs_input)
     right = decision(outcome: "chosen", chosen: chosen, router: router)
-    SessionUncleLink.create!(session: owner, uncle_session: router, source: "follow_up")
-    SessionUncleLink.create!(session: chosen, uncle_session: owner, source: "follow_up", created_at: 18.minutes.ago)
+    SessionUncleLink.create!(session: owner, uncle_session: router, source: "follow_up", created_at: 39.minutes.ago)
+    SessionUncleLink.create!(session: chosen, uncle_session: owner, source: "follow_up", created_at: 38.minutes.ago)
 
     SlackFastRoute::Scorer.run
     assert_equal "right", right.reload.verdict
 
     other_router = sessions(:failed)
-    other_router.update_columns(created_at: 30.minutes.ago)
+    other_router.update_columns(created_at: 50.minutes.ago)
     wrong = decision(outcome: "chosen", chosen: chosen, router: other_router)
     elsewhere = sessions(:running)
-    SessionUncleLink.create!(session: elsewhere, uncle_session: other_router, source: "follow_up")
+    SessionUncleLink.create!(session: elsewhere, uncle_session: other_router, source: "follow_up", created_at: 39.minutes.ago)
 
     SlackFastRoute::Scorer.run
     assert_equal "wrong", wrong.reload.verdict
@@ -330,11 +330,25 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
     Sessions::RecordUncleEdge.call(junior: owner, acting_session_id: router.id, source: "follow_up")
     Sessions::RecordUncleEdge.call(junior: worker, acting_session_id: owner.id, source: "follow_up")
-    SessionHandoff.update_all(created_at: 19.minutes.ago)
+    SessionHandoff.find_by!(session: owner).update!(created_at: 39.minutes.ago)
+    SessionHandoff.find_by!(session: worker).update!(created_at: 38.minutes.ago)
 
     SlackFastRoute::Scorer.run
     assert_equal "right", picked.reload.verdict
     assert_equal [ owner.id, worker.id ].sort, picked.router_target_ids.sort
+  end
+
+  test "what a router or an owner sent for another message is not counted" do
+    router, asker = router_at_rest, sessions(:running)
+    owner, worker, later = sessions(:waiting), sessions(:needs_input), sessions(:failed)
+    row = decision(outcome: "chosen", chosen: later, router: router)
+    { [ router, owner ] => 39, [ owner, worker ] => 38, [ asker, owner ] => 36, [ owner, later ] => 35, [ router, later ] => 5 }.each do |(from, to), minutes|
+      SessionHandoff.create!(session: to, from_session: from, created_at: minutes.minutes.ago)
+    end
+
+    SlackFastRoute::Scorer.run
+    assert_equal "wrong", row.reload.verdict
+    assert_equal [ owner.id, worker.id ].sort, row.router_target_ids.sort
   end
 
   test "naming no session is missed when the router sent the message to one on offer, and never part of the percentage" do
@@ -355,9 +369,9 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal "unchecked", left.reload.verdict
 
     moved = decision(outcome: "delivered", mode: "deliver", chosen: chosen, router: router)
-    SessionUncleLink.create!(session: chosen, uncle_session: router, source: "follow_up") # "disregard it"
+    SessionUncleLink.create!(session: chosen, uncle_session: router, source: "follow_up", created_at: 39.minutes.ago) # "disregard it"
     elsewhere = sessions(:running)
-    SessionUncleLink.create!(session: elsewhere, uncle_session: router, source: "follow_up")
+    SessionUncleLink.create!(session: elsewhere, uncle_session: router, source: "follow_up", created_at: 39.minutes.ago)
 
     SlackFastRoute::Scorer.run
     assert_equal [ "wrong", elsewhere.id ], moved.reload.values_at(:verdict, :corrected_session_id)
@@ -367,7 +381,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     router = router_at_rest
     in_thread = sessions(:needs_input)
     row = decision(outcome: "abstained", chosen: nil, router: router, candidates: [ in_thread.id ])
-    SessionUncleLink.create!(session: in_thread, uncle_session: router, source: "follow_up")
+    SessionUncleLink.create!(session: in_thread, uncle_session: router, source: "follow_up", created_at: 39.minutes.ago)
 
     SlackFastRoute::Scorer.run
     assert_equal "abstain_missed", row.reload.verdict
@@ -516,7 +530,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     row = decision(outcome: "chosen_finished", chosen: finished, router: router)
     row.update!(finished_ids: [ finished.id ])
     ledger(row, "s_#{finished.id}")
-    SessionUncleLink.create!(session: finished, uncle_session: router, source: "follow_up")
+    SessionUncleLink.create!(session: finished, uncle_session: router, source: "follow_up", created_at: 39.minutes.ago)
 
     SlackFastRoute::Scorer.run
 
