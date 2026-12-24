@@ -283,8 +283,8 @@ class WorkerWedgeAlert
 
   def sysboxfs_recovery_details
     outcome = if recovery["outcome"] == "recovered"
-      "sysbox-fs stopped answering in the worker, so new agent processes were hanging. The watchdog restarted " \
-      "sysbox and the worker, and sysbox-fs answers again. Every session that was live on the worker was " \
+      "sysbox-fs stopped answering in the worker, so new agent processes were hanging. The watchdog's " \
+      "recovery ran to its end: the steps are below. Every session that was live on the worker was " \
       "interrupted. Nothing needs doing unless this repeats: another automatic recovery is held back for a " \
       "while after this one."
     elsif container["running"] == false
@@ -293,14 +293,14 @@ class WorkerWedgeAlert
       "from where it stopped on every check. If it does not get through, a redeploy creates a new worker."
     else
       "sysbox-fs stopped answering in the worker and the automatic recovery did not get to the end. New agent " \
-      "processes in the worker cannot be expected to start. The last step below says what stopped it; this " \
-      "needs a person."
+      "processes in the worker cannot be expected to start. The last step below says what stopped it. " \
+      "#{recovery["retrying"] ? "The watchdog tries to carry on every minute, and may stop the worker when it can." : "It is not trying again, so this needs a person."}"
     end
 
     <<~DETAILS
       #{outcome}
 
-      Steps: #{truncate(recovery["steps"].presence || "none recorded", MAX_STEPS_CHARS * 2)}
+      Steps: #{last_part(recovery["steps"].presence || "none recorded", MAX_STEPS_CHARS * 2)}
 
       Host: #{host}
       Container: #{container["name"].presence || "?"} (`#{container["id"].presence || "?"}`)
@@ -475,6 +475,12 @@ class WorkerWedgeAlert
     return text if text.length <= limit
 
     "#{text[0, limit]}… (truncated)"
+  end
+
+  # For text whose end matters most.
+  def last_part(value, limit)
+    text = value.to_s
+    text.length <= limit ? text : "(truncated) …#{text[-limit, limit]}"
   end
 
   def human_bytes(bytes)

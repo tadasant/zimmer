@@ -513,18 +513,29 @@ class WorkerWedgeAlertTest < ActiveSupport::TestCase
     up = capture_alert { WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "stopped")) }
     assert_equal "sysbox-fs recovery stopped partway on zimmer-host", up[:title]
     assert_not_includes up[:details], "The worker is stopped"
+    assert_includes up[:details], "needs a person"
+  end
+
+  test "a stopped recovery that will be carried on says so, and a long list of steps keeps its end" do
+    sent = capture_alert do
+      WorkerWedgeAlert.report(sysboxfs_payload("probe", 0, outcome: "stopped", retrying: true, steps: "#{"x" * 5000} the reason"))
+    end
+    assert_includes sent[:details], "tries to carry on every minute"
+    assert_not_includes sent[:details], "needs a person"
+    assert_includes sent[:details], "the reason"
+    assert_operator sent[:details].length, :<, WorkerWedgeAlert::MAX_DETAILS_CHARS
   end
 
   private
 
-  def sysboxfs_payload(evidence, waiting, outcome: "disabled", steps: "", running: true, after_seconds: 300)
+  def sysboxfs_payload(evidence, waiting, outcome: "disabled", steps: "", running: true, after_seconds: 300, retrying: false)
     {
       schema: 1, kind: "sysboxfs_hung", host: "zimmer-host", detected_at: "2026-12-15T10:27:00Z",
       container: { id: "8f1c", name: "zimmer-worker", running: running },
       sysboxfs: {
         evidence: evidence, detail: "no answer within 20s", consecutive_failures: 3, waiting_processes: waiting
       },
-      recovery: { attempted: false, outcome: outcome, after_seconds: after_seconds, steps: steps }
+      recovery: { attempted: false, outcome: outcome, after_seconds: after_seconds, retrying: retrying, steps: steps }
     }.to_json
   end
 

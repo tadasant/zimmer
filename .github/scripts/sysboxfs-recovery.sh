@@ -55,7 +55,7 @@ blocked_list() {
     while IFS= read -r line; do
       task=${line%/wchan:*}
       echo "${line} ($(sudo cat "${task}/comm" 2>/dev/null)) $(sudo cat "${task}/stack" 2>/dev/null | head -8 | tr '\n' ' ')"
-    done
+    done || true
 }
 blocked() { blocked_list | grep -c . || true; }
 

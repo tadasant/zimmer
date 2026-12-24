@@ -190,7 +190,9 @@ FS_ATTEMPT_FILE="${STATE_DIR}/sysboxfs-last-recovery"
 # A recovery that has begun and not finished. Kept across a reboot on purpose: the worker may
 # be stopped, and `unless-stopped` does not start a container that was stopped by hand.
 FS_MARKER_FILE="${STATE_DIR}/sysboxfs-recovery"
-# The report of a finished recovery that could not be delivered.
+# Whether the worker was running, as the last page about this hang had it.
+FS_PAGED_FILE="${STATE_DIR}/sysboxfs-paged"
+# The report of a finished recovery, until it has been delivered.
 FS_UNSENT_FILE="${STATE_DIR}/sysboxfs-unsent"
 INCIDENT_DIR="${STATE_DIR}/incidents"
 
@@ -319,7 +321,7 @@ write_state() {
 clear_state() { rm -f "$STATE_FILE" "${STATE_FILE}.new"; }
 
 # Everything known about the current sysbox-fs hang.
-forget_sysboxfs() { rm -f "$FS_STATE_FILE" "$FS_FROZEN_FILE" "$FS_REFUSED_FILE"; }
+forget_sysboxfs() { rm -f "$FS_STATE_FILE" "$FS_FROZEN_FILE" "$FS_REFUSED_FILE" "$FS_PAGED_FILE"; }
 
 # ---------------------------------------------------------------------------
 # Find the worker. Labels first, name substring only as a fallback.
@@ -651,7 +653,7 @@ check_sysboxfs() {
 
   if [ "$RECOVERY_OUTCOME" = "recovered" ]; then
     forget_sysboxfs
-    report_sysboxfs "$cid" "$name" "$evidence" "$detail" "$persistent" || keep_unsent_report
+    report_sysboxfs "$cid" "$name" "$evidence" "$detail" "$persistent"
     return
   fi
   if [ "$force" = "false" ] && [ "$LAST_REPORT" -gt 0 ] && [ $((now - LAST_REPORT)) -lt "$REALERT_INTERVAL" ]; then
@@ -666,13 +668,13 @@ check_sysboxfs() {
 }
 
 # Record, log and page the state of a sysbox-fs hang. Fails when the page did not get out.
-SYSBOXFS_PAYLOAD=""
 report_sysboxfs() {
-  local cid="$1" name="$2" evidence="$3" detail="$4" persistent="$5" attempted=false running
+  local cid="$1" name="$2" evidence="$3" detail="$4" persistent="$5" attempted=false running payload retrying=false
+  [ ! -e "$FS_MARKER_FILE" ] || retrying=true
   case "$RECOVERY_OUTCOME" in recovered | stopped) attempted=true ;; esac
   running=$(dk inspect -f '{{.State.Running}}' "$cid" 2>/dev/null)
   case "$running" in true | false) ;; *) running=null ;; esac
-  SYSBOXFS_PAYLOAD=$(
+  payload=$(
     cat <<JSON
 {
   "schema": 1,
@@ -694,6 +696,7 @@ report_sysboxfs() {
     "attempted": ${attempted},
     "outcome": "${RECOVERY_OUTCOME}",
     "after_seconds": ${FS_RECOVER_AFTER},
+    "retrying": ${retrying},
     "steps": "$(json_escape "$RECOVERY_STEPS")"
   }
 }
@@ -704,14 +707,20 @@ JSON
   else
     err "${name} (${cid}): sysbox-fs is not answering; new agent processes will hang (recovery: ${RECOVERY_OUTCOME})"
   fi
-  printf '%s\n' "$SYSBOXFS_PAYLOAD" >"${INCIDENT_DIR}/$(date -u +%Y-%m-%dT%H-%M-%SZ)-${cid}-sysboxfs.json"
+  printf '%s\n' "$payload" >"${INCIDENT_DIR}/$(date -u +%Y-%m-%dT%H-%M-%SZ)-${cid}-sysboxfs.json"
   command -v logger >/dev/null 2>&1 &&
     logger -t "$TAG" -p daemon.err "worker ${name}: sysbox-fs hang (${detail}); ${persistent} other processes waiting; recovery=${RECOVERY_OUTCOME}"
-  alert "$SYSBOXFS_PAYLOAD"
+  if [ "$RECOVERY_OUTCOME" != "recovered" ]; then
+    printf '%s' "$running" >"$FS_PAGED_FILE"
+    alert "$payload"
+    return
+  fi
+  # A finished recovery leaves no hang to report again. So its page is on disk before the marker
+  # goes, and stays there until it gets out, whatever happens to this process in between.
+  printf '%s\n' "$payload" >"$FS_UNSENT_FILE"
+  rm -f "$FS_MARKER_FILE"
+  alert "$payload" && rm -f "$FS_UNSENT_FILE"
 }
-
-# A finished recovery leaves no hang to report again, so its page is kept until it gets out.
-keep_unsent_report() { printf '%s\n' "$SYSBOXFS_PAYLOAD" >"$FS_UNSENT_FILE"; }
 
 send_unsent_report() {
   local at
@@ -732,7 +741,9 @@ send_unsent_report() {
 #     the whole time keeps the same context-switch counts, and one that is making slow
 #     progress through many reads does not, though both look blocked whenever you look;
 #   * the worker's own sysbox-fs connection has unanswered requests on every one of
-#     FS_SAMPLES readings, and no other FUSE connection on the host does.
+#     FS_SAMPLES readings, and no other FUSE connection on the host does;
+#   * last of all, a NEW read of what a starting agent reads gets no answer either. The daemon
+#     can be stuck on one file, or on one nested container's start, and answer everyone else.
 #
 # Then, in this order, which is what makes it safe:
 #
@@ -849,6 +860,18 @@ fs_answers() {
     done' "$FS_PROBE_NAME" >/dev/null 2>&1
 }
 
+# Would an agent that started now get the files it reads? 124 when no answer came.
+agent_reads_answered() {
+  # shellcheck disable=SC2016  # expanded by the shell inside the container
+  timeout -k 5 "$PROBE_TIMEOUT" docker exec "$1" /bin/sh -c '
+    printf %s "$0" >/proc/self/comm
+    cat /proc/uptime /proc/sys/kernel/pid_max /proc/sys/vm/overcommit_memory \
+      /proc/sys/kernel/random/boot_id >/dev/null' "$FS_PROBE_NAME" agent >/dev/null 2>&1
+}
+
+# Is a worker other than this one running? That is a deploy that has replaced it.
+replaced_by_another() { worker_ids --no-trunc | grep -qvxF "$1"; }
+
 refuse() {
   step "not attempted: $*"
   RECOVERY_OUTCOME="refused"
@@ -927,6 +950,13 @@ recover_sysboxfs() {
     refuse "the worker stopped or restarted while it was being looked at"
     return
   fi
+  # Last, because an unanswered one leaves one more process that cannot be killed.
+  agent_reads_answered "$cid"
+  case "$?" in
+    124 | 137) ;;
+    0) refuse "a new read of the files an agent starts with was answered, so agents can still start"; return ;;
+    *) refuse "a new read from inside the worker failed instead of hanging"; return ;;
+  esac
 
   exec 9>"${STATE_DIR}/sysboxfs-lock"
   flock -n 9 || { refuse "another run of this watchdog is recovering it"; return; }
@@ -986,6 +1016,10 @@ finish_sysboxfs_recovery() {
 
   case "$state" in
     false* | "true ${started}")
+      if [ "${state%% *}" = "false" ] && replaced_by_another "$full"; then
+        left_to_another_worker
+        return 0
+      fi
       wait_until_freed "The worker is down or its /proc files are dead" || return
       others=$(other_sysbox_containers "$full") || others="that could not be listed "
       [ -z "$others" ] || { stopped_at "container(s) ${others}run under sysbox, so restarting it would break them"; return; }
@@ -1025,6 +1059,11 @@ finish_sysboxfs_recovery() {
 
       for try in 1 2 3; do
         [ "$try" -eq 1 ] || sleep "$FS_RETRY_PAUSE"
+        # Two workers would run the same jobs with different code.
+        if replaced_by_another "$full"; then
+          left_to_another_worker
+          return 0
+        fi
         out=$(timeout 90 docker start "$full" 2>&1)
         state=$(dk inspect -f '{{.State.Running}}' "$full" 2>/dev/null)
         [ "$state" != "true" ] || break
@@ -1036,9 +1075,6 @@ finish_sysboxfs_recovery() {
     *) stopped_at "Docker did not say what state the worker is in"; return ;;
   esac
 
-  # Past here there is nothing left to resume: the worker is running on a fresh connection, and
-  # if that does not answer the ordinary check will say so.
-  rm -f "$FS_MARKER_FILE"
   for try in 1 2 3 4 5 6; do
     [ "$try" -eq 1 ] || sleep "$FS_RETRY_PAUSE"
     fs_answers "$full"
@@ -1052,7 +1088,15 @@ finish_sysboxfs_recovery() {
       124 | 137) break ;;
     esac
   done
+  # Nothing is left to carry on with. The worker is up on a fresh connection, and the ordinary
+  # check looks at that one from here.
+  rm -f "$FS_MARKER_FILE"
   stopped_at "the worker is running again but sysbox-fs still does not answer in it"
+}
+
+left_to_another_worker() {
+  step "a deploy has started another worker, so the old one was left stopped"
+  RECOVERY_OUTCOME="recovered"
 }
 
 # Wait until nothing is left for a sysbox restart to orphan, anywhere on the host. The
@@ -1086,7 +1130,7 @@ resume_sysboxfs_recovery() {
   state=$(dk inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$full" 2>/dev/null)
   if ! grep -qxF "$full" <<<"$known" || { [ "${state%% *}" = "false" ] && [ -n "$(worker_ids --no-trunc)" ]; }; then
     log "the worker whose sysbox-fs recovery was unfinished (${full:0:12}) has been replaced or removed -- nothing left to finish"
-    rm -f "$FS_MARKER_FILE"
+    rm -f "$FS_MARKER_FILE" "$FS_ATTEMPT_FILE"
     forget_sysboxfs
     exec 9>&-
     return 1
@@ -1094,7 +1138,7 @@ resume_sysboxfs_recovery() {
   # If the last run ended before the abort, the hang may have cleared by itself since.
   if [ "$state" = "true ${started}" ] && ! fs_probe_outstanding "$(worker_pids "$full" "$full")" && fs_answers "$full"; then
     log "${name}: sysbox-fs answers and nothing had been changed -- dropping the unfinished recovery"
-    rm -f "$FS_MARKER_FILE"
+    rm -f "$FS_MARKER_FILE" "$FS_ATTEMPT_FILE"
     forget_sysboxfs
     exec 9>&-
     return 1
@@ -1107,8 +1151,10 @@ resume_sysboxfs_recovery() {
   now=$(date -u +%s)
   if [ "$RECOVERY_OUTCOME" = "recovered" ]; then
     forget_sysboxfs
-    report_sysboxfs "${full:0:12}" "$name" unfinished "" 0 || keep_unsent_report
-  elif [ "$LAST_REPORT" -gt 0 ] && [ $((now - LAST_REPORT)) -lt "$REALERT_INTERVAL" ]; then
+    report_sysboxfs "${full:0:12}" "$name" unfinished "" 0
+  elif [ "$LAST_REPORT" -gt 0 ] && [ $((now - LAST_REPORT)) -lt "$REALERT_INTERVAL" ] &&
+    [ "$(dk inspect -f '{{.State.Running}}' "$full" 2>/dev/null)" = "$(cat "$FS_PAGED_FILE" 2>/dev/null)" ]; then
+    # Unless the worker has gone down, or come up, since that page said otherwise.
     log "${name}: already reported $((now - LAST_REPORT))s ago -- suppressed"
   else
     write_state "$full" "$STREAK" "$now"

@@ -66,6 +66,7 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
               echo $pid >>"$BOX/cgroup/docker/fullid/cgroup.procs"
             fi
             exit "$rc" ;;
+          *"zimmer-fsprobe agent"*) [ -e "$BOX/agent_rc" ] && exit "$(cat "$BOX/agent_rc")"; exit "$(cat "$BOX/probe_rc")" ;;
           *zimmer-fsprobe*)
             echo probe >>"$BOX/probes"
             rc=$(cat "$BOX/probe_rc")
@@ -359,6 +360,8 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
       "sysbox would also break" => -> { set(:other_containers, "someoneelse\n") },
       "slow rather than stuck" => -> { File.write("#{@box}/fuse/65/waiting", "0\n") },
       "are not the worker's sysbox-fs" => -> { connection(70, waiting: 1) },
+      "agents can still start" => -> { set(:agent_rc, 0) },
+      "failed instead of hanging" => -> { set(:agent_rc, 1) },
       "could not find the worker's sysbox-fs mount" => -> { File.write("#{@box}/proc/100/mountinfo", "") }
     }.each do |reason, change|
       hang
@@ -457,6 +460,46 @@ class WorkerWatchdogTest < ActiveSupport::TestCase
     3.times { run_watchdog(ARMED) }
 
     assert_equal [ "abort", "stop", "restart sysbox.service", "umount -l /var/lib/sysboxfs/#{FULL_ID}", "start" ], events
+  end
+
+  # The nested dockerd starts runcs too, in the same cgroup, and one can hang alone.
+  test "a stuck runc of a nested container does not end anyone's session while agents can start" do
+    connection(65, waiting: 1)
+    set("proc/100/mountinfo", "9 8 0:65 / /proc/uptime rw - fuse sysboxfs rw\n")
+    add_process(300, comm: "runc:[2:INIT]", wchans: %w[fuse_flush], start: 5)
+    switches(300, 1)
+    8.times { run_watchdog(ARMED) }
+
+    assert_empty events
+    assert_includes alerts.sole.dig("recovery", "steps"), "agents can still start"
+  end
+
+  test "a deploy that brings up another worker before the old one is started again wins" do
+    hang
+    set(:start_rc, 1)
+    File.write("#{@box}/between", %([ ! -e "$BOX/events" ] || ! grep -q start "$BOX/events" || echo second >"$BOX/other_workers"))
+    3.times { run_watchdog(ARMED) }
+
+    assert_equal 1, events.count("start")
+    assert_includes alerts.last.dig("recovery", "steps"), "another worker"
+    assert_empty Dir["#{@box}/state/sysboxfs-recovery*"]
+  end
+
+  test "a page that said the worker was up is followed by one when it goes down" do
+    hang(released_by_abort: false)
+    armed = ARMED.merge("ZIMMER_WATCHDOG_FS_FREED_WAIT" => "1")
+    3.times { run_watchdog(armed) }
+    assert_equal true, alerts.last.dig("container", "running")
+    count = alerts.size
+
+    release_stuck_probe
+    set("fuse/65/waiting", 0)
+    set(:probe_rc, 1)
+    set(:restart_rc, 1)
+    2.times { run_watchdog(armed) }
+    assert_equal count + 1, alerts.size
+    assert_equal false, alerts.last.dig("container", "running")
+    assert_equal true, alerts.last.dig("recovery", "retrying")
   end
 
   test "a recovery carried on never aborts a connection that is no longer the worker's" do

@@ -8804,15 +8804,19 @@ worker hangs. How long depends on the host:
 
 - **By default, until somebody with root on it clears the hang.** The watchdog pages within minutes and
   changes nothing.
-- **With `ZIMMER_WATCHDOG_FS_RECOVER=1`, about six to eight minutes.** The watchdog then
+- **With `ZIMMER_WATCHDOG_FS_RECOVER=1`, usually six to ten minutes.** The watchdog then
   [restarts sysbox and the worker](/operate/nested-docker/#letting-the-watchdog-do-it), which ends every
   live session on it.
 
-Automatic recovery has gaps of its own. It does not act while new reads are still answered, on a
-second hang within six hours, or when another container on the host runs under sysbox. If aborting the
-connection does not release what is blocked, it stops and the host needs a reboot. And it does not hold
-off a deploy: one that starts a new worker in the minute or two sysbox takes to restart can end up with a
-broken worker, which the watchdog then reports.
+Automatic recovery has gaps of its own:
+
+- It does not act while a new agent process would still get its answers, so a hang that only stops nested
+  containers from starting lasts until someone clears it.
+- It does not act on a second hang within six hours, or when another container on the host runs under
+  sysbox.
+- If aborting the connection does not release what is blocked, it stops there and the host needs a reboot.
+- It does not hold off a deploy. One that starts a new worker while sysbox is restarting can end up with a
+  broken worker, which the watchdog then reports.
 
 `bin/nested-docker/runc` removes the step in an ordinary container start that led to it, and the
 sysbox pin carries upstream's fixes for the deadlocks it has fixed. Sharing itself is unchanged: a sysctl outside

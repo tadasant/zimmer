@@ -708,7 +708,7 @@ ZIMMER_WATCHDOG_RECOVER=0 ZIMMER_WATCHDOG_FS_RECOVER=1 \
 installer wants both because it then manages the whole settings file. A deploy that declares only that
 one sets this to `0`, so an edit made on the host does not survive.
 
-The trade is a hang of about six to eight minutes that ends every live session, against one that lasts
+The trade is a hang of usually six to ten minutes that ends every live session, against one that lasts
 until somebody with root on the host turns up. During the hang no new turn can start anyway. Turns
 already running can carry on, and those are what a recovery costs. An interrupted turn resumes the way
 it does after a deploy.
@@ -718,10 +718,11 @@ all of these have to hold:
 
 | Check | What it rules out |
 | --- | --- |
-| New reads are not answered, on three checks in a row | A few processes stuck on a FUSE mount while agents can still start |
+| The probe, or the `runc` of a `docker exec`, has been blocked on three checks in a row | A moment of slowness |
 | One thread has been blocked on the *same* read for `ZIMMER_WATCHDOG_FS_RECOVER_AFTER` (300s). Its context-switch counts have not moved, so it has not run in between | A slow `sysbox-fs`, where each look finds a thread blocked, but on a different read |
 | The worker's own `sysbox-fs` connection has requests waiting on each of 15 readings over half a minute | A connection that drains |
 | No other FUSE connection on the host is stuck the same way | A session's own broken FUSE mount |
+| A *new* read of the files an agent starts with gets no answer either | One stuck file, or one nested container stuck while starting. Agents can still start, so this is paged and left alone |
 | The worker is the only one running, and the only container under sysbox | A deploy partway through; breaking somebody else's container |
 | No recovery started in the last `ZIMMER_WATCHDOG_FS_RECOVER_COOLDOWN` (6 hours) | A hang that keeps coming back ending everyone's sessions over and over |
 
@@ -741,7 +742,7 @@ blocked in it leaves that process blocked until the host reboots.
 A marker in `/var/lib/zimmer-worker-watchdog` is written before step 1. While it exists, each run of the
 watchdog carries on from where the last one stopped, including after a reboot. Switching recovery off
 does not abandon one that has begun, because it may have left the worker stopped. If a deploy has
-replaced the worker meanwhile, the recovery is dropped.
+replaced the worker meanwhile, the old one is left stopped.
 
 You get a page when the hang is confirmed, saying a recovery is coming, and another when it finishes or
 stops. The second lists the steps. If the worker is down, its title says so.
