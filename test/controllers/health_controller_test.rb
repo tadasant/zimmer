@@ -427,6 +427,23 @@ class HealthControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the page says when a session memory limit is set and not enforced, and only then" do
+    AgentProcessReport.stubs(:expected?).returns(true)
+    published = ->(limits) { AgentProcessReport.new({ "published_at" => Time.current.iso8601, "unenforced_memory_limits" => limits }) }
+
+    AgentProcessReport.stubs(:current).returns(published.call({ "ZIMMER_SESSION_MEMORY_MAX_MB" => 4096, "ZIMMER_SESSIONS_MEMORY_MAX_MB" => 6144 }))
+    get health_dashboard_url
+    assert_select "[data-session-memory-limits=unenforced]", text: /not enforced: ZIMMER_SESSION_MEMORY_MAX_MB=4096 and ZIMMER_SESSIONS_MEMORY_MAX_MB=6144 have no effect/
+
+    # Enforced, and a worker that has not said.
+    [ published.call({}), AgentProcessReport.new(nil) ].each do |report|
+      AgentProcessReport.stubs(:current).returns(report)
+      get health_dashboard_url
+      assert_response :success
+      assert_select "[data-session-memory-limits]", count: 0
+    end
+  end
+
   test "refresh returns json" do
     get refresh_health_url, headers: { "Accept" => "application/json" }
     assert_response :success

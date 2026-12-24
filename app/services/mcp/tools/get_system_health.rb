@@ -52,6 +52,7 @@ module Mcp
           *ready_backlog_lines(report),
           *in_flight_lines(report),
           *agent_process_lines(report),
+          *session_memory_lines(report),
           *trigger_poller_lines(report),
           *push_lines(report),
           *cron_freshness_lines(report),
@@ -370,6 +371,12 @@ module Mcp
         return [] unless worker && (worker[:expected] || worker[:usable])
 
         [ "- **Agent processes:** #{worker[:message]}" ]
+      end
+
+      # Only when a limit is set and not enforced, as on the /health page.
+      def session_memory_lines(report)
+        status = report.dig(:session_memory_health, :status)
+        status&.warning? ? [ "- **Session memory:** #{status.message}" ] : []
       end
 
       # The Slack fast route: which switch is on, and the week's outcomes and verdicts, the numbers

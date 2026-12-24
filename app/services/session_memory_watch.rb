@@ -28,9 +28,14 @@
 #     the runtime's stderr log, but that log only reaches the session log when a turn
 #     fails — so on its own it is not a way to hear that the protection is off.
 #
+# Where sessions have no cgroup of their own and rely on SessionOomPreference, there is no
+# per-session counter to read. What can be read is the container's (WorkerOomKills), which
+# says that something in the worker was OOM-killed and not what. That is reported in every
+# session running at the time, and says so.
+#
 # Driven from AgentSessionJob's monitoring loop, which ticks every 0.5s — far too often
 # for this, hence CHECK_INTERVAL. Every read is best-effort: a cgroup that vanished
-# (deploy, sweep) or a container with no cgroup support at all leaves this a no-op
+# (deploy, sweep) or a container with nothing to read leaves this a no-op
 # rather than an exception on the monitoring path.
 class SessionMemoryWatch
   include DatabaseRetry
@@ -59,11 +64,19 @@ class SessionMemoryWatch
     @warned_high = false
     @warned_unbounded = false
     @warned_pool = false
+    @worker_kills = WorkerOomKills.observe if worker_wide?
   end
 
   # @return [Boolean] whether this container can bound and observe the session at all
   def active?
     !@cgroup.nil?
+  end
+
+  # @return [Boolean] whether the container's own counter is all there is to go on
+  def worker_wide?
+    return @worker_wide if defined?(@worker_wide)
+
+    @worker_wide = !active? && SessionOomPreference.applies?
   end
 
   # One tick of the monitoring loop. Cheap and self-throttling, so the caller can call
@@ -72,8 +85,9 @@ class SessionMemoryWatch
   # @param log_buffer [#add] the session's log buffer
   # @return [void]
   def check(log_buffer)
-    return unless active?
+    return unless active? || worker_wide?
     return unless due?
+    return check_worker_wide(log_buffer) if worker_wide?
 
     first_check = @last_checked_at.nil?
     @last_checked_at = @clock.call
@@ -94,6 +108,26 @@ class SessionMemoryWatch
 
   def due?
     @last_checked_at.nil? || (@clock.call - @last_checked_at) >= CHECK_INTERVAL
+  end
+
+  # The container's counter moved. Every session running now is told, because any of them may
+  # have owned the process, and none is told that it did.
+  def check_worker_wide(log_buffer)
+    @last_checked_at = @clock.call
+    observed = WorkerOomKills.observe
+    return if observed.nil?
+
+    killed = observed - (@worker_kills || observed)
+    @worker_kills = observed
+    return unless killed.positive?
+
+    log_buffer.add(
+      "This worker ran out of memory and the kernel killed #{killed} process(es) in it. " \
+      "Sessions here have no memory accounting of their own, so Zimmer cannot tell whether " \
+      "any of them belonged to this session. If a command here just ended with a bare " \
+      "\"Killed\" or status 137, this is the likely reason.",
+      level: "warning"
+    )
   end
 
   # The kernel killed something in this session's cgroup. Say what, and how close to the

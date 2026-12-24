@@ -121,6 +121,21 @@ module AutomatedPrompts
     format(SHARED_MEMORY_LIMIT_RECOVERY_TEMPLATE, limit: limit)
   end
 
+  # Prompt sent when the agent process was SIGKILLed at about the moment the kernel
+  # OOM-killed something in a worker whose sessions have no memory limit of their own
+  # (SessionOomPreference).
+  #
+  # Weaker than the two above because the evidence is: nothing says the killed process was
+  # this one, how much this session held, or which session filled the worker. So it states
+  # what is known and gives the advice that is sound either way.
+  WORKER_MEMORY_RECOVERY = <<~PROMPT.strip
+    [AUTOMATED SYSTEM MESSAGE - NOT USER INPUT]
+
+    This session's process was killed, probably because the worker it runs on ran out of memory: the kernel killed at least one process there for lack of memory at about the same moment. Zimmer cannot confirm that this session was the one it chose. Sessions on this worker share its memory with no limit of their own, so the session that is killed may not be the one that was using the most.
+
+    Zimmer has resumed you. If you were running something that holds a lot of memory — a command that reads a large result whole, a parallel test suite, a multi-job build — do it in a smaller way: stream the output, or run fewer things at once. Otherwise, continue where you left off.
+  PROMPT
+
   # Prompt sent when Zimmer rebuilds a session's working tree because the clone it
   # was running in went missing (zimmer#817).
   #

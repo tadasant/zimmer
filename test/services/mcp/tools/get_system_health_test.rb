@@ -109,6 +109,16 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
     assert_match(/- \*\*Agent processes:\*\* What the worker's agent processes are doing is not known/, @tool.call({}))
   end
 
+  test "says when a session memory limit is set and not enforced, and only then" do
+    status = ->(kind, message) { { overall_status: "healthy", session_memory_health: { status: HealthMonitorService::HealthStatus.new(status: kind, message: message) } } }
+
+    HealthMonitorService.any_instance.stubs(:full_health_report).returns(status.call(:warning, "Limits are not enforced."))
+    assert_includes @tool.call({}), "- **Session memory:** Limits are not enforced."
+
+    HealthMonitorService.any_instance.stubs(:full_health_report).returns(status.call(:unknown, "The worker has not said."))
+    assert_not_includes @tool.call({}), "- **Session memory:**"
+  end
+
   test "reports the warm router process and how router starts fared" do
     HealthMonitorService.any_instance.stubs(:full_health_report).returns(
       { overall_status: "healthy",

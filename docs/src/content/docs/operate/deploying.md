@@ -426,7 +426,10 @@ own `memory.max` — 4096 in production, 1024 on staging. That one protects the 
 from a single session inside it, which the container cap cannot: one runaway command used to be
 able to spend the whole budget and let the kernel pick a victim by size rather than by blame
 ([#815](https://github.com/tadasant/zimmer/issues/815)). Setting it to `0` disables the bound,
-which is the break-glass; changing it is a deploy, never a shell.
+which is the break-glass; changing it is a deploy, never a shell. It needs the nested-Docker worker.
+Without one the variable limits nothing, `/health` says so, and
+[sessions are killed before the worker](/sessions/spawning/#without-session-cgroups-sessions-are-killed-before-the-worker)
+instead.
 
 **Read "underneath" literally, because the natural misreading of it is that session memory has
 moved out of the container's budget.** It has not. cgroup v2 is hierarchical: the per-session

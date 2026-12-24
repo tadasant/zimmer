@@ -74,9 +74,10 @@
 # It needs a writable cgroup2 filesystem, which the worker has only because it runs
 # under sysbox (ZIMMER_NESTED_DOCKER=1) with its own cgroup namespace. Under plain
 # runc `/sys/fs/cgroup` is read-only; on a dev Mac there is no cgroupfs at all. So
-# every method here degrades to a no-op rather than raising, and #enter_command hands
-# back the command untouched. An unbounded session is exactly today's behaviour, and
-# a failed bound must never be the thing that stops a session from running.
+# every method here degrades to a no-op rather than raising, and the session runs
+# unbounded: a failed bound must never be the thing that stops a session from running.
+# What such a container gets instead is SessionOomPreference, which bounds nothing but
+# makes the kernel take a session before the Rails worker.
 #
 # `bin/docker-entrypoint` does the one part that needs root: it creates the delegated
 # parent, enables the memory controller on it, hands it to uid 1000, moves the app into
@@ -402,6 +403,22 @@ class SessionMemoryCgroup
       File.directory?(path) && File.writable?(path)
     rescue SystemCallError
       false
+    end
+
+    # The limits this deployment sets that nothing here enforces, by variable name, for the
+    # line on /health. Empty when session cgroups are in use, and when they are switched off
+    # with ZIMMER_SESSION_MEMORY_MAX_MB=0, which is a choice and not a gap.
+    #
+    # Only the worker can answer: the web container never has session cgroups.
+    #
+    # @return [Hash{String=>Integer}] megabytes
+    def unenforced_limits
+      return {} if available? || limit_bytes.zero?
+
+      %w[ZIMMER_SESSION_MEMORY_MAX_MB ZIMMER_SESSIONS_MEMORY_MAX_MB].filter_map do |name|
+        megabytes = Integer(ENV[name].to_s, 10, exception: false)
+        [ name, megabytes ] if megabytes&.positive?
+      end.to_h
     end
 
     # The bound for one session, or nil when this container cannot enforce one.

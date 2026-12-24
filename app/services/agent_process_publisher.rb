@@ -14,6 +14,9 @@
 # first returns. There is at most one stuck reader, and what it was asked to find out is
 # reported as not known.
 #
+# The memory limits the worker cannot enforce (SessionMemoryCgroup.unenforced_limits) travel
+# with every publication, a stuck one included: they need no process to be read.
+#
 # A worker that dies publishes nothing, so the age of the last reading is what says so.
 class AgentProcessPublisher
   # Rails.cache: a deployment has one worker, and a lost entry is replaced within INTERVAL.
@@ -102,7 +105,8 @@ class AgentProcessPublisher
   def not_back = envelope("blocked_since" => @reading_started_at.iso8601)
 
   def envelope(facts)
-    { "worker" => Socket.gethostname, "published_at" => Time.current.iso8601 }.merge(facts)
+    { "worker" => Socket.gethostname, "published_at" => Time.current.iso8601,
+      "unenforced_memory_limits" => SessionMemoryCgroup.unenforced_limits }.merge(facts)
   end
 
   def note_change(overdue)

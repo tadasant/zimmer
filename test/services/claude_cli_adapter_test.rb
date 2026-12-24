@@ -820,14 +820,26 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     end
   end
 
-  # The web role, plain runc, a dev machine, CI. Unbounded is what every deployment did
-  # before this existed, so it must stay a clean pass-through rather than an error.
-  test "spawn_process leaves the command alone where there is no cgroup to enter" do
+  # A dev Mac, or a deployment that turned the mechanism off. It must stay a clean
+  # pass-through rather than an error.
+  test "spawn_process leaves the command alone where there is no cgroup to enter and no OOM score to raise" do
     without_delegated_cgroup_parent do
       @adapter.zimmer_session_id = 4244
       @adapter.send(:spawn_process, [ "claude", "test" ], working_dir: @test_dir)
 
       assert_equal [ "claude", "test" ], @mock_process_manager.spawned_processes.first[:command]
+    end
+  end
+
+  # #1898: with no cgroup, the session is made the kernel's preferred OOM victim instead.
+  test "spawn_process raises the OOM score where there is no cgroup to enter" do
+    without_delegated_cgroup_parent do
+      SessionOomPreference.stub(:applies?, true) do
+        @adapter.zimmer_session_id = 4245
+        @adapter.send(:spawn_process, [ "claude", "test" ], working_dir: @test_dir)
+      end
+
+      assert_equal SessionOomPreference.wrap([ "claude", "test" ]), @mock_process_manager.spawned_processes.first[:command]
     end
   end
 

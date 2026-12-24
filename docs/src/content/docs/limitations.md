@@ -8874,11 +8874,17 @@ there is no cgroupfs at all. Nested Docker is also off by default
 that has not turned it on gets no bound.
 
 Where the bound is unavailable, `SessionMemoryCgroup.available?` is false and every caller
-no-ops: sessions spawn exactly as they did before, unbounded, and one runaway command can
-still spend the whole container budget. That is deliberate — a failed bound must never be the
-thing that stops a session from running — but it means the protection is silently absent
-rather than loudly missing. The entrypoint logs one line when it *does* delegate the subtree;
-nothing warns when it does not.
+no-ops: sessions run unbounded, and one runaway command can still spend the whole container
+budget. That is deliberate — a failed bound must never be the thing that stops a session from
+running. The entrypoint's boot log says the bounds are off, and `/health` shows a line when a limit
+is set and not enforced.
+
+What such a worker does have is
+[a preference for who is killed](/sessions/spawning/#without-session-cgroups-sessions-are-killed-before-the-worker):
+sessions before the Rails worker. It is weaker than a bound in three ways. The session killed may not
+be the one that grew. A worker process larger than the biggest session process by more than half the
+container is still picked first. And the page of a session killed this way can only say that memory
+was the probable cause, because the one counter there is belongs to the whole container.
 
 Three further gaps in what the bound covers, all by design:
 

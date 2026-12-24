@@ -366,7 +366,7 @@ class HealthMonitorService
     retry_budget_health sigterm_retry_health api_error_retry_health
     post_deploy_task_health cron_health log_retention_health transcript_storage_health
     database_size_health inbound_event_health root_data_health operating_costs_health
-    redis_password_health process_hiding_health
+    redis_password_health process_hiding_health session_memory_health
     warm_clone_pool_health warm_process_pool_health slack_fast_route_health mcp_server_prediction_health trigger_poller_health push_health security_health
   ].freeze
 
@@ -1435,6 +1435,24 @@ class HealthMonitorService
       end
 
     { status: HealthStatus.new(status: status, message: message), outcome: last&.dig("outcome"), checked_at: last&.dig("checked_at") }
+  end
+
+  # Whether the memory limits this deployment sets for sessions are in force in the worker.
+  # Not in the overall status: a worker without session cgroups stays that way until it is
+  # deployed differently, and it is the default.
+  # @return [Hash]
+  def session_memory_health
+    limits = AgentProcessReport.current.unenforced_memory_limits
+    status, message =
+      if limits.nil? then [ :unknown, "The worker has not said whether it enforces session memory limits" ]
+      elsif limits.empty? then [ :healthy, "No session memory limit is set that the worker does not enforce" ]
+      else
+        settings = limits.map { |name, megabytes| "#{name}=#{megabytes}" }.to_sentence
+        [ :warning, "Session memory limits are not enforced: #{settings} #{limits.one? ? "has" : "have"} no effect, " \
+          "because this worker cannot create a cgroup for each session. That needs the nested Docker worker." ]
+      end
+
+    { status: HealthStatus.new(status: status, message: message), unenforced_limits: limits }
   end
 
   # Agent-runtime authentication health: does the current Claude account hold a

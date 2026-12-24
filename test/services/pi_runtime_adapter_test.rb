@@ -31,7 +31,7 @@ class PiRuntimeAdapterTest < ActiveSupport::TestCase
     end
   end
 
-  test "spawn_process leaves Pi's command alone where there is no cgroup to enter" do
+  test "spawn_process leaves Pi's command alone where there is no cgroup to enter and no OOM score to raise" do
     @file_system.mkdir_p(WORKING_DIR)
 
     without_delegated_cgroup_parent do
@@ -39,6 +39,20 @@ class PiRuntimeAdapterTest < ActiveSupport::TestCase
       @adapter.send(:spawn_process, [ "pi" ], working_dir: WORKING_DIR)
 
       assert_equal [ "pi" ], @process_manager.spawned_processes.first[:command]
+    end
+  end
+
+  # #1898: with no cgroup, the session is made the kernel's preferred OOM victim instead.
+  test "spawn_process raises the OOM score where there is no cgroup to enter" do
+    @file_system.mkdir_p(WORKING_DIR)
+
+    without_delegated_cgroup_parent do
+      SessionOomPreference.stub(:applies?, true) do
+        @adapter.zimmer_session_id = 5252
+        @adapter.send(:spawn_process, [ "pi" ], working_dir: WORKING_DIR)
+      end
+
+      assert_equal SessionOomPreference.wrap([ "pi" ]), @process_manager.spawned_processes.first[:command]
     end
   end
 

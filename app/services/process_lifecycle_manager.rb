@@ -861,8 +861,9 @@ class ProcessLifecycleManager
     retry_count = SIGNAL_DEATH_BUDGET.count_for(session)
     # Where the session has its own memory cgroup, the kernel's own counter says whether
     # memory was the cause, and how close to the bound the session got. Absent one, the
-    # hedge below is the honest answer — see #session_memory_kill.
-    memory_kill = session_memory_kill
+    # hedge below is the honest answer, unless the container's counter has just moved —
+    # see #session_memory_kill.
+    memory_kill = session_memory_kill(status)
     cause_clause = memory_kill ? memory_kill[:clause] : "(likely OOM or external kill)"
 
     if SIGNAL_DEATH_BUDGET.exhausted?(session)
@@ -942,11 +943,12 @@ class ProcessLifecycleManager
   #
   # Best-effort — an unreadable cgroup means we say what we would have said anyway.
   #
+  # @param status [Process::Status] the signal death being explained
   # @return [Hash{Symbol => String}, nil] :clause for the session log, :prompt for the
   #   agent's own resume. nil when the bound did not do this.
-  def session_memory_kill
+  def session_memory_kill(status)
     cgroup = SessionMemoryCgroup.for(session.id)
-    return nil if cgroup.nil?
+    return worker_memory_kill(status) if cgroup.nil?
 
     stats = cgroup.stats
     return nil if stats.oom_kills.nil?
@@ -972,6 +974,31 @@ class ProcessLifecycleManager
   rescue StandardError => e
     @logger.warn("Could not read the session memory cgroup", error: e.message)
     nil
+  end
+
+  # The same question where sessions have no cgroup of their own (SessionOomPreference).
+  #
+  # The only counter is the container's, so what can be established is that the kernel
+  # OOM-killed something in this worker at about the moment this process got a SIGKILL. That
+  # makes it the likely cause and not a known one, and both messages say as much. Any other
+  # signal was not the OOM killer.
+  def worker_memory_kill(status)
+    return nil unless SessionOomPreference.applies? && sigkill?(status)
+
+    kills = WorkerOomKills.recent
+    return nil unless kills.positive?
+
+    {
+      clause: "(probably out of memory: the kernel killed #{kills} process(es) in this worker for lack of " \
+        "memory in the last minute. Sessions here have no memory accounting of their own, so Zimmer " \
+        "cannot confirm that this was one of them)",
+      prompt: AutomatedPrompts::WORKER_MEMORY_RECOVERY
+    }
+  end
+
+  # SIGKILL, directly or as a wrapper reports it (128+9).
+  def sigkill?(status)
+    status.signaled? ? status.termsig == 9 : status.exitstatus == 137
   end
 
   # The kill came from the pool every session shares, not from this session's own bound
