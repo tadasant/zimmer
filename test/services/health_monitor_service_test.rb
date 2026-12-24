@@ -3550,4 +3550,14 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
   ensure
     Rails.configuration.x.host_process_discovery = original
   end
+
+  test "session_memory_health is unknown until the worker says, and never warns when nothing is unenforced" do
+    { nil => :unknown, {} => :healthy, { "ZIMMER_SESSION_MEMORY_MAX_MB" => 4096 } => :warning }.each do |limits, status|
+      AgentProcessReport.any_instance.stubs(:unenforced_memory_limits).returns(limits)
+
+      health = HealthMonitorService.new.session_memory_health
+      assert_equal status, health[:status].status
+      limits.nil? ? assert_nil(health[:unenforced_limits]) : assert_equal(limits, health[:unenforced_limits])
+    end
+  end
 end

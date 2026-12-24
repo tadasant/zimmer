@@ -1175,8 +1175,14 @@ Reporting is weaker here, because no counter belongs to a session. The container
 
 | What the kernel killed | What the session page says |
 | --- | --- |
-| The **agent process** | If the process got a SIGKILL and the container's `oom_kill` count moved within the last minute, the log says it was *probably* out of memory and that Zimmer cannot confirm it. The resume carries `AutomatedPrompts::WORKER_MEMORY_RECOVERY`, which says the same. If the count did not move, the log keeps the general "likely OOM or external kill". |
-| **Anything else** in the container | Every session running at the time gets a warning that the worker ran out of memory, that Zimmer cannot tell whose process was killed, and that a bare `Killed` or status 137 just now is probably this. |
+| The **agent process** | If the process got a SIGKILL and the container's `oom_kill` count moved within the last 30 seconds, the log says it was *probably* out of memory and that Zimmer cannot confirm it. The resume carries `AutomatedPrompts::WORKER_MEMORY_RECOVERY`, which says the same. If the count did not move, the log keeps the general "likely OOM or external kill". |
+| **Anything else** in the container, another session's agent included | Every session still running at its next check, within ten seconds, gets a warning that the worker ran out of memory, that Zimmer cannot tell whose process was killed, and that a bare `Killed` or status 137 just now is probably this. |
+
+A session whose turn ends before that check is not told. These are log entries, so the page shows them
+at the **Show Logs** level.
+
+A runtime binary that is missing does not fail the spawn itself: the `sh` starts, cannot `exec` it
+and exits 127, which is handled as a failed turn. The cgroup wrapper behaves the same way.
 
 `/health` shows a line in **Process Health** when `ZIMMER_SESSION_MEMORY_MAX_MB` or
 `ZIMMER_SESSIONS_MEMORY_MAX_MB` is set and the worker cannot enforce it. The worker publishes that

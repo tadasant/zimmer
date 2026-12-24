@@ -117,7 +117,8 @@ class SessionMemoryWatch
     observed = WorkerOomKills.observe
     return if observed.nil?
 
-    killed = observed - (@worker_kills || observed)
+    baseline = [ @worker_kills, WorkerOomKills.take_reported(@session.id) ].compact.max
+    killed = observed - (baseline || observed)
     @worker_kills = observed
     return unless killed.positive?
 

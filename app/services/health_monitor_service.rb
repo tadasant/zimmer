@@ -1449,7 +1449,7 @@ class HealthMonitorService
       else
         settings = limits.map { |name, megabytes| "#{name}=#{megabytes}" }.to_sentence
         [ :warning, "Session memory limits are not enforced: #{settings} #{limits.one? ? "has" : "have"} no effect, " \
-          "because this worker cannot create a cgroup for each session. That needs the nested Docker worker." ]
+          "because this worker cannot create a cgroup for each session. That needs the nested Docker worker; if this is one, its boot log says why." ]
       end
 
     { status: HealthStatus.new(status: status, message: message), unenforced_limits: limits }

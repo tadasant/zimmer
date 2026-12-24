@@ -988,9 +988,10 @@ class ProcessLifecycleManager
     kills = WorkerOomKills.recent
     return nil unless kills.positive?
 
+    WorkerOomKills.mark_reported(session.id)
     {
       clause: "(probably out of memory: the kernel killed #{kills} process(es) in this worker for lack of " \
-        "memory in the last minute. Sessions here have no memory accounting of their own, so Zimmer " \
+        "memory in the last #{WorkerOomKills::WINDOW.inspect}. Sessions here have no memory accounting of their own, so Zimmer " \
         "cannot confirm that this was one of them)",
       prompt: AutomatedPrompts::WORKER_MEMORY_RECOVERY
     }

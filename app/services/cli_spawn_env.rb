@@ -418,7 +418,7 @@ module CliSpawnEnv
   # and the session runs unbounded rather than not at all.
   #
   # A container with no cgroup support has no bound to apply either, and there the kernel
-  # would pick the Rails worker when sessions fill it. The command is wrapped to make the
+  # would pick the Rails worker when sessions fill it. The command, session id or not, is wrapped to make the
   # session the preferred victim instead (SessionOomPreference).
   #
   # Relies on the including adapter exposing `@zimmer_session_id`.

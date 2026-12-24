@@ -18,10 +18,12 @@ class WorkerOomKills
   CONTAINER_CGROUP = "/sys/fs/cgroup"
 
   # How far back #recent looks. The monitors read every SessionMemoryWatch::CHECK_INTERVAL
-  # seconds, so a process that just died has readings from before its death in here.
-  WINDOW = 60.seconds
+  # seconds, so a process that just died has readings from before its death in here. Kept
+  # short because a kill inside it is taken as the likely cause of a death beside it.
+  WINDOW = 30.seconds
 
   @readings = []
+  @reported = {}
   @mutex = Mutex.new
 
   class << self
@@ -43,8 +45,17 @@ class WorkerOomKills
       end
     end
 
+    # Note that a session has been told about every kill so far, so that its
+    # SessionMemoryWatch does not report again what the exit handler just did.
+    def mark_reported(session_id)
+      @mutex.synchronize { @reported[session_id] = @readings.last.last if @readings.any? }
+    end
+
+    # @return [Integer, nil] the count #mark_reported noted, once
+    def take_reported(session_id) = @mutex.synchronize { @reported.delete(session_id) }
+
     # A test hook.
-    def reset! = @mutex.synchronize { @readings.clear }
+    def reset! = @mutex.synchronize { [ @readings, @reported ].each(&:clear) }
 
     # A method so that a test can point it somewhere else.
     def container_cgroup = CONTAINER_CGROUP

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class WorkerOomKillsTest < ActiveSupport::TestCase
   setup do
@@ -33,8 +34,8 @@ class WorkerOomKillsTest < ActiveSupport::TestCase
     kills(1)
     WorkerOomKills.observe(now: @now + 10)
 
-    assert_equal 1, WorkerOomKills.recent(now: @now + 30)
-    assert_equal 0, WorkerOomKills.recent(now: @now + 71)
+    assert_equal 1, WorkerOomKills.recent(now: @now + 25)
+    assert_equal 0, WorkerOomKills.recent(now: @now + 41)
   end
 
   test "with no earlier reading to compare with, a count is not evidence of a recent kill" do

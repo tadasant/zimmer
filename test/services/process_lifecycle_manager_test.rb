@@ -2918,6 +2918,7 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
         assert_equal AutomatedPrompts::WORKER_MEMORY_RECOVERY, prompt
         assert_match(/probably out of memory: the kernel killed 1 process\(es\) in this worker/, logs)
         assert_match(/cannot confirm/, logs)
+        assert_equal 3, WorkerOomKills.take_reported(@session.id), "the watch must not report this kill again"
       end
     end
   end

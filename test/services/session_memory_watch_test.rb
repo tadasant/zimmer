@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 require "tmpdir"
 
 # The reporting half of the per-session memory bound (tadasant/zimmer#815).
@@ -344,6 +345,20 @@ class SessionMemoryWatchTest < ActiveSupport::TestCase
       assert_equal "warning", @buffer.entries.first[:level]
       assert_match(/the kernel killed 1 process\(es\) in it/, @buffer.contents)
       assert_match(/cannot tell whether any of them belonged to this session/, @buffer.contents)
+    end
+  end
+
+  test "without session cgroups, a kill the exit handler reported is not reported again" do
+    with_worker_wide_watch do |watch|
+      worker_kills(5)
+      WorkerOomKills.observe
+      WorkerOomKills.mark_reported(@session.id)
+      tick_again(watch)
+      assert_empty @buffer.entries
+
+      worker_kills(6)
+      tick_again(watch)
+      assert_equal 1, @buffer.entries.size, "a later kill is still news"
     end
   end
 

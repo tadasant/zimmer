@@ -310,9 +310,12 @@ if [ "$(id -u)" = "0" ]; then
   # about -- with nothing in the boot log to say why.
   zimmer_cgroup_skip() {
     echo "Per-session memory bounds are OFF: $1." >&2
-    echo "Sessions will run unbounded, and are set to be OOM-killed before the" >&2
-    echo "Rails worker. This is expected without sysbox (a read-only /sys/fs/cgroup) -- see" >&2
-    echo "docs/operate/nested-docker.md." >&2
+    echo "Sessions will run unbounded. This is expected without sysbox (a read-only" >&2
+    echo "/sys/fs/cgroup) -- see docs/operate/nested-docker.md." >&2
+    # SessionOomPreference, which the same break-glass turns off.
+    if [ "${ZIMMER_SESSION_MEMORY_MAX_MB:-}" != 0 ]; then
+      echo "They are set to be OOM-killed before the Rails worker." >&2
+    fi
     return 1
   }
 
