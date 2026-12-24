@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 65 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 68 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -1158,9 +1158,10 @@ email, which is current, status, and both quota windows with the time of the rea
 time the pool moved and who moved it. It carries no token, API key or login link.
 
 `switch_inference_account` takes an `account_id` and is the page's **Switch** button. It goes through the
-same `ClaudeAccountActions.switch!` as the page and the iOS app, so it refuses the same accounts with
-the same sentence, as a tool error. The rotation history names the calling session. An OAuth client is
-recorded as the person who approved it, and a connection that names no session says so.
+same `ClaudeAccountActions.switch!` as the page and the iOS app, and a refusal comes back as a tool
+error with the reason. The rotation history names the calling session. An OAuth client is recorded as
+the person who approved it, and one approved only to relay messages is refused, as it is on the REST
+API. A connection that names no session is recorded as that.
 
 - **It is fleet-wide.** Every turn that starts afterwards on that runtime runs on the new account. A
   Claude Code turn already running finishes on the account it started with. Codex turns share one
@@ -1171,9 +1172,12 @@ recorded as the person who approved it, and a connection that names no session s
   `needs_reauth`.
 - **It holds for 24 hours against [rebalancing](/auth/harness/#proactive-rebalancing), not against a
   quota wall.** If the account runs out, the pool rotates as usual, and that ends the hold. Choosing the account
-  that is already current records nothing and starts no hold.
+  that is already current adds no history and starts no hold.
+- **A turn left on the old account can undo it.** See
+  [the limitation](/limitations/#a-turn-left-on-the-old-account-can-undo-a-manual-switch).
 
-Both are in `health`. The unscoped `/mcp` surface has them, which is how a router gets the switch;
+Both are in `health`. The unscoped `/mcp` surface has them, which is how a router gets the switch, and
+so does any root that declares `default_subagent_roots`, because Zimmer injects the unscoped server there;
 `health_readonly` (so `zimmer-fleet`) has the list alone; `self_session`, `sessions` and `live_mode` have
 neither. As everywhere here, that decides what a session is offered. It is not an authorization check.
 

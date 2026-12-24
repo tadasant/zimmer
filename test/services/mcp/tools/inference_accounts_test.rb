@@ -98,12 +98,28 @@ class Mcp::Tools::InferenceAccountsTest < ActiveSupport::TestCase
 
   test "an OAuth client is recorded as the person who approved it, and an anonymous caller as the tool" do
     context = Mcp::Context.new(base_url: "http://test.host", session_id: @session.id)
-    context.stubs(oauth?: true, oauth_grant: stub(user_email: "owner@example.com"))
+    context.stubs(oauth?: true, oauth_grant: stub(user_email: "owner@example.com", acts_as_human?: true))
     switch(@secondary, context: context)
     assert_equal "owner@example.com via MCP", AccountRotationEvent.order(:id).last.triggered_by
 
     switch(@primary, context: Mcp::Context.new(base_url: "http://test.host"))
     assert_equal "mcp:switch_inference_account (caller named no session)", AccountRotationEvent.order(:id).last.triggered_by
+  end
+
+  test "an OAuth client approved only to relay messages is refused" do
+    context = Mcp::Context.new(base_url: "http://test.host")
+    context.stubs(oauth?: true, oauth_grant: stub(user_email: "owner@example.com", acts_as_human?: false))
+
+    error = assert_raises(Mcp::ToolError) { switch(@secondary, context: context) }
+    assert_match(/approved to relay messages/, error.message)
+    assert @primary.reload.is_current?
+  end
+
+  test "a refusal reaches the caller as a tool error" do
+    response = Mcp::Tools::SwitchInferenceAccount.call(server_context: session_context, account_id: claude_accounts(:unconfigured).id)
+
+    assert response.error?
+    assert_match(/no credentials stored/, response.content.first[:text])
   end
 
   test "an account whose quota was reset is re-read, restored and stays current" do
@@ -121,6 +137,15 @@ class Mcp::Tools::InferenceAccountsTest < ActiveSupport::TestCase
     error = assert_refused(claude_accounts(:exceeded))
 
     assert_match(/out of quota.*7-day 100% used/, error)
+  end
+
+  test "a re-read that fails is named in the refusal" do
+    QuotaCheckService.stubs(:check_with_token).returns(
+      QuotaCheckService::Result.new(success: false, unreachable: true, error_message: "API request timed out"))
+    account = claude_accounts(:exceeded)
+    account.quota_snapshots.delete_all
+
+    assert_match(/A fresh reading failed: API request timed out/, assert_refused(account))
   end
 
   test "an account a person has to log in again is refused" do
@@ -144,9 +169,35 @@ class Mcp::Tools::InferenceAccountsTest < ActiveSupport::TestCase
     assert_match(/marked this account `quota_exceeded`, so the next session start will move off it/, switch(@secondary))
   end
 
+  test "a switch onto a spent 5-hour window warns instead of promising a hold" do
+    stub_reading(utilization_5h: 1.0, status_5h: "rejected")
+
+    output = switch(@secondary)
+    assert_match(/5-hour window is spent/, output)
+    assert_no_match(/leaves it alone until/, output)
+  end
+
+  test "a switch whose refreshed login is refused warns instead of promising a hold" do
+    QuotaCheckService.stubs(:check_with_token).returns(
+      QuotaCheckService::Result.new(success: false, status_code: 403, error_message: "refused"))
+    ClaudeAccount.any_instance.stubs(:refresh_token!).returns(true)
+
+    output = switch(@secondary)
+    assert_match(/refused this account's login/, output)
+    assert_no_match(/leaves it alone until/, output)
+  end
+
+  test "a login that can no longer be refreshed is refused" do
+    QuotaCheckService.stubs(:check_with_token).returns(
+      QuotaCheckService::Result.new(success: false, status_code: 401, error_message: "refused"))
+    ClaudeAccount.any_instance.stubs(:refresh_token!).returns(false)
+
+    assert_match(/stored token was rejected/, assert_refused(@secondary))
+  end
+
   test "choosing the current account records nothing and says so" do
     assert_no_difference "AccountRotationEvent.count" do
-      assert_match(/already the current .*no rebalancing hold/, switch(@primary))
+      assert_match(/already the current .*no new rebalancing hold/, switch(@primary))
     end
   end
 
