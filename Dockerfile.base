@@ -273,10 +273,12 @@ RUN set -eu; \
 # ~/.local is volume-mounted in production; bin/docker-entrypoint runs the same script
 # at startup, since the volume shadows the image-baked binary. The CLI's own background
 # updater is off, so the script is the only thing that changes the version.
-COPY config/claude_code/release-key.asc ./config/claude_code/
+COPY config/claude_code ./config/claude_code
 COPY bin/install-claude-code ./bin/
 ENV DISABLE_AUTOUPDATER=1
-RUN ./bin/install-claude-code
+# Exit 3 is a refused signature. The recorded release keeps that from stopping every image build
+# after it; any other failure still stops this one.
+RUN ./bin/install-claude-code || { [ $? -eq 3 ] && ./bin/install-claude-code --last-verified; }
 
 # Install Playwright browsers to rails user's default cache directory
 # Some MCP servers have their own playwright dependency that looks in the default location

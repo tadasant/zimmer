@@ -66,7 +66,7 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
   test "a download that does not match its manifest is refused" do
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     File.write(binary("2.1.352"), "#!/bin/sh\necho other")
-    assert_refused(/does not match its manifest/)
+    assert_refused(/does not match its checksum/)
   end
 
   test "a manifest edited after signing is refused" do
@@ -151,6 +151,44 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
     assert_not File.exist?(leftover)
   end
 
+  # What Dockerfile.base does when the current release is refused.
+  test "a refused signature exits 3, and the recorded release then installs by its checksum" do
+    other = make_key("two")
+    publish("2.1.352", key: other)
+    output, status = run_script({})
+    assert_equal 3, status.exitstatus, output
+    assert_not File.exist?(launcher)
+
+    record = File.join(@root, "last-verified")
+    good = Digest::SHA256.file(binary("2.1.350")).hexdigest
+    File.write(record, "# a comment\n2.1.350 other-platform #{"0" * 64}\n2.1.350 #{PLATFORM} #{"0" * 64}\n")
+    output, status = run_script({ "CLAUDE_CODE_LAST_VERIFIED" => record }, "--last-verified")
+    assert_equal 1, status.exitstatus, output
+    assert_match(/2\.1\.350 does not match its checksum/, output)
+    assert_not File.exist?(launcher)
+
+    File.write(record, "2.1.350 #{PLATFORM} #{good}\n")
+    output, status = run_script({ "CLAUDE_CODE_LAST_VERIFIED" => record }, "--last-verified")
+    assert_predicate status, :success?, output
+    assert_equal "claude 2.1.350", `#{launcher}`.strip
+  end
+
+  test "failures other than a refused signature do not exit 3, so the image build stops" do
+    File.write(binary("2.1.352"), "tampered")
+    assert_equal 1, run_script({}).last.exitstatus
+    FileUtils.rm(File.join(@releases, "stable"))
+    assert_equal 1, run_script({}).last.exitstatus
+    assert_includes Rails.root.join("Dockerfile.base").read,
+      "RUN ./bin/install-claude-code || { [ $? -eq 3 ] && ./bin/install-claude-code --last-verified; }"
+  end
+
+  test "the recorded release is one version, with a checksum for each platform" do
+    rows = Rails.root.join("config/claude_code/last-verified").readlines.reject { |line| line.start_with?("#") }.map(&:split)
+    assert_equal %w[linux-arm64 linux-x64], rows.map(&:second).sort
+    assert_equal 1, rows.map(&:first).uniq.size
+    rows.each { |row| assert_match(/\A\h{64}\z/, row.third) }
+  end
+
   test "the key in the repository is the one Anthropic documents" do
     listed = `gpg --show-keys --with-colons #{Rails.root.join("config/claude_code/release-key.asc")} 2>/dev/null`
     fingerprint = File.read(SCRIPT)[/CLAUDE_CODE_RELEASE_FINGERPRINT:-(\h{40})/, 1]
@@ -165,11 +203,11 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
   def binary(version) = File.join(@releases, version, PLATFORM, "claude")
   def manifest(version) = File.join(@releases, version, "manifest.json")
 
-  def run_script(env)
+  def run_script(env, *arguments)
     Open3.capture2e({
       "HOME" => @home, "ZIMMER_CLAUDE_CODE_VERSION" => nil, "CLAUDE_CODE_RELEASES_URL" => "file://#{@releases}",
       "CLAUDE_CODE_RELEASE_KEY" => @key[:file], "CLAUDE_CODE_RELEASE_FINGERPRINT" => @key[:fingerprint]
-    }.merge(env), SCRIPT)
+    }.merge(env), SCRIPT, *arguments)
   end
 
   def install!(env = {})

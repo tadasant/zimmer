@@ -1776,7 +1776,7 @@ The version stays until `stable` passes it.
 A release is downloaded only after its checksum manifest verifies against Anthropic's signing key, kept in
 `config/claude_code/release-key.asc`, and installed only if it matches the manifest. If either check fails, or
 the download does, the installed version stays as it was. The boot marker records a failure at boot, and
-the job logs one at WARN.
+the job logs one at WARN, or at ERROR if the signature is what failed.
 
 #### When the signing key changes
 
@@ -1789,15 +1789,18 @@ until then.
 What a refusal does depends on where it happens:
 
 - **A running worker or web container** keeps the version it has, and sessions keep starting on it.
-  `ClaudeCodeUpdateJob` logs the reason at WARN each day. After a restart, each session's log also says that
-  the Claude Code update failed. If the installed version is already the one wanted, nothing is
-  checked and nothing is logged.
-- **A new base image build** fails, because a fresh image has no version to keep. An ordinary deploy
-  reuses the existing base image and is not affected. A merge that changes a base image input
-  usually publishes no new image (a cached installer layer can still let it through), and production
-  stays on the image it has. **Every later merge then fails the same way**, because the base image it
-  needs was never published, until the key is updated or that change is reverted. The monthly refresh
-  also fails and leaves the published base image alone. Both failures reach #alerts.
+  `ClaudeCodeUpdateJob` logs the reason at ERROR each day, which pages #alerts. After a restart, each session's
+  log also says that the Claude Code update failed. If the installed version is already the one wanted,
+  nothing is checked and nothing is logged.
+- **A base image build** installs the release recorded in `config/claude_code/last-verified` instead, so
+  images keep publishing. The record holds the SHA-256 values from a manifest whose signature was verified
+  when it was written, and the download has to match. The build stays green, so the page from the daily job is
+  what tells you. Containers keep their own installed version; the recorded one is only what a new, empty
+  volume starts with.
+
+Only a refused signature uses the recorded release. If the download fails or does not match its checksum,
+the base image build fails, and so does every later merge until a build succeeds: rerun it, or revert the
+change that made a new base image necessary.
 
 To update the key:
 
@@ -1808,8 +1811,12 @@ To update the key:
 4. On Linux, check it against the real release:
    `env -u ZIMMER_CLAUDE_CODE_VERSION HOME=$(mktemp -d) bin/install-claude-code`. It leaves a download of about
    300 MB in that directory. Only one key is accepted at a time, so this fails until the channel's current
-   release is signed with the new key. If it fails, wait: merging the new key early breaks the base image build.
-5. Once step 4 succeeds, open a PR. Merging it builds a new base image, and the deploy brings the new key to the containers.
+   release is signed with the new key. If it fails, wait.
+5. Once step 4 succeeds, put that version and its `linux-x64` and `linux-arm64` checksums, from
+   `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json`, into
+   `config/claude_code/last-verified`. Check that the `linux-x64` one matches `sha256sum` of the binary step 4
+   installed.
+6. Open a PR. Merging it builds a new base image, and the deploy brings the new key to the containers.
 
 Do not work around a refusal by removing the check. A tampered release looks the same.
 

@@ -12,7 +12,11 @@
 #   ZIMMER_CLAUDE_CODE_VERSION=2.1.357  exactly that release, newer or older
 #
 # A release is installed only once its checksum manifest carries Anthropic's signature and the
-# download matches the manifest. One already on disk is not checked again. On any failure the installed version stays as it was.
+# download matches the manifest. One already on disk is not checked again. On any failure the
+# installed version stays as it was. Exits 3 when the signature is what was refused.
+#
+# --last-verified installs the release recorded in config/claude_code/last-verified instead, by
+# the checksum its signed manifest had. Only the base image build uses it, after an exit 3.
 set -euo pipefail
 
 RELEASES="${CLAUDE_CODE_RELEASES_URL:-https://downloads.claude.ai/claude-code-releases}"
@@ -20,13 +24,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KEY="${CLAUDE_CODE_RELEASE_KEY:-$HERE/config/claude_code/release-key.asc}"
 # https://code.claude.com/docs/en/setup#binary-integrity-and-code-signing
 FINGERPRINT="${CLAUDE_CODE_RELEASE_FINGERPRINT:-31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE}"
+LAST_VERIFIED="${CLAUDE_CODE_LAST_VERIFIED:-$HERE/config/claude_code/last-verified}"
 VERSIONS="$HOME/.local/share/claude/versions"
 LAUNCHER="$HOME/.local/bin/claude"
 KEEP=3
 
 say() { echo "[install-claude-code] $*"; }
 fail() { say "ERROR: $*" >&2; exit 1; }
-refuse() { fail "$*. Staying on ${current:-no version}. If Anthropic changed its signing key, see 'When the signing key changes' in docs/src/content/docs/operate/deploying.md"; }
+refuse() {
+  say "ERROR: $*. Staying on ${current:-no version}. If Anthropic changed its signing key, see 'When the signing key changes' in docs/src/content/docs/operate/deploying.md" >&2
+  exit 3
+}
 # Gives up on a connection that stalls, because this holds a lock the other container needs.
 fetch() { curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 10 --speed-limit 1024 --speed-time 30 "$@"; }
 
@@ -50,11 +58,16 @@ flock -w 300 9 || fail "another install has held the lock for five minutes"
 rm -rf "$VERSIONS"/../.install-??????
 
 want="${ZIMMER_CLAUDE_CODE_VERSION:-stable}"
+[ "${1:-}" != --last-verified ] || want=last-verified
+checksum=""
 current=""
 [ -x "$LAUNCHER" ] && current="$(basename "$(readlink "$LAUNCHER")")"
 
 case "$want" in
   stable|latest) target="$(fetch "$RELEASES/$want")" || fail "could not read the $want channel" ;;
+  last-verified)
+    read -r target checksum < <(awk -v p="$platform" '$2 == p { print $1, $3 }' "$LAST_VERIFIED") || true
+    [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || fail "no $platform checksum in $LAST_VERIFIED" ;;
   *) target="$want" ;;
 esac
 [[ "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$target' is not a version"
@@ -72,28 +85,30 @@ fi
 if [ ! -x "$VERSIONS/$target" ]; then
   work="$(mktemp -d "$VERSIONS/../.install-XXXXXX")"
   trap 'rm -rf "$work"' EXIT
-  fetch "$RELEASES/$target/manifest.json" -o "$work/manifest.json" || fail "no manifest for $target"
-  fetch "$RELEASES/$target/manifest.json.sig" -o "$work/manifest.json.sig" || fail "no signature for $target"
+  if [ "$want" != last-verified ]; then
+    fetch "$RELEASES/$target/manifest.json" -o "$work/manifest.json" || fail "no manifest for $target"
+    fetch "$RELEASES/$target/manifest.json.sig" -o "$work/manifest.json.sig" || fail "no signature for $target"
 
-  # The key is read from a file, not imported: importing starts a gpg agent, which fails where
-  # its socket path would be over 107 characters.
-  mkdir -m 700 "$work/gpg"
-  gpg --homedir "$work/gpg" --batch --dearmor <"$KEY" >"$work/key.gpg" 2>"$work/gpg.err" ||
-    fail "could not read the release key: $(tr '\n' ' ' <"$work/gpg.err")"
-  status="$(gpg --homedir "$work/gpg" --batch --no-autostart --no-default-keyring --keyring "$work/key.gpg" --trust-model always \
-    --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" 2>"$work/gpg.err")" ||
-    refuse "the manifest for $target has no valid signature by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
-  # The last field of VALIDSIG is the primary key's fingerprint.
-  [ "$(awk '$2 == "VALIDSIG" { print $NF }' <<<"$status")" = "$FINGERPRINT" ] ||
-    refuse "the manifest for $target is signed by a different key"
-  # gpg exits 0 for an expired or revoked key too, but calls neither signature good.
-  grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" || refuse "the release key that signed $target is expired or revoked"
-  # A genuine manifest for some other release proves nothing about this one.
-  [ "$(jq -r .version "$work/manifest.json")" = "$target" ] || fail "the manifest is for another version"
-  checksum="$(jq -er --arg p "$platform" '.platforms[$p].checksum' "$work/manifest.json")" || fail "no $platform build of $target"
+    # The key is read from a file, not imported: importing starts a gpg agent, which fails where
+    # its socket path would be over 107 characters.
+    mkdir -m 700 "$work/gpg"
+    gpg --homedir "$work/gpg" --batch --dearmor <"$KEY" >"$work/key.gpg" 2>"$work/gpg.err" ||
+      fail "could not read the release key: $(tr '\n' ' ' <"$work/gpg.err")"
+    status="$(gpg --homedir "$work/gpg" --batch --no-autostart --no-default-keyring --keyring "$work/key.gpg" --trust-model always \
+      --status-fd 1 --verify "$work/manifest.json.sig" "$work/manifest.json" 2>"$work/gpg.err")" ||
+      refuse "the manifest for $target has no valid signature by the Claude Code release key: $(tr '\n' ' ' <"$work/gpg.err")"
+    # The last field of VALIDSIG is the primary key's fingerprint.
+    [ "$(awk '$2 == "VALIDSIG" { print $NF }' <<<"$status")" = "$FINGERPRINT" ] ||
+      refuse "the manifest for $target is signed by a different key"
+    # gpg exits 0 for an expired or revoked key too, but calls neither signature good.
+    grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" || refuse "the release key that signed $target is expired or revoked"
+    # A genuine manifest for some other release proves nothing about this one.
+    [ "$(jq -r .version "$work/manifest.json")" = "$target" ] || fail "the manifest is for another version"
+    checksum="$(jq -er --arg p "$platform" '.platforms[$p].checksum' "$work/manifest.json")" || fail "no $platform build of $target"
+  fi
 
   fetch "$RELEASES/$target/$platform/claude" -o "$work/claude" || fail "could not download $target"
-  echo "$checksum  $work/claude" | sha256sum --check --status || fail "$target does not match its manifest"
+  echo "$checksum  $work/claude" | sha256sum --check --status || fail "$target does not match its checksum"
   chmod 755 "$work/claude"
   mv "$work/claude" "$VERSIONS/$target"
 fi

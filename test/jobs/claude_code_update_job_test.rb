@@ -81,16 +81,18 @@ class ClaudeCodeUpdateJobTest < ActiveJob::TestCase
     assert_match(/Update command failed \(.*process group killed/, logs)
   end
 
-  test "a refused release is a warning that carries the installer's reason" do
+  test "a refused signature is an error, and any other failure a warning, with the installer's reason" do
     stub_version("2.1.87 (Claude Code)")
-    reason = "[install-claude-code] ERROR: the release key that signed 2.1.88 is expired or revoked. Staying on 2.1.87."
-    BoundedSubprocess.stubs(:run)
-      .with(UPDATE_CMD, timeout: ClaudeCodeUpdateJob::UPDATE_TIMEOUT)
-      .returns([ "", reason, fake_process_status(exitstatus: 1) ])
+    { 3 => "ERROR", 1 => "WARN" }.each do |exit_status, severity|
+      reason = "[install-claude-code] ERROR: a reason. Staying on 2.1.87."
+      BoundedSubprocess.stubs(:run)
+        .with(UPDATE_CMD, timeout: ClaudeCodeUpdateJob::UPDATE_TIMEOUT)
+        .returns([ "", reason, fake_process_status(exitstatus: exit_status) ])
 
-    entries = capture_log_entries { ClaudeCodeUpdateJob.perform_now }
+      entries = capture_log_entries { ClaudeCodeUpdateJob.perform_now }
 
-    assert entries.any? { |severity, line| severity == "WARN" && line.include?(reason) }, entries.inspect
+      assert_equal [ severity ], entries.select { |_, line| line.include?(reason) }.map(&:first)
+    end
   end
 
   test "a missing installer is reported, not raised" do

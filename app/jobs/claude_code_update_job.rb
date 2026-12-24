@@ -31,6 +31,9 @@ class ClaudeCodeUpdateJob < ApplicationJob
 
   INSTALLER = Rails.root.join("bin/install-claude-code").to_s
 
+  # The installer's exit status when it refuses a release's signature.
+  SIGNATURE_REFUSED = 3
+
   # Bound on the `claude --version` probe taken either side of the update. A
   # working binary answers in milliseconds; this only has to outlast a loaded box.
   VERSION_TIMEOUT = 30
@@ -49,8 +52,11 @@ class ClaudeCodeUpdateJob < ApplicationJob
         Rails.logger.info "[ClaudeCodeUpdateJob] Staying on #{after_version}: #{stdout.to_s.lines.last.to_s.strip}"
       end
     else
-      Rails.logger.warn "[ClaudeCodeUpdateJob] Update command failed " \
-        "(#{SubprocessStatus.describe_failure(status, stderr)})"
+      # A refused signature means a new signing key or a tampered release, and nothing else
+      # reports it: the image build falls back to a recorded release. ERROR pages #alerts.
+      severity = status&.exitstatus == SIGNATURE_REFUSED ? :error : :warn
+      Rails.logger.public_send(severity, "[ClaudeCodeUpdateJob] Update command failed " \
+        "(#{SubprocessStatus.describe_failure(status, stderr)})")
     end
 
     # Refresh CLI status cache so the version is immediately visible
