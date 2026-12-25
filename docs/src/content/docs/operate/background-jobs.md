@@ -1662,6 +1662,13 @@ Most short jobs run on `default`. Six kinds of work are deliberately isolated:
   dashboard lists it as `agents+person_turn`, and it is not a queue. See `agents:` in `config/connection_budget.rb` for both
   sets of measurements.
 
+  A delayed job, on any lane, starts from a timer the worker sets when the job is announced, and
+  the timer gets one look at the queue. GoodJob can look too early: it announces the due time cut to
+  the millisecond, and it sets no timer for a job due within 10ms. An early look finds nothing and
+  leaves the job for the next poll, up to ten seconds later.
+  `config/initializers/good_job_delayed_start.rb` announces the time to the microsecond, as the row
+  stores it, and waits out those last 10ms.
+
 - **`:triggers`** — `AoEventTriggerJob`, `ScheduleTriggerJob`, and `SessionStateEventJob`, which publishes
   `session.state_changed`. They were previously starved on
   `default`; `AoEventTriggerJob::DISPATCH_LATENCY_WARN_THRESHOLD = 120s` exists because of it.
