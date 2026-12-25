@@ -775,6 +775,21 @@ class CloneArtifactServiceTest < ActiveSupport::TestCase
     FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
   end
 
+  # A bundle that was killed mid-write leaves a lock that fails every later one. Reporting
+  # success over that authorizes deleting the clone, with the commits in it.
+  test "create_artifacts fails rather than lose commits it could not bundle, and clears the lock" do
+    create_test_repo(unpushed_commits: true)
+    artifacts_dir = @service.artifacts_path_for(@session_id)
+    FileUtils.mkdir_p(artifacts_dir)
+    File.write(File.join(artifacts_dir, "bundle.pack.lock"), "")
+
+    assert_not @service.create_artifacts(session_id: @session_id, clone_path: @repo_path).success?
+
+    result = @service.create_artifacts(session_id: @session_id, clone_path: @repo_path)
+    assert result.success?, result.error
+    assert read_artifact_metadata(result.artifacts_path)["has_bundle"]
+  end
+
   test "apply_artifacts stays off a commit that lacks the session's subdirectory" do
     create_test_repo(unpushed_commits: true)
     @service.create_artifacts(session_id: @session_id, clone_path: @repo_path)

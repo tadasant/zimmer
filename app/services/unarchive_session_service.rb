@@ -394,7 +394,7 @@ class UnarchiveSessionService
           )
         end
 
-        note_retained_artifacts(damage, artifact_service.artifacts_path_for(session.id))
+        note_retained_artifacts(damage, artifact_service.set_aside_artifacts(session.id))
         return
       end
 
@@ -402,8 +402,7 @@ class UnarchiveSessionService
       # applied. Keep it on disk rather than deleting the only copy.
       if apply_result.refused_working_tree?
         reasons = [ "the preserved patch is a mass deletion of tracked files", *apply_result.unrestored ]
-        note_retained_artifacts(reasons.join("; "),
-          artifact_service.artifacts_path_for(session.id))
+        note_partly_restored_artifacts(reasons, artifact_service.set_aside_artifacts(session.id))
         return
       end
 
@@ -437,16 +436,14 @@ class UnarchiveSessionService
     # Don't fail unarchive
   end
 
-  # Artifacts we declined to restore outlive every reaper: unarchive clears
-  # trash_after, so EmptyTrashJob never revisits this session, and
-  # StaleCloneCleanupJob only sweeps artifacts for sessions that are archived or
-  # long-failed. Name the path in the session log, which is the one surface a
-  # human actually sees, so the directory is findable rather than merely leaked.
+  # For a restore that was undone. Name the path in the session log, which is the one
+  # surface a human actually sees, so the directory is findable rather than merely leaked.
   def note_retained_artifacts(reason, artifacts_path)
     session.logs.create!(
       level: "warning",
       content: "Preserved artifacts were not restored (#{reason}). The clone is the pristine checkout from " \
-               "git; the artifacts are kept at #{artifacts_path} for manual recovery and nothing will reap them."
+               "git; the artifacts are kept at #{artifacts_path} for manual recovery until this session's trash is " \
+               "emptied, or for a day if the session fails."
     )
   rescue => e
     @logger.warn("Failed to record retained artifacts in the session log", error: e.message)

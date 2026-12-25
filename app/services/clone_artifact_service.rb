@@ -250,6 +250,11 @@ class CloneArtifactService
       bundle_status = create_bundle(clone_path, bundle_path, upstream_ref)
       metadata["has_bundle"] = SubprocessStatus.success?(bundle_status) && file_system.exists?(bundle_path)
       @logger.info("Git bundle creation", success: metadata["has_bundle"], path: bundle_path) if metadata["has_bundle"]
+      # git refuses to write an empty bundle, so a failure is only a loss when there was
+      # something to bundle. Success here authorizes deleting the clone.
+      if !metadata["has_bundle"] && commits_ahead?(clone_path, upstream_ref)
+        raise ArtifactError, "git could not bundle the unpushed commits"
+      end
     else
       metadata["has_bundle"] = false
     end
@@ -473,7 +478,7 @@ class CloneArtifactService
   # @return [String] where they are kept
   def set_aside_artifacts(session_id)
     artifacts_dir = artifacts_path_for(session_id)
-    kept_dir = File.join(artifacts_dir, "unrestored-#{Time.current.utc.strftime("%Y%m%dT%H%M%S%6N")}")
+    kept_dir = File.join(artifacts_dir, "#{SET_ASIDE_PREFIX}#{Time.current.utc.strftime("%Y%m%dT%H%M%S%6N")}")
     file_system.mkdir_p(kept_dir)
     current_artifacts(artifacts_dir).each { |path| file_system.rename(path, File.join(kept_dir, File.basename(path))) }
     kept_dir
@@ -498,11 +503,16 @@ class CloneArtifactService
 
   private
 
-  ARTIFACT_FILES = %w[bundle.pack working_tree.patch metadata.json].freeze
-  private_constant :ARTIFACT_FILES
+  SET_ASIDE_PREFIX = "unrestored-"
+  private_constant :SET_ASIDE_PREFIX
 
+  # Everything but the set-aside copies, by exclusion: a git that was killed leaves a
+  # `bundle.pack.lock` behind, and one that survived a cleanup would fail the next bundle.
   def current_artifacts(artifacts_dir)
-    ARTIFACT_FILES.map { |name| File.join(artifacts_dir, name) }.select { |path| file_system.exists?(path) }
+    return [] unless file_system.directory?(artifacts_dir)
+
+    file_system.children(artifacts_dir).reject { |name| name.start_with?(SET_ASIDE_PREFIX) }
+      .map { |name| File.join(artifacts_dir, name) }
   end
 
   # Was the clone deleted out from under us? The disk is the only honest answer,
@@ -741,6 +751,12 @@ class CloneArtifactService
     stdout, _, status = run_git("bundle", "create", "-", range, cwd: clone_path, binmode: true)
     File.binwrite(bundle_path, stdout) if SubprocessStatus.success?(status)
     status
+  end
+
+  # Whether HEAD has commits `upstream_ref` lacks. A git that cannot say counts as yes.
+  def commits_ahead?(clone_path, upstream_ref)
+    count, _, status = run_git("rev-list", "--count", "#{upstream_ref}..HEAD", cwd: clone_path)
+    !SubprocessStatus.success?(status) || count.to_i.positive?
   end
 
   def run_git(*args, cwd:, binmode: false)

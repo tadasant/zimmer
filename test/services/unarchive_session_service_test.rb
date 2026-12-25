@@ -1228,7 +1228,7 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
         "the agent root's subdirectory must survive the restore — air prepare writes into it"
       assert File.exist?(File.join(new_clone_path, subdirectory, "AGENTS.md"))
       assert_equal "initial\n", File.read(File.join(new_clone_path, "README.md"))
-      assert File.directory?(@artifact_service.artifacts_path_for(@session.id)),
+      assert Dir[File.join(@artifact_service.artifacts_path_for(@session.id), "unrestored-*", "working_tree.patch")].any?,
         "artifacts that were not applied must stay on disk for manual recovery"
     end
   end
@@ -1246,8 +1246,8 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       assert result.success?, result.error
       assert File.exist?(File.join(new_clone_path, "tracked_00.rb")), "tracked files must not be deleted"
       assert File.directory?(File.join(new_clone_path, subdirectory))
-      assert File.exist?(File.join(@artifact_service.artifacts_path_for(@session.id), "working_tree.patch")),
-        "the refused patch stays on disk for manual salvage"
+      assert_equal 1, Dir[File.join(@artifact_service.artifacts_path_for(@session.id), "unrestored-*", "working_tree.patch")].size,
+        "the refused patch stays on disk for manual salvage, where no later unarchive replays it"
     end
   end
 
