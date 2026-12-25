@@ -354,7 +354,10 @@ class UnarchiveSessionService
     # applied: it is what "pristine" means for this clone, and a bundle can move
     # HEAD off it.
     pristine_ref = artifact_service.head_sha(clone_path) || "HEAD"
-    apply_result = artifact_service.apply_artifacts(session_id: session.id, clone_path: clone_path)
+    pristine_branch = artifact_service.current_branch(clone_path)
+    apply_result = artifact_service.apply_artifacts(
+      session_id: session.id, clone_path: clone_path, subdirectory: session.subdirectory
+    )
 
     if apply_result.success?
       @logger.info("Applied artifacts",
@@ -375,7 +378,7 @@ class UnarchiveSessionService
           clone_path: clone_path,
           reason: damage
         )
-        reverted = artifact_service.restore_working_tree_to(clone_path, pristine_ref)
+        reverted = artifact_service.restore_working_tree_to(clone_path, pristine_ref, branch: pristine_branch)
         remaining_damage = restore_damage(clone_path, artifact_service)
 
         if !reverted || remaining_damage
@@ -391,22 +394,32 @@ class UnarchiveSessionService
           )
         end
 
-        note_retained_artifacts(damage, artifact_service.artifacts_path_for(session.id))
+        note_retained_artifacts(damage, artifact_service.set_aside_artifacts(session.id))
         return
       end
 
       # A refused patch is corruption we declined to replay, not work we
       # applied. Keep it on disk rather than deleting the only copy.
       if apply_result.refused_working_tree?
-        note_retained_artifacts("the preserved patch is a mass deletion of tracked files",
-          artifact_service.artifacts_path_for(session.id))
+        reasons = [ "the preserved patch is a mass deletion of tracked files", *apply_result.unrestored ]
+        note_partly_restored_artifacts(reasons, artifact_service.set_aside_artifacts(session.id))
+        return
+      end
+
+      # Part of the work is not in the clone, so the artifacts are the only copy of it.
+      if apply_result.unrestored.any?
+        @logger.warn("Some preserved artifacts were not applied, keeping them on disk",
+          session_id: session.id,
+          unrestored: apply_result.unrestored
+        )
+        note_partly_restored_artifacts(apply_result.unrestored, artifact_service.set_aside_artifacts(session.id))
         return
       end
 
       # Clean up artifacts now that they've been successfully applied.
       # Without this, artifacts would be orphaned on disk since unarchive
       # clears trash_after, so EmptyTrashJob would never find this session.
-      artifact_service.cleanup_artifacts(session.id)
+      artifact_service.discard_applied_artifacts(session.id)
       session.remove_metadata!("artifacts_path") if session.metadata&.dig("artifacts_path").present?
     else
       @logger.warn("Failed to apply some artifacts, keeping on disk for manual recovery",
@@ -415,25 +428,39 @@ class UnarchiveSessionService
       )
       # Don't fail unarchive — a clean clone is better than failing entirely.
       # Keep artifacts on disk so they can be manually recovered if needed.
+      note_partly_restored_artifacts([ apply_result.error ], artifact_service.set_aside_artifacts(session.id))
     end
   rescue => e
     @logger.warn("Error applying preserved artifacts", error: e.message)
+    note_partly_restored_artifacts([ e.message ], artifact_service.artifacts_path_for(session.id)) if artifact_service
     # Don't fail unarchive
   end
 
-  # Artifacts we declined to restore outlive every reaper: unarchive clears
-  # trash_after, so EmptyTrashJob never revisits this session, and
-  # StaleCloneCleanupJob only sweeps artifacts for sessions that are archived or
-  # long-failed. Name the path in the session log, which is the one surface a
-  # human actually sees, so the directory is findable rather than merely leaked.
+  # For a restore that was undone. Name the path in the session log, which is the one
+  # surface a human actually sees, so the directory is findable rather than merely leaked.
   def note_retained_artifacts(reason, artifacts_path)
     session.logs.create!(
       level: "warning",
       content: "Preserved artifacts were not restored (#{reason}). The clone is the pristine checkout from " \
-               "git; the artifacts are kept at #{artifacts_path} for manual recovery and nothing will reap them."
+               "git; the artifacts are kept at #{artifacts_path} for manual recovery until this session's trash is " \
+               "emptied, or for a day if the session fails."
     )
   rescue => e
     @logger.warn("Failed to record retained artifacts in the session log", error: e.message)
+  end
+
+  # The sibling of #note_retained_artifacts for a clone that was left as the restore made
+  # it: what did apply is in it. Names when the copy goes: EmptyTrashJob deletes it at the
+  # trash deadline, and StaleCloneCleanupJob a day after the session fails.
+  def note_partly_restored_artifacts(reasons, artifacts_path)
+    session.logs.create!(
+      level: "warning",
+      content: "Not all of this session's unpushed work was restored: #{reasons.join("; ")}. " \
+               "The preserved copy is kept at #{artifacts_path} until this session's trash is emptied, or for " \
+               "a day if the session fails."
+    )
+  rescue => e
+    @logger.warn("Failed to record partly restored artifacts in the session log", error: e.message)
   end
 
   # Did restoring the artifacts damage the clone rather than restore it?
