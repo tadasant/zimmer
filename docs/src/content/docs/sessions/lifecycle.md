@@ -861,7 +861,7 @@ than from a raw transcript read.
 Two properties keep it exactly-once in both directions:
 
 - **The marker is not cleared by the read.** The follow-up arm of `AgentSessionJob#perform`
-  consumes it — moving it to `active_follow_up_prompt` just before it spawns — so the prompt
+  consumes it — moving it to `active_follow_up_prompt` before it sets the turn up — so the prompt
   survives an enqueue that then fails. `STALE_RETRY_METADATA_KEYS`, which every recovery claim
   clears, deliberately does not list it: an undelivered prompt is not retry state.
 - **Whoever takes custody drops it.** [`Sessions::RequeueSkippedPrompt`](/sessions/spawning/#standing-down-does-not-throw-the-prompt-away)
@@ -889,10 +889,17 @@ The interrupt path is the same loss reached from the other side, and `AgentSessi
 `#preserve_interrupted_prompt` closes it: when `handle_interrupt_error` throws a job away and
 recovery-pauses the session, the prompt that job was carrying is handed back to the row first, so
 the resume that follows delivers it. It refuses in five cases — no prompt, a nudge, a prompt already
-handed to the runtime (`active_follow_up_prompt` contains it, so re-stamping would *replay* a
-message the agent already acted on), an earlier undelivered prompt already in the slot, and a copy
+handed to the runtime (`active_follow_up_prompt` starts with it *and* an agent was started since this
+execution began, so re-stamping would *replay* a message the agent already acted on), an earlier undelivered prompt already in the slot, and a copy
 already in the queue — and every refusal is written to the session's timeline with the prompt text,
 because a drop that is written down is not this bug.
+
+The spawn half of that test matters. The prompt moves to `active_follow_up_prompt` before the clone
+check, the AIR prepare and the boot-task wait, so a worker killed in between leaves it there with no
+agent ever started. `turn_spawned_at` being no older than `job_started_at` is what says one was. The
+same evidence decides whether a `waiting` session with a wake armed is asleep: if the interrupted job
+was carrying a message no agent was started on, its turn was cut off, and recovery delivers it rather
+than leaving the session to its wake.
 
 ### `resume` — `waiting | needs_input | failed → waiting`
 

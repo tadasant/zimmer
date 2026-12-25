@@ -3770,6 +3770,12 @@ class AgentSessionJob < ApplicationJob
     # execute_pending_sleep clears `pending_sleep` once `sleep!` succeeds and
     # writes no `paused_by`. The armed-wake query is the only signal there is.
     #
+    # It has one false positive. A follow-up keeps the session's wakes armed, so a
+    # session whose follow-up was still being set up when the worker died is in
+    # `waiting` with a wake armed too, and it is not asleep: its turn was cut off.
+    # Standing down there would drop the message, so an armed wake only counts when
+    # this job is not still holding a prompt no agent was started on.
+    #
     # A session dormant in the spot queue is case 2 as well and needs its own
     # signal, because it deliberately arms nothing: SpotSessionPause's record is
     # what says "asleep on purpose, waiting on the gate". Recovering one would
@@ -3809,8 +3815,9 @@ class AgentSessionJob < ApplicationJob
       if session.session_id.blank?
         requeue_interrupted_start(session)
         return
-      elsif session.awaiting_scheduled_wake? || SpotSessionHold.held?(session) ||
-            SpotSessionPause.paused?(session) || AuthOutageParkService.parked?(session)
+      elsif (session.awaiting_scheduled_wake? && !carrying_undelivered_prompt?(session)) ||
+            SpotSessionHold.held?(session) || SpotSessionPause.paused?(session) ||
+            AuthOutageParkService.parked?(session)
         stand_down_for_dormant_session(session)
         return
       end
@@ -3876,12 +3883,12 @@ class AgentSessionJob < ApplicationJob
   #    HEARTBEAT so the *next* SYSTEM_RECOVERY delivers it is a no-op with extra
   #    steps. Same carve-out `RequeueSkippedPrompt` makes first, and for the same
   #    reason.
-  # 3. **Already handed to the runtime.** The follow-up arm moves this turn's
-  #    prompt from `pending_follow_up_prompt` to `active_follow_up_prompt` just
-  #    before it spawns, so an `active_follow_up_prompt` that STARTS WITH this
-  #    prompt means the original execution got that far and the agent has it.
-  #    Stamping then would replay a message the session already acted on — the
-  #    opposite failure, and just as silent (#1009).
+  # 3. **Already handed to the runtime** (#prompt_reached_runtime?). The follow-up
+  #    arm put this prompt in `active_follow_up_prompt` AND an agent was started
+  #    after this execution began, so the agent has it. Stamping then would replay a
+  #    message the session already acted on — the opposite failure, and just as
+  #    silent (#1009). The slot alone is not evidence: it is written before setup,
+  #    so a worker killed during setup leaves it behind with nothing started.
   #
   #    `start_with?` rather than equality or containment, and the choice is
   #    load-bearing in both directions. Equality would miss the ordinary case:
@@ -3934,11 +3941,7 @@ class AgentSessionJob < ApplicationJob
 
     metadata = session.metadata || {}
 
-    active = metadata["active_follow_up_prompt"].to_s
-    # Against the prompt as delivered: #build_prompt_with_goal runs it through
-    # TurnSource.finalize, which leaves a tagged prompt alone but rewrites a
-    # lookalike in an untagged one.
-    return :already_delivered if active.present? && active.start_with?(TurnSource.finalize(prompt))
+    return :already_delivered if prompt_reached_runtime?(session, prompt)
 
     held = metadata["pending_follow_up_prompt"]
     if held.present?
@@ -3973,6 +3976,39 @@ class AgentSessionJob < ApplicationJob
       "#{e.class}: #{e.message}"
     )
     :failed
+  end
+
+  # Whether the interrupted execution got as far as starting an agent on `prompt`.
+  #
+  # Two facts, and neither is enough alone. `active_follow_up_prompt` says which
+  # prompt the newest turn is for, but the follow-up arm writes it at the top of
+  # its setup: the clone check, the AIR prepare and the boot-task wait all come
+  # after it, so a worker killed there leaves the prompt in that slot with no agent
+  # ever started. `turn_spawned_at` says an agent was started, but nothing clears
+  # it, so on its own it may be an earlier turn's. It is this turn's only when it is
+  # no older than the `job_started_at` this execution wrote on its way in.
+  #
+  # @return [Boolean]
+  def prompt_reached_runtime?(session, prompt)
+    metadata = session.metadata || {}
+
+    active = metadata["active_follow_up_prompt"].to_s
+    # Against the prompt as delivered: #build_prompt_with_goal runs it through
+    # TurnSource.finalize, which leaves a tagged prompt alone but rewrites a
+    # lookalike in an untagged one.
+    return false unless active.present? && active.start_with?(TurnSource.finalize(prompt))
+
+    spawned_at = metadata[Sessions::LiveTurn::SPAWNED_AT]
+    started_at = metadata["job_started_at"]
+    spawned_at.present? && started_at.present? && Time.iso8601(spawned_at) >= Time.iso8601(started_at)
+  end
+
+  # Whether this interrupted job was carrying a real message that no agent was
+  # started on. A nudge does not count: nobody is waiting for one to be read.
+  def carrying_undelivered_prompt?(session)
+    prompt = arguments[1]
+    prompt.is_a?(String) && prompt.present? && !AutomatedPrompts.nudge?(prompt) &&
+      !prompt_reached_runtime?(session, prompt)
   end
 
   # Say on the session's own timeline why an interrupted prompt was not stamped.
