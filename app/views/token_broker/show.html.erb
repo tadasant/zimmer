@@ -139,8 +139,11 @@
 
             <div class="px-4 py-3 bg-gray-50 border-t border-gray-200 flex flex-wrap gap-2">
               <% if @identity_enabled && !server[:unreadable] %>
+                <%# Turbo is off because connect redirects off-site to the consent screen, or
+                    renders the paste-back page. Turbo's fetch can follow neither, and shows nothing. %>
                 <%= button_to (grant ? "Reconnect" : "Connect"), connect_token_broker_path,
                       params: { authorization_server: server[:origin] },
+                      form: { data: { turbo: false } },
                       class: "inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700" %>
               <% end %>
               <% if grant %>
