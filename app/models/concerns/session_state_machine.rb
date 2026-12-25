@@ -545,7 +545,7 @@ module SessionStateMachine
           # itself waiting on. An archive is a rest like any other, so a group
           # held across a turn is retired here rather than lingering as enabled
           # rows against a session nobody will follow up into.
-          retire_held_wake_triggers
+          retire_held_wake_triggers(because: "this session was archived")
           set_trash_expiry
           # Same reasoning as on `fail`: a session trashed straight from
           # `needs_input` is one nobody comes back to, and the trash bookkeeping
@@ -2516,16 +2516,7 @@ module SessionStateMachine
       )
     end
 
-    cancelled = conditions.map(&:trigger).uniq
-    # Savepointed: this runs inside the resume's transaction, and a failed insert
-    # would otherwise abort the resume itself.
-    self.class.transaction(requires_new: true) do
-      logs.create!(
-        content: "Cancelled #{cancelled.size} pending wake-up(s), because this resume takes the session over " \
-          "rather than adding to its wait: #{cancelled.map(&:wake_description).join('; ')}",
-        level: "info"
-      )
-    end
+    log_cancelled_wakes(conditions.map(&:trigger).uniq)
   rescue => e
     # Don't raise — trigger bookkeeping failures shouldn't block the resume. But
     # do alert: on the cancel branch an uncancelled one-time wake stays armed and
@@ -2538,6 +2529,21 @@ module SessionStateMachine
     # keeps it but is left sitting in the human action queue for the whole of a wait
     # nobody has to act on (#1212).
     report_swallowed_side_effect(__method__, e, alert: true)
+  end
+
+  # Savepointed: this runs inside the resume's transaction, where a failed insert
+  # would abort the resume. Rescued here because the wakes are cancelled by now, so
+  # the caller's alert about an uncancelled one would be wrong.
+  def log_cancelled_wakes(triggers)
+    self.class.transaction(requires_new: true) do
+      logs.create!(
+        content: "Cancelled #{triggers.size} pending wake-up(s): this resume replaces the wait they belonged " \
+          "to. #{triggers.map(&:wake_description).join('; ')}",
+        level: "info"
+      )
+    end
+  rescue => e
+    report_swallowed_side_effect(__method__, e, alert: false)
   end
 
   # Leave a system-recovered session's wake-ups armed, and put it back to sleep
@@ -2734,7 +2740,9 @@ module SessionStateMachine
     kept, held = held.partition do |condition|
       condition.trigger_id != waking_trigger.id && !waking_trigger.shares_wait_with?(condition.trigger)
     end
-    if kept.any? { |condition| self.class.one_time_wake_pending?(condition) } && !handed_back_to_human?
+    # Only a schedule backs that sleep: a kept watcher stays armed, but may never
+    # fire (#648).
+    if kept.any? { |condition| condition.one_time_schedule? && self.class.one_time_wake_pending?(condition) } && !handed_back_to_human?
       merge_metadata!(Sessions::StopRecord.pending_sleep(Sessions::StopRecord::SCHEDULED_WAKE))
     end
 
@@ -2777,7 +2785,7 @@ module SessionStateMachine
   # session that stays failed lingers: it clears as its conditions spend, on the
   # deliberate resume of a restart, or when the session is archived, and
   # CleanupStaleTriggersJob collects it once every one-shot is consumed.
-  def retire_held_wake_triggers
+  def retire_held_wake_triggers(because: "the turn that wake started has ended")
     held = Trigger.where(last_session_id: id, reuse_session: true)
                   .where.not(wake_held_at: nil)
                   .where.not(status: "failed")
@@ -2785,7 +2793,7 @@ module SessionStateMachine
     return if ids.empty?
 
     Trigger.where(id: ids).find_each do |trigger|
-      trigger.wake_removal_reason = "it belonged to the same wait as a wake that fired, and the turn that wake started has ended"
+      trigger.wake_removal_reason = "it belonged to the same wait as a wake that fired, and #{because}"
       trigger.destroy
     end
     Rails.logger.info(

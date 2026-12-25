@@ -694,4 +694,71 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
     line = requester.logs.where("content LIKE ?", "Cancelled 1 pending wake-up(s)%").sole.content
     assert_includes line, "trigger ##{wake.id}"
   end
+
+  test "a watcher that fired is not recorded as removed when the turn archives its child" do
+    requester = requester_session
+    child = child_session
+    watcher = watcher_for(requester, child)
+    watcher.trigger_conditions.find { |c| c.ao_event_name == "session_archived" }.destroy!
+    child_reaches_needs_input!(child)
+    requester.reload.start!
+
+    child.reload.archive!
+
+    assert_not Trigger.exists?(watcher.id), "precondition: the archive collected the watcher"
+    assert_empty removal_lines(requester, watcher)
+  end
+
+  test "a wake whose fire is queued but not yet stamped is not recorded as removed" do
+    requester = requester_mid_turn
+    child = child_session
+    watcher = watcher_for(requester, child)
+    # The fire without the firing job's own bookkeeping, which comes after it.
+    watcher.reload.create_session!(prompt: "Child #{child.id} changed state.")
+
+    requester.reload.pause!
+
+    assert_not Trigger.exists?(watcher.id)
+    assert_empty removal_lines(requester, watcher)
+  end
+
+  test "a disabled wake is neither listed nor retired by a sibling's fire" do
+    requester = requester_session
+    child = child_session
+    watcher = watcher_for(requester, child)
+    deadline = deadline_for(requester)
+    deadline.update!(status: "disabled")
+
+    assert_nil watcher.reload.wake_group_notice
+    child_reaches_needs_input!(child)
+    requester.reload.start!
+    requester.pause!
+
+    assert Trigger.exists?(deadline.id), "somebody switched it off; it is theirs to delete"
+  end
+
+  test "a held watcher's fire does not put the session to sleep on another watcher alone" do
+    requester = requester_session
+    stale = watcher_for(requester, child = child_session)
+    stale.update_columns(wake_held_at: Time.current)
+    other = watcher_for(requester, child_session)
+    requester.reload.update_columns(status: Session.statuses[:needs_input])
+
+    child_reaches_needs_input!(child)
+    requester.reload.start!
+    requester.pause!
+
+    assert Trigger.exists?(other.id), "the other watcher stays armed"
+    assert requester.reload.needs_input?, "a watcher may never fire, so it does not back a sleep"
+  end
+
+  test "a wake is still deleted when its timeline line cannot be written" do
+    requester = requester_session
+    wake = Trigger.find(deadline_for(requester).id)
+    wake.stubs(:wake_description).raises(ActiveRecord::StatementInvalid, "boom")
+
+    wake.destroy!
+
+    assert_not Trigger.exists?(wake.id)
+  end
 end

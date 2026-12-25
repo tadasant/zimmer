@@ -1483,6 +1483,11 @@ class Trigger < ApplicationRecord
   # A later `wake_me_up_later` the requester armed for something else stays armed
   # and unmarked, so the retirement at the end of the woken turn cannot reach it
   # (https://github.com/tadasant/zimmer/issues/1325).
+  #
+  # Safe to call twice for one fire, and it is: the resume or the queue branch
+  # holds the group under the requester's lock, then the firing job calls this. By
+  # then this wake is held itself, so the second call re-stamps the same rows and
+  # cannot reach a wake the woken turn has armed since.
   def hold_wake_group!
     return 0 unless one_time_reuse_trigger?
     return 0 if last_session_id.blank?
@@ -1539,17 +1544,17 @@ class Trigger < ApplicationRecord
   end
 
   # The other one-time wakes aimed at this wake's requester, split by whether
-  # this wake firing retires them. `failed` rows are in neither list: they are
-  # not armed, and they are the user's to clear (see #hold_wake_group!).
+  # this wake firing retires them. Only `enabled` rows are in either list. A
+  # `failed` one is the user's to clear (see #hold_wake_group!), and a `disabled`
+  # one was switched off by somebody and cannot fire into a later wait.
   #
   # @return [Array(Array<Trigger>, Array<Trigger>)] [held, kept]
   def partition_wake_siblings
     return [ [], [] ] unless one_time_reuse_trigger? && last_session_id.present?
 
     Trigger
-      .where(last_session_id: last_session_id, reuse_session: true)
+      .where(last_session_id: last_session_id, reuse_session: true, status: "enabled")
       .where.not(id: id)
-      .where.not(status: "failed")
       .includes(:trigger_conditions)
       .to_a
       .select(&:one_time_reuse_trigger?)
@@ -1581,7 +1586,7 @@ class Trigger < ApplicationRecord
   # untouched.
   def wake_group_notice(queued: false)
     held, kept = partition_wake_siblings
-    kept = kept.select { |sibling| sibling.status == "enabled" && sibling.trigger_conditions.any? { |c| c.last_triggered_at.nil? } }
+    kept = kept.select { |sibling| sibling.trigger_conditions.any? { |c| c.last_triggered_at.nil? } }
     return nil if held.empty? && kept.empty?
 
     lines = [ "---", "Zimmer: what this wake did to your other wake-ups." ]
@@ -1653,10 +1658,13 @@ class Trigger < ApplicationRecord
   #
   # A callback rather than a line at each call site, so a deleter cannot forget
   # it: a missing wake makes no noise, and the Rails log's INFO lines do not leave
-  # the production box. A wake any of whose conditions fired did its job, and says
-  # nothing here.
+  # the production box. A wake that fired did its job, and says nothing here. Both
+  # halves of "fired" are read from the database: #follow_up_session! stamps the
+  # trigger before the firing job stamps the condition, and the fired condition of
+  # a multi-event watcher can be gone while the row lives on.
   def record_unfired_wake_removal
     return unless one_time_reuse_trigger? && last_session
+    return if Trigger.where(id: id).pick(:last_triggered_at)
     return if TriggerCondition.where(trigger_id: id).where.not(last_triggered_at: nil).exists?
 
     self.class.transaction(requires_new: true) do

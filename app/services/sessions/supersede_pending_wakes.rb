@@ -34,7 +34,7 @@ module Sessions
       return [] if candidates.empty?
 
       destroyed = candidates.map do |trigger|
-        trigger.wake_removal_reason = "superseded (#{note})"
+        trigger.wake_removal_reason = "superseded by #{note}"
         trigger.destroy!
         trigger.id
       end

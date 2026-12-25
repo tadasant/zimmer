@@ -3601,13 +3601,15 @@ not affected". That turn hit the quota wall. Two hours later the watched session
 watcher fired into a busy session with a message queued, and its prompt was absorbed as a duplicate.
 The fire still held both later wakes, and the next pause destroyed them.
 
-**A wake that goes without firing says so.** Destroying a one-time wake none of whose conditions fired
+**Destroying an unfired wake says so.** Destroying a one-time wake that never fired
 writes `Wake-up removed before it fired: …` on the timeline of the session it was aimed at, with the
 trigger id, what it was waiting for and why it went (`Trigger#record_unfired_wake_removal`). It is a
 model callback, so it covers every path that destroys the row: retirement, `rest_in_needs_input` with
 `cancel_wakes`, a spot-queue park, `CleanupStaleTriggersJob`, and a delete from the web UI, the API or
 MCP. A takeover does not destroy the row, so it writes its own line, `Cancelled N pending wake-up(s)`,
-naming each one.
+naming each one. Three cases close a condition without either line: a follow-up closing a watcher
+whose session is archived or gone, the one-shot half of a trigger that also does recurring work, and a
+fire aimed at a `failed` session, which takes no prompt.
 
 **The woken turn is told.** A watcher paired with a time wake looks the same whether it is that
 wake's backstop pair or an unrelated wait, so the rule above cannot keep every independent wake.
