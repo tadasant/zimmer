@@ -3160,7 +3160,7 @@ too, because it is what the agent reads closest to the work:
 > final message will not be seen.
 
 Every session has that action, on the `zimmer` server if it was given the full one and otherwise on
-`zimmer-self-session`. The system prompt section names the one it has.
+`zimmer-self-session`. The system prompt section says so.
 :::
 
 A session stays open when any of these is true (`Sessions::ArchiveWhenDone`):

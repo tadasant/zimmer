@@ -48,7 +48,7 @@ class SelfSessionInjector
   #   the entry in the runtime's native format.
   # @return [String, nil] the injected entry name, or nil if injection was skipped.
   def inject!(existing_servers:, session_id: nil)
-    return nil if self_session_capable_present?(existing_servers)
+    return nil if self_session_capable_present?(existing_servers, session_id: session_id)
 
     yield(SELF_SESSION_SERVER_NAME, endpoint_url(tool_groups: "self_session", session_id: session_id), headers)
     SELF_SESSION_SERVER_NAME
@@ -62,7 +62,7 @@ class SelfSessionInjector
   # An entry that scopes itself to a group set covers self-session only if
   # self_session is among those groups — and either way only if it really serves the
   # surface (.covers_self_session?).
-  def self_session_capable_present?(existing_servers)
+  def self_session_capable_present?(existing_servers, session_id: nil)
     existing_servers.any? do |server|
       name = server[:name].to_s
       next false if name == SELF_SESSION_SERVER_NAME
@@ -73,26 +73,33 @@ class SelfSessionInjector
       # surface.
       next false if server[:url].blank?
 
-      self.class.covers_self_session?(server[:url])
+      self.class.covers_self_session?(server[:url], session_id: session_id)
     end
   end
 
   # Whether the endpoint at +url+ gives a session what the injected entry would: the
   # self_session group, with the action that keeps it open for a human.
   #
-  # Asked of Mcp::Context, which is what answers the session's own requests, because the
-  # group's name alone has been wrong twice over. `live_mode` beside it swaps in an
-  # `action_session` without the action. And where some roots run without built-in tools, an
-  # entry whose URL names no calling session is served none of the group.
-  def self.covers_self_session?(url)
+  # Asked of Mcp::Context, which is what answers the session's own requests, rather than
+  # read off the group's name: `live_mode` beside it swaps in an `action_session` without
+  # the action.
+  #
+  # Never raises, because it runs at every session start. A failure answers no, which costs
+  # the session a second Zimmer server; yes could leave it with none.
+  #
+  # @param session_id [Integer, nil] the session the config is for, which
+  #   RuntimeConfigPostProcessor stamps onto the entry after this is asked
+  def self.covers_self_session?(url, session_id: nil)
     groups = tool_groups_in(url)
     return false unless groups.empty? || groups.include?("self_session")
 
-    context = Mcp::Context.new(tool_groups: groups, session_id: query_of(url)["session_id"], base_url: url)
-    return false if groups.any? && context.self_session_scope == :closed
-
+    context = Mcp::Context.new(tool_groups: groups, session_id: session_id, base_url: url)
     action_session = context.callable_tools.find { |tool| tool.tool_name == "action_session" }
     action_session.present? && action_session::ACTIONS.include?("rest_in_needs_input")
+  rescue StandardError => e
+    Rails.logger.error("[SelfSessionInjector] Could not tell what a Zimmer MCP entry serves (#{e.class}: #{e.message}); " \
+                       "injecting the self-session server beside it")
+    false
   end
 
   # Zimmer's own MCP entries are identified by name — `zimmer` (injected
@@ -113,15 +120,13 @@ class SelfSessionInjector
   # the full surface (that is also what a URL-less entry reports, which only
   # happens for a malformed Zimmer entry).
   def self.tool_groups_in(url)
-    query_of(url)["tool_groups"].to_s.split(",").map(&:strip).reject(&:empty?)
-  end
+    return [] if url.blank?
 
-  def self.query_of(url)
-    url.blank? ? {} : Rack::Utils.parse_query(URI.parse(url.to_s).query)
+    query = URI.parse(url.to_s).query
+    Rack::Utils.parse_query(query)["tool_groups"].to_s.split(",").map(&:strip).reject(&:empty?)
   rescue URI::InvalidURIError
-    {}
+    []
   end
-  private_class_method :query_of
 
   def zimmer_server_name?(name)
     self.class.zimmer_server_name?(name)

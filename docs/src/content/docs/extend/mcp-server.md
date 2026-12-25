@@ -231,15 +231,13 @@ pointed at the instance that is running the session:
 | `zimmer-browser-page` | A session that has a browser link, which is one the [browser extension's interactive mode](/extend/browser-extension/#interactive-mode) started | `<instance>/mcp?tool_groups=browser_page` |
 
 The `zimmer` entry is full-surface, which is why it *does* cover the self-session surface — a parent
-root gets one server, not two. A catalog entry you select yourself (`zimmer`, `zimmer-sessions`,
-`zimmer-self-session` in `mcp.json`) that is full-surface suppresses the injection the same way.
+root gets one server, not two. A full-surface catalog entry you select yourself (`zimmer` in
+`mcp.json`) suppresses the injection the same way.
 
 An entry suppresses it only if it really serves the surface, `rest_in_needs_input` included
 (`SelfSessionInjector.covers_self_session?`), because a session with
 [archive when done](/sessions/triggers/#archive-when-done) on has no other way to stay open for a human.
-So `?tool_groups=self_session,live_mode`, whose `action_session` is Live Mode's, does not. Nor does an
-entry scoped to `self_session` that names no calling session, on a deployment where some roots
-[run without built-in tools](#on-a-root-without-built-in-tools): it is served none of the group.
+So `?tool_groups=self_session,live_mode`, whose `action_session` is Live Mode's, does not.
 
 Both injections are defensive about a name collision. If the catalog already supplies a `zimmer`
 entry, the subagent injection leaves it alone rather than overwriting it — the two are the same URL

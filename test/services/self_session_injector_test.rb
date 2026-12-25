@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class SelfSessionInjectorTest < ActiveSupport::TestCase
   test "endpoint_url points at this instance's native MCP endpoint, with scoping" do
@@ -56,6 +57,17 @@ class SelfSessionInjectorTest < ActiveSupport::TestCase
     refute injector.self_session_capable_present?(
       [ { name: "zimmer-legacy", url: nil } ]
     )
+  end
+
+  test "an entry whose action_session cannot hand back to a human does not cover the surface" do
+    refute SelfSessionInjector.new(env: "test").self_session_capable_present?(
+      [ { name: "zimmer-live", url: "http://localhost:3000/mcp?tool_groups=live_mode,self_session" } ]
+    )
+  end
+
+  test "a failure to read what an entry serves injects rather than raising" do
+    Mcp::Context.stubs(:new).raises(RuntimeError, "boom")
+    refute SelfSessionInjector.covers_self_session?("http://localhost:3000/mcp")
   end
 
   test "inject! yields the native self-session entry when nothing covers the surface" do

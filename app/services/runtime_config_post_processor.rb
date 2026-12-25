@@ -871,7 +871,9 @@ class RuntimeConfigPostProcessor
   # stamped with the WRONG session's id hands over that session's exemption.
   #
   # An entry that already names a session is left alone rather than overwritten, so
-  # a deliberately hand-pointed entry keeps pointing where it was aimed. That is
+  # a deliberately hand-pointed entry keeps pointing where it was aimed — unless the
+  # session it names is the one this session was forked from: that stamp came along in
+  # the clone, and would have the fork speak for its source. That is
   # also why a config generated for the wrong session cannot be repaired by
   # regenerating it, and why ForkSessionService prepares a fork's config for the
   # fork rather than for its source.
@@ -895,7 +897,8 @@ class RuntimeConfigPostProcessor
   def with_session_id(url, session_id)
     uri = URI.parse(url.to_s)
     query = Rack::Utils.parse_query(uri.query)
-    return url if query["session_id"].present?
+    stamped = query["session_id"].presence
+    return url if stamped && stamped != session.metadata&.dig("forked_from_session_id").to_s
 
     query["session_id"] = session_id.to_s
     uri.query = Rack::Utils.build_query(query)

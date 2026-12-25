@@ -2626,7 +2626,7 @@ module SessionStateMachine
   # `needs_input`, where the operator can see it (#1172).
   #
   # A session that genuinely does need the human says so with `action_session`
-  # `rest_in_needs_input` on the self-session server (Sessions::RestInNeedsInput):
+  # `rest_in_needs_input` on its Zimmer MCP server (Sessions::RestInNeedsInput):
   # it drops this re-sleep intent, so the turn ends in `needs_input` with the
   # wakes still armed — or cancelled too, with `cancel_wakes`. The alternative a
   # session holding only `zimmer-self-session` otherwise reaches for is a short

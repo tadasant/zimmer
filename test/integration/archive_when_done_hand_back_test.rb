@@ -3,26 +3,28 @@
 require "test_helper"
 
 # A session its trigger archives when it is done can always stay open for a human, whichever
-# Zimmer MCP servers it was given. Driven as the session's client would: the servers in its
-# config, the tools they list over POST /mcp, the call, and then the end of the turn.
+# Zimmer MCP servers it was given. Driven as the session's client would: the config Zimmer
+# writes for it, the tools those servers list over POST /mcp, the call, and the end of the turn.
 class ArchiveWhenDoneHandBackTest < ActionDispatch::IntegrationTest
   ROOTS = NoBuiltinTools::ROOTS
   URL = "http://localhost:3000/mcp"
 
-  # What the session was given => the server its hand-back goes through.
+  # What the session was given => the Zimmer servers its config ends up with.
   SERVERS = {
-    "nothing" => [ {}, "zimmer-self-session" ],
-    "the full server" => [ { "zimmer" => URL }, "zimmer" ],
-    "the full server, fenced to some roots" => [ { "zimmer" => "#{URL}?allowed_agent_roots=zimmer" }, "zimmer" ],
-    "a sessions-only server" => [ { "zimmer-sessions" => "#{URL}?tool_groups=sessions" }, "zimmer-self-session" ],
-    "sessions and self_session on one server" => [ { "zimmer-both" => "#{URL}?tool_groups=sessions,self_session" }, nil ],
-    "self_session under Live Mode's narrower tools" => [ { "zimmer-live" => "#{URL}?tool_groups=live_mode,self_session" }, "zimmer-self-session" ],
-    "self_session under another name" => [ { "zimmer-mine" => "#{URL}?tool_groups=self_session" }, nil ]
+    "nothing" => [ {}, %w[zimmer-self-session] ],
+    "the full server" => [ { "zimmer" => URL }, %w[zimmer] ],
+    "the full server, fenced to some roots" => [ { "zimmer" => "#{URL}?allowed_agent_roots=zimmer" }, %w[zimmer] ],
+    "a sessions-only server" => [ { "zimmer-sessions" => "#{URL}?tool_groups=sessions" }, %w[zimmer-sessions zimmer-self-session] ],
+    "sessions and self_session on one server" => [ { "zimmer-both" => "#{URL}?tool_groups=sessions,self_session" }, %w[zimmer-both] ],
+    "self_session under Live Mode's narrower tools" => [ { "zimmer-live" => "#{URL}?tool_groups=live_mode,self_session" }, %w[zimmer-live zimmer-self-session] ],
+    "self_session under another name" => [ { "zimmer-mine" => "#{URL}?tool_groups=self_session" }, %w[zimmer-mine] ]
   }.freeze
 
   setup do
-    @saved = ENV.to_h.slice("API_KEYS", ROOTS)
+    @saved = ENV.to_h.slice("API_KEYS", "ZIMMER_LOCAL_BASE_URL", ROOTS)
     ENV["API_KEYS"] = "hand_back_test_key"
+    ENV.delete("ZIMMER_LOCAL_BASE_URL")
+    @clone = Dir.mktmpdir
     @trigger = triggers(:enabled_slack_trigger)
     @trigger.update!(archive_when_done: true)
     @session = @trigger.create_session!(prompt: "Do the nightly job")
@@ -31,22 +33,24 @@ class ArchiveWhenDoneHandBackTest < ActionDispatch::IntegrationTest
     }.to_json)
   end
 
-  teardown { [ "API_KEYS", ROOTS ].each { |key| ENV[key] = @saved[key] } }
+  teardown do
+    [ "API_KEYS", "ZIMMER_LOCAL_BASE_URL", ROOTS ].each { |key| ENV[key] = @saved[key] }
+    FileUtils.rm_rf(@clone)
+  end
 
-  # With and without a root that runs without built-in tools, which withholds the
-  # self_session group from a connection that names no session.
+  # With and without a root that runs without built-in tools, which decides what the
+  # self_session group is worth on each connection.
   [ nil, "general-agent" ].each do |confined_root|
     SERVERS.each do |given, (servers, expected)|
       test "a session given #{given} hands back and is not archived#{" where #{confined_root} runs without built-in tools" if confined_root}" do
         ENV[ROOTS] = confined_root
 
-        held = servers.dup
-        SelfSessionInjector.new.inject!(existing_servers: servers.map { |name, url| { name: name, url: url } }, session_id: @session.id) do |name, url, _|
-          held[name] = url
-        end
+        held = nil
+        # Twice: a later turn prepares the config again over the one already in the clone.
+        2.times { held = write_config(servers) }
+        assert_equal expected.sort, held.keys.sort
         offering = held.select { |_, url| hand_back_offered?(url) }.keys
         assert offering.any?, "none of #{held.keys} offers rest_in_needs_input"
-        assert_includes offering, expected if expected
 
         result = rpc(held.fetch(offering.first), "tools/call", name: "action_session",
                      arguments: { action: "rest_in_needs_input", session_id: @session.id })["result"]
@@ -74,21 +78,45 @@ class ArchiveWhenDoneHandBackTest < ActionDispatch::IntegrationTest
     assert_not other.reload.handed_back_to_human?
   end
 
-  # What the prompt says has to be a server the session holds.
-  {
-    [ "zimmer" ] => "zimmer", [] => "zimmer-self-session", [ "zimmer-sessions" ] => "zimmer-self-session"
-  }.each do |given, named|
-    test "the system prompt of a session given #{given.presence || 'nothing'} names #{named}" do
-      injected = given.include?("zimmer") ? [] : [ "zimmer-self-session" ]
-      @session.update_columns(mcp_servers: given, custom_metadata: { "injected_mcp_servers" => injected })
-      prompt = OrchestratorSystemPromptBuilder.build(session: @session.reload)
+  test "a root whose injected full server covers the surface can hand back through it" do
+    @session.merge_metadata!("agent_root_key" => "catalog-management") # declares default_subagent_roots
+    held = write_config({})
+    assert_equal %w[zimmer], held.keys
+    assert hand_back_offered?(held["zimmer"])
+  end
 
-      assert_includes prompt, "call `action_session` on the `#{named}` MCP server with `\"action\": \"rest_in_needs_input\"` and `\"session_id\": #{@session.id}`"
-      assert_includes @session.all_mcp_servers, named
-    end
+  test "a fork's config, copied from its source, speaks for the fork" do
+    source = sessions(:running)
+    @session.merge_metadata!("forked_from_session_id" => source.id)
+    held = write_config("zimmer" => "#{URL}?session_id=#{source.id}")
+    result = rpc(held["zimmer"], "tools/call", name: "action_session",
+                 arguments: { action: "rest_in_needs_input", session_id: @session.id })["result"]
+    assert_not result["isError"], result.inspect
+    assert @session.reload.handed_back_to_human?
+  end
+
+  test "an entry aimed at some other session on purpose keeps its aim" do
+    aimed = "#{URL}?session_id=#{sessions(:running).id}"
+    assert_equal aimed, write_config("zimmer" => aimed)["zimmer"]
+  end
+
+  test "the system prompt names the action, this session, and both servers that can carry it" do
+    prompt = OrchestratorSystemPromptBuilder.build(session: @session)
+    assert_includes prompt, "call `action_session` on your Zimmer MCP server (`zimmer`, or `zimmer-self-session` if you were not given that one)"
+    assert_includes prompt, "with `\"action\": \"rest_in_needs_input\"` and `\"session_id\": #{@session.id}`"
   end
 
   private
+
+  # The Zimmer servers in the config Zimmer writes for the session, by name.
+  def write_config(servers)
+    path = File.join(@clone, ClaudeMcpConfigPostProcessor::MCP_CONFIG_FILENAME)
+    unless File.exist?(path)
+      File.write(path, { mcpServers: servers.transform_values { |url| { type: "http", url: url } } }.to_json)
+    end
+    ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: @clone, file_system: RealFileSystemAdapter.new).post_process!
+    JSON.parse(File.read(path)).fetch("mcpServers").select { |name, _| name.start_with?("zimmer") }.transform_values { |entry| entry["url"] }
+  end
 
   def hand_back_offered?(url)
     tool = rpc(url, "tools/list").dig("result", "tools").find { |t| t["name"] == "action_session" }

@@ -69,6 +69,10 @@ class OrchestratorSystemPromptBuilder
   # After the lifecycle principle, which it overrides: that one says to name in the final
   # message why the session stays in needs_input, and here a reason given only in text is
   # archived with the session. See Sessions::ArchiveWhenDone.
+  #
+  # Both server names, not the one on record: which one a session holds is decided when its
+  # config is written, and that record can lag it. One of the two always carries the action
+  # (SelfSessionInjector.covers_self_session?).
   def archive_when_done_section
     return nil unless Sessions::ArchiveWhenDone.opted_in?(@session)
 
@@ -77,22 +81,10 @@ class OrchestratorSystemPromptBuilder
 
       The trigger that started this session has "Archive when done" on. When you end a turn cleanly, Zimmer archives the session, so finish your work, write your final report and end the turn.
 
-      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` on #{hand_back_server} with `"action": "rest_in_needs_input"` and `"session_id": #{@session.id}` as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
+      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` on your Zimmer MCP server (`zimmer`, or `zimmer-self-session` if you were not given that one) with `"action": "rest_in_needs_input"` and `"session_id": #{@session.id}` as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
 
       It also stays open while you have a wake-up armed or hold an open pull request, so waiting on either needs no extra call.
     SECTION
-  end
-
-  # The Zimmer server this session holds that carries `rest_in_needs_input`. The
-  # self-session one, unless something the session was given covers it and Zimmer injected
-  # none (SelfSessionInjector.covers_self_session?), which is usually the full `zimmer`.
-  def hand_back_server
-    injected = SelfSessionInjector::SELF_SESSION_SERVER_NAME
-    held = @session.all_mcp_servers.map(&:to_s)
-    name = injected unless (held & [ injected ]).empty?
-    covering = RequiredMcpServers.among(held)
-    name ||= (covering & [ SelfSessionInjector::SUBAGENT_SERVER_NAME ]).first || covering.first || injected
-    "the `#{name}` MCP server"
   end
 
   # Last, because it overrides advice above that names tools such a session is not given
