@@ -69,10 +69,7 @@
                   Archives when done
                 </span>
               <% end %>
-              <%# A trigger whose fires are being coalesced looks healthy on every
-                  other signal in this row — last_triggered_at advances either way
-                  — so the missed-fire count is the only thing that distinguishes
-                  "ran last night" from "has not run for six nights". %>
+              <%# The count distinguishes "ran last night" from "has not run for six nights". %>
               <% if trigger.missing_fires? %>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
                   <%= pluralize(trigger.missed_fire_count, "missed fire") %>
@@ -117,6 +114,9 @@
                   </svg>
                   Last triggered <%= time_ago_in_words(trigger.last_triggered_at) %> ago
                 </span>
+              <% end %>
+              <% if trigger.last_dropped_at %>
+                <span class="text-amber-700">Dropped an event <%= time_ago_in_words(trigger.last_dropped_at) %> ago</span>
               <% end %>
             </div>
             <% if trigger.failed? %>

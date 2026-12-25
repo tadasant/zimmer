@@ -160,6 +160,12 @@ class AoEventTriggerJob < ApplicationJob
           next
         end
 
+        # Nor did one a re-used session took nothing from. A wake keeps its own rules below.
+        if trigger.last_follow_up_turned_away? && !trigger.one_time_reuse_trigger?
+          Rails.logger.warn "[AoEventTriggerJob] Trigger #{trigger.id} dropped #{subject} #{event_name} — #{trigger.last_fire_drop_explanation}; condition left unfired"
+          next
+        end
+
         delivered = true
         condition.update!(last_triggered_at: Time.current)
         if result_session

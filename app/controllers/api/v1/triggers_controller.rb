@@ -261,6 +261,10 @@ class Api::V1::TriggersController < Api::BaseController
       render_api_error("No session created", result.message, status: :conflict,
                        trigger: trigger_json(@trigger.reload),
                        session: result.session && session_summary_json(result.session))
+    when :dropped
+      render_api_error("Event dropped", result.message, status: :conflict,
+                       trigger: trigger_json(@trigger.reload),
+                       session: session_summary_json(result.session))
     when :not_reusable
       # The target session is reported when the row still exists — it is the
       # thing to go and look at — and null when it is gone.
@@ -428,10 +432,12 @@ class Api::V1::TriggersController < Api::BaseController
       # takes them all when the burst ends.
       held_slack_message_count: trigger.held_slack_messages.undelivered.count,
       # Scheduled runs that did not happen because the re-used session had not
-      # consumed the previous prompt. `last_triggered_at` advances on those
-      # fires too, so it cannot be used to tell them apart.
+      # consumed the previous prompt.
       missed_fire_count: trigger.missed_fire_count,
       first_missed_fire_at: trigger.first_missed_fire_at&.iso8601,
+      # The last event a re-used session did not take, and why (Trigger::DROP_REASONS).
+      last_dropped_at: trigger.last_dropped_at&.iso8601,
+      last_drop_reason: trigger.last_drop_reason,
       # The chosen class (null when none was chosen) and the one its sessions
       # actually get, which falls back to the default for the genesis its
       # conditions derive.
@@ -497,6 +503,7 @@ class Api::V1::TriggersController < Api::BaseController
       configuration: condition.configuration,
       description: condition.description,
       last_triggered_at: condition.last_triggered_at&.iso8601,
+      last_skipped_at: condition.last_skipped_at&.iso8601,
       last_polled_at: condition.last_polled_at&.iso8601
     }
     # How an mcp_event condition's events arrive: polling alone, or a webhook subscription as well.

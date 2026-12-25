@@ -21,6 +21,7 @@ class Api::V1::ExternalAppTriggersController < Api::BaseController
     burst_suppressed: :too_many_requests,
     pending_session: :conflict,
     not_reusable: :unprocessable_entity,
+    dropped: :conflict,
     not_found: :not_found,
     invalid_variables: :unprocessable_entity,
     not_invokable: :unprocessable_entity,

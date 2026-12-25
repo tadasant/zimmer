@@ -55,7 +55,9 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
       name: "nightly-catalog-resolve-and-cache-warm",
       prompt_template: "Resolve the AIR catalog and warm the cache.",
       status: "enabled",
-      agent_root_name: AgentRootsConfig.all.first.name
+      agent_root_name: AgentRootsConfig.all.first.name,
+      last_dropped_at: 5.minutes.ago,
+      last_drop_reason: "enqueue_messages_off"
     )
     trigger.trigger_conditions.build(
       condition_type: "schedule",

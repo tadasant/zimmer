@@ -265,7 +265,7 @@ module McpEvents
       end
 
       return :held if session.nil?
-      return :held if %i[skipped_pending_exists dropped].include?(trigger.last_follow_up_status)
+      return :held if trigger.last_follow_up_turned_away?
       # The fire that opened a burst spawns the notice about it, not a session for this event. The
       # notice still quotes the event, so it is marked as one whose author was not established.
       if session.metadata.to_h["burst_notice"]

@@ -2628,21 +2628,16 @@ arms nothing comes to rest in `needs_input` rather than sleeping on nothing (#11
 in front of the operator. Recording which wakes belong to one wait at arm time is the fix this
 would need.
 
-### A message queued by anyone coalesces a recurring trigger's next fire
+### Two events that render the same prompt count as one while the first is queued
 
-[Coalescing](/sessions/triggers/#coalescing-a-repeated-fire) asks whether the reused session has
-**any** pending message, not whether it has one this trigger queued. So a message a human (or another
-session) queues onto a reused session also folds away that trigger's next scheduled fire.
+A reuse trigger [drops a duplicate](/sessions/triggers/#coalescing-a-repeated-fire) by comparing prompt
+text. Two different events whose template renders the same words, such as two Slack messages through a
+template that names only `{{channel}}`, are one event as long as the first is still queued. Put `{{link}}`
+or another identifying variable in the template to keep them apart.
 
-Per-trigger provenance would not fix it. The rows that caused the 2026-08-29 incident were written by
-`SpotSessionHold#queue_behind_scheduled_turn`, which holds a session and a prompt and has no idea
-which trigger sent it — a `trigger_id` column on `enqueued_messages` would have matched none of them,
-and the accumulation would have continued. The broad predicate is the one that actually catches the
-bug, and it is the same one the `running?` branch has always used.
-
-The cost is normally bounded at one occurrence: the session consumes its queue, and the next fire
-lands. It is also no longer silent — the fold increments `missed_fire_count`. But "normally" is doing
-real work in that sentence; see the next entry.
+Per-trigger provenance would not replace the comparison. `SpotSessionHold#queue_behind_scheduled_turn`
+queues a prompt without knowing which trigger sent it, and those are the rows that piled up in the
+2026-08-29 incident.
 
 ### A `waiting` session's queue has no sweep, so coalescing can wait on a turn that never comes
 
@@ -2657,7 +2652,7 @@ sweeps a `waiting` session's pending queue.** `EnqueuedMessage#deliver_if_sessio
 schedules a drain for a `needs_input` session; `HeartbeatSweepJob` does nothing for `waiting` and
 explicitly skips a session that has pending messages. So a `waiting` reuse target holding a message
 queued through the web form, the REST endpoint or MCP — none of which checks session state — can sit
-there, with the trigger coalescing every fire against it.
+there, with the trigger dropping every duplicate fire against it.
 
 Before this change the trigger's own fire resumed the session and incidentally un-stuck it. That was
 accidental rather than designed, and it is the same resume that filed a duplicate prompt every time,
@@ -2666,12 +2661,12 @@ gap: the queue drain, not the trigger, is what should wake a `waiting` session. 
 [zimmer#690](https://github.com/tadasant/zimmer/issues/690).
 
 The mitigation is that it is loud rather than silent — `missed_fire_count` climbs and the alert fires
-on the second miss, and the alert text tells the operator to check that something will actually make
+on the second miss, or on the first new prompt queued behind one that has waited an hour, and the alert text tells the operator to check that something will actually make
 the session take a turn.
 
 ### A coalesced fire runs the earlier prompt, so `{{date}}` in a reused template goes stale
 
-When a recurring trigger's fire is [coalesced](/sessions/triggers/#coalescing-a-repeated-fire) into a
+When a scheduled trigger's fire is [coalesced](/sessions/triggers/#coalescing-a-repeated-fire) into a
 prompt the reused session is still holding, the prompt that eventually runs is the **first** one
 queued, not the latest. For a template that interpolates `{{date}}` or `{{time}}`, the run therefore
 carries the date of the night it was first queued rather than the night it actually executes.

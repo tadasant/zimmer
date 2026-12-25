@@ -153,9 +153,9 @@ module Mcp
         lines.concat(github_rate_limit_lines([ trigger ]))
         # Only meaningful on a reuse trigger — the model clears both otherwise —
         # and worth reading before changing either, because with enqueue_messages
-        # off a fire onto a busy session is dropped without a trace.
+        # off a fire onto a busy session is dropped.
         if trigger.reuse_session
-          lines << "- **Enqueue Messages:** #{trigger.enqueue_messages ? 'Yes' : 'No — a fire onto a busy session is dropped'}"
+          lines << "- **Enqueue Messages:** #{trigger.enqueue_messages ? 'Yes' : 'No — a fire onto a session that is busy or holds a queue is dropped'}"
           lines << "- **Resuscitate Archived:** #{trigger.resuscitate_archived ? 'Yes' : 'No'}"
         end
         lines << "- **Goal:** #{trigger.goal}" if trigger.goal.present?
@@ -166,6 +166,7 @@ module Mcp
         end
         missed = missed_fires_summary(trigger)
         lines << missed if missed
+        lines << "- **Last Dropped Event:** ⚠️ #{trigger.last_drop_summary}" if trigger.last_dropped_at
         lines.concat(held_slack_message_lines(trigger))
         lines << "- **Sessions Created:** #{trigger.sessions_created_count}"
         lines << "- **Last Triggered:** #{trigger.last_triggered_at.iso8601}" if trigger.last_triggered_at
@@ -246,9 +247,10 @@ module Mcp
                      "**Scheduling Class:** #{scheduling_class_summary(trigger)} | " \
                      "**MCP Servers:** #{mcp_servers_summary(trigger)}"
             if trigger.missing_fires?
-              lines << "- ⚠️ **#{trigger.missed_fire_count} missed fire(s)** — coalesced into an undelivered " \
-                       "prompt the re-used session has not consumed."
+              lines << "- ⚠️ **#{trigger.missed_fire_count} missed fire(s)** — the re-used session is holding " \
+                       "a queue it has not consumed."
             end
+            lines << "- ⚠️ #{trigger.last_drop_summary}" if trigger.last_dropped_at
             trigger.trigger_conditions.each { |condition| lines << "  - #{condition.description}" }
             lines << ""
           end
@@ -462,15 +464,13 @@ module Mcp
           "together are one event: one session, the rest folded into its prompt"
       end
 
-      # Scheduled runs that did not happen. A trigger whose fires are being
-      # coalesced looks completely healthy otherwise — `last_triggered_at`
-      # advances on a coalesced fire exactly as on a delivered one — so without
-      # this line an agent reading the trigger has no way to tell the two apart.
+      # Scheduled runs that did not happen, because the re-used session is not
+      # consuming its queue.
       def missed_fires_summary(trigger)
         return nil unless trigger.missing_fires?
 
         since = trigger.first_missed_fire_at&.iso8601 || "unknown"
-        "- **Missed Fires:** ⚠️ #{trigger.missed_fire_count} consecutive fire(s) coalesced since #{since} — " \
+        "- **Missed Fires:** ⚠️ #{trigger.missed_fire_count} consecutive fire(s) dropped since #{since} — " \
         "the re-used session is still holding an undelivered prompt, so the scheduled work has not run. " \
         "It resumes on its own once that session takes a turn."
       end

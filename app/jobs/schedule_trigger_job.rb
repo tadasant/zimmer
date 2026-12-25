@@ -75,7 +75,7 @@ class ScheduleTriggerJob < ApplicationJob
     prompt = trigger.interpolate_prompt
 
     # Create or reuse session
-    session = trigger.create_session!(prompt: prompt)
+    session = trigger.create_session!(prompt: prompt, scheduled: !condition.one_time_schedule?)
 
     # A burst-suppressed fire delivered NOTHING. Treat it like the dropped-wake
     # case below: don't advance the condition (so the schedule stays due and
@@ -94,6 +94,17 @@ class ScheduleTriggerJob < ApplicationJob
     # real once the pending session is done, exactly as the burst path does.
     if trigger.last_fire_skipped_for_pending_session?
       Rails.logger.info "[ScheduleTriggerJob] Condition #{condition.id} on trigger #{trigger.id} skipped — session #{trigger.last_fire_pending_session.id} is still pending; leaving it due"
+      return
+    end
+
+    # The re-used session took nothing. A wake keeps its own rules below. A one-time schedule stays
+    # due, because it has no later occurrence. A recurring one gives up this slot and waits for the
+    # next: retrying every minute would run it late and, for a duplicate, twice. The slot is recorded
+    # as skipped, never as a fire.
+    if trigger.last_follow_up_turned_away? && !trigger.one_time_reuse_trigger?
+      condition.update!(last_skipped_at: Time.current) unless condition.one_time_schedule?
+      Rails.logger.warn "[ScheduleTriggerJob] Condition #{condition.id} on trigger #{trigger.id} was dropped: " \
+                        "#{trigger.last_fire_drop_explanation}; #{condition.one_time_schedule? ? 'leaving it due' : 'waiting for its next slot'}"
       return
     end
 
@@ -119,9 +130,9 @@ class ScheduleTriggerJob < ApplicationJob
       # A pure wake — `one_time_reuse_trigger?` — never reaches this for the
       # `enqueue_messages: false` reason, because #follow_up_session! bypasses
       # that flag for wakes by design. What DOES reach it is a requester in a
-      # state no branch of #follow_up_session! delivers to (archived, failed), or
-      # a mixed trigger whose schedule rides alongside a recurring condition. So
-      # the log below names the outcome rather than guessing at a cause.
+      # state no branch of #follow_up_session! delivers to (archived, failed).
+      # A mixed trigger's drop returned above. The log below names the outcome
+      # rather than guessing at a cause.
       #
       # Holding rather than destroying is tadasant/zimmer#569: the destroy used
       # to run here, at fire time, before the woken turn had a chance to re-arm

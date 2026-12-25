@@ -222,7 +222,7 @@
                 <%= f.label :enqueue_messages, class: "text-sm font-medium text-gray-700" do %>
                   Enqueue messages
                 <% end %>
-                <p class="text-xs text-gray-500">When the session is still running, queue the new prompt as an enqueued message instead of skipping it.</p>
+                <p class="text-xs text-gray-500">When the session is busy or already has messages waiting, queue the new prompt behind them instead of dropping it. A prompt that is already queued is never queued twice.</p>
               </div>
             </div>
 

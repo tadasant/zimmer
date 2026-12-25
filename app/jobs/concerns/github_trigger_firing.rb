@@ -82,10 +82,10 @@ module GithubTriggerFiring
     end
 
     # create_session! returns the session truthily even when a reuse_session trigger DROPPED
-    # the follow-up prompt (target session busy, enqueue_messages off). Treating that as a
+    # the follow-up prompt (target session busy, enqueue_messages off, or a duplicate). Treating that as a
     # fire would record the item as seen and consume the event without any work ever having
     # been done. AoEventTriggerJob and ScheduleTriggerJob guard the same way.
-    if session.nil? || trigger.last_follow_up_dropped?
+    if session.nil? || trigger.last_follow_up_turned_away?
       Rails.logger.warn "#{github_log_tag} Trigger #{trigger.id} dropped the follow-up for " \
                         "#{item_key(item)} (#{event}); leaving it unseen so the next tick retries"
       return false
@@ -214,7 +214,7 @@ module GithubTriggerFiring
 
       session = trigger.create_session!(prompt: prompt)
 
-      if session.nil? || trigger.last_follow_up_dropped?
+      if session.nil? || trigger.last_follow_up_turned_away?
         TriggerEventClaim.where(trigger_condition_id: condition.id, event_key: key).delete_all
         outcome = :not_spawned
         next

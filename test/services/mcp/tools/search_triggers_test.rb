@@ -339,7 +339,7 @@ class Mcp::Tools::SearchTriggersTest < ActiveSupport::TestCase
 
     output = @tool.call("id" => trigger.id)
 
-    assert_includes output, "- **Enqueue Messages:** No — a fire onto a busy session is dropped"
+    assert_includes output, "- **Enqueue Messages:** No — a fire onto a session that is busy or holds a queue is dropped"
     assert_includes output, "- **Resuscitate Archived:** No"
   end
 

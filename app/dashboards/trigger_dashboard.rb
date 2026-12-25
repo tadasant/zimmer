@@ -54,6 +54,8 @@ class TriggerDashboard < Administrate::BaseDashboard
     wake_held_at: Field::DateTime,
     missed_fire_count: Field::Number,
     first_missed_fire_at: Field::DateTime,
+    last_dropped_at: Field::DateTime,
+    last_drop_reason: Field::String,
     last_session_id: Field::Number,
     trigger_conditions: Field::HasMany,
     created_at: Field::DateTime,

@@ -1090,10 +1090,11 @@ class TriggerCondition < ApplicationRecord
     return false unless trigger&.enabled?
 
     now = Time.current.in_time_zone(schedule_timezone)
-    last = last_triggered_at&.in_time_zone(schedule_timezone)
+    # A slot whose fire was dropped is over too, and the next one is measured from it.
+    last = [ last_triggered_at, last_skipped_at ].compact.max&.in_time_zone(schedule_timezone)
 
     if one_time_schedule?
-      return false if last.present?
+      return false if last_triggered_at.present?
       parsed = ActiveSupport::TimeZone[schedule_timezone].parse(scheduled_at)
       return now >= parsed
     end

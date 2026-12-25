@@ -33,7 +33,7 @@ module ExternalApps
     ERROR_MESSAGE = "The trigger could not be fired because of a problem on the Zimmer side; " \
                     "the operator has the details."
 
-    # Outcomes. The first five are Triggers::ManualFire's; the rest never fire.
+    # Outcomes. The first six are Triggers::ManualFire's; the rest never fire.
     #
     #   :fired             a session was created (or a reuse trigger's followed up)
     #   :burst_notice      the trigger blew its per-minute cap; `session` is the
@@ -42,6 +42,8 @@ module ExternalApps
     #   :pending_session   `skip_if_pending_session` held the fire; `session` is
     #                      the pending one
     #   :not_reusable      a one-time reuse trigger whose target is gone
+    #   :dropped           a reuse trigger whose session did not take the prompt;
+    #                      `session` is that session
     #   :not_found         no such trigger on this app's allowlist
     #   :invalid_variables a variable name it does not know, or a value too long
     #   :not_invokable     the trigger runs a workflow, which has no template
