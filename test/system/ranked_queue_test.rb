@@ -181,6 +181,11 @@ class RankedQueueTest < ApplicationSystemTestCase
     assert_selector "[data-ranked-queue-target='priorityCount']", exact_text: "0"
     assert_selector "[data-ranked-queue-target='spotCount']", exact_text: "2"
     assert_selector "[data-ranked-queue-target='priorityEmpty']", text: "No priority sessions"
+    # The row crosses before the PATCH is sent. Let the demote land first, so the
+    # promote below cannot overtake it.
+    assert_eventually "the demote should be saved" do
+      top.reload.scheduling_class == SessionGenesis::SPOT
+    end
 
     # A demoted row swaps its menu entry along with its rank cell.
     kebab_for(top).click
@@ -266,10 +271,19 @@ class RankedQueueTest < ApplicationSystemTestCase
     doomed.enqueued_messages.create!(content: "still queued", position: 1, status: "pending")
 
     visit_queue
+    # The row can be gone for only a moment, so the page records that it left.
+    page.execute_script(<<~JS, "ranked_row_#{doomed.id}")
+      const id = arguments[0]
+      window.__rowLeft = false
+      new MutationObserver((records) => {
+        if (records.some((record) => [...record.removedNodes].some((node) => node.id === id))) window.__rowLeft = true
+      }).observe(document.getElementById(id).parentNode, { childList: true })
+    JS
     kebab_for(doomed).click
     click_link "Trash"
 
     assert_selector "#flash", text: "Archive anyway", wait: 5
+    assert page.evaluate_script("window.__rowLeft"), "the row should leave at the click"
     assert_selector "#ranked_row_#{doomed.id}"
     assert_equal [ "ranked_row_#{doomed.id}", "ranked_row_#{below.id}" ], spot_row_ids
     assert_selector "[data-ranked-queue-target='spotCount']", exact_text: "2"
@@ -534,8 +548,7 @@ class RankedQueueTest < ApplicationSystemTestCase
   # inside the row, so clicking its Trash entry leaves focus on a link in the very
   # row that click archived. A broader rule refuses to remove that row, which is
   # the staleness this whole change exists to fix, reintroduced by its own safety
-  # net. ("the menu trashes a row" above is the end-to-end version; this is the
-  # rule itself, with no menu in the way.)
+  # net.
   test "a row whose button holds focus is still evicted" do
     doomed = spot(200, title: "Focus is on my menu button")
 
