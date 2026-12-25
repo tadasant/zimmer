@@ -47,6 +47,19 @@ class SendPushNotificationJobTest < ActiveJob::TestCase
     assert_equal 1, @session.notifications.where(notification_type: "session_complete").count
   end
 
+  test "an account outage push is titled with the outage, not the session" do
+    outage = AccountOutage.create!(runtime: "claude_code", kind: AccountOutage::LOGIN,
+      started_at: Time.current, last_parked_at: Time.current)
+    @mock_service.expects(:send_to_all).with(
+      title: "No usable Claude Code login",
+      body: "Sessions are parked.",
+      url: "/notifications",
+      data: { session_id: @session.id, notification_type: "account_outage" }
+    ).returns({ sent: 1, failed: 0, expired: 0 })
+
+    @job.perform(@session.id, "account_outage", "Sessions are parked.", outage.id)
+  end
+
   test "perform sends session_complete notification" do
     @mock_service.expects(:send_to_all).with(
       title: @session.title,

@@ -273,10 +273,20 @@ class AuthOutageParkServiceTest < ActiveSupport::TestCase
     assert_equal "waiting", @session.reload.status
   end
 
-  test "sends a push notification naming the outage" do
-    assert_enqueued_with(job: SendPushNotificationJob) do
-      park!(reason: AuthOutageParkService::AUTH_UNRECOVERABLE)
+  test "announces the outage with the pool's reset time and no session in it" do
+    account = create_account(email: "spent@example.com", status: :quota_exceeded,
+      reset_7d: Time.utc(2126, 3, 4, 17, 0))
+    assert account.quota_exceeded?
+
+    assert_enqueued_jobs 1, only: SendPushNotificationJob do
+      park!
+      AuthOutageParkService.new(parked_peer).park!(reason: AuthOutageParkService::QUOTA_EXHAUSTED)
     end
+
+    _, type, body, outage_id = enqueued_jobs.find { |job| job["job_class"] == "SendPushNotificationJob" }["arguments"]
+    assert_equal "account_outage", type
+    assert_equal "Sessions are parked and resume when quota comes back. Earliest reset: Mar 4, 17:00 UTC.", body
+    assert_equal AccountOutage.sole.id, outage_id
   end
 
   test "rejects an unknown reason" do

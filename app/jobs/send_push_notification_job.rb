@@ -23,11 +23,14 @@
 #                       by Elicitation#notify_human with the elicitation's message as
 #                       the body and its id as the transition_marker, so each
 #                       prompt gets exactly one Notification row and one push.
+#   :account_outage   - A runtime has no account to run on. Enqueued by AccountOutage once
+#                       per outage, with its id as the transition_marker. The message is
+#                       about the outage; the session is only the first one it parked.
 #
 # While push is off (AppSetting.push_notifications_enabled?):
 #   The Notification row and the badge are unchanged, and nothing is pushed. The operator
 #   gets a Slack DM instead (OperatorDmDelivery) for the stops no agent can report:
-#   session_failed, elicitation_pending, a custom_message (only Zimmer itself enqueues one
+#   session_failed, elicitation_pending, account_outage, a custom_message (only Zimmer itself enqueues one
 #   then), and a needs_input that carries a custom_message, which is how the state machine
 #   marks a stop with no agent to report it. An ordinary needs_input is the agent's
 #   own to report, with `send_operator_dm`, and session_complete needs nobody.
@@ -52,6 +55,7 @@ class SendPushNotificationJob < ApplicationJob
   # OperatorDmDelivery has already logged each failure, so giving up is quiet.
   retry_on OperatorDmNotSent, wait: :polynomially_longer, attempts: 5 do |job, error|
     Rails.logger.warn "[SendPushNotificationJob] Gave up on the operator DM for session #{job.arguments.first}: #{error.message}"
+    job.release_outage
   end
 
   # A deploy can end this job between the Notification row and the alert. ApplicationJob
@@ -63,13 +67,13 @@ class SendPushNotificationJob < ApplicationJob
   end
 
   # Don't retry if session is not found
-  discard_on ActiveRecord::RecordNotFound
+  discard_on(ActiveRecord::RecordNotFound) { |job, _error| job.release_outage }
 
   # Allow injection of services for testing
   attr_accessor :web_push_service, :apns_service, :inference_service, :broadcast_service
 
   # Supported notification types
-  NOTIFICATION_TYPES = %w[session_complete needs_input session_failed custom_message elicitation_pending].freeze
+  NOTIFICATION_TYPES = %w[session_complete needs_input session_failed custom_message elicitation_pending account_outage].freeze
 
   # Shorter timeout for notification summaries (user is waiting)
   SUMMARY_TIMEOUT = 15
@@ -100,6 +104,7 @@ class SendPushNotificationJob < ApplicationJob
   #   For elicitation_pending: the elicitation's id. The job no-ops if that
   #   elicitation is no longer pending, so a prompt answered before the job ran
   #   neither pushes nor leaves a row behind.
+  #   For account_outage: the AccountOutage's id.
   def perform(session_id, notification_type = "session_complete", custom_message = nil, transition_marker = nil)
     notification_type = notification_type.to_s
 
@@ -139,7 +144,7 @@ class SendPushNotificationJob < ApplicationJob
 
     return dm_operator(session, notification, custom_message) unless push
 
-    payload = build_payload(session, notification_type, custom_message)
+    payload = build_payload(session, notification_type, custom_message, transition_marker)
 
     # First, because it never raises: an error out of the web push below would end
     # this job, and its retry finds the Notification already created and stops — so
@@ -153,6 +158,12 @@ class SendPushNotificationJob < ApplicationJob
     else
       Rails.logger.info "[SendPushNotificationJob] Sent push notifications for session #{session_id}: #{result.inspect}"
     end
+  end
+
+  # Let the next park announce an outage that this job could not.
+  def release_outage
+    _, type, _, outage_id = arguments
+    AccountOutage.announcement_failed!(outage_id) if type.to_s == AccountOutage::NOTIFICATION_TYPE
   end
 
   private
@@ -173,8 +184,19 @@ class SendPushNotificationJob < ApplicationJob
       { dedup_key: "#{type}:#{session.id}:#{Digest::SHA256.hexdigest(body)}", window: RECENT_NOTIFICATION_WINDOW }
     end
 
-    result = OperatorDmDelivery.deliver(kind: type, session: session, body: body, **dedup)
+    result = OperatorDmDelivery.deliver(kind: type, body: body, **dm_subject(session, notification), **dedup)
     raise OperatorDmNotSent, result.error if result.retryable
+    AccountOutage.announcement_failed!(notification.transition_marker) if type == AccountOutage::NOTIFICATION_TYPE && result.failed?
+  end
+
+  # What the DM is headed with and links to: the session, or the outage it is about.
+  def dm_subject(session, notification)
+    outage = outage_for(notification.notification_type, notification.transition_marker)
+    outage ? { heading: outage.title, path: outage.path } : { session: session }
+  end
+
+  def outage_for(type, id)
+    AccountOutage.find_by(id: id) if type == AccountOutage::NOTIFICATION_TYPE
   end
 
   # Says what happened, because the DM's heading is only the session's title.
@@ -274,8 +296,8 @@ class SendPushNotificationJob < ApplicationJob
   # @param notification_type [String] The type of notification
   # @param custom_message [String, nil] Custom message body (used with custom_message type)
   # @return [Hash] Payload with :title, :body, :url, :data keys
-  def build_payload(session, notification_type, custom_message = nil)
-    title = build_title(session, notification_type)
+  def build_payload(session, notification_type, custom_message = nil, transition_marker = nil)
+    title = outage_for(notification_type, transition_marker)&.title || build_title(session, notification_type)
     body = build_body(session, notification_type, custom_message)
     url = session_url(session)
 
@@ -335,7 +357,7 @@ class SendPushNotificationJob < ApplicationJob
       build_failure_body(session, session_name)
     when "elicitation_pending"
       custom_message.presence || "Action approval needed"
-    when "custom_message"
+    when "custom_message", "account_outage"
       custom_message.presence || "#{session_name} needs attention"
     else
       "#{session_name} status updated"

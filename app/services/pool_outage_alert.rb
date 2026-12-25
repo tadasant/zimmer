@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Tells the operator, straight from Rails, that a session could not be spawned
-# because the Claude Code pool had no account holding a usable access token.
+# Pages, straight from Rails, that a session could not be spawned because the Claude
+# Code pool had no account holding a usable access token.
 #
 # == Why this does not go through a Trigger ==
 #
@@ -14,19 +14,18 @@
 #
 # == What it does ==
 #
-# 1. An ERROR log record. That is the page: it ships to the obs stack and trips
-#    the Grafana rule on Zimmer's error records, which is what reaches #alerts.
-# 2. A push notification (web push and APNs), attached to the session that was
-#    refused, so it lands on the operator's phone with a link to something real.
+# Writes an ERROR log record. That is the page: it ships to the obs stack and trips
+# the Grafana rule on Zimmer's error records, which is what reaches #alerts. The
+# operator's own notification is AccountOutage's, sent once per outage by the park.
 #
-# Both carry #diagnosis: what each account in the pool is doing and what, if
+# The record carries #diagnosis: what each account in the pool is doing and what, if
 # anything, a human has to do about it. An account whose organization disabled
 # Claude Code is named as such, because no amount of re-authenticating fixes it
 # — someone has to re-enable it in the organization or remove it from the pool.
 #
 # == Throttle ==
 #
-# One alert per THROTTLE, claimed by a single conditional UPDATE on
+# One page per THROTTLE, claimed by a single conditional UPDATE on
 # `app_settings.pool_outage_alerted_at`. During an outage every spawn attempt
 # reaches this, and a fleet refused in the same minute must produce one page,
 # not one per session. In the database rather than Rails.cache for the reason
@@ -58,9 +57,7 @@ class PoolOutageAlert
   def alert!
     return false unless claim_slot!
 
-    text = message
-    Rails.logger.error("[PoolOutageAlert] #{text}")
-    push(text)
+    Rails.logger.error("[PoolOutageAlert] #{message}")
     true
   rescue => e
     # Never let alerting break the park it rides on.
@@ -128,13 +125,5 @@ class PoolOutageAlert
       .where(id: setting.id)
       .where("pool_outage_alerted_at IS NULL OR pool_outage_alerted_at < ?", THROTTLE.ago)
       .update_all(pool_outage_alerted_at: now, updated_at: now) == 1
-  end
-
-  def push(text)
-    return unless @session
-
-    SendPushNotificationJob.perform_later(@session.id, :custom_message, text.gsub(/\s*\n-?\s*/, " "))
-  rescue => e
-    Rails.logger.warn("[PoolOutageAlert] Could not enqueue the push: #{e.class}: #{e.message}")
   end
 end

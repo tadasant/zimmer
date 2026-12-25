@@ -135,6 +135,16 @@ class ClaudeLoginDriverTest < ActiveSupport::TestCase
     end
   end
 
+  test "capture! ends the runtime's login outage, so another failure is announced" do
+    outage = AccountOutage.create!(runtime: "claude_code", kind: AccountOutage::LOGIN,
+      started_at: 1.hour.ago, last_parked_at: 1.hour.ago)
+    Dir.mktmpdir do |dir|
+      write_claude_config(dir, email: @account.email)
+      @driver.capture!(dir, @account)
+    end
+    assert_not_nil outage.reload.ended_at
+  end
+
   test "capture! records the probe it already took, so the card can say the credentials work" do
     Dir.mktmpdir do |dir|
       write_claude_config(dir, email: @account.email)

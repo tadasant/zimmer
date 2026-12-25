@@ -62,6 +62,7 @@ class CodexLoginDriver < RuntimeLoginDriver
     # See ClaudeLoginDriver#capture! — a human re-authenticating is the only
     # thing that retires the needs_reauth nag.
     account.clear_reauth_alert!
+    AccountOutage.login_restored!(account.runtime)
   end
 
   private

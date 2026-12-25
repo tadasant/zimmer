@@ -48,6 +48,30 @@ class SendPushNotificationJobPushOffTest < ActiveJob::TestCase
     assert_equal 1, @posts.size
   end
 
+  test "an account outage is DMed once, about the outage and not the session it parked first" do
+    outage = AccountOutage.create!(runtime: "claude_code", kind: AccountOutage::QUOTA,
+      started_at: Time.current, last_parked_at: Time.current)
+    2.times { run_job(:account_outage, "Sessions are parked and resume when quota comes back.", outage.id) }
+
+    text = @posts.sole[:text]
+    assert_equal "*Claude Code is out of quota on every account*\n" \
+      "Sessions are parked and resume when quota comes back.\n" \
+      "<#{AppUrl.base_url}/inference|Open Zimmer>", text
+    assert_row "account_outage"
+  end
+
+  test "an outage whose DM could not be sent is left for the next park to announce" do
+    [ SlackService::SlackError.new("no scope"), SlackService::TransientError.new("down") ].each do |error|
+      SlackService.stubs(:open_dm).raises(error)
+      outage = AccountOutage.create!(runtime: "claude_code", kind: AccountOutage::QUOTA,
+        started_at: Time.current, last_parked_at: Time.current)
+      perform_enqueued_jobs(only: SendPushNotificationJob) do
+        SendPushNotificationJob.perform_later(@session.id, :account_outage, "Sessions are parked.", outage.id)
+      end
+      assert_empty AccountOutage.all
+    end
+  end
+
   test "an ordinary needs_input is the agent's to report, and runs no inference" do
     HeadlessInferenceService.any_instance.expects(:generate).never
     run_job(:needs_input)

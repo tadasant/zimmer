@@ -115,6 +115,7 @@ class ClaudeLoginDriver < RuntimeLoginDriver
     # `active` without a human involved (the auto-heal sweep, a recovery probe),
     # and releasing on those turns a drained pool into an alert per attempt.
     account.clear_reauth_alert!
+    AccountOutage.login_restored!(account.runtime)
 
     # Sessions parked because the pool had no usable account wait on the sweep in
     # QuotaResetCheckerJob. A human re-authenticating is the clearest recovery

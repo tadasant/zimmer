@@ -30,9 +30,9 @@ require "automated_prompts"
 #    carries it to `waiting`. When it fires, the session resumes on its own
 #    session id with a recovery nudge; Pi re-sends the conversation, and either the
 #    turn goes through or the wall answers again and this parks it one rung higher.
-# 3. Logs the park on the session, and on the FIRST park of a streak sends a push
-#    notification — a balance usually needs a human to top it up, and that human
-#    should hear about it once, not every rung.
+# 3. Logs the park on the session, and reports it to AccountOutage — a balance
+#    usually needs a human to top it up, and that human should hear about it once,
+#    not once per rung or once per session behind the same key.
 #
 # It spends no API-error retry budget and pages nobody: nothing here logs at
 # ERROR, and the caller never reaches UnclassifiedFailureReporter.
@@ -231,7 +231,10 @@ class ProviderQuotaWallPark
     )
 
     add_log(park_log(words, park_number, next_check_at, started_at + CEILING))
-    notify!("#{headline(words)} Parked; Zimmer re-checks on a schedule and resumes it once the provider answers.") if park_number == 1
+    AccountOutage.record_park!(
+      session: session, kind: AccountOutage::PROVIDER_QUOTA,
+      body: "Top it up. Sessions are parked and resume once the provider answers: #{words.truncate(120)}"
+    )
     @logger.warn("Parked session on a provider quota wall",
       park_number: park_number, next_check_at: next_check_at.utc.iso8601)
 

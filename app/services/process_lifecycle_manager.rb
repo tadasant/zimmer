@@ -437,6 +437,7 @@ class ProcessLifecycleManager
 
         # A turn that completed got past any quota wall this session was parked on.
         ProviderQuotaWallPark.end_streak!(session)
+        AccountOutage.provider_answered!(session.agent_runtime)
 
         @mutex.synchronize { @state = :idle }
         return ExitDecision.new(action: :needs_input)
@@ -2270,7 +2271,7 @@ class ProcessLifecycleManager
   end
 
   # Park the session for an auth/quota outage: explain it in the session log,
-  # notify the user, and put the session to sleep until the pool recovers. See
+  # report the outage, and put the session to sleep until the pool recovers. See
   # AuthOutageParkService.
   #
   # Parking sets pending_sleep on this still-running session, so the needs_input
