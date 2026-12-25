@@ -1358,11 +1358,7 @@ module Mcp
 
         failed_sessions = sessions.where(status: :failed).limit(REFRESH_ALL_LIMIT).load
         remaining_limit = [ REFRESH_ALL_LIMIT - failed_sessions.size, 0 ].max
-        needs_input_sessions = sessions
-          .where(status: :needs_input)
-          .where("metadata->>'paused_by' IS NULL OR metadata->>'paused_by' != 'user'")
-          .limit(remaining_limit)
-          .load
+        needs_input_sessions = sessions.auto_continuable.limit(remaining_limit).load
 
         # Captured before the loops below flip these sessions to :running, so the
         # transcript pass cannot pick one up again and overwrite a transcript its

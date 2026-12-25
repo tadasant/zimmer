@@ -3120,6 +3120,12 @@ are two of them, and they both end up in `SessionsController`:
 | The per-card icon next to a session's status badge | `#refresh` | that one session |
 | "Refresh all" in the header | `#refresh_all` | every non-archived session |
 
+"Refresh all" restarts failed sessions and continues the `needs_input` ones that nobody paused by
+hand. It leaves a session blocked on an elicitation alone, for the reason **Restart** does: its
+process is alive and waiting for a person's answer. `Session.auto_continuable` is that rule, and the
+web button, `POST /api/v1/sessions/refresh_all` and the `refresh_all` action of `action_session` all
+read it.
+
 There were two more — a per-category button and one on the **Starred** group — and both went with
 the category grid that carried them, along with the `#refresh_category` and `#refresh_starred`
 actions they were the only callers of.

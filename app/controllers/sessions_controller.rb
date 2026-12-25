@@ -1267,9 +1267,7 @@ class SessionsController < ApplicationController
     # Only continue needs_input sessions that were paused by recovery (deployment interruption),
     # not those paused by the user intentionally. User-paused sessions have paused_by: "user".
     # Sessions without paused_by are treated as continuable for backwards compatibility.
-    auto_continuable_needs_input = sessions
-      .where(status: :needs_input)
-      .where("metadata->>'paused_by' IS NULL OR metadata->>'paused_by' != 'user'")
+    auto_continuable_needs_input = sessions.auto_continuable
 
     # Waiting sessions that are stalled rather than deliberately asleep get the same
     # continue nudge as a single-session #refresh — see the rationale there. A session

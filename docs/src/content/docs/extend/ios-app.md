@@ -92,7 +92,7 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   server's reason and stays; the rest go.
 - **Refresh All**, after a confirmation, through `POST /api/v1/sessions/refresh_all`: re-reads
   transcripts, restarts failed sessions, and continues sessions waiting on you that you did not
-  pause, up to 50 of those together.
+  pause, up to 50 of those together. A session waiting on an approval stays where it is.
 - **Searches** titles and metadata from the search box, or transcripts too with the
   *Transcripts* scope (the web UI's "Search transcript contents"; the first page of one bounded
   scan, and the list says so when the scan stopped before reading every session).

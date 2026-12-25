@@ -1060,14 +1060,9 @@ class Api::V1::SessionsController < Api::BaseController
     error_count = 0
     bulk_limit = 50
 
-    # Auto-continuable needs_input sessions (not user-paused)
-    auto_continuable = sessions
-      .where(status: :needs_input)
-      .where("metadata->>'paused_by' IS NULL OR metadata->>'paused_by' != 'user'")
-
     failed_sessions = sessions.where(status: :failed).limit(bulk_limit).load
     remaining_limit = [ bulk_limit - failed_sessions.size, 0 ].max
-    needs_input_sessions = auto_continuable.limit(remaining_limit).load
+    needs_input_sessions = sessions.auto_continuable.limit(remaining_limit).load
 
     # Ids of everything the two restart/continue loops below touch, captured
     # BEFORE they run: each loop flips its session to :running, so a lazily
