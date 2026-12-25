@@ -250,6 +250,9 @@ module SlackFastRoute
   def decision_attributes(choice)
     {
       chosen_session_id: choice.session_id,
+      # Written with the answer, not with the pending row: a worker still on the previous release may be
+      # the one that answers it.
+      input_version: Decider::INPUT_VERSION,
       candidate_ids: choice.candidate_ids,
       finished_ids: choice.finished_ids,
       confidence: choice.confidence,

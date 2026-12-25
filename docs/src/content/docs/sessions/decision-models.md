@@ -33,7 +33,8 @@ not set cannot be selected. `TYPESAFE_BASE_URL` points the adapter somewhere els
 Choosing `typesafe`, as a feature's model or as its challenger, sends that feature's input to TypeSafe.
 For the Slack fast route that is the new message, up to five messages of the thread before it, shortened, and
 the title, status summary and last Slack message of each candidate session. The thread can include agents'
-posts and messages from people other than the one who replied.
+posts and messages from people other than the one who replied. Authors are not named, and mentions, link
+addresses, e-mail addresses and phone numbers are taken out, but anything written in words stays.
 
 The fast route never sends TypeSafe a session's prompt, because a prompt can carry a trigger's instructions, or a message
 typed somewhere other than Slack. When TypeSafe is either of its two models, both get this narrower

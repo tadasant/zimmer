@@ -71,8 +71,9 @@ TypeSafe gets less: no prompts, and only messages that came from Slack. See
 [Decision models](/sessions/decision-models/#providers).
 
 Then it reads the thread's last five messages before the new one, because many replies only make sense
-after what they answer. Each is cut to about 600 characters, keeping its start and end. Link addresses are
-removed and other people are not named. An agent's message is labelled with the session it links.
+after what they answer. Each is cut to about 600 characters, keeping its start and end. Authors are not
+named, and mentions, link addresses, e-mail addresses and phone numbers are taken out. What people wrote in
+words is left as it is, names included. An agent's message is labelled with the session it links.
 
 Last comes the new message and who wrote it. The candidates' text, the thread and the message each sit
 inside marked blocks the model is told are data, not instructions.

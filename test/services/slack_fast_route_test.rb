@@ -236,6 +236,37 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_operator input.index("Which draft?"), :<, input.index("use the second draft")
   end
 
+  test "what Slack marks up or people paste is taken out before the thread is shown" do
+    shown = lambda do |text|
+      stub_thread({ "ts" => "1799000010.000100", "user" => "U0BOB", "text" => text })
+      SlackFastRoute::ThreadContext.before(reply).sole.text
+    end
+
+    assert_equal "ask (somebody) or (somebody) in (a channel), (everybody)", shown.call("ask <@U123|bob> or <!subteam^S1|@julie-team> in <#C1|client-acme>, <!here>")
+    assert_equal "write to (email) or (email), call (number) or (number)", shown.call("write to <mailto:bob@x.com|bob@x.com> or bob@x.com, call <tel:+15551234567|555 123 4567> or +1 (555) 123-4567")
+    assert_equal "(link) (link) (link) the plan", shown.call("<http://files.example/x?sig=SECRET|files.example/x?sig=SECRET> files.example/y?k=SECRET ftp://h/SECRET <https://d.example/1|the plan>")
+    assert_equal "draft 2.5 on 2026-12-29 costs 1,200.50, e.g. file.txt", shown.call("draft 2.5 on 2026-12-29 costs 1,200.50, e.g. file.txt")
+  end
+
+  test "deliver gives a slow thread read up, starts the router as usual and says nothing to it" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    trigger = triggers(:enabled_slack_trigger)
+    router = router_at_rest
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    trigger.stubs(:last_fire_created_session).returns(router)
+    fast_route("deliver")
+    SlackService.stubs(:get_thread_until).with { sleep SlackFastRoute::THREAD_READ_SECONDS + 5 }.returns([])
+    note = :unset
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    SlackFastRoute.fire(SlackFastRoute.prepare(trigger: trigger, message: reply), trigger: trigger) { |given| note = given; router }
+
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, SlackFastRoute::THREAD_READ_SECONDS + 3
+    assert_nil note
+    assert_equal [ "deliver", "unreadable" ], SlackFastRouteDecision.sole.values_at(:mode, :outcome)
+    assert_empty worker.enqueued_messages
+  end
+
   test "the thread is read only when there is a session to choose, and one that cannot be read stops the model being asked" do
     SlackService.expects(:get_thread_until).never
     requests = stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
@@ -327,7 +358,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 40.minutes.ago)
     SlackFastRouteDecision.create!(
-      mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
+      input_version: SlackFastRoute::Decider::INPUT_VERSION, mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
       candidate_ids: candidates || [ chosen&.id ].compact,
       channel_id: CHANNEL, message_ts: SecureRandom.hex(4), thread_ts: THREAD, created_at: created_at
     )

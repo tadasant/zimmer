@@ -256,6 +256,15 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_empty pool[:entries]
   end
 
+  test "slack_fast_route_health warns when no reply could be read from Slack" do
+    AppSetting.editable.update!(slack_fast_route_shadow_enabled: true)
+    SlackFastRouteDecision.create!(mode: "shadow", outcome: "unreadable", channel_id: "C1", message_ts: "2.0", thread_ts: "1.0")
+
+    status = @service.full_health_report[:slack_fast_route_health][:status]
+    assert_equal :warning, status.status
+    assert_match(/None could be read from Slack/, status.message)
+  end
+
   test "slack_fast_route_health says when it is off, and counts the week's choices when on" do
     route = @service.full_health_report[:slack_fast_route_health]
     assert_equal "off", route[:mode]

@@ -38,9 +38,6 @@ class SlackFastRouteDecision < ApplicationRecord
   VERDICTS = %w[right wrong unchecked no_route abstain_ok abstain_missed].freeze
   VERDICT_SOURCES = %w[router scorer human].freeze
 
-  # The database default is 1, which is what a row written without knowing about versions is.
-  attribute :input_version, default: -> { SlackFastRoute::Decider::INPUT_VERSION }
-
   belongs_to :trigger, optional: true
   belongs_to :router_session, class_name: "Session", optional: true
   belongs_to :chosen_session, class_name: "Session", optional: true
