@@ -2623,7 +2623,11 @@ gone by the time it is read.
 What a second wake of the same group does **not** get is its own prompt. If the deadline backstop fires
 first and the watcher's child then archives while that wake's turn is still underway, the watcher's
 fire is absorbed: the backstop's prompt already listed it as retired, so the turn knows to re-poll the
-child, but nothing tells it that the child's event actually happened. But it depends on the agent reading the list. A turn that ignores it and
+child, but nothing tells it that the child's event actually happened. That absorbed fire retires nothing
+the first prompt did not list.
+
+The retirement is also written on the session's timeline, one `Wake-up removed before it fired` line
+per wake. But re-arming depends on the agent reading the list in its prompt. A turn that ignores it and
 arms nothing comes to rest in `needs_input` rather than sleeping on nothing (#1172), which puts it
 in front of the operator. Recording which wakes belong to one wait at arm time is the fix this
 would need.

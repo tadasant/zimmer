@@ -117,6 +117,7 @@ class CleanupStaleTriggersJob < ApplicationJob
 
       trigger_id = trigger.id
       session_id = trigger.last_session_id
+      trigger.wake_removal_reason = "this session is archived"
       trigger.destroy!
       destroyed_ids << trigger_id
       Rails.logger.info "[CleanupStaleTriggersJob] Destroyed orphan trigger #{trigger_id} — " \
@@ -250,6 +251,7 @@ class CleanupStaleTriggersJob < ApplicationJob
         next
       end
 
+      trigger.wake_removal_reason = "it was disabled, and its time passed over an hour ago"
       trigger.destroy!
       destroyed_ids << trigger_id
       Rails.logger.info "[CleanupStaleTriggersJob] Destroyed lapsed one-time trigger #{trigger_id} — " \
