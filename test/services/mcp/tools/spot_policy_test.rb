@@ -233,6 +233,92 @@ class Mcp::Tools::SpotPolicyTest < ActiveSupport::TestCase
     assert_match(/The first one has room on both windows again in 1 hour/, output)
   end
 
+  # The gate being off changes what is done with a reading, not whether there is
+  # one (tadasant/zimmer#1915).
+  test "get_spot_policy reports both windows and their resets with gating off" do
+    travel_to Time.utc(2026, 9, 3, 12, 0, 0) do
+      seed_pool(reset_5h: 2.hours.from_now, utilization_5h: 0.42, utilization_7d: 0.31, reset_7d: 3.days.from_now)
+      AppSetting.editable.update!(spot_gating_enabled: false)
+
+      output = get_policy
+      five_hour = output[/### 5-hour window.*?(?=\n### )/m]
+      weekly = output[/### Weekly window.*?(?=\n### )/m]
+
+      assert_includes output, "**Reason:** `gating_disabled`"
+      assert_includes five_hour, "**Utilization now:** 42.0%"
+      assert_includes five_hour, "**Rolls over in:** 2 hours, at about Sep 3, 14:00 UTC"
+      assert_includes weekly, "**Utilization now:** 31.0%"
+      assert_includes weekly, "**Rolls over in:** 3 days, at about Sep 6, 12:00 UTC"
+      assert_match(/Windows averaged across:\*\* 1 of \d+ accounts/, output)
+      refute_includes output, "No reading available"
+    end
+  end
+
+  test "get_spot_policy averages the resets of accounts that roll over at different moments" do
+    travel_to Time.utc(2026, 9, 3, 12, 0, 0) do
+      seed_pool(reset_5h: 2.hours.from_now, utilization_5h: 0.60)
+      other = ClaudeAccount.create!(email: "mcp-pool-other@example.com", runtime: "claude_code", oauth_config: { "x" => 1 })
+      ClaudeAccountQuotaSnapshot.create!(claude_account: other, utilization_5h: 0.20, utilization_7d: 0.10,
+        reset_5h: 3.hours.from_now + 30.seconds, reset_7d: 2.days.from_now, active_session_count: 1, trigger: "usage_sample")
+      AppSetting.editable.update!(spot_gating_enabled: false)
+
+      output = get_policy
+
+      assert_includes output, "**Utilization now:** 40.0%"
+      assert_includes output, "**Rolls over in:** 2 hours and 30 minutes, at about Sep 3, 14:30 UTC, averaged across accounts"
+    end
+  end
+
+  test "get_spot_policy with gating on survives a failed quota read" do
+    seed_pool(reset_5h: 2.hours.from_now)
+
+    ClaudeAccountPool.stub(:measure, ->(*, **) { raise ActiveRecord::ConnectionNotEstablished, "boom" }) do
+      output = get_policy
+
+      assert_includes output, "**Reason:** `unavailable`"
+      assert_includes output, "**Spot sessions:** running"
+      assert_includes output, "### Genesis kinds"
+    end
+  end
+
+  test "get_spot_policy with gating off never presents a full window as a hold" do
+    seed_pool(reset_5h: 2.hours.from_now, utilization_5h: 0.95)
+    AppSetting.editable.update!(spot_gating_enabled: false)
+
+    output = get_policy
+
+    assert_includes output, "**Spot sessions:** running"
+    assert_includes output, "**Ceiling holding spot work:** none"
+    assert_includes output, "no — spot budget spent (not enforced: gating is off, so spot sessions start either way)"
+
+    AppSetting.editable.update!(spot_gating_enabled: true)
+    refute_includes get_policy, "not enforced"
+  end
+
+  test "get_spot_policy with gating off still says when no reading exists" do
+    ClaudeAccountQuotaSnapshot.delete_all
+
+    output = get_policy
+
+    assert_includes output, "**Reason:** `gating_disabled`"
+    assert_equal 2, output.scan("No reading available.").size
+    refute_includes output, "could not be read"
+  end
+
+  test "get_spot_policy with gating off survives a failed quota read and says it failed" do
+    seed_pool(reset_5h: 2.hours.from_now)
+    AppSetting.editable.update!(spot_gating_enabled: false)
+
+    ClaudeAccountPool.stub(:measure, ->(*, **) { raise ActiveRecord::ConnectionNotEstablished, "boom" }) do
+      output = get_policy
+
+      assert_includes output, "**Spot sessions:** running"
+      assert_includes output, "The quota windows could not be read (ActiveRecord::ConnectionNotEstablished)"
+      assert_equal 2, output.scan("No reading available.").size
+      assert_includes output, "### Genesis kinds"
+    end
+  end
+
   # The property the change exists for: the tool reports what the Measure
   # measured. A second computation on the reporting side is what would let the
   # page and the tool drift.

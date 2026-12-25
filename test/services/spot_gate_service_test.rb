@@ -58,6 +58,75 @@ class SpotGateServiceTest < ActiveSupport::TestCase
     assert_equal "gating_disabled", decision.reason
   end
 
+  # The start path must not depend on a quota read it has no use for: with gating
+  # off, a spent pool, an empty one and an unreadable one all start the session,
+  # and none of them is even measured.
+  test "gating off allows every caller without measuring the pool" do
+    seed(current_5h: 1.0, current_7d: 1.0)
+    @setting.update!(spot_gating_enabled: false)
+    session = sessions(:running)
+    session.update!(scheduling_class: "spot")
+    assert session.spot?
+
+    ClaudeAccountPool.stub(:measure, ->(*, **) { raise ActiveRecord::ConnectionNotEstablished, "boom" }) do
+      [ SpotGateService.evaluate, SpotGateService.start_decision(session),
+        SpotGateService.fleet_decision, SpotGateService.resume_decision ].each do |decision|
+        assert decision.allowed?
+        assert_equal "gating_disabled", decision.reason
+        refute decision.stops_running_work?
+      end
+    end
+  end
+
+  test "with_readings fills in a gating-off decision without changing its verdict" do
+    seed(current_5h: 1.0, current_7d: 0.10)
+    @setting.update!(spot_gating_enabled: false)
+    bare = SpotGateService.evaluate
+    assert_nil bare.five_hour
+
+    decision = SpotGateService.with_readings(bare)
+
+    assert_in_delta 100.0, decision.five_hour.current_pct, 0.001
+    assert_in_delta 10.0, decision.weekly.current_pct, 0.001
+    assert_equal pool_size, decision.pool_size
+    assert_not_nil decision.pool_capacity
+    assert decision.five_hour.at_limit?, "the reading is spent"
+    assert decision.allowed?, "and the session still starts"
+    assert_equal "gating_disabled", decision.reason
+    assert_nil decision.ceiling
+    refute decision.stops_running_work?
+  end
+
+  test "with_readings leaves the decision alone when there is no reading" do
+    @setting.update!(spot_gating_enabled: false)
+    bare = SpotGateService.evaluate
+
+    assert_equal bare, SpotGateService.with_readings(bare)
+  end
+
+  test "with_readings keeps the verdict and names the failure when the read fails" do
+    seed(current_5h: 0.42)
+    @setting.update!(spot_gating_enabled: false)
+
+    ClaudeAccountPool.stub(:measure, ->(*, **) { raise "boom" }) do
+      decision = SpotGateService.with_readings(SpotGateService.evaluate)
+
+      assert decision.allowed?
+      assert_equal "gating_disabled", decision.reason
+      assert_nil decision.five_hour
+      assert_match(/could not be read \(RuntimeError\)/, decision.detail)
+    end
+  end
+
+  test "with_readings does not re-read for a decision that consulted the pool" do
+    seed(current_5h: 0.42)
+    decision = SpotGateService.evaluate
+
+    ClaudeAccountPool.stub(:measure, ->(*, **) { flunk "measured twice" }) do
+      assert_same decision, SpotGateService.with_readings(decision)
+    end
+  end
+
   test "fails open when there is no reading to decide on" do
     decision = SpotGateService.evaluate
 

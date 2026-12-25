@@ -143,6 +143,10 @@ class SpotGateService
   # branch on it, and a bare string in three files drifts.
   FLEET_CAP_REASON = "fleet_at_cap"
 
+  # The operator has switched the gate off. The one answer #evaluate gives by
+  # design without reading the pool, which is what .with_readings keys on.
+  GATING_DISABLED_REASON = "gating_disabled"
+
   # THREE things hold spot work, and they behave differently enough that a
   # surface which does not name which one is holding is telling the reader very
   # little. `Decision#ceiling` answers with one of these.
@@ -498,6 +502,24 @@ class SpotGateService
       new(candidate: candidate).evaluate
     end
 
+    # `decision` with the pool's windows filled in when it was taken without
+    # reading them, for a surface that REPORTS on quota.
+    #
+    # With gating off, #evaluate answers before it measures anything, which is
+    # right for the path that starts sessions: nothing about quota can hold one,
+    # so nothing about quota should be able to slow or fail one either. But the
+    # readings still exist, and `get_spot_policy` is asked for them. Reading them
+    # here rather than in #evaluate keeps the start path free of the query.
+    #
+    # Never changes the verdict: `allowed` and `reason` are carried over untouched.
+    # A decision that did consult the pool comes back as it is, so its figures stay
+    # the ones it was taken on.
+    def with_readings(decision)
+      return decision unless decision.reason == GATING_DISABLED_REASON
+
+      new.with_readings(decision)
+    end
+
     # Just the fleet cap's arithmetic, with no quota reading behind it.
     #
     # #evaluate answers "may a spot session start", and answering it prices two
@@ -561,7 +583,7 @@ class SpotGateService
     setting = AppSetting.current
 
     unless setting.spot_gating_enabled
-      return allow("gating_disabled", "Spot gating is turned off — spot sessions start like any other.")
+      return allow(GATING_DISABLED_REASON, "Spot gating is turned off — spot sessions start like any other.")
     end
 
     pool = pool_reading(setting)
@@ -585,6 +607,25 @@ class SpotGateService
   rescue StandardError => e
     Rails.logger.warn("[SpotGateService] Could not evaluate (#{e.class}: #{e.message}); allowing the session")
     unavailable(e)
+  end
+
+  # See .with_readings. A failed read leaves the windows empty and says so in
+  # `detail`, because "could not be read" and "nothing has been read" are
+  # different answers to a caller planning around quota.
+  def with_readings(decision)
+    pool = pool_reading(AppSetting.current)
+    return decision if pool.nil?
+
+    decision.with(
+      five_hour: pool.five_hour, weekly: pool.weekly,
+      accounts_read: pool.read_count, pool_size: pool.account_count,
+      fleet_burn_usd_per_minute: fleet_burn_usd_per_minute,
+      candidate_burn_usd_per_minute: candidate_burn_usd_per_minute,
+      pool_capacity: pool.capacity
+    )
+  rescue StandardError => e
+    Rails.logger.warn("[SpotGateService] Could not read the quota windows (#{e.class}: #{e.message})")
+    decision.with(detail: "#{decision.detail} The quota windows could not be read (#{e.class}).")
   end
 
   private
