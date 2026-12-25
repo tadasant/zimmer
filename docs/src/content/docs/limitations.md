@@ -372,7 +372,10 @@ with the row on screen
 ([run 41371175993](https://github.com/tadasant/zimmer/actions/runs/41371175993), session-page shard).
 `pressForMenu` in `ios/App/ZimmerUITests/RowLongPress.swift` records the first such timeout in a
 call as an expected failure and presses again, and so do `pressForMenuInPlace` beside it and the
-drag in `AccountUITests`. A
+drag in `AccountUITests`. XCTest also throws after a failed action, which with the failure expected
+would end the test there and pass it, so the press is made in Objective-C
+(`InterruptionCatch.m`), which catches that, and the rest of the test runs. The hang itself has not been
+forced on demand: what is tested is a press that fails another way. A
 second timeout in the same call, or any other error, still fails the test. XCTest can give up on the
 call first, at 65 seconds, and then the message is `Timed out while fetching attributes`
 ([run 51056430832](https://github.com/tadasant/zimmer/actions/runs/51056430832), photos shard), so both
@@ -388,11 +391,12 @@ simulator did not answer one request for a picture within XCTest's 30 seconds, w
 and showing what the test had just asserted, and the test failed on it. `attachScreenshot` in
 `ios/App/ZimmerUITests/Screenshots.swift` asks once more, and if that times out too it attaches a note
 in the picture's place and the test goes on. Two unanswered requests take a minute, so a test must not take
-a picture while something it still needs is about to time out, such as a toast. After a failed picture XCTest also throws, which would end the test there, so
-`ScreenshotCatch.m` catches that and the assertions after the picture still run. So a green run can be missing a picture: look for an
-attachment ending "(no picture)". Any other failure while taking one still fails the test, and so does a
-simulator that stays stuck, at the next query or at the test's own time limit. Why the simulator
-stalled is not known.
+a picture while something it still needs is about to time out, such as a toast. The assertions after the
+picture still run: `InterruptionCatch.m` catches what XCTest throws, as for a press above.
+
+A green run can therefore be missing a picture: look for an attachment ending "(no picture)". Any other
+failure while taking one still fails the test, and so does a simulator that stays stuck, at the next
+query, unless the picture was the test's last step. Why the simulator stalled is not known.
 `test/config/ios_ui_test_screenshots_test.rb` fails on a UI test that takes a picture any other way.
 The photographs of key screens in the `photos` shard are taken by `simctl` and do not go through this.
 

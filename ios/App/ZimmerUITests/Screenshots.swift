@@ -53,26 +53,17 @@ extension XCTestCase {
 final class ScreenshotsUITests: XCTestCase {
     private static let timeout = "Failed to get screenshot: Timed out while requesting screenshot."
 
-    private var reachedTheEnd = true
-
-    override func tearDown() {
-        XCTAssertTrue(reachedTheEnd, "XCTest ended the test at the picture")
-    }
-
     override func setUp() {
         continueAfterFailure = false
     }
 
     func test_the_test_goes_on_after_a_picture_that_failed() {
-        // A real failure, because XCTest throws after one and not after an `XCTFail`. Without the
-        // catch the test would end inside the block and pass, so the end of the test is what
-        // `tearDown` looks for.
-        reachedTheEnd = false
+        // A real failure, because XCTest does not throw after an `XCTFail`. Had it ended the test
+        // here, `absorbingFailure`'s teardown block would fail it.
         let absent = XCUIApplication(bundleIdentifier: "com.tadasant.zimmer.absent")
         XCTExpectFailure("an app that is not running has no picture, and that is not absorbed") {
             XCTAssertNil(screenshotAskingTwice { ZimmerScreenshot(absent) })
         }
-        reachedTheEnd = true
     }
 
     func test_a_picture_that_timed_out_once_is_asked_for_again() {

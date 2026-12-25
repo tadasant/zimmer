@@ -628,6 +628,10 @@ jobs:
 
           printf '%s\n' "$files" | sed 's/^/  /'
           ui_tests="$(printf '%s\n' "$files" | grep -E '^ios/App/ZimmerUITests/[A-Za-z0-9_]+\.swift$' | tr '\n' ' ' || true)"
+          # The Objective-C those tests call declares no class of its own: run the tests of it.
+          if printf '%s\n' "$files" | grep -qE '^ios/App/ZimmerUITests/[^/]+\.[mh]$'; then
+            ui_tests="${ui_tests}ios/App/ZimmerUITests/Screenshots.swift ios/App/ZimmerUITests/RowLongPress.swift "
+          fi
           echo "ui_tests=${ui_tests% }" >> "$GITHUB_OUTPUT"
           if printf '%s\n' "$files" | grep -qE '^(ios/|\.github/workflows/(ci|testflight|ios-ui-tests)\.yml$)'; then
             echo "ios=true" >> "$GITHUB_OUTPUT"
