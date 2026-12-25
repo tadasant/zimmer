@@ -22,6 +22,13 @@ class SendOperatorDmTest < ActiveSupport::TestCase
     assert_equal %i[message session_id], Mcp::Tools::SendOperatorDm.input_schema_value.to_h[:properties].keys.sort
   end
 
+  test "both forms of the tool ask for the same short message the system prompt does" do
+    [ Mcp::Tools::SendOperatorDm, Mcp::Tools::SelfOnlySendOperatorDm ].each do |tool|
+      assert_includes tool.input_schema_value.to_h[:properties][:message][:description],
+        "At most 60 words for one decision, 120 in total for several, not counting URLs."
+    end
+  end
+
   test "it DMs the operator about the calling session" do
     text, error = call(message: "I need a key")
     assert_not error

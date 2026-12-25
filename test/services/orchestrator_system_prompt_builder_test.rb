@@ -898,6 +898,7 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
       assert_includes section, "one Slack DM with `send_operator_dm`"
       assert_includes section, "Do not DM about progress, finished work, or a PR waiting on the merge gate"
       assert_includes section, "rest in `needs_input`"
+      assert_includes section, "at most 60 words for one decision, 120 in total for several"
       refute_includes section, "Tadas"
       refute_includes prompt, "send_push_notification"
     end

@@ -53,6 +53,9 @@ Every session has this MCP tool, on the injected `zimmer-self-session` server an
 takes a `message`, and a `session_id` that defaults to the caller. It has no recipient argument.
 Zimmer adds the session's title and link.
 
+Agents are asked to keep it short: at most 60 words for one decision and 120 in total for several, not
+counting URLs. Zimmer does not count the words. The only length limit it enforces is 3,000 characters.
+
 It waits for Slack and says what happened:
 
 - **Sent**: Slack accepted it. That does not mean it was read.
