@@ -2422,14 +2422,14 @@ It refuses in five cases, each logged on the session's timeline with the prompt 
 | --- | --- |
 | No prompt | A first start, a `resume_monitoring` job or a `clone_only` setup carries none. |
 | A nudge | Stamping `SYSTEM_RECOVERY` so the next `SYSTEM_RECOVERY` can deliver it is a no-op with extra steps. |
-| Already handed to the runtime | `active_follow_up_prompt` *starts with* this prompt, and `turn_spawned_at` is no older than this execution's `job_started_at`, so the original execution got as far as the spawn and the agent has it. The first half alone is not evidence: the slot is written before setup. Stamping would replay a message the session already acted on — the opposite failure, and just as silent. |
+| Already handed to the runtime | `active_follow_up_prompt` *starts with* this prompt, and `turn_spawned_at` is no older than `active_follow_up_prompt_set_at`, so the original execution got as far as the spawn and the agent has it. The first half alone is not evidence: the slot is written before setup. Stamping would replay a message the session already acted on — the opposite failure, and just as silent. |
 | An earlier undelivered prompt is in the slot | Overwriting it would lose that one to save this one. |
 | A copy is already in the queue | It drains on its own; a second copy costs a duplicate turn. |
 
 The two branches above the recovery pause need nothing: `#requeue_interrupted_start` re-enqueues the
 job's arguments verbatim, prompt included, and a dormant session's prompt is already held by whatever
-put it to sleep. A session with only a wake armed counts as dormant unless the job was carrying a
-message no agent was started on: a follow-up keeps the wake armed, so that shape is also what a
+put it to sleep. A session with only a wake armed counts as dormant unless the row shows the
+job's message taken with no agent started: a follow-up keeps the wake armed, so that shape is also what a
 follow-up killed during setup looks like.
 
 ## One live agent process per session

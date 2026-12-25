@@ -889,17 +889,17 @@ The interrupt path is the same loss reached from the other side, and `AgentSessi
 `#preserve_interrupted_prompt` closes it: when `handle_interrupt_error` throws a job away and
 recovery-pauses the session, the prompt that job was carrying is handed back to the row first, so
 the resume that follows delivers it. It refuses in five cases — no prompt, a nudge, a prompt already
-handed to the runtime (`active_follow_up_prompt` starts with it *and* an agent was started since this
-execution began, so re-stamping would *replay* a message the agent already acted on), an earlier undelivered prompt already in the slot, and a copy
+handed to the runtime (`active_follow_up_prompt` starts with it *and* an agent was started since that
+slot was written, so re-stamping would *replay* a message the agent already acted on), an earlier undelivered prompt already in the slot, and a copy
 already in the queue — and every refusal is written to the session's timeline with the prompt text,
 because a drop that is written down is not this bug.
 
 The spawn half of that test matters. The prompt moves to `active_follow_up_prompt` before the clone
 check, the AIR prepare and the boot-task wait, so a worker killed in between leaves it there with no
-agent ever started. `turn_spawned_at` being no older than `job_started_at` is what says one was. The
-same evidence decides whether a `waiting` session with a wake armed is asleep: if the interrupted job
-was carrying a message no agent was started on, its turn was cut off, and recovery delivers it rather
-than leaving the session to its wake.
+agent ever started. `turn_spawned_at` being no older than `active_follow_up_prompt_set_at` is what says
+one was. The same evidence decides whether a `waiting` session with a wake armed is asleep. If the row
+still shows the interrupted job's message taken with no agent started, its turn was cut off, and
+recovery delivers it. A turn that finished has cleared the slot, so that session is left to its wake.
 
 ### `resume` — `waiting | needs_input | failed → waiting`
 

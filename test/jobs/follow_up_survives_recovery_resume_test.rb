@@ -125,7 +125,9 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
       metadata: @session.metadata.merge(
         # What build_prompt_with_goal stores: the raw prompt with the goal block appended.
         "active_follow_up_prompt" => "#{PROMPT}\n\nThe user has indicated the goal for this task is: Ship it.",
-        "job_started_at" => 2.minutes.ago.iso8601,
+        AgentSessionJob::ACTIVE_PROMPT_SET_AT => 2.minutes.ago.iso8601(6),
+        # A monitoring job adopting the process writes this without starting an agent.
+        "job_started_at" => Time.current.iso8601,
         Sessions::LiveTurn::SPAWNED_AT => 1.minute.ago.iso8601(6)
       )
     )
@@ -155,14 +157,7 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
   # A follow-up keeps the session's own wakes armed, so mid-setup the row is
   # `waiting` with a wake armed: the same shape as a session that is asleep.
   test "a follow-up killed during setup is delivered even when the session has a wake armed" do
-    Trigger.create!(
-      name: "Wake", agent_root_name: "zimmer", prompt_template: "Wake up", status: "enabled",
-      reuse_session: true, last_session_id: @session.id,
-      trigger_conditions_attributes: [ {
-        condition_type: "schedule",
-        configuration: { "one_time" => true, "scheduled_at" => 2.hours.from_now.utc.iso8601, "timezone" => "UTC" }
-      } ]
-    )
+    arm_wake
     job = killed_during_setup
     assert @session.reload.awaiting_scheduled_wake?, "precondition: the wake is still armed"
 
@@ -170,6 +165,22 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
 
     assert_equal [ PROMPT ], enqueued_prompts
     assert @session.awaiting_scheduled_wake?, "recovering the message must not cost the session its wake"
+  end
+
+  # The same `waiting`-with-a-wake shape, with the turn answered: a normal end clears
+  # the slot. Waking it would replay a message the agent has already dealt with.
+  test "a finished turn asleep on its wake is left asleep when its job is re-picked" do
+    arm_wake
+    @session.update!(
+      status: :waiting,
+      metadata: @session.metadata.merge(Sessions::LiveTurn::SPAWNED_AT => 1.minute.ago.iso8601(6))
+    )
+
+    interrupt!(AgentSessionJob.new(@session.id, PROMPT))
+
+    assert_empty enqueued_prompts
+    assert_equal "waiting", @session.status
+    assert_nil @session.metadata["pending_follow_up_prompt"]
   end
 
   # A leftover from an earlier turn names some other prompt, and must not be read
@@ -418,6 +429,17 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
   end
 
   private
+
+  def arm_wake
+    Trigger.create!(
+      name: "Wake", agent_root_name: "zimmer", prompt_template: "Wake up", status: "enabled",
+      reuse_session: true, last_session_id: @session.id,
+      trigger_conditions_attributes: [ {
+        condition_type: "schedule",
+        configuration: { "one_time" => true, "scheduled_at" => 2.hours.from_now.utc.iso8601, "timezone" => "UTC" }
+      } ]
+    )
+  end
 
   # Not a StandardError: nothing in #perform gets to rescue a dead worker.
   class WorkerKilled < Exception; end # rubocop:disable Lint/InheritException
