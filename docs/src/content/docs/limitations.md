@@ -8409,8 +8409,20 @@ hour after the last transcript entry can still throw away a cache that some side
 
 Each quota rotation and each rebalance re-ranks `priority` by `ClaudeAccountScore`, so a priority
 set by hand lasts only until the next one. There is no way to pin an account's position. A manual
-**Switch** on /inference holds off rebalancing for 24 hours (`AccountRebalanceService::MANUAL_HOLD`);
-after that the pool may move again.
+switch, from /inference, the iOS app or a session's `switch_inference_account`, holds off rebalancing
+for 24 hours (`AccountRebalanceService::MANUAL_HOLD`); after that the pool may move again. Choosing
+the account that is already current starts no hold.
+
+## A turn left on the old account can undo a manual switch
+
+A manual switch moves the pool, but a turn already running stays on the account it started with. If
+that turn hits the old account's quota limit more than 60 seconds after the switch
+(`AccountRotationService::COLLAPSE_WINDOW`), the rotation cannot tell its complaint from one about the
+new account. It marks the new account `quota_exceeded`, moves the pool to a third one, and so ends the
+24-hour hold on rebalancing. `QuotaResetCheckerJob` clears the label once a reading shows room, but the
+pool does not move back. This applies to **Switch** on /inference, the iOS app and
+`switch_inference_account` alike, and it is likeliest when the switch was made because the old account
+was nearly spent. Switch again once the long turns have finished.
 
 ## A held spot session has exactly one thread back to life
 

@@ -1790,7 +1790,8 @@ column against the reading on file, as opening the page does.
 The writes — the page's buttons and forms — take only the iOS app's token on a grant that acts as
 you; an API key and a relay-only grant get **403** having changed nothing. Each names you on the
 record the web writes: a rotation event's `triggered_by` and `AppSetting`'s policy audit line read
-`<your email> via the iOS app`.
+`<your email> via the iOS app`. An agent session that has to switch accounts uses the MCP tool
+[`switch_inference_account`](/extend/mcp-server/#get_inference_accounts-and-switch_inference_account), not this API.
 
 | Method | Path | Notes |
 | --- | --- | --- |
