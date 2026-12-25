@@ -172,8 +172,10 @@ class Session < ApplicationRecord
 
   # The resting sessions a bulk Refresh All continues: ones recovery paused, not ones a person
   # paused (no `paused_by` reads as recovery). A session blocked on an elicitation is not one of
-  # them. Its process is alive and waiting for a person's answer, so resuming it takes the question
-  # off the action queue unanswered and starts a second turn against the same clone.
+  # them. Its process is normally alive and waiting for a person's answer, so resuming it takes the
+  # question off the action queue unanswered and starts a second turn against the same clone. If the
+  # process died while blocked, the session waits here until the elicitation is answered or expires,
+  # or someone sends it a follow-up.
   scope :auto_continuable, lambda {
     where(status: :needs_input)
       .where("metadata->>'paused_by' IS NULL OR metadata->>'paused_by' != 'user'")

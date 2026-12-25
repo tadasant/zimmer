@@ -3122,7 +3122,8 @@ are two of them, and they both end up in `SessionsController`:
 
 "Refresh all" restarts failed sessions and continues the `needs_input` ones that nobody paused by
 hand. It leaves a session blocked on an elicitation alone, for the reason **Restart** does: its
-process is alive and waiting for a person's answer. `Session.auto_continuable` is that rule, and the
+process is normally alive and waiting for a person's answer. If that process died while blocked,
+answer the prompt, let it expire, or send the session a follow-up. `Session.auto_continuable` is that rule, and the
 web button, `POST /api/v1/sessions/refresh_all` and the `refresh_all` action of `action_session` all
 read it.
 
