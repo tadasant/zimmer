@@ -71,6 +71,11 @@ module Github
     COMMENT_BACKOFF_KEY = "github_comment_poller"
     COMMENT_INTERVAL_SECONDS = 30
 
+    # One call of each kind the pass makes, to ask GithubRateLimit whether the budget it
+    # spends is held: PR status and CI are GraphQL, comments are REST.
+    STATUS_READ_COMMAND = %w[gh pr view].freeze
+    COMMENT_READ_COMMAND = %w[gh api repos].freeze
+
     # Ceiling on the backed-off interval for a session that still holds a PR
     # Zimmer has not seen reach a terminal state.
     #
@@ -160,15 +165,36 @@ module Github
 
       deferred = webhook && deferred_comments?(session, refs)
 
-      unless due?(session, ceiling, webhook ? reading : nil, stamps, suspicion, deferred)
+      # While the rate-limit breaker holds the budget comments are read on, that gate is not
+      # due: every read would be refused unsent, and a pass run for it would only spend the
+      # other budget.
+      comments_held = budget_held?(refs, COMMENT_READ_COMMAND)
+
+      unless due?(session, ceiling, webhook ? reading : nil, stamps, suspicion, deferred, comments_held)
         reason = webhook ? "no new webhook signal, fallback not due" : "PollBackoff: stale user activity"
         Rails.logger.info "[Github::PrPollPass] Skipping session #{session.id} (#{reason})"
         return
       end
 
+      comments_due = !comments_held && (
+        PollBackoff.should_poll?(
+          session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS,
+          min_interval: webhook ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
+        ) || (webhook && reading.comments_pending?(stamps[:comments])) ||
+          (deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS))
+      )
+
+      # With the status budget held and no comment read due, there is nothing this pass could
+      # ask GitHub. Leave every gate as it is, so the first tick after the hold reads.
+      status_held = budget_held?(refs, STATUS_READ_COMMAND)
+      if status_held && !comments_due
+        Rails.logger.info "[Github::PrPollPass] Skipping session #{session.id} (rate-limit breaker holds its PR reads)"
+        return
+      end
+
       snapshots = refs.to_h { |ref| [ ref.url, PrSnapshot.fetch(ref) ] }
 
-      stamped_keys = [ POLL_BACKOFF_KEY ]
+      stamped_keys = []
 
       # PR status first: it is the cheapest of the three and it carries the fleet's
       # archive signal, so nothing slower gets to run in front of it.
@@ -209,20 +235,22 @@ module Github
         stamped_keys << MERGE_CONFLICT_BACKOFF_KEY unless merge_conflict_retry
       end
 
-      comments_due = PollBackoff.should_poll?(
-        session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS,
-        min_interval: webhook ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
-      ) || (webhook && reading.comments_pending?(stamps[:comments])) ||
-        (deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS))
-
       if comments_due
-        stamped_keys << COMMENT_BACKOFF_KEY
         run_evaluator(session, "CommentEvaluator") do
           CommentEvaluator.new.evaluate(session, refs, snapshots)
         end
       end
 
-      PollBackoff.record_poll!(session, job_key: stamped_keys, at: started_at)
+      # A gate whose every read the rate-limit breaker refused is left unstamped. Stamping it
+      # would mark a webhook signal as handled unread, and make an idle session wait a full
+      # interval after the budget is back. Asked again here, so a breaker that tripped during
+      # the pass counts. A session whose PRs use several credentials, only some of them held,
+      # is stamped: leaving it due would re-read the others on every tick. So is a read that
+      # failed for any other reason, or a deleted PR would be polled on every tick.
+      stamped_keys.unshift(POLL_BACKOFF_KEY) unless status_held || budget_held?(refs, STATUS_READ_COMMAND)
+      stamped_keys << COMMENT_BACKOFF_KEY if comments_due && !budget_held?(refs, COMMENT_READ_COMMAND)
+
+      PollBackoff.record_poll!(session, job_key: stamped_keys, at: started_at) if stamped_keys.any?
       if merge_conflict_retry
         PollBackoff.record_poll!(
           session, job_key: MERGE_CONFLICT_BACKOFF_KEY,
@@ -241,13 +269,14 @@ module Github
     # PrWebhookIngest::FALLBACK_POLL_INTERVAL — unless a conflict suspicion is fresh, whose
     # confirming reading keeps its two-minute ceiling. A comment CommentEvaluator deferred
     # (+deferred+) is re-read on the comment gate's polled cadence until it settles. Without a
-    # reading, the curve as it always was.
-    def due?(session, ceiling, reading, stamps, suspicion, deferred)
+    # reading, the curve as it always was. Neither comment condition counts while the budget
+    # comments are read on is held (+comments_held+).
+    def due?(session, ceiling, reading, stamps, suspicion, deferred, comments_held)
       if reading
         return true if reading.status_pending?(stamps[:status]) ||
-                       reading.comments_pending?(stamps[:comments]) ||
+                       (!comments_held && reading.comments_pending?(stamps[:comments])) ||
                        reading.merge_conflict_pending?(stamps[:merge_conflict])
-        return true if deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS)
+        return true if deferred && !comments_held && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS)
       end
 
       PollBackoff.should_poll?(
@@ -257,6 +286,11 @@ module Github
         max_interval: ceiling,
         min_interval: reading && !suspicion ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
       )
+    end
+
+    # Whether the rate-limit breaker is refusing `command`'s calls for every one of these PRs.
+    def budget_held?(refs, command)
+      refs.any? && refs.all? { |ref| GithubRateLimit.held?(command, env: GithubTokens.env_for(ref.owner)) }
     end
 
     # The backoff ceiling to hand PollBackoff for this session, or nil to let the

@@ -1357,6 +1357,15 @@ A session tracking a PR with no recorded status yet keeps the polled cadence unt
 The merge announcement needs the PR seen `open` first, and a PR tracked after its `opened` delivery
 has no signal coming that would read it before it merges.
 
+A status or comment read the [rate-limit breaker](/sessions/triggers/#rate-limit-budget) refused does
+not count as a poll, in either mode. When the breaker holds the budget one of those gates reads on,
+for every PR the session tracks, the pass leaves that gate unstamped, so a webhook signal stays
+pending. The status gate is read on the first tick after the hold. In `poll`, comments wait for the
+next pass the status gate allows: at most 30 minutes for a session idle under a week with an
+unresolved PR. A session whose PRs use several credentials, only some of them held, is stamped as
+usual, and so is a read that failed for any other reason. The merge-conflict gate can still be stamped
+by a refused read.
+
 The two modes:
 
 - **`poll`** (the default): no signals are written and the pass runs exactly as described above.
