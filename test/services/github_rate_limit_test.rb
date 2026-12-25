@@ -90,6 +90,17 @@ class GithubRateLimitTest < ActiveSupport::TestCase
     refute_includes second.failure_description, "ghp_", "the token never appears in a message"
   end
 
+  test "held? covers the hold and its whole reopening spread, for that budget only" do
+    reset_at = 10.minutes.from_now
+    GithubRateLimit.trip(GithubRateLimit.credential_for({}), "core", reset_at)
+
+    assert GithubRateLimit.held?(%w[gh api repos])
+    assert_not GithubRateLimit.held?(%w[gh pr view])
+    assert_not GithubRateLimit.held?(%w[gh --version])
+    travel_to(reset_at + 29.seconds) { assert GithubRateLimit.held?(%w[gh api repos]) }
+    travel_to(reset_at + 31.seconds) { assert_not GithubRateLimit.held?(%w[gh api repos]) }
+  end
+
   test "a spent core budget does not stop the search budget the trigger poller spends" do
     reset_at = 10.minutes.from_now
     BoundedSubprocess.stubs(:run).returns([ "", PRIMARY_RATE_LIMIT, status(false) ]).then

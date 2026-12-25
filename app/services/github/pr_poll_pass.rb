@@ -168,11 +168,27 @@ module Github
       # While the rate-limit breaker holds the budget comments are read on, that gate is not
       # due: every read would be refused unsent, and a pass run for it would only spend the
       # other budget.
-      comments_held = refs.any? && refs.all? { |ref| rate_limited?(ref, COMMENT_READ_COMMAND) }
+      comments_held = budget_held?(refs, COMMENT_READ_COMMAND)
 
       unless due?(session, ceiling, webhook ? reading : nil, stamps, suspicion, deferred, comments_held)
         reason = webhook ? "no new webhook signal, fallback not due" : "PollBackoff: stale user activity"
         Rails.logger.info "[Github::PrPollPass] Skipping session #{session.id} (#{reason})"
+        return
+      end
+
+      comments_due = !comments_held && (
+        PollBackoff.should_poll?(
+          session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS,
+          min_interval: webhook ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
+        ) || (webhook && reading.comments_pending?(stamps[:comments])) ||
+          (deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS))
+      )
+
+      # With the status budget held and no comment read due, there is nothing this pass could
+      # ask GitHub. Leave every gate as it is, so the first tick after the hold reads.
+      status_held = budget_held?(refs, STATUS_READ_COMMAND)
+      if status_held && !comments_due
+        Rails.logger.info "[Github::PrPollPass] Skipping session #{session.id} (rate-limit breaker holds its PR reads)"
         return
       end
 
@@ -219,27 +235,20 @@ module Github
         stamped_keys << MERGE_CONFLICT_BACKOFF_KEY unless merge_conflict_retry
       end
 
-      comments_due = !comments_held && (
-        PollBackoff.should_poll?(
-          session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS,
-          min_interval: webhook ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
-        ) || (webhook && reading.comments_pending?(stamps[:comments])) ||
-          (deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS))
-      )
-
       if comments_due
         run_evaluator(session, "CommentEvaluator") do
           CommentEvaluator.new.evaluate(session, refs, snapshots)
         end
       end
 
-      # A gate is stamped only if GitHub could be asked. Stamping one whose calls the
-      # rate-limit breaker refused would mark a webhook signal as handled unread, and leave
-      # an idle session waiting a full interval after the budget is back. Asked after the
-      # evaluators, so a breaker that tripped during the pass counts. Any other failed read
-      # is still stamped, or a deleted PR would be polled on every tick.
-      stamped_keys.unshift(POLL_BACKOFF_KEY) unless refs.any? { |ref| rate_limited?(ref, STATUS_READ_COMMAND) }
-      stamped_keys << COMMENT_BACKOFF_KEY if comments_due && refs.none? { |ref| rate_limited?(ref, COMMENT_READ_COMMAND) }
+      # A gate whose every read the rate-limit breaker refused is left unstamped. Stamping it
+      # would mark a webhook signal as handled unread, and make an idle session wait a full
+      # interval after the budget is back. Asked again here, so a breaker that tripped during
+      # the pass counts. A session whose PRs use several credentials, only some of them held,
+      # is stamped: leaving it due would re-read the others on every tick. So is a read that
+      # failed for any other reason, or a deleted PR would be polled on every tick.
+      stamped_keys.unshift(POLL_BACKOFF_KEY) unless status_held || budget_held?(refs, STATUS_READ_COMMAND)
+      stamped_keys << COMMENT_BACKOFF_KEY if comments_due && !budget_held?(refs, COMMENT_READ_COMMAND)
 
       PollBackoff.record_poll!(session, job_key: stamped_keys, at: started_at) if stamped_keys.any?
       if merge_conflict_retry
@@ -279,9 +288,9 @@ module Github
       )
     end
 
-    # Whether the rate-limit breaker is refusing `command`'s calls for this PR's owner.
-    def rate_limited?(ref, command)
-      GithubRateLimit.held?(command, env: GithubTokens.env_for(ref.owner))
+    # Whether the rate-limit breaker is refusing `command`'s calls for every one of these PRs.
+    def budget_held?(refs, command)
+      refs.any? && refs.all? { |ref| GithubRateLimit.held?(command, env: GithubTokens.env_for(ref.owner)) }
     end
 
     # The backoff ceiling to hand PollBackoff for this session, or nil to let the

@@ -784,6 +784,60 @@ class Github::PrPollPassTest < ActiveSupport::TestCase
     assert_equal before[Github::PrPollPass::COMMENT_BACKOFF_KEY], stamps[Github::PrPollPass::COMMENT_BACKOFF_KEY]
   end
 
+  test "with the status budget held and no comment read due, a pass asks for nothing" do
+    idle_session_with_stamps(2.days.ago)
+    @session_with_pr.merge_custom_metadata!("poller_last_polled_at" => stamps.merge(Github::PrPollPass::COMMENT_BACKOFF_KEY => 1.hour.ago.iso8601))
+    isolate
+    before = stamps
+
+    with_memory_cache do
+      hold("graphql")
+      Github::PrSnapshot.expects(:fetch).never
+      Github::PrPollPass.new.run
+    end
+
+    assert_equal before, stamps
+  end
+
+  test "a comment signal that arrives while its budget is held stays pending" do
+    webhook_session_tracking(PR_URL, stamps: all_stamps(3.minutes.ago))
+    isolate
+    GithubPrSignal.signal!([ %w[owner/repo delivery], [ PR_URL, "comments" ] ], at: 2.minutes.ago)
+
+    with_pr_ingest_mode("webhook_with_poll_fallback") do
+      with_memory_cache do
+        hold("core")
+        Github::PrSnapshot.expects(:fetch).never
+        Github::PrPollPass.new.run
+        Github::PrSnapshot.unstub(:fetch)
+        stub_evaluators
+        Github::PrSnapshot.stubs(:fetch).returns(nil)
+
+        Rails.cache.clear
+        Github::CommentEvaluator.any_instance.expects(:evaluate).once
+        Github::PrPollPass.new.run
+      end
+    end
+  end
+
+  test "a session with only some of its credentials held is stamped" do
+    idle_session_with_stamps(2.days.ago)
+    @session_with_pr.merge_custom_metadata!("github_pull_request_urls" => [ PR_URL, "https://github.com/other/repo/pull/9" ])
+    isolate
+    before = stamps
+
+    with_memory_cache do
+      GithubRateLimit.stubs(:held?).with { |_command, env:| env == { "GH_TOKEN" => "held" } }.returns(true)
+      GithubRateLimit.stubs(:held?).with { |_command, env:| env != { "GH_TOKEN" => "held" } }.returns(false)
+      GithubTokens.stubs(:env_for).returns({})
+      GithubTokens.stubs(:env_for).with("owner").returns({ "GH_TOKEN" => "held" })
+      Github::PrPollPass.new.run
+    end
+
+    keys = [ Github::PrPollPass::POLL_BACKOFF_KEY, Github::PrPollPass::COMMENT_BACKOFF_KEY ]
+    keys.each { |key| assert_not_equal before[key], stamps[key] }
+  end
+
   test "a read that failed for any other reason is still stamped" do
     idle_session_with_stamps(2.days.ago)
     isolate
