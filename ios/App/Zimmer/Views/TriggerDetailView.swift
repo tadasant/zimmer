@@ -211,6 +211,14 @@ struct TriggerDetailView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("trigger.detail.skipPending")
             VStack(alignment: .leading, spacing: 3) {
+                row("Archive when done") { onOff(trigger.archiveWhenDone) }
+                if trigger.archiveWhenDone {
+                    Text(TriggerSummary.archiveWhenDoneWarning).font(.caption).foregroundStyle(Theme.warning)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("trigger.detail.archiveWhenDone")
+            VStack(alignment: .leading, spacing: 3) {
                 row("Coalescing window") {
                     HStack(spacing: 4) {
                         if let seconds = trigger.effectiveCoalesceWindowSeconds, seconds > 0 {

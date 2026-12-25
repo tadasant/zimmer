@@ -148,4 +148,13 @@ class ClaudeTranscriptSource < TranscriptSource
   def rotates_transcript_files?
     false
   end
+
+  # @see TranscriptSource#turn_finished?
+  #
+  # Text the model writes on its way to a tool call carries `tool_use`, and the lines
+  # Claude Code writes itself for an API error carry `stop_sequence`.
+  def turn_finished?(events)
+    last = events.reverse_each.find { |event| event["type"] == "assistant" }
+    last.present? && !last["isApiErrorMessage"] && last.dig("message", "stop_reason") == "end_turn"
+  end
 end

@@ -1335,6 +1335,11 @@ it already created is still pending](/sessions/triggers/#skip-while-a-session-is
 `max_sessions_per_minute` bounds the rate. `needs_input`, `archived` and `failed` predecessors never
 block a fire.
 
+`archive_when_done` (boolean, default `false`) has Zimmer [archive a session this trigger
+started](/sessions/triggers/#archive-when-done) when it ends a turn cleanly. A session that asks for a
+human only in its text is archived too, so the prompt must tell the agent to call
+`rest_in_needs_input` when it needs one. An update that omits the field leaves it alone.
+
 `max_sessions_per_minute` (integer, nullable) sets the trigger's [burst
 cap](/sessions/triggers/#burst-control); `null` — the default — means unbounded. The trigger payload
 also reports `bursting`, true while the trigger is inside a burst and spawning nothing, and

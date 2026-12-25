@@ -155,6 +155,16 @@ class Trigger < ApplicationRecord
   # and every surface that renders those renders this one beside them.
   DEFAULT_COALESCE_WINDOW_SECONDS = 60
 
+  # --- Archive when done ---------------------------------------------------
+  #
+  # `archive_when_done` has Zimmer archive the sessions this trigger starts when they
+  # end a turn cleanly. Sessions::ArchiveWhenDone holds the rule and its exceptions.
+  # Opt-in, because of the one thing it cannot see, which every surface that offers
+  # the setting has to say:
+  ARCHIVE_WHEN_DONE_WARNING =
+    "A session that needs you but says so only in its text is archived too, and you could miss it. " \
+    "The prompt must tell the agent to call rest_in_needs_input when it needs a human."
+
   # --- Missed fires ---------------------------------------------------------
   #
   # A recurring trigger that reuses a session coalesces its fire when that
@@ -2879,7 +2889,8 @@ class Trigger < ApplicationRecord
       genesis: session_genesis,
       scheduling_class: session_scheduling_class,
       precedence: session_precedence,
-      metadata: (@fire_session_metadata || {}).merge("trigger_id" => id, "trigger_name" => name),
+      metadata: (@fire_session_metadata || {}).merge("trigger_id" => id, "trigger_name" => name)
+        .merge(Sessions::ArchiveWhenDone::METADATA_KEY => archive_when_done),
       source: fire_turn_source
     ) do |created|
       @last_fire_created_session = created

@@ -182,6 +182,18 @@ class Api::V1::TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 3, Trigger.find(json["trigger"]["id"]).max_sessions_per_minute
   end
 
+  test "archive_when_done reads and writes, and an update that omits it leaves it alone" do
+    get api_v1_trigger_path(@trigger), headers: @headers
+    assert_equal false, JSON.parse(response.body)["trigger"]["archive_when_done"]
+
+    patch api_v1_trigger_path(@trigger), params: { archive_when_done: true }, headers: @headers
+    assert_response :success
+    assert_equal true, JSON.parse(response.body)["trigger"]["archive_when_done"]
+
+    patch api_v1_trigger_path(@trigger), params: { name: "Renamed" }, headers: @headers
+    assert @trigger.reload.archive_when_done
+  end
+
   test "should create a trigger with skip_if_pending_session and expose it in the payload" do
     post api_v1_triggers_path, params: {
       name: "Deduped Alerts Trigger",

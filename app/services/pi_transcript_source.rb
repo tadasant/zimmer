@@ -198,6 +198,12 @@ class PiTranscriptSource < TranscriptSource
     PiTurnError.terminal(read_raw(path))
   end
 
+  # @see TranscriptSource#turn_finished?
+  def turn_finished?(events)
+    last = events.reverse_each.find { |event| event["type"] == "message" }
+    last.present? && last.dig("message", "role") == "assistant" && last.dig("message", "stopReason") == "stop"
+  end
+
   private
 
   # The restored-transcript file, but only when its header carries this session's

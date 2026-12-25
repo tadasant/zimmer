@@ -3137,6 +3137,64 @@ skip is "the work is already in hand", not "the event was dropped":
 The trigger detail page and `search_triggers` both say when a trigger is *currently* skipping and
 which session it is deferring to — without that, a trigger spawning nothing looks dead.
 
+## Archive when done
+
+A session that finishes its work rests in `needs_input`, on the operator's action queue, unless the
+agent archives itself. That is one last call to remember, and an agent can forget it: a scheduled job
+can finish, write that it is archived, and sit in the queue for hours with nothing for anyone to do.
+
+**Archive when done** (`Trigger#archive_when_done`) makes that Zimmer's job. When a session the trigger
+started ends a turn cleanly, Zimmer archives it. It is on the triggers form, the trigger page, the REST
+API, the `action_trigger` and `search_triggers` MCP tools, and the iOS app. It is **off by default**.
+Sessions a person starts are never affected.
+
+:::caution[A session that asks for you only in its text is archived too]
+Zimmer cannot tell "I need a decision from you" from "all done" by reading the last message. With the
+setting on, a session that needs you and only says so in its text is archived, and you could miss it.
+Zimmer adds a section to the session's system prompt saying so. The trigger's own prompt must say it
+too, because it is what the agent reads closest to the work:
+
+> When the work is finished, end your turn; Zimmer archives this session for you. If you need a human
+> to decide, approve or do something, call `action_session` with `rest_in_needs_input` on the
+> self-session MCP server as your last act. A question written only in your final message will not be
+> seen.
+:::
+
+A session stays open when any of these is true (`Sessions::ArchiveWhenDone`):
+
+- It called `rest_in_needs_input`, and no person has answered since.
+- It sent the operator a DM with `send_operator_dm`, whether or not the DM arrived.
+- A person has written to it since it started. It is theirs to close from then on, on every later turn.
+  "A person" means a [recorded human message](/sessions/hierarchy-and-human-messages/), so a message
+  sent with the shared API key does not count. The Slack messages that started the session do not
+  count either, but one [folded into it](#coalescing-a-burst-of-slack-messages) after it started does.
+- It has a wake-up armed, its heartbeat is on, or another recurring trigger keeps following up into it.
+  A wake armed on a time puts it to sleep, as always.
+- A message is queued for it. The check and the archive share one lock on the session, so a message
+  queued before the archive is seen and delivered.
+- An approval request expired unanswered.
+- It is holding a pull request that Zimmer has recorded and not yet seen merged or closed. When the
+  PR merges, the merge notice gives the session one more turn, and that turn's clean ending archives
+  it. If the PR settles without a notice (closed unmerged, merged before Zimmer first read it, or the notice failed to send),
+  Zimmer archives the session then.
+
+The session's timeline says which one it was. A burst-notice session is never archived this way.
+
+**What counts as a clean ending.** The agent's process finished, and the transcript shows a finished
+turn: it ends with the agent's own message, written in that turn, and the runtime recorded the turn as
+complete (`TranscriptSource#turn_finished?`: `end_turn` for Claude Code, `task_complete` for Codex,
+`stop` for Pi). A turn that failed, was paused or interrupted, or
+was parked on an auth or quota wall is not a clean ending. If Zimmer resumes it, the turn that finishes
+the work is.
+
+**Reused sessions.** The setting covers sessions the trigger *started*. With **re-use session** on, the
+session it started is archived when done, so the next fire starts a new one, or brings the old one back
+if **resuscitate archived** is on. A trigger that only follows up into a session something else
+started, as every per-session wake-up does, never archives it.
+
+**Changing the setting** takes effect at the end of the next turn, for sessions already running too. A
+one-time trigger is deleted by its own fire, so its session uses the setting it was started with.
+
 ## Coalescing a burst of Slack messages
 
 A Slack trigger fires per **message**. On 2026-08-29 one MCP `bulk_archive` call posted seven alerts

@@ -34,7 +34,7 @@ final class TriggerEditorTests: XCTestCase {
         slack.configuration.threadTS = "1767504875.131659"
         let draft = TriggerDraft(
             name: "Nightly", agentRootName: "ghost", promptTemplate: "Sweep {{date}}", goal: "Green PRs", reuseSession: true,
-            maxSessionsPerMinute: 3, skipIfPendingSession: true, coalesceWindowSeconds: 0, schedulingClass: "spot", precedence: 40,
+            maxSessionsPerMinute: 3, skipIfPendingSession: true, archiveWhenDone: true, coalesceWindowSeconds: 0, schedulingClass: "spot", precedence: 40,
             mcpServers: ["github"], catalogSkills: ["open-pr"], catalogHooks: [], catalogPlugins: ["zimmer-ops"],
             conditions: [schedule(), slack, ConditionDraft(type: ""), hourly], removedConditionIDs: [7]
         )
@@ -49,6 +49,7 @@ final class TriggerEditorTests: XCTestCase {
         XCTAssertEqual(body["goal"] as? String, "Green PRs")
         XCTAssertEqual(body["reuse_session"] as? Bool, true)
         XCTAssertEqual(body["skip_if_pending_session"] as? Bool, true)
+        XCTAssertEqual(body["archive_when_done"] as? Bool, true)
         XCTAssertEqual(body["max_sessions_per_minute"] as? Int, 3)
         XCTAssertEqual(body["coalesce_window_seconds"] as? Int, 0, "0 is off, not blank")
         XCTAssertEqual(body["scheduling_class"] as? String, "spot")

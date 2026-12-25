@@ -149,6 +149,14 @@ class Mcp::Tools::SearchTriggersTest < ActiveSupport::TestCase
     assert_not_includes output, "Poller state, summarised"
   end
 
+  test "surfaces archive_when_done with its warning" do
+    trigger = triggers(:enabled_slack_trigger)
+    assert_includes @tool.call("id" => trigger.id), "- **Archive When Done:** No"
+
+    trigger.update!(archive_when_done: true)
+    assert_includes @tool.call("id" => trigger.id), "- **Archive When Done:** Yes — #{Trigger::ARCHIVE_WHEN_DONE_WARNING}"
+  end
+
   test "surfaces skip_if_pending_session, and names the session it is skipping for" do
     trigger = triggers(:enabled_slack_trigger)
 

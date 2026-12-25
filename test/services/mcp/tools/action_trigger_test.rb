@@ -302,6 +302,25 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     assert_includes update_output, "- **Skip While Pending:** no"
   end
 
+  test "archive_when_done is set on create and turned off on update, and defaults to off" do
+    args = {
+      "action" => "create", "trigger_type" => "slack", "agent_root_name" => "zimmer", "prompt_template" => "{{link}}",
+      "configuration" => { "channel_id" => "C123", "channel_name" => "alerts" }
+    }
+    assert_includes @tool.call(args.merge("name" => "Plain")), "- **Archive When Done:** no"
+
+    output = @tool.call(args.merge("name" => "Tidy", "archive_when_done" => true))
+    assert_includes output, "- **Archive When Done:** yes"
+    trigger = Trigger.find_by!(name: "Tidy")
+    assert trigger.archive_when_done
+
+    @tool.call("action" => "update", "id" => trigger.id, "name" => "Tidier")
+    assert trigger.reload.archive_when_done
+    output = @tool.call("action" => "update", "id" => trigger.id, "archive_when_done" => false)
+    assert_includes output, "- **Archive When Done:** no"
+    assert_not trigger.reload.archive_when_done
+  end
+
   test "skip_if_pending_session defaults to off when the caller says nothing" do
     @tool.call(
       "action" => "create",

@@ -371,6 +371,7 @@ class TriggersController < ApplicationController
       :resuscitate_archived,
       :max_sessions_per_minute,
       :skip_if_pending_session,
+      :archive_when_done,
       :coalesce_window_seconds,
       :scheduling_class,
       :precedence,
