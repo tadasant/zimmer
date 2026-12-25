@@ -1202,7 +1202,7 @@ ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS=gate-root:upstream-org,fork-root:upstream
 ```
 
 Each further owner's token is minted at spawn alongside the session's own, with the same
-permissions. It covers every repository the App's installation on that owner covers, because no
+permissions ([Dependabot alerts](#dependabot-alerts-for-named-roots) aside, which are decided per owner). It covers every repository the App's installation on that owner covers, because no
 single repository is known, so an entry is a deliberate widening. It is refreshed and revoked like
 the session's own and recorded as a row whose repository is `owner/*` and whose scope is `installation`. Taking an owner out of the
 list takes effect within ten minutes for running sessions: the refresh job revokes that owner's
@@ -1390,7 +1390,7 @@ its repository's owner.
 
 ##### Dependabot alerts for named roots
 
-A session's token cannot read a repository's Dependabot alerts: `GET /repos/{owner}/{repo}/dependabot/alerts`
+By default a session's token cannot read a repository's Dependabot alerts: `GET /repos/{owner}/{repo}/dependabot/alerts`
 answers `403 Resource not accessible by integration`. A root that maintains dependencies needs them.
 Two steps, in either order:
 
@@ -1406,6 +1406,9 @@ Two steps, in either order:
 ```
 ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS=deps-root:example-org
 ```
+
+Prefer `agent_root:owner`, with one entry per owner. A caller may start a root against a repository
+other than its own, and a bare `agent_root` then reads that repository's alerts too.
 
 Those sessions' tokens then also request `vulnerability_alerts: read`. Zimmer never requests write,
 so a session can list alerts and not dismiss them. Unset, no token requests it.
