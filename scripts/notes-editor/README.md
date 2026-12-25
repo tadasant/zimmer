@@ -18,7 +18,7 @@ agent's note unchanged through the editor, keeps HTML inert, and saves markdown.
 
 What the bundle adds on top of Tiptap is all in `entry.js`:
 
-- Raw HTML is lexed as literal text, using marked's own HTML tokenizers to decide what counts as HTML.
+- Raw HTML is lexed as literal text, using marked's own HTML tokenizers to decide what counts as HTML, and saved without escapes.
 - Whitespace a note needs is kept where marked would normalize it: indentation on continuation lines, blank lines above a to-do list, and code text without the newline that belongs to its closing fence.
 - Links with unsafe schemes are read as plain text.
 - Text is escaped only where it has to be (`escapeText`), not wholesale.

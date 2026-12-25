@@ -3,14 +3,14 @@
 // A Tiptap (ProseMirror) editor whose document is markdown in and markdown out:
 // session notes are stored as markdown, and agents read and write them that way,
 // so the editor is only ever a view of that string.
-import { Editor } from "@tiptap/core"
+import { Editor, Extension } from "@tiptap/core"
 import StarterKit from "@tiptap/starter-kit"
 import { TaskList, TaskItem } from "@tiptap/extension-list"
 import { TableKit } from "@tiptap/extension-table"
 import Link from "@tiptap/extension-link"
 import Placeholder from "@tiptap/extension-placeholder"
 import { Markdown } from "@tiptap/markdown"
-import { Marked, Tokenizer } from "marked"
+import { Lexer, Marked, Tokenizer } from "marked"
 
 // --- Links -----------------------------------------------------------------
 
@@ -56,7 +56,7 @@ const htmlAsText = {
       const token = markedDefaults.html.call(this, src)
       if (!token) return token
       const text = token.raw.replace(/\n+$/, "")
-      return { type: "paragraph", raw: token.raw, text, tokens: [ { type: "text", raw: text, text, escaped: true } ] }
+      return { type: "htmlText", raw: token.raw, text }
     },
     tag(src) {
       const token = markedDefaults.tag.call(this, src)
@@ -64,6 +64,21 @@ const htmlAsText = {
       return { type: "text", raw: token.raw, text: token.raw, escaped: true }
     }
   }
+}
+
+// An HTML block has its own token type because marked's lexer appends to the token
+// before it when that is a paragraph, and an HTML block has no queued text to append to.
+const HtmlText = Extension.create({
+  name: "htmlText",
+  markdownTokenName: "htmlText",
+  parseMarkdown: (token, helpers) => helpers.createNode("paragraph", {}, [ helpers.createTextNode(token.text) ])
+})
+
+// Whether marked reads all of `text` as one HTML block, and so back as these characters.
+const isHtmlBlock = (text) => {
+  if (!text.startsWith("<")) return false
+  const tokens = new Lexer({ gfm: true }).blockTokens(text)
+  return tokens.length === 1 && tokens[0].type === "html"
 }
 
 // --- Whitespace ----------------------------------------------------------------
@@ -140,6 +155,7 @@ function notesMarked() {
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/
 const ENTITY = /^&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/i
 const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>/i
+const HTML_TAG = Lexer.rules.inline.gfm.tag
 const isSpace = (ch) => ch === undefined || /\s/.test(ch)
 const isWordChar = (ch) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch)
 
@@ -150,6 +166,14 @@ export function escapeText(text) {
     const prev = text[i - 1]
     const next = text[i + 1]
     const rest = text.slice(i)
+    // An HTML tag is read back as the characters it is, so an escape inside it would
+    // become part of the note.
+    const tag = c === "<" && HTML_TAG.exec(rest)
+    if (tag) {
+      out += tag[0]
+      i += tag[0].length - 1
+      continue
+    }
     const lineStart = i === 0 || prev === "\n"
 
     if (lineStart) {
@@ -219,7 +243,8 @@ const NotesMarkdown = Markdown.extend({
     manager.encodeTextForMarkdown = (text, node, parentNode) => {
       const inCode = (parentNode?.type != null && manager.codeTypes.has(parentNode.type)) ||
         (node.marks || []).some((m) => manager.codeTypes.has(typeof m === "string" ? m : m.type))
-      return inCode ? original(text, node, parentNode) : escapeText(text)
+      if (inCode) return original(text, node, parentNode)
+      return parentNode?.content?.length === 1 && isHtmlBlock(text) ? text : escapeText(text)
     }
   }
 })
@@ -246,6 +271,7 @@ export function extensions({ placeholder = "" } = {}) {
     TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: false } }),
     Placeholder.configure({ placeholder }),
+    HtmlText,
     NotesMarkdown.configure({ marked: notesMarked() })
   ]
 }

@@ -44,7 +44,16 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
     "indentation of a continuation line" => "deploy:\n  region: nyc\n    size: small",
     "indentation after a hard break" => "first  \n  second",
     "a blank line ending a code block" => "```\ncode\n\n```\n\nafter",
-    "extra blank lines above a to-do list" => "# Heading\n\n\n\n- [ ] one\n- [x] two"
+    "extra blank lines above a to-do list" => "# Heading\n\n\n\n- [ ] one\n- [x] two",
+    "extra blank lines between a paragraph and a to-do list" => "text\n\n\n\n- [ ] one"
+  }.freeze
+
+  # Raw HTML is read back as the characters it is, so escaping inside it would add
+  # backslashes on every save.
+  HTML_NOTES = {
+    "markdown characters inside an HTML block" => "<details>\nrun `x_y_` *now*\n</details>",
+    "text under a stray closing tag" => "</pre>\nrun `x`",
+    "markdown characters inside a tag" => "see <x a=\"*b*\"> there"
   }.freeze
 
   # The desktop sidebar's editor; the mobile drawer holds a second, synced copy.
@@ -114,11 +123,19 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
       else
         assert_equal note, saved, what
       end
+      assert_equal saved, round_trip(saved), "#{what}, saved twice"
     end
 
     fenced = round_trip("Run:\n\n    bin/setup\n\n    bin/dev\n")
     assert_equal "Run:\n\n```\nbin/setup\n\nbin/dev\n```", fenced
     assert_equal fenced, round_trip(fenced)
+  end
+
+  test "raw HTML in a note is saved as written and never costs the text around it" do
+    visit_ready
+
+    HTML_NOTES.each { |what, note| assert_equal note, round_trip(note), what }
+    assert_equal "Intro\n\n<!-- links -->", round_trip("Intro\n\n<!-- links -->\n[docs]: http://example.com")
   end
 
   test "clicking into a note and reading it never saves it" do
