@@ -1345,8 +1345,8 @@ empty, starts the two hours again. So a pool that gets an account back and drain
 later is still in the same outage. The cost is that a real second outage within two hours of the first
 one's recovery is not announced.
 
-There are three kinds, and each is its own outage, so running out of quota does not hide a login
-that needs someone:
+There are three kinds, and each is its own outage, so a login failure during a quota
+outage still gets its own message:
 
 | Kind | Means | Also ends when |
 | --- | --- | --- |
@@ -1358,8 +1358,15 @@ When nothing in the pool is available, the pool decides the kind, not the reason
 recorded: `quota` if any account is over quota, `login` if none is. Two sessions caught by one outage
 can record different reasons, and must not cause two messages.
 
-A `provider_quota` outage has no pool to check. There, a completed turn on that runtime starts the two
-hours.
+So a pool with one account over quota and three that need a login is a `quota` outage, and its message
+says how many accounts also need attention. An account that starts to need a login after that message
+went out is not added to it.
+
+A `provider_quota` outage has no pool to check. A turn that completes on that runtime starts the wait,
+which is ten hours there, because a parked Pi session can go eight hours between re-checks. A balance
+that is topped up and spent again within ten hours is not announced.
+
+If the message certainly did not go out, Zimmer drops the row, so the next park sends it again.
 
 Outages are listed at `/supervisor/account_outages`.
 

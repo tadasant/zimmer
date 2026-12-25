@@ -1208,12 +1208,21 @@ class AuthOutageParkService
     kind = AccountOutage.kind_for_pool(session.agent_runtime, reason)
     body = if kind == AccountOutage::QUOTA
       reset = recovers_at&.utc&.strftime(" Earliest reset: %b %-d, %H:%M UTC.")
-      "Sessions are parked and resume when quota comes back.#{reset}"
+      "Sessions are parked and resume when quota comes back.#{reset}#{accounts_needing_login}"
     else
       "Sessions are parked until an account is fixed on the Inference page."
     end
 
     AccountOutage.record_park!(session: session, kind: kind, body: body)
+  end
+
+  # Someone can end a quota outage early if the pool also holds an account that only
+  # needs a login, so the message says so.
+  def accounts_needing_login
+    count = RuntimeAuthProvider.for(session.agent_runtime).accounts.needs_reauth.count
+    return if count.zero?
+
+    " #{count} #{'account'.pluralize(count)} also #{count == 1 ? 'needs' : 'need'} attention on the Inference page."
   end
 
   def headline(reason)

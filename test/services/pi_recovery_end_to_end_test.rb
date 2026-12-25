@@ -280,6 +280,7 @@ class PiRecoveryEndToEndTest < ActiveJob::TestCase
     assert_equal :needs_input, decision.action
     assert_nil decision.error_message
     assert_nil ProviderQuotaWallPark.streak(@session.reload)
+    assert_not_nil AccountOutage.open.sole.usable_since, "the provider answered, so the outage may be over"
     assert_match(/Process exited successfully/, session_log)
   end
 

@@ -160,6 +160,23 @@ class AccountOutageTest < ActiveJob::TestCase
     assert_equal 2, announcements.size
   end
 
+  test "a quota message says when accounts also need a login" do
+    2.times { |i| account!("dead#{i}@example.com", :needs_reauth) }
+    park!
+
+    assert_match "2 accounts also need attention on the Inference page.", announcements.sole[2]
+  end
+
+  test "an outage whose first session is gone before the message is sent is announced by the next park" do
+    park!.destroy!
+    perform_enqueued_jobs(only: SendPushNotificationJob)
+    assert_empty AccountOutage.all
+
+    assert_difference -> { announcements.size }, 1 do
+      park!
+    end
+  end
+
   test "a login does not end a quota outage" do
     park!
     AccountOutage.login_restored!("claude_code")
@@ -200,15 +217,16 @@ class AccountOutageTest < ActiveJob::TestCase
 
   test "Pi sessions refused by one provider announce it once, and a completed turn starts the recovery" do
     wall = ->(session) { ProviderQuotaWallPark.new(session).park!(message: "402: Insufficient credits.") }
-    walled = Array.new(3) { session!(runtime: "pi", status: :running).tap(&wall) }
+    3.times { wall.call(session!(runtime: "pi", status: :running)) }
     assert_equal 1, announcements.size
 
-    ProviderQuotaWallPark.turn_completed!(session!(runtime: "pi", status: :running))
-    travel AccountOutage::SETTLE + 1.second
-    # A re-check of an old wall is not news. A session newly refused is.
-    wall.call(walled.first.reload.tap { |s| s.update!(status: :running) })
-    assert_equal 1, announcements.size
+    AccountOutage.provider_answered!("pi")
+    travel 8.hours
+    wall.call(session!(runtime: "pi", status: :running))
+    assert_equal 1, announcements.size, "a walled session may not have been re-checked yet"
 
+    AccountOutage.provider_answered!("pi")
+    travel AccountOutage.settle_after(AccountOutage::PROVIDER_QUOTA) + 1.second
     wall.call(session!(runtime: "pi", status: :running))
     assert_equal 2, announcements.size
   end

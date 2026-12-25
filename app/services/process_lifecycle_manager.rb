@@ -436,7 +436,8 @@ class ProcessLifecycleManager
         add_log("Process exited successfully", level: "info")
 
         # A turn that completed got past any quota wall this session was parked on.
-        ProviderQuotaWallPark.turn_completed!(session)
+        ProviderQuotaWallPark.end_streak!(session)
+        AccountOutage.provider_answered!(session.agent_runtime)
 
         @mutex.synchronize { @state = :idle }
         return ExitDecision.new(action: :needs_input)
@@ -615,7 +616,7 @@ class ProcessLifecycleManager
 
       # The same completed turn #handle_exit's success branch sees, reached through
       # the other door, so it ends a quota-wall streak the same way.
-      ProviderQuotaWallPark.turn_completed!(session)
+      ProviderQuotaWallPark.end_streak!(session)
 
       @mutex.synchronize { @state = :idle }
       ExitDecision.new(action: :needs_input)

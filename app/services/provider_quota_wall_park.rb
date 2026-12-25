@@ -45,7 +45,7 @@ require "automated_prompts"
 # requests a day per parked session.
 #
 # A streak ends the moment a turn completes (ProcessLifecycleManager calls
-# .turn_completed!, which also withdraws a re-check that has not fired), so the next
+# .end_streak!, which also withdraws a re-check that has not fired), so the next
 # wall starts again at 15 minutes. A streak whose re-check was due more than
 # STALE_AFTER ago is not continued either: whatever ran since was not this wall's
 # re-check, so a new wall starts a new streak rather than inheriting an old one's
@@ -133,15 +133,6 @@ class ProviderQuotaWallPark
   def self.parked?(session, now: Time.current)
     due = parse_time(streak(session)&.dig("next_check_at"))
     due.present? && due > now
-  end
-
-  # A turn completed: end the session's streak, and tell AccountOutage the provider is
-  # answering. The second half is not only for a session in a streak, because any turn
-  # that gets through is evidence for every session behind the same key.
-  def self.turn_completed!(session)
-    runtime = session&.agent_runtime
-    AccountOutage.provider_answered!(runtime) unless RuntimeAuthProvider.for(runtime).pools_accounts?
-    end_streak!(session)
   end
 
   # End the streak: a turn got through, so the wall is gone. Withdraws the
@@ -241,7 +232,7 @@ class ProviderQuotaWallPark
 
     add_log(park_log(words, park_number, next_check_at, started_at + CEILING))
     AccountOutage.record_park!(
-      session: session, kind: AccountOutage::PROVIDER_QUOTA, may_open: park_number == 1,
+      session: session, kind: AccountOutage::PROVIDER_QUOTA,
       body: "Top it up. Sessions are parked and resume once the provider answers: #{words.truncate(120)}"
     )
     @logger.warn("Parked session on a provider quota wall",

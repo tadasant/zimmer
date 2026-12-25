@@ -10,15 +10,20 @@
 #
 # == When an outage ends ==
 #
-# When the runtime has been usable for SETTLE with no park in that time. A pool that gets
-# one account back, drains it and parks everyone again is still in the same outage: the
+# When the runtime has been usable for .settle_after with no park in that time. A pool that
+# gets one account back, drains it and parks everyone again is still in the same outage: the
 # park clears `usable_since` and the wait starts over. "Usable" comes from:
 #
 #   * QuotaResetCheckerJob, every fifteen minutes, for a runtime with an account pool;
-#   * a completed turn, for a runtime with none (ProviderQuotaWallPark).
+#   * a turn that ran to a clean exit, for a runtime with none (ProviderQuotaWallPark).
 #
 # A person signing an account in ends a LOGIN outage at once (.login_restored!). They
 # acted on the message, so if the login fails again they need another.
+#
+# == When the message does not arrive ==
+#
+# SendPushNotificationJob calls .announcement_failed! when it is certain nothing went out.
+# That drops the row, so the next park opens the outage again and sends.
 #
 # == Kinds ==
 #
@@ -40,16 +45,23 @@ class AccountOutage < ApplicationRecord
   validates :kind, inclusion: { in: KINDS }
 
   scope :open, -> { where(ended_at: nil) }
-  scope :settled, ->(now = Time.current) { where(usable_since: ..(now - SETTLE)) }
+  scope :settled, ->(now = Time.current) {
+    KINDS.map { |kind| where(kind: kind, usable_since: ..(now - settle_after(kind))) }.reduce(:or)
+  }
 
   class << self
+    # A walled Pi session can go ProviderQuotaWallPark's longest interval between
+    # re-checks, so silence shorter than that does not mean its provider is back.
+    def settle_after(kind)
+      kind == PROVIDER_QUOTA ? ProviderQuotaWallPark::LADDER.last + SETTLE : SETTLE
+    end
+
     # A session parked. Announces the outage if this park is the one that opened it.
     #
     # @param session [Session] the parked session; the notification hangs off it
     # @param body [String] the message, used only if this park announces
-    # @param may_open [Boolean] false for a park that only continues an earlier one
     # @return [Boolean] true when this call announced the outage
-    def record_park!(session:, kind:, body:, may_open: true)
+    def record_park!(session:, kind:, body:)
       now = Time.current
       runtime = runtime_of(session)
 
@@ -60,7 +72,7 @@ class AccountOutage < ApplicationRecord
 
         continued = open.where(runtime: runtime, kind: kind)
           .update_all(last_parked_at: now, usable_since: nil, updated_at: now)
-        next false if continued.positive? || !may_open
+        next false if continued.positive?
 
         id = insert_all(
           [ { runtime: runtime, kind: kind, started_at: now, last_parked_at: now } ],
@@ -114,8 +126,10 @@ class AccountOutage < ApplicationRecord
       Rails.logger.warn("[AccountOutage] Could not check open outages: #{e.class}: #{e.message}")
     end
 
-    # A turn completed on a runtime with no account pool, so its provider is answering.
+    # A turn completed. On a runtime with no account pool, its provider is answering.
     def provider_answered!(runtime)
+      return if RuntimeAuthProvider.for(runtime).pools_accounts?
+
       now = Time.current
       open.where(runtime: runtime, kind: PROVIDER_QUOTA, usable_since: nil)
         .update_all(usable_since: now, updated_at: now)
@@ -129,6 +143,11 @@ class AccountOutage < ApplicationRecord
       open.where(runtime: runtime, kind: LOGIN).update_all(ended_at: now, updated_at: now)
     rescue => e
       Rails.logger.warn("[AccountOutage] Could not end a login outage: #{e.class}: #{e.message}")
+    end
+
+    # Nobody was told about this outage, so the next park should tell them.
+    def announcement_failed!(id)
+      open.where(id: id).delete_all
     end
 
     private

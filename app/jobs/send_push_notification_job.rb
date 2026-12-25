@@ -55,6 +55,7 @@ class SendPushNotificationJob < ApplicationJob
   # OperatorDmDelivery has already logged each failure, so giving up is quiet.
   retry_on OperatorDmNotSent, wait: :polynomially_longer, attempts: 5 do |job, error|
     Rails.logger.warn "[SendPushNotificationJob] Gave up on the operator DM for session #{job.arguments.first}: #{error.message}"
+    job.release_outage
   end
 
   # A deploy can end this job between the Notification row and the alert. ApplicationJob
@@ -66,7 +67,7 @@ class SendPushNotificationJob < ApplicationJob
   end
 
   # Don't retry if session is not found
-  discard_on ActiveRecord::RecordNotFound
+  discard_on(ActiveRecord::RecordNotFound) { |job, _error| job.release_outage }
 
   # Allow injection of services for testing
   attr_accessor :web_push_service, :apns_service, :inference_service, :broadcast_service
@@ -159,6 +160,12 @@ class SendPushNotificationJob < ApplicationJob
     end
   end
 
+  # Let the next park announce an outage that this job could not.
+  def release_outage
+    _, type, _, outage_id = arguments
+    AccountOutage.announcement_failed!(outage_id) if type.to_s == AccountOutage::NOTIFICATION_TYPE
+  end
+
   private
 
   # The Slack DM that stands in for a push while push is off, once however often this job is
@@ -179,6 +186,7 @@ class SendPushNotificationJob < ApplicationJob
 
     result = OperatorDmDelivery.deliver(kind: type, body: body, **dm_subject(session, notification), **dedup)
     raise OperatorDmNotSent, result.error if result.retryable
+    AccountOutage.announcement_failed!(notification.transition_marker) if type == AccountOutage::NOTIFICATION_TYPE && result.failed?
   end
 
   # What the DM is headed with and links to: the session, or the outage it is about.
