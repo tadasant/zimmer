@@ -18,8 +18,9 @@ module Mcp
       MESSAGE_SCHEMA = {
         type: "string",
         maxLength: OperatorDmDelivery::BODY_LIMIT,
-        description: "What the operator needs to do, and why work cannot proceed without it. Plain text. " \
-                     "Zimmer adds the session's title and a link to it."
+        description: "The question or the one step the operator must take, the one or two facts it turns on, " \
+                     "what you would do, and a reply to copy. At most 60 words for one decision, 120 in total " \
+                     "for several, not counting URLs. Plain text. Zimmer adds the session's title and a link to it."
       }.freeze
 
       description <<~DESC
