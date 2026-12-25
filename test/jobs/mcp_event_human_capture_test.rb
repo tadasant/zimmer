@@ -108,6 +108,7 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
   # The Slack fast route on this path: the model reads Slack's own copy of the reply, and the reply
   # is queued into the session already in its thread while the router checks.
   test "with the fast route delivering, a thread reply reaches the thread's session, in Slack's words" do
+    stub_thread
     AgentRootsConfig.stubs(:router_root_name).returns(@trigger.agent_root_name)
     fast_route("deliver")
     worker = thread_session(channel: "C0CHAN", thread_ts: TS)
