@@ -8,7 +8,7 @@ require "test_helper"
 class IosUiTestScreenshotsTest < ActiveSupport::TestCase
   SOURCES = Rails.root.join("ios/App/ZimmerUITests")
   HELPER = "Screenshots.swift"
-  BARE = /\.\s*screenshot\s*\(\s*\)|\bfunc\s+attachScreenshot\b/
+  BARE = /\.\s*screenshot\s*\(\s*\)|\bXCTAttachment\s*\(\s*screenshot:|\bfunc\s+attachScreenshot\b/
 
   test "only Screenshots.swift takes a picture or defines attachScreenshot" do
     files = Dir.glob(SOURCES.join("**/*.swift")).select { |file| File.read(file).match?(BARE) }.map { |file| File.basename(file) }

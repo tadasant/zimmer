@@ -10,7 +10,7 @@ extension XCTestCase {
     @MainActor
     func attachScreenshot(_ source: any XCUIScreenshotProviding, named name: String) {
         guard let shot = screenshotAskingTwice({ source.screenshot() }) else {
-            let note = XCTAttachment(string: "No picture: XCTest timed out asking the simulator for it, twice.")
+            let note = XCTAttachment(string: "No picture: XCTest did not get one from the simulator. The test's issues say why.")
             note.name = "\(name) (no picture)"
             note.lifetime = .keepAlways
             add(note)
@@ -31,14 +31,16 @@ extension XCTestCase {
     ///
     /// On a loaded CI simulator the request has gone unanswered for XCTest's whole 30 seconds,
     /// with the app drawn and idle and every query before it answered in milliseconds
-    /// (actions/runs/51692622116, operations shard). XCTest has found the app by then, so an app
-    /// that does not answer fails with another message, which is not absorbed.
+    /// (actions/runs/51692622116, operations shard). XCTest finds the app before it asks for the
+    /// app's picture, so an app that does not answer fails with another message, not absorbed.
+    ///
+    /// Generic so that its own tests need no picture from a simulator that may be stuck.
     @MainActor
-    func screenshotAskingTwice(_ take: @MainActor () -> XCUIScreenshot?) -> XCUIScreenshot? {
+    func screenshotAskingTwice<Picture>(_ take: @MainActor () -> Picture?) -> Picture? {
         for _ in 1...2 {
             // Read only after a request that did not time out: `screenshot()` is declared to
             // always return a picture, and what it returns after a timeout is not one.
-            var shot: XCUIScreenshot?
+            var shot: Picture?
             let answered = absorbingFailure("XCTest timed out asking the simulator for a picture", where: {
                 $0.contains("Failed to get screenshot") && $0.contains("Timed out while requesting screenshot")
             }, { shot = take() })
@@ -59,18 +61,18 @@ final class ScreenshotsUITests: XCTestCase {
 
     func test_a_picture_that_timed_out_once_is_asked_for_again() {
         var asked = 0
-        let shot = screenshotAskingTwice {
+        let shot = screenshotAskingTwice { () -> String? in
             asked += 1
             if asked == 1 { XCTFail(Self.timeout); return nil }
-            return XCUIScreen.main.screenshot()
+            return "picture"
         }
         XCTAssertEqual(asked, 2)
-        XCTAssertNotNil(shot)
+        XCTAssertEqual(shot, "picture")
     }
 
     func test_a_picture_that_never_comes_does_not_fail_the_test() {
         var asked = 0
-        XCTAssertNil(screenshotAskingTwice { asked += 1; XCTFail(Self.timeout); return nil })
+        XCTAssertNil(screenshotAskingTwice { () -> String? in asked += 1; XCTFail(Self.timeout); return nil })
         XCTAssertEqual(asked, 2, "asked for twice, and no more")
     }
 
@@ -80,7 +82,7 @@ final class ScreenshotsUITests: XCTestCase {
                         "Failed to get matching snapshots: Timed out while evaluating UI query."] {
             var asked = 0
             XCTExpectFailure("not the picture request timing out, so not absorbed") {
-                _ = screenshotAskingTwice { asked += 1; XCTFail(message); return nil }
+                _ = screenshotAskingTwice { () -> String? in asked += 1; XCTFail(message); return nil }
             }
             XCTAssertEqual(asked, 1, "a real failure is not asked again")
         }

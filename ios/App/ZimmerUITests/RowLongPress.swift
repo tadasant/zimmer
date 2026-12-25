@@ -124,7 +124,7 @@ extension XCTestCase {
     /// `continueAfterFailure` is held true for the action, so the test goes on past the absorbed
     /// issue whatever XCTest does with an expected failure in a test that stops on failures.
     /// An unmatched issue under it still fails the test, and the test then stops at its next
-    /// assertion rather than at the action.
+    /// failure rather than at the action.
     @MainActor
     func absorbingFailure(_ explanation: String, where matches: @escaping @Sendable (String) -> Bool,
                           _ action: @MainActor () -> Void) -> Bool {

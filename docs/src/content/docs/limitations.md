@@ -387,7 +387,8 @@ A UI test keeps pictures of the screens it reaches, as evidence. No assertion re
 simulator did not answer one request for a picture within XCTest's 30 seconds, with the app drawn, idle
 and showing what the test had just asserted, and the test failed on it. `attachScreenshot` in
 `ios/App/ZimmerUITests/Screenshots.swift` asks once more, and if that times out too it attaches a note
-in the picture's place and the test goes on. So a green run can be missing a picture: look for an
+in the picture's place and the test goes on. Two unanswered requests take a minute, so a test must not take
+a picture while something it still needs is about to time out, such as a toast. So a green run can be missing a picture: look for an
 attachment ending "(no picture)". Any other failure while taking one still fails the test, and so does a
 simulator that stays stuck, at the next query or at the test's own time limit. Why the simulator
 stalled is not known.
