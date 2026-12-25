@@ -163,6 +163,23 @@ final class RowLongPressUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    private var reachedTheEnd = true
+
+    override func tearDown() {
+        XCTAssertTrue(reachedTheEnd, "XCTest ended the test at the press")
+    }
+
+    func test_the_test_goes_on_after_a_press_that_failed() {
+        // A press that really fails, because an `XCTFail` does not show whether XCTest ends the
+        // test after one, which with the failure absorbed would pass it there.
+        reachedTheEnd = false
+        let absent = XCUIApplication(bundleIdentifier: "com.tadasant.zimmer.absent")
+        XCTAssertFalse(absorbingFailure("an app that is not running cannot be pressed", where: { _ in true }) {
+            absent.press(forDuration: 0.1)
+        })
+        reachedTheEnd = true
+    }
+
     func test_an_ax_ipc_timeout_is_absorbed_and_reported() {
         var ran = false
         let clean = absorbingAXIPCTimeout {
