@@ -3,8 +3,9 @@
 module Sessions
   # Archives a session whose trigger has `archive_when_done` on, once a turn of its
   # has ended cleanly. AgentSessionJob calls it right after the `pause` that ends a
-  # finished turn, and nowhere else: a turn that was interrupted, is owed a recovery,
-  # or is parked on an auth or quota wall never gets here.
+  # finished turn: a turn that was interrupted, is owed a recovery, or is parked on an
+  # auth or quota wall never gets here. Github::PrStatusEvaluator asks again when a pull
+  # request that held such a session open settles (.pull_request_settled).
   #
   # Without it, a trigger's session that finishes its work and forgets the last call
   # (archiving itself) rests in the operator's action queue with nothing to act on.
@@ -55,13 +56,14 @@ module Sessions
 
     # Ask again once a pull request the session was held for has merged or closed. A merge
     # Zimmer watched happen wakes the session with a notice, and that turn's ending asks.
-    # A PR closed unmerged, or already merged when Zimmer first read it, wakes nobody.
+    # A PR closed unmerged, already merged when Zimmer first read it, or merged with the
+    # notice failing to send, wakes nobody.
     #
     # Only for the rest the hold was recorded at: a later turn that ended some other way
     # has moved the counter on.
     def self.pull_request_settled(session)
       session.reload
-      return false unless session.needs_input?
+      return false if !session.needs_input? || session.unresolved_pr_urls.any?
       return false unless session.metadata&.dig(HELD_FOR_PR) == session.needs_input_transition_count
 
       call(session)
@@ -90,6 +92,8 @@ module Sessions
     rescue HoldingPullRequest => e
       @session.merge_metadata!(HELD_FOR_PR => @session.needs_input_transition_count)
       stay_open(e.message)
+      # The PR may have settled after the lock was released and before the mark was made.
+      self.class.pull_request_settled(@session)
     rescue StayOpen => e
       stay_open(e.message)
     rescue StandardError => e

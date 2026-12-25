@@ -238,6 +238,20 @@ class Sessions::ArchiveWhenDoneTest < ActiveSupport::TestCase
     assert_stays_open "it has a wake-up armed"
   end
 
+  test "a pull request that settles while the hold is being recorded still archives the session" do
+    url = "https://github.com/example/repo/pull/1"
+    @session.merge_custom_metadata!("github_pull_request_urls" => [ url ])
+    @session.pause!
+    service = Sessions::ArchiveWhenDone.new(@session)
+    service.define_singleton_method(:stay_open) do |reason|
+      Session.find(@session.id).merge_custom_metadata!("github_pull_request_statuses" => { url => "closed" })
+      super(reason)
+    end
+
+    assert_equal true, service.call
+    assert @session.reload.archived?
+  end
+
   test "a settled pull request is only asked about for the rest it held open" do
     url = "https://github.com/example/repo/pull/1"
     @session.merge_custom_metadata!("github_pull_request_urls" => [ url ])

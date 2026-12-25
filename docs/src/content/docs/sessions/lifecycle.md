@@ -589,7 +589,8 @@ action queue.
 A session whose trigger has [archive when done](/sessions/triggers/#archive-when-done) on goes one step
 further. After the `pause` that ends a *finished* turn, `AgentSessionJob` calls
 `Sessions::ArchiveWhenDone`, which archives the session unless something shows it is not done. That
-happens inside the settle window below, so a session archived this way announces only its archive.
+happens inside the settle window below, so a session archived this way announces only its archive. A
+session held open by a pull request rests in `needs_input` first, and is archived when the PR settles.
 
 #### A turn boundary is not a rest
 

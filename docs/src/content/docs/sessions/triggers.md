@@ -3172,7 +3172,7 @@ A session stays open when any of these is true (`Sessions::ArchiveWhenDone`):
 - An approval request expired unanswered.
 - It is holding a pull request that Zimmer has recorded and not yet seen merged or closed. When the
   PR merges, the merge notice gives the session one more turn, and that turn's clean ending archives
-  it. If the PR settles without a notice (closed unmerged, or merged before Zimmer first read it),
+  it. If the PR settles without a notice (closed unmerged, merged before Zimmer first read it, or the notice failed to send),
   Zimmer archives the session then.
 
 The session's timeline says which one it was. A burst-notice session is never archived this way.

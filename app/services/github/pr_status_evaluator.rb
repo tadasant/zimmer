@@ -192,9 +192,9 @@ module Github
       Rails.logger.info "[Github::PrStatusEvaluator] Updated PR statuses for session #{session.id}: #{updated_statuses}" if statuses_changed
       Rails.logger.info "[Github::PrStatusEvaluator] Updated CI statuses for session #{session.id}: #{updated_ci_statuses}" if ci_statuses_changed
 
-      # A session kept open only by its pull request may have just lost its reason. Not when
-      # a merge was announced above: that notice is the session's next turn.
-      Sessions::ArchiveWhenDone.pull_request_settled(session) if statuses_changed && newly_merged_prs.empty?
+      # A session kept open only by its pull request may have just lost its reason. One told
+      # of a merge above is no longer at rest, or has the notice queued, and is left alone.
+      Sessions::ArchiveWhenDone.pull_request_settled(session) if statuses_changed
     end
 
     private

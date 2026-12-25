@@ -33,9 +33,13 @@ class Github::PrStatusEvaluatorTest < ActiveSupport::TestCase
     assert_equal({ first_pr => "merged" }, @session_with_pr.custom_metadata["github_pull_request_statuses"])
   end
 
-  # Neither of these wakes the session, so nothing else would end a session that
+  # None of these wakes the session, so nothing else would end a session that
   # `archive_when_done` was only keeping open for its pull request.
-  { "closed unmerged" => [ "open", "closed" ], "already merged when first read" => [ nil, "merged" ] }.each do |what, (recorded, status)|
+  {
+    "closed unmerged" => [ "open", "closed" ],
+    "already merged when first read" => [ nil, "merged" ],
+    "merged with the notice failing to send" => [ "open", "merged" ]
+  }.each do |what, (recorded, status)|
     test "a PR #{what} archives a session that archive_when_done held open for it" do
       trigger = triggers(:enabled_slack_trigger)
       trigger.update!(archive_when_done: true)
@@ -50,8 +54,11 @@ class Github::PrStatusEvaluatorTest < ActiveSupport::TestCase
       session.pause!
       assert_equal false, Sessions::ArchiveWhenDone.call(session)
 
-      evaluate(Session.find(session.id), status, evaluator: NoChecks.new)
+      evaluator = NoChecks.new
+      evaluator.stubs(:notify_merged_prs).returns([])
+      evaluate(Session.find(session.id), status, evaluator: evaluator)
       assert session.reload.archived?
+      assert_equal 1, session.logs.where("content LIKE 'Archive when done: left open%'").count
     end
   end
 
