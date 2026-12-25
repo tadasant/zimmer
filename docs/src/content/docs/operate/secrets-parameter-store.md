@@ -1097,12 +1097,12 @@ Two things in Zimmer depend on knowing that name, and they need to be ready befo
   an outsider and withholds its comment bodies from sessions' thread context. Whether it is set or
   not, the bot never wakes a session; see
   [What the PR comment poller acts on](/operate/background-jobs/#the-allowlist-covers-quoted-context-too-not-just-the-trigger).
-- `.github/workflows/pr-auto-close.yml` closes any PR whose author is not an owner, member,
-  collaborator or exempt login. A bot's author association is `NONE` or `CONTRIBUTOR`, so the
-  workflow exempts `tadasant-zimmer-agent[bot]` by name. Further agent App bots go in the
+- `.github/workflows/pr-auto-close.yml` [closes outsiders' PRs](/operate/deploying/#outside-pull-requests-are-closed-on-a-schedule).
+  A PR from a branch of the repository is never one of them. A bot that opens a PR from a fork looks like
+  an outsider to GitHub, so the workflow exempts `tadasant-zimmer-agent[bot]` by name. Further agent App bots go in the
   `AGENT_APP_BOT_LOGINS` repository variable, a JSON array of exact logins such as
-  `["second-agent[bot]"]`; each is matched as a whole login. A value that is not a JSON array is
-  ignored, because `contains` on a string would match substrings. A deployment whose default App has a
+  `["second-agent[bot]"]`; each is matched as a whole login. A value that is not a JSON array of
+  logins stops the workflow before it closes anything. A deployment whose default App has a
   different slug, working in a repository that carries this workflow, has to change that login.
 
 No installation id is configured: the backend looks it up per repository

@@ -1,80 +1,142 @@
 name: Close outside pull requests
 
-# Zimmer does not accept pull requests. This workflow politely closes PRs opened by
-# outside contributors (forks and non-members), pointing them at the issue tracker
-# instead. It deliberately does NOT close PRs from the repo owner, org members, or
-# collaborators, so the maintainer's own protected-`main`-via-PR workflow keeps working.
-# Nor does it close PRs from `tadasant-zimmer-agent[bot]`, the GitHub App this
-# deployment's agent sessions author PRs as once GithubAppSessionTokens is on: a bot's
-# author association is NONE or CONTRIBUTOR, so without the exemption every agent PR
-# would be closed on arrival. A deployment with more than one App (a per-owner App,
-# ZIMMER_GITHUB_APP_SLUG__<OWNER>) lists the other bots' exact logins in the
-# AGENT_APP_BOT_LOGINS repository variable. The exemption is those logins, not any bot
-# or App — anyone can install an App of their own and open a PR with it.
+# Zimmer does not accept pull requests. This closes the open ones that outsiders sent,
+# with a comment pointing them at the issue tracker.
 #
-# Runs on `pull_request_target`, which executes in the BASE repo's context with a
-# token that can comment and close — a plain `pull_request` from a fork gets a
-# read-only token and could not. This is safe because the job never checks out or
-# runs any code from the PR branch; it only calls the issues/PR API via github-script.
-# It runs on GitHub-hosted `ubuntu-latest`.
-
+# It runs on a schedule, not when a PR opens. A plain `pull_request` run from a fork gets
+# a read-only token, and GitHub blocks `pull_request_target` by default in public
+# repositories. The schedule needs no exception to that: it runs this file from `main`,
+# checks nothing out, and runs no code from a PR.
+#
+# Closing one of our own PRs is worse than missing an outsider's, so a PR is closed only
+# when every one of these says its author is an outsider, and is left open when one of
+# them cannot be answered:
+#   - it comes from a fork. Opening a PR from a branch of this repository takes write
+#     access to it, which is how the maintainer, agents and Dependabot open theirs;
+#   - its author is not the owner, a member or a collaborator, by GitHub's association;
+#   - its author is not a login listed here or in the AGENT_APP_BOT_LOGINS repository
+#     variable, a JSON array of exact logins such as ["other-agent[bot]"]. These are the
+#     GitHub Apps agent sessions author PRs as. Not any bot: anyone can install an App;
+#   - its author has no write access, asked of GitHub by name.
+#
+# To see what it would close without closing it: Actions -> this workflow -> Run workflow.
+# test/config/pr_auto_close_workflow_test.rb runs the script below against a stand-in for
+# GitHub.
 on:
-  pull_request_target:
-    types: [opened, reopened]
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      close:
+        description: "Close them (otherwise only list them)"
+        type: boolean
+        default: false
 
 permissions:
   pull-requests: write
 
 concurrency:
-  group: pr-auto-close-${{ github.event.pull_request.number }}
+  group: pr-auto-close
   cancel-in-progress: false
 
 jobs:
   close:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Skip PRs from the owner / org members / collaborators, Dependabot's dependency
-    # updates (.github/dependabot.yml), and this deployment's agent App bot — only
-    # outside PRs are closed. Further agent App bots (one per GitHub App a deployment
-    # configures, ZIMMER_GITHUB_APP_SLUG__<OWNER>) go in the AGENT_APP_BOT_LOGINS
-    # repository variable as a JSON array of exact logins, e.g. ["other-agent[bot]"];
-    # `contains` on an array matches whole elements only. Only a value starting with
-    # `[` is read at all: a JSON string would make `contains` a substring match. Unset,
-    # or not an array, means none.
-    # test/config/pr_auto_close_workflow_test.rb evaluates this expression; keep it a
-    # chain of `!=` clauses and that one `!contains(...)` clause, joined by `&&`.
-    if: >-
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      github.event.pull_request.user.login != 'tadasant-zimmer-agent[bot]' &&
-      !(startsWith(vars.AGENT_APP_BOT_LOGINS, '[') && contains(fromJSON(vars.AGENT_APP_BOT_LOGINS), github.event.pull_request.user.login)) &&
-      github.event.pull_request.author_association != 'OWNER' &&
-      github.event.pull_request.author_association != 'MEMBER' &&
-      github.event.pull_request.author_association != 'COLLABORATOR'
     steps:
-      - name: Comment and close
+      - name: Comment on and close outside pull requests
         uses: actions/github-script@v9
+        env:
+          CLOSE: ${{ github.event_name == 'schedule' || inputs.close }}
+          AGENT_APP_BOT_LOGINS: ${{ vars.AGENT_APP_BOT_LOGINS }}
         with:
+          retries: 3
           script: |
             const { owner, repo } = context.repo;
-            const number = context.payload.pull_request.number;
-            const author = context.payload.pull_request.user.login;
-            const body = [
-              `Hi @${author}, and thank you for wanting to contribute to Zimmer! 🙏`,
-              ``,
-              `Zimmer **doesn't accept pull requests** — and that's the software-factory design, not a snub.`,
-              `Zimmer is itself a factory for shipping code: feature work here is done by running agent`,
-              `sessions through Zimmer, on a process built to produce reviewed, CI-green changes. A patch that`,
-              `arrives out of band skips that pipeline, so it's easier and safer to feed the factory than to`,
-              `bypass it. Forking is very welcome, though — build on it under the MIT license.`,
-              ``,
-              `**What helps most:** open a detailed issue — think of it as the work order the factory runs`,
-              `from. A precise bug report (exact reproduction steps, real output, impact) or a concrete`,
-              `feature request gets triaged quickly, and the change you had in mind may well get built.`,
-              ``,
-              `- 🐞 [Report a bug](https://github.com/${owner}/${repo}/issues/new?template=bug_report.yml)`,
-              `- 💡 [Request a feature](https://github.com/${owner}/${repo}/issues/new?template=feature_request.yml)`,
-              ``,
-              `Closing this PR per that policy — no action needed from you. Thanks again!`,
-            ].join('\n');
-            await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
-            await github.rest.pulls.update({ owner, repo, pull_number: number, state: 'closed' });
+            const close = process.env.CLOSE === 'true';
+            const MARKER = '<!-- pr-auto-close -->';
+            const MOST_PER_RUN = 10;
+            const MOST_TRIED = 20;
+
+            // A value that is not an array of logins stops the run: guessing could close an agent's PR.
+            const listed = JSON.parse(process.env.AGENT_APP_BOT_LOGINS || '[]');
+            if (!Array.isArray(listed) || !listed.every((login) => /^[\w-]+\[bot\]$/.test(login))) {
+              throw new Error('AGENT_APP_BOT_LOGINS is not a JSON array of App logins such as "other-agent[bot]"');
+            }
+            const exempt = ['dependabot[bot]', 'tadasant-zimmer-agent[bot]', ...listed]
+              .map((login) => login.toLowerCase());
+
+            // `read` for any stranger, because the repository is public; `none` for an App's bot.
+            const access = async (username) =>
+              (await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username })).data.permission;
+            // Asked on every run, so that a lookup this token may not make, or one that answers
+            // wrongly, fails the run now and not when an outsider's PR arrives.
+            const own = await access(owner);
+            if (own !== 'admin') throw new Error(`the write-access lookup is not working: it says '${own}' for the owner`);
+
+            // Any other answer fails the run. Taking it for "not an outsider" would quietly end the closing.
+            const is = (answer, yes, no) => {
+              if (yes.includes(answer)) return true;
+              if (no.includes(answer)) return false;
+              throw new Error(`GitHub gave an answer this script does not know: '${answer}'`);
+            };
+
+            const outsider = async (pr) => {
+              // A deleted fork leaves no head repository. A deleted account leaves no user.
+              if (pr.head.repo && pr.head.repo.full_name === pr.base.repo.full_name) return false;
+              if (!pr.user || exempt.includes(pr.user.login.toLowerCase())) return false;
+              return is(pr.author_association, ['NONE', 'CONTRIBUTOR', 'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'MANNEQUIN'], ['OWNER', 'MEMBER', 'COLLABORATOR']) &&
+                is(await access(pr.user.login), ['read', 'none'], ['write', 'admin']);
+            };
+
+            const farewell = (author) => {
+              return [
+                `Hi @${author}, and thank you for wanting to contribute to Zimmer! 🙏`,
+                ``,
+                `Zimmer **doesn't accept pull requests** — and that's the software-factory design, not a snub.`,
+                `Zimmer is itself a factory for shipping code: feature work here is done by running agent`,
+                `sessions through Zimmer, on a process built to produce reviewed, CI-green changes. A patch that`,
+                `arrives out of band skips that pipeline, so it's easier and safer to feed the factory than to`,
+                `bypass it. Forking is very welcome, though — build on it under the MIT license.`,
+                ``,
+                `**What helps most:** open a detailed issue — think of it as the work order the factory runs`,
+                `from. A precise bug report (exact reproduction steps, real output, impact) or a concrete`,
+                `feature request gets triaged quickly, and the change you had in mind may well get built.`,
+                ``,
+                `- 🐞 [Report a bug](https://github.com/${owner}/${repo}/issues/new?template=bug_report.yml)`,
+                `- 💡 [Request a feature](https://github.com/${owner}/${repo}/issues/new?template=feature_request.yml)`,
+                ``,
+                `Closing this PR per that policy — no action needed from you. Thanks again!`,
+                MARKER,
+              ].join('\n');
+            };
+
+            const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+            let done = 0;
+            let tried = 0;
+            for (const pr of open) {
+              if (close && (done === MOST_PER_RUN || tried === MOST_TRIED)) {
+                core.warning(`Stopped after closing ${done} of the ${tried} tried; the next run goes on.`);
+                break;
+              }
+              try {
+                if (!(await outsider(pr))) continue;
+                // Logins and associations come from GitHub's own fixed alphabets. Titles are never printed.
+                core.info(`${close ? 'Closing' : 'Would close'} #${pr.number} by ${pr.user.login} (${pr.author_association})`);
+                if (!close) {
+                  done += 1;
+                  continue;
+                }
+                tried += 1;
+                // One comment per PR, even if closing it failed last time or somebody reopened it.
+                const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
+                if (!comments.some((c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(MARKER))) {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: farewell(pr.user.login) });
+                }
+                await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+                done += 1;
+              } catch (error) {
+                core.setFailed(`#${pr.number} was left open: ${error.message}`);
+              }
+            }
+            core.info(`${open.length} open, ${done} ${close ? 'closed' : 'would be closed'}.`);

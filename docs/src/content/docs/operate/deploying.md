@@ -1864,7 +1864,7 @@ means for a job.
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
 | `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
-| `pr-auto-close.yml` | outside PR opened/reopened | Zimmer does not accept pull requests: this politely comments and closes PRs from forks and non-members (owner/member/collaborator PRs, `dependabot[bot]`'s dependency updates, and PRs by `tadasant-zimmer-agent[bot]`, the GitHub App agent sessions author PRs as when [session GitHub App tokens](/operate/secrets-parameter-store/#short-lived-github-tokens-for-sessions) are on, or by any further agent App bot listed in the `AGENT_APP_BOT_LOGINS` repository variable, are left open), pointing them at the issue tracker. |
+| `pr-auto-close.yml` | every 30 minutes + manual | Zimmer does not accept pull requests: this comments on and closes open PRs from outsiders, pointing them at the issue tracker. See [Outside pull requests are closed on a schedule](#outside-pull-requests-are-closed-on-a-schedule) |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
 | `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
 | `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, Claude Code, npm packages under a pinned one. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
@@ -1942,6 +1942,35 @@ npm security jobs run with the same setting and do patch transitive packages. Th
 `bundle lock --conservative --minor --update <gem>...`, then a PR for the lockfile. That moves only
 the named gems and prefers minor and patch releases; add `--strict` to forbid anything larger. Check
 first that the advisory lists a patched version.
+
+### Outside pull requests are closed on a schedule
+
+Zimmer does not accept pull requests. Twice an hour `pr-auto-close.yml` lists the open ones and closes
+those from outsiders, with a comment that points to the issue tracker. An outsider's PR therefore stays
+open for up to about half an hour, longer when GitHub runs schedules late.
+
+It does not react to a PR being opened, because the event that would let it, `pull_request_target`, is
+[blocked by default in public repositories](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2).
+The schedule needs no exception to that policy. It runs the workflow file on `main`, checks nothing out,
+and runs no code from a PR.
+
+A PR is closed only if all of the points below are true. Anything unclear leaves it open. The run fails, which
+reaches #alerts, when a request to GitHub fails (after up to three retries for a temporary error) or GitHub
+gives an answer the script does not know. Every run also asks for the repository owner's access first, and
+fails if the answer is wrong, so a lookup that has stopped working shows at once.
+
+- It comes from a fork. Opening a PR from a branch of this repository takes write access.
+- GitHub does not list its author as the owner, a member or a collaborator.
+- Its author is not `dependabot[bot]`, `tadasant-zimmer-agent[bot]`, or a login in the
+  `AGENT_APP_BOT_LOGINS` repository variable.
+- Its author has no write access to the repository.
+
+To see what it would close, run the workflow by hand from the Actions tab: it only lists them unless you
+tick **Close them**. It closes at most ten in a run. To keep an outsider's PR open, make its author a
+collaborator; one that is just reopened is closed again.
+
+GitHub turns off schedules in a public repository after 60 days without activity. If that happens,
+enable the workflow again in the Actions tab.
 
 ### CI failure alerts
 
