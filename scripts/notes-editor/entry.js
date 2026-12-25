@@ -76,7 +76,7 @@ const HtmlText = Extension.create({
 
 // Whether marked reads all of `text` as one HTML block, and so back as these characters.
 const isHtmlBlock = (text) => {
-  if (!text.startsWith("<")) return false
+  if (!/^ {0,3}</.test(text)) return false
   const tokens = new Lexer({ gfm: true }).blockTokens(text)
   return tokens.length === 1 && tokens[0].type === "html"
 }
@@ -155,6 +155,7 @@ function notesMarked() {
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/
 const ENTITY = /^&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/i
 const AUTOLINK = /^<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>]+)>/i
+const ENTITY_START = /&(?=(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});)/gi
 const HTML_TAG = Lexer.rules.inline.gfm.tag
 const isSpace = (ch) => ch === undefined || /\s/.test(ch)
 const isWordChar = (ch) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch)
@@ -170,7 +171,7 @@ export function escapeText(text) {
     // become part of the note.
     const tag = c === "<" && HTML_TAG.exec(rest)
     if (tag) {
-      out += tag[0]
+      out += tag[0].replace(ENTITY_START, "&amp;")
       i += tag[0].length - 1
       continue
     }
@@ -235,16 +236,46 @@ export function escapeText(text) {
   return out
 }
 
+// The paragraphs of `doc` that marked reads as blocks, each with the width its lines
+// are indented by in the markdown. A table cell and the first line of a to-do are
+// read as inline text only, so they are left out. The width matters for a list item's
+// first paragraph: Tiptap leaves its later lines unindented, which ends an HTML block.
+function blockParagraphs(doc) {
+  const found = new Map()
+  const visit = (node, parent, index, itemIndent) => {
+    if (node.type === "paragraph") {
+      const inline = parent.type === "tableCell" || parent.type === "tableHeader" || (parent.type === "taskItem" && index === 0)
+      if (!inline) found.set(node, index === 0 ? itemIndent : 0)
+      return
+    }
+    (node.content || []).forEach((child, i) => {
+      const marker = node.type === "orderedList" ? `${(node.attrs?.start ?? 1) + i}. ` : "- "
+      visit(child, node, i, child.type === "listItem" ? marker.length : node.type === "listItem" ? itemIndent : 0)
+    })
+  }
+  visit(doc, {}, 0, 0)
+  return found
+}
+
 const NotesMarkdown = Markdown.extend({
   onBeforeCreate() {
     this.parent?.()
     const manager = this.editor.markdown
     const original = manager.encodeTextForMarkdown.bind(manager)
+    const serialize = manager.serialize.bind(manager)
+    let blocks = new Map()
+    manager.serialize = (doc) => {
+      blocks = blockParagraphs(doc)
+      return serialize(doc)
+    }
     manager.encodeTextForMarkdown = (text, node, parentNode) => {
       const inCode = (parentNode?.type != null && manager.codeTypes.has(parentNode.type)) ||
         (node.marks || []).some((m) => manager.codeTypes.has(typeof m === "string" ? m : m.type))
       if (inCode) return original(text, node, parentNode)
-      return parentNode?.content?.length === 1 && isHtmlBlock(text) ? text : escapeText(text)
+      const indent = blocks.get(parentNode)
+      const alone = parentNode?.content?.length === 1 && !node.marks?.length
+      if (indent === undefined || !alone || !isHtmlBlock(text)) return escapeText(text)
+      return text.replace(/\n(?=[^\n])/g, `\n${" ".repeat(indent)}`)
     }
   }
 })

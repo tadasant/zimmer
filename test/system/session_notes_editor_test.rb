@@ -53,7 +53,15 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
   HTML_NOTES = {
     "markdown characters inside an HTML block" => "<details>\nrun `x_y_` *now*\n</details>",
     "text under a stray closing tag" => "</pre>\nrun `x`",
-    "markdown characters inside a tag" => "see <x a=\"*b*\"> there"
+    "markdown characters inside a tag" => "see <x a=\"*b*\"> there",
+    "an entity inside a tag" => "see <x a=\"&amp;lt;b&amp;gt;\"> there",
+    "an indented HTML block" => " <div>\n*a*",
+    "an HTML block in a quote" => "> <div>\n> *a*\n> </div>",
+    "an HTML block opening a list item" => "- <div>\n  *a*\n  </div>\n- b",
+    "escaped text beside a tag in a heading" => "## <div> \\*a\\*",
+    "escaped text beside a tag in a to-do" => "- [ ] <div> \\*a\\*",
+    "escaped text beside a tag in a table" => "\n| a           |\n| ----------- |\n| <div> \\*a\\* |",
+    "escaped text beside a tag in bold" => "**<div> \\*a\\* b**"
   }.freeze
 
   # The desktop sidebar's editor; the mobile drawer holds a second, synced copy.
