@@ -46,6 +46,33 @@ class ScheduleTriggerJobTest < ActiveJob::TestCase
     end
   end
 
+  # The tick lands a moment past the minute, and last_triggered_at is stamped after the spawn.
+  { "minutes" => [ 5, 5 ], "hours" => [ 1, 60 ] }.each do |unit, (interval, minutes)|
+    test "a schedule every #{interval} #{unit} fires exactly #{minutes} minutes apart" do
+      @condition.update!(
+        configuration: { "unit" => unit, "interval" => interval }, last_triggered_at: nil
+      )
+      start = Time.utc(2026, 6, 1, 12)
+      tick = nil
+      fired_at = []
+      Trigger.any_instance.stubs(:create_session!).with do
+        fired_at << tick
+        travel_to(start + tick.minutes + 0.9, with_usec: true)
+        true
+      end.returns(nil)
+
+      (0..(minutes * 3)).each do |minute|
+        tick = minute
+        travel_to(start + minute.minutes + 0.1, with_usec: true)
+        # Only this condition is under test; the others stay not due as time moves.
+        TriggerCondition.schedule.where.not(id: @condition.id).update_all(last_triggered_at: Time.current)
+        ScheduleTriggerJob.perform_now
+      end
+
+      assert_equal [ 0, minutes, minutes * 2, minutes * 3 ], fired_at
+    end
+  end
+
   # #447 as it was actually reported: a job tick, not a model predicate. A daily schedule
   # created at 04:35 PT for an 03:00 PT slot produced a session at 04:49 PT and advanced
   # last_triggered_at, so the 03:00 run it existed for never happened.

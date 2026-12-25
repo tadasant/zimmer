@@ -1100,9 +1100,9 @@ class TriggerCondition < ApplicationRecord
 
     case schedule_unit
     when "minutes"
-      last.nil? || now - last >= schedule_interval.minutes
+      last.nil? || whole_minutes_since(last, now) >= schedule_interval
     when "hours"
-      last.nil? || now - last >= schedule_interval.hours
+      last.nil? || whole_minutes_since(last, now) >= schedule_interval * 60
     when "days"
       return gated_slot_due?(latest_daily_slot(now), last) if reachability_gated?
 
@@ -1135,6 +1135,15 @@ class TriggerCondition < ApplicationRecord
   end
 
   private
+
+  # Minutes between two instants, counting only the minute each falls in.
+  #
+  # ScheduleTriggerJob ticks once a minute and stamps `last_triggered_at` after the spawn, so
+  # the stamp sits a little past the tick that fired. Measured to the second, the tick exactly
+  # one interval later is always that little bit short, and every fire comes a minute late.
+  def whole_minutes_since(earlier, later)
+    later.to_i / 60 - earlier.to_i / 60
+  end
 
   # The trigger form submits repos and labels as one-per-line textareas (a single
   # array element containing newlines); the REST API and MCP surface send real JSON

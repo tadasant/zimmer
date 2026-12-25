@@ -1092,7 +1092,8 @@ wall-clock instant to wait for.
 
 `minutes` and `hours` are pure intervals. "Every 15 minutes" has no anchor time to miss, so a
 newly created one is due on the next tick, and that first fire becomes the anchor the interval
-is measured from thereafter.
+is measured from thereafter. The interval is counted in whole minutes, the job's own
+resolution, so the seconds a fire takes to spawn its session do not push the next one a minute later.
 
 `days` and `weeks` do have an anchor — `time`, plus `day_of_week` for weekly, both required by
 validation — and it governs the first fire exactly as it governs every later one. **A schedule
