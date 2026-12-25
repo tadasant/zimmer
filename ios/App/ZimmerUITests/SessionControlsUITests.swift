@@ -204,11 +204,4 @@ final class SessionControlsUITests: XCTestCase {
         let matches = expectation(for: NSPredicate(format: "label CONTAINS %@", text), evaluatedWith: element)
         return XCTWaiter().wait(for: [matches], timeout: timeout) == .completed
     }
-
-    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
 }

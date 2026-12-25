@@ -24,7 +24,7 @@ final class SessionActionsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["detail.title"].label.contains("PR #1261"))
         XCTAssertTrue(app.descendants(matching: .any)["detail.message.2"].waitForExistence(timeout: timeout), "the agent's question is shown")
         XCTAssertFalse(app.descendants(matching: .any)["detail.message.1"].exists, "tool calls are folded away by default")
-        attachScreenshot(app, named: "detail")
+        attachScreenshot(app, named: "session-actions-detail")
 
         // Answer it: the follow-up lands in the conversation and the session runs again.
         // A multi-line TextField is a text view to XCUITest, so it is found by identifier.
@@ -44,9 +44,10 @@ final class SessionActionsUITests: XCTestCase {
         let undo = app.buttons["toast.undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: timeout))
         XCTAssertTrue(waitForDisappearance(app.descendants(matching: .any)["session.row.1038"]), "the trashed session left the board")
-        attachScreenshot(app, named: "trash-undo")
+        // No picture until Undo is tapped: one the simulator is slow to give outlasts the toast.
         undo.tap()
         XCTAssertTrue(app.descendants(matching: .any)["session.row.1038"].waitForExistence(timeout: timeout), "Undo brought it back")
+        attachScreenshot(app, named: "trash-undone")
 
         // 1042 has messages queued for it: trashing asks first, naming the discard — the web
         // UI's *Archive anyway*. It is running, so it is under Active.
@@ -215,12 +216,5 @@ final class SessionActionsUITests: XCTestCase {
         app.launchArguments = ["-ZimmerFixture"] + arguments
         app.launch()
         return app
-    }
-
-    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

@@ -256,8 +256,9 @@ final class AccountUITests: XCTestCase {
     private func drag(_ app: XCUIApplication, towardTop: Bool) {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardTop ? 0.45 : 0.75))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: towardTop ? 0.75 : 0.45))
-        let swipe = { @MainActor in from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.3) }
-        if !absorbingAXIPCTimeout(swipe) { swipe() }
+        if !absorbingAXIPCTimeout({ ZimmerDrag(from, to, 0.1, 0.3) }) {
+            from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.3)
+        }
     }
 
     private func waitForLabelContaining(_ element: XCUIElement, _ text: String) -> Bool {

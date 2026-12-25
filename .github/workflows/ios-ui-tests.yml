@@ -124,7 +124,7 @@ jobs:
     #                 SessionExtras 100, Live 92, Attachments 90, SessionSections 87,
     #                 Catalog 75, QuickRouterKeyboard 72, LiveUpdates ~95,
     #                 CarplayFit ~70 (no green run yet; two tests),
-    #                 RowLongPress ~1 (launches no app),
+    #                 RowLongPress ~1 and Screenshots ~1 (they launch no app),
     #                 LiveHandover ~330 (nine tests)                                ≈ 1400 s
     #   photos        Account 625, Waiting 62, Interaction 59, Decisions 58,
     #                 SessionList 47, BoardFilters 35, InAppLinks ~110,
@@ -152,7 +152,7 @@ jobs:
             classes: SessionDetailPanelsUITests,SettingsUITests,BoardReadParityUITests,SessionControlsUITests,TranscriptParityUITests
             photos: false
           - name: board
-            classes: SessionParityUITests,BoardViewUITests,RankedUITests,SessionActionsUITests,SessionExtrasUITests,LiveUITests,LiveHandoverUITests,AttachmentsUITests,SessionSectionsUITests,CatalogUITests,QuickRouterKeyboardUITests,LiveUpdatesUITests,CarplayFitUITests,OptimisticActionsUITests,RowLongPressUITests
+            classes: SessionParityUITests,BoardViewUITests,RankedUITests,SessionActionsUITests,SessionExtrasUITests,LiveUITests,LiveHandoverUITests,AttachmentsUITests,SessionSectionsUITests,CatalogUITests,QuickRouterKeyboardUITests,LiveUpdatesUITests,CarplayFitUITests,OptimisticActionsUITests,RowLongPressUITests,ScreenshotsUITests
             photos: false
           - name: photos
             classes: AccountUITests,WaitingUITests,InteractionUITests,DecisionsUITests,SessionListUITests,BoardFiltersUITests,InAppLinksUITests,BoardStaysCurrentUITests,DeploymentSwitcherUITests,QuickRouterAttachmentsUITests

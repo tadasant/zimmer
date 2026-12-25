@@ -152,18 +152,6 @@ final class SessionParityUITests: XCTestCase {
         let hittable = expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: element)
         return XCTWaiter().wait(for: [hittable], timeout: timeout) == .completed
     }
-
-    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
-        let shot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        // Beside the result bundle too, where a pull request can take it from the artifact.
-        if let directory = ProcessInfo.processInfo.environment["ZIMMER_UI_TEST_ARTIFACTS"], !directory.isEmpty {
-            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent("test-\(name).png"))
-        }
-    }
 }
 
 /// Slice 2: the board views, selecting several to trash, Refresh All, the hierarchy and the transcript.
@@ -250,7 +238,7 @@ final class BoardViewUITests: XCTestCase {
         XCTAssertFalse(row(app, 1027).exists, "a collapsed category draws no rows")
         XCTAssertTrue(app.descendants(matching: .any)["section.tucked"].waitForExistence(timeout: timeout))
         XCTAssertFalse(app.descendants(matching: .any)["section.Someday"].exists, "a backlogged category is not a section")
-        photograph(app, named: "board-v2")
+        attachScreenshot(app, named: "board-v2")
 
         // Move the Postgres question into iOS app from its long press.
         let move = pressForMenu(app, postgres, offering: "Move to Category")
@@ -274,7 +262,7 @@ final class BoardViewUITests: XCTestCase {
         // Near the foot of the list, so it may need bringing on screen before its cell exists.
         for _ in 0..<3 where !deployKey.waitForExistence(timeout: 5) { app.swipeUp() }
         XCTAssertTrue(deployKey.exists, "an expanded category draws its rows")
-        photograph(app, named: "board-v2-moved")
+        attachScreenshot(app, named: "board-v2-moved")
     }
 
     func test_refresh_all_reports_what_it_did() throws {
@@ -313,19 +301,6 @@ final class BoardViewUITests: XCTestCase {
     private func waitForDisappearance(_ element: XCUIElement) -> Bool {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
-    }
-
-    /// A screenshot kept with the result, and beside the result bundle as `test-<name>.png`,
-    /// where a pull request can take it from the artifact.
-    private func photograph(_ app: XCUIApplication, named name: String) {
-        let shot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        if let directory = ProcessInfo.processInfo.environment["ZIMMER_UI_TEST_ARTIFACTS"], !directory.isEmpty {
-            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent("test-\(name).png"))
-        }
     }
 }
 

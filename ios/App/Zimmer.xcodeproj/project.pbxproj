@@ -423,6 +423,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.zimmer.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "ZimmerUITests/ZimmerUITests-Bridging-Header.h";
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Zimmer;
@@ -443,6 +444,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.zimmer.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "ZimmerUITests/ZimmerUITests-Bridging-Header.h";
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Zimmer;
@@ -463,6 +465,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.tadasant.zimmer.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "ZimmerUITests/ZimmerUITests-Bridging-Header.h";
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Zimmer;

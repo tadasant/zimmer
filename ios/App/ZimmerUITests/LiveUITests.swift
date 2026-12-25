@@ -268,22 +268,8 @@ final class LiveUITests: XCTestCase {
             guard attempt == 1 || end.exists else { return }
             end.tap()
             if waitForGone(end, timeout: 5) { return }
-            XCTContext.runActivity(named: "End conversation is still in the open menu after tap \(attempt)") { activity in
-                activity.add(XCTAttachment(screenshot: app.screenshot()))
-            }
+            attachScreenshot(app, named: "live-end-conversation-still-open-\(attempt)")
         }
         XCTFail("End conversation stayed in the open menu after 3 taps")
-    }
-
-    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
-        let shot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: shot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        // Beside the result bundle too, where a pull request can take it from the artifact.
-        if let directory = ProcessInfo.processInfo.environment["ZIMMER_UI_TEST_ARTIFACTS"], !directory.isEmpty {
-            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: directory).appendingPathComponent("test-\(name).png"))
-        }
     }
 }

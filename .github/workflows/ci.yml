@@ -628,6 +628,10 @@ jobs:
 
           printf '%s\n' "$files" | sed 's/^/  /'
           ui_tests="$(printf '%s\n' "$files" | grep -E '^ios/App/ZimmerUITests/[A-Za-z0-9_]+\.swift$' | tr '\n' ' ' || true)"
+          # The Objective-C those tests call declares no class of its own: run the tests of it.
+          if printf '%s\n' "$files" | grep -qE '^ios/App/ZimmerUITests/[^/]+\.[mh]$'; then
+            ui_tests="${ui_tests}ios/App/ZimmerUITests/Screenshots.swift ios/App/ZimmerUITests/RowLongPress.swift "
+          fi
           echo "ui_tests=${ui_tests% }" >> "$GITHUB_OUTPUT"
           if printf '%s\n' "$files" | grep -qE '^(ios/|\.github/workflows/(ci|testflight|ios-ui-tests)\.yml$)'; then
             echo "ios=true" >> "$GITHUB_OUTPUT"
@@ -714,10 +718,11 @@ jobs:
     # ships (see Known limitations).
     runs-on: macos-26
     # The headroom is for a pull request that touches several UI test files, whose classes the
-    # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. So
-    # this is the budget of `ios-ui-tests.yml`, which runs the same classes. A job cut off here
+    # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. A
+    # change to a helper every test uses touches some 18 of them, about 52 minutes of tests when
+    # the runner is not slow, before the build and the boot. A job cut off here
     # fails `all-checks-pass`, though the run concludes `cancelled` (see Known limitations).
-    timeout-minutes: 75
+    timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@v4
