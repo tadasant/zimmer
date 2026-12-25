@@ -77,10 +77,22 @@ class OrchestratorSystemPromptBuilder
 
       The trigger that started this session has "Archive when done" on. When you end a turn cleanly, Zimmer archives the session, so finish your work, write your final report and end the turn.
 
-      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` with `rest_in_needs_input` on the self-session MCP server as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
+      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` on #{hand_back_server} with `"action": "rest_in_needs_input"` and `"session_id": #{@session.id}` as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
 
       It also stays open while you have a wake-up armed or hold an open pull request, so waiting on either needs no extra call.
     SECTION
+  end
+
+  # The Zimmer server this session holds that carries `rest_in_needs_input`. The
+  # self-session one, unless something the session was given covers it and Zimmer injected
+  # none (SelfSessionInjector.covers_self_session?), which is usually the full `zimmer`.
+  def hand_back_server
+    injected = SelfSessionInjector::SELF_SESSION_SERVER_NAME
+    held = @session.all_mcp_servers.map(&:to_s)
+    name = injected unless (held & [ injected ]).empty?
+    covering = RequiredMcpServers.among(held)
+    name ||= (covering & [ SelfSessionInjector::SUBAGENT_SERVER_NAME ]).first || covering.first || injected
+    "the `#{name}` MCP server"
   end
 
   # Last, because it overrides advice above that names tools such a session is not given
@@ -285,7 +297,7 @@ class OrchestratorSystemPromptBuilder
 
       If none of those apply, archive. When one does, name it in your final message — "staying in `needs_input` because (1): no root I can reach or spawn has the GCP IAM scope to grant this" — because the discipline of naming it is what stops parking from becoming a reflex. If your goal or a skill gives you explicit archiving instructions, follow those; they are more specific than this general rule.
 
-      **Coming to rest in `needs_input` with a wake armed takes one call.** A turn in which you arm a wake ends asleep in `waiting`, and while a `wake_me_up_later` backstop is armed so does every later turn, even one that answered a human — and `waiting` is not on the action queue. So when one of the reasons above applies and your final message asks a human for something, call `action_session` with `rest_in_needs_input` on the self-session server as the last thing in the turn. Your wakes stay armed, so the human's reply or the first wake to fire resumes you. The hand-back holds through machine turns and ends when the human replies (or you arm a new wake): the turn that answers them goes back to sleep on your armed wakes, unless you call `rest_in_needs_input` again in it; pass `cancel_wakes: true` when the wait no longer has a reason. Do not arm a short dummy wake to destroy a backstop instead.
+      **Coming to rest in `needs_input` with a wake armed takes one call.** A turn in which you arm a wake ends asleep in `waiting`, and while a `wake_me_up_later` backstop is armed so does every later turn, even one that answered a human — and `waiting` is not on the action queue. So when one of the reasons above applies and your final message asks a human for something, call `action_session` with `rest_in_needs_input` on your Zimmer MCP server as the last thing in the turn. Your wakes stay armed, so the human's reply or the first wake to fire resumes you. The hand-back holds through machine turns and ends when the human replies (or you arm a new wake): the turn that answers them goes back to sleep on your armed wakes, unless you call `rest_in_needs_input` again in it; pass `cancel_wakes: true` when the wait no longer has a reason. Do not arm a short dummy wake to destroy a backstop instead.
 
       Four things that look like reasons to park and are not:
 

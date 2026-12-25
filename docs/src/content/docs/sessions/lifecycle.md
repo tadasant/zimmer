@@ -979,7 +979,7 @@ and they are the same three that make the system-recovery re-sleep safe:
   was retired during the answered turn drops the intent and the session rests in `needs_input`
   ([#1172](https://github.com/tadasant/zimmer/issues/1172)).
 - **A session that does need the human says so.** It calls `action_session` with
-  `rest_in_needs_input` on the `zimmer-self-session` server as the last thing in its turn. That
+  `rest_in_needs_input` on its Zimmer MCP server as the last thing in its turn. That
   drops the wake-backed re-sleep intent, so the turn ends in `needs_input`, on the action queue,
   with its wakes still armed: whichever comes first, the human's reply or a wake, resumes it.
   `"cancel_wakes": true` cancels every one-time wake as well, for a wait that no longer has a
@@ -1013,7 +1013,9 @@ answer is *"I need a decision from you"*, and so is every other wake-backed slee
 asking the human something back in `waiting`, off the homepage action queue, until its wake fires.
 
 `action_session` `rest_in_needs_input` (`Sessions::RestInNeedsInput`) is the lever. It is on the
-self-session surface only, because it is a statement about the turn the caller is in:
+self-session surface and the full one, because a session holding the full `zimmer` server gets no
+self-session server. It is a statement about the turn the caller is in, so a connection that names its
+session may make it only for that session:
 
 - It drops the pending sleep intent when that intent is one of
   `PENDING_SLEEP_REASONS_REQUIRING_WAKE`, so `pause` leaves the session in `needs_input` and the

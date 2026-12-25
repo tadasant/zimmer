@@ -119,10 +119,10 @@ carries `get_session`, `get_session_provenance`, `get_configs`, `send_operator_d
 the same tool name, but its `action` enum is narrowed to `update_notes`, `update_title`, `set_heartbeat`,
 `set_carplay_fit`, `pause_into_spot_queue`, `rest_in_needs_input`, `message_parent`, `fast_route_verdict`,
 and `archive` — and a **self-scoped `get_costs`**, narrowed the same way to the calling session's own
-spend. All but two of `action_session`'s actions are narrowings of the full surface;
-[`message_parent`](#message_parent-the-action-with-no-target) and
-[`rest_in_needs_input`](/sessions/lifecycle/#handing-back-with-a-wake-armed) are on this surface and
-on no other. [`fast_route_verdict`](/sessions/slack-fast-route/#measuring-misroutes) is on both: a
+spend. All but one of `action_session`'s actions are narrowings of the full surface;
+[`message_parent`](#message_parent-the-action-with-no-target) is on this surface and on no other.
+[`rest_in_needs_input`](/sessions/lifecycle/#handing-back-with-a-wake-armed) and
+[`fast_route_verdict`](/sessions/slack-fast-route/#measuring-misroutes) are on both: a
 router a Slack trigger starts carries the full `zimmer` server, which suppresses this one's injection,
 so the full surface is where that router finds it. On either, a session-stamped connection records
 only its own session's verdict.
@@ -233,6 +233,13 @@ pointed at the instance that is running the session:
 The `zimmer` entry is full-surface, which is why it *does* cover the self-session surface — a parent
 root gets one server, not two. A catalog entry you select yourself (`zimmer`, `zimmer-sessions`,
 `zimmer-self-session` in `mcp.json`) that is full-surface suppresses the injection the same way.
+
+An entry suppresses it only if it really serves the surface, `rest_in_needs_input` included
+(`SelfSessionInjector.covers_self_session?`), because a session with
+[archive when done](/sessions/triggers/#archive-when-done) on has no other way to stay open for a human.
+So `?tool_groups=self_session,live_mode`, whose `action_session` is Live Mode's, does not. Nor does an
+entry scoped to `self_session` that names no calling session, on a deployment where some roots
+[run without built-in tools](#on-a-root-without-built-in-tools): it is served none of the group.
 
 Both injections are defensive about a name collision. If the catalog already supplies a `zimmer`
 entry, the subagent injection leaves it alone rather than overwriting it — the two are the same URL
@@ -846,8 +853,7 @@ Both tables are listed read-only at `/supervisor/session_events` and
 
 ### `message_parent`: the action with no target
 
-Every other action on the `self_session` `action_session` is a subset of the full one, apart from
-`rest_in_needs_input`, which is a statement about the caller's own turn. `message_parent` is on this
+Every other action on the `self_session` `action_session` is a subset of the full one. `message_parent` is on this
 surface alone because it *cannot* be defined anywhere else: it takes no target. The caller names itself, and Zimmer reads `parent_session_id` to find who to deliver to.
 
 That is the whole safety property. A "message any session" action on the server injected into every
