@@ -5,8 +5,8 @@ require "openssl"
 
 # The GitHub App endpoints GithubAppSessionTokens needs, spoken as the App.
 #
-#   GET    /repos/{owner}/{repo}/installation           (App JWT)   -> { id, ... }
-#   GET    /orgs/{org}/installation, /users/{user}/installation      -> { id, ... }
+#   GET    /repos/{owner}/{repo}/installation           (App JWT)   -> { id, permissions, ... }
+#   GET    /orgs/{org}/installation, /users/{user}/installation      -> { id, permissions, ... }
 #   POST   /app/installations/{id}/access_tokens        (App JWT)   -> { token, expires_at, ... }
 #          body { repositories: [name], permissions: { ... } }
 #   DELETE /installation/token                          (the installation token itself)
@@ -40,6 +40,11 @@ class GithubAppClient
 
     def not_found? = status == 404
   end
+
+  # The App's installation on an owner. `permissions` is what the owner has accepted,
+  # e.g. { "contents" => "write" }: a permission added to the App since is absent until
+  # the owner accepts it.
+  Installation = Data.define(:id, :permissions)
 
   # A minted installation token. A plain class rather than a Struct, so nothing
   # (`to_h`, `to_a`, `pp`) prints the token.
@@ -83,23 +88,20 @@ class GithubAppClient
   alias_method :to_s, :inspect
   alias_method :pretty_inspect, :inspect
 
-  # @return [Integer] the id of the App's installation that covers owner/repo
+  # @return [Installation] the App's installation that covers owner/repo
   # @raise [Error] (not_found?) when the App is not installed there
-  def installation_id_for(repository)
+  def installation_for(repository)
     owner, repo = split_repository(repository)
-    id = request(Net::HTTP::Get, "/repos/#{encode(owner)}/#{encode(repo)}/installation", auth: app_jwt)["id"]
-    raise Error, "GitHub returned no installation id for #{repository}" unless id.is_a?(Integer)
-
-    id
+    installation(request(Net::HTTP::Get, "/repos/#{encode(owner)}/#{encode(repo)}/installation", auth: app_jwt), repository)
   end
 
   # The App's installation on an owner, for a token that covers every repository the
   # installation does. An owner is an organization or a user, and GitHub answers each
   # on its own path, so the organization is asked first and a 404 asks the user.
   #
-  # @return [Integer]
+  # @return [Installation]
   # @raise [Error] (not_found?) when the App is not installed on the owner
-  def installation_id_for_owner(owner)
+  def installation_for_owner(owner)
     raise ArgumentError, "not a GitHub owner" unless owner.to_s.match?(/\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z/)
 
     parsed = begin
@@ -109,10 +111,7 @@ class GithubAppClient
 
       request(Net::HTTP::Get, "/users/#{encode(owner)}/installation", auth: app_jwt)
     end
-    id = parsed["id"]
-    raise Error, "GitHub returned no installation id for #{owner}" unless id.is_a?(Integer)
-
-    id
+    installation(parsed, owner)
   end
 
   # Mint an installation token.
@@ -147,6 +146,14 @@ class GithubAppClient
   end
 
   private
+
+  def installation(parsed, subject)
+    id = parsed["id"]
+    raise Error, "GitHub returned no installation id for #{subject}" unless id.is_a?(Integer)
+
+    permissions = parsed["permissions"]
+    Installation.new(id: id, permissions: permissions.is_a?(Hash) ? permissions : {})
+  end
 
   def app_jwt(now: Time.now.to_i)
     JWT.encode({ iat: now - JWT_BACKDATE.to_i, exp: now + JWT_LIFETIME.to_i, iss: @app_id }, @private_key, "RS256")
