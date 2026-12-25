@@ -2720,6 +2720,12 @@ defused. `DeferredCloneCleanupJob` stamps the drop on the session as
 `mangled_clone_dropped_deletions`, and `MangledCloneReportJob` sums a day of them into one line, so
 the frequency stays [countable without paging](/operate/background-jobs/).
 
+Unarchive puts the preserved work back by fast-forwarding the fresh clone to the bundled commits. When
+the branch has gained commits since the archive there is nothing to fast-forward to, so it checks the
+session's own branch out at the commit it was archived on and applies the uncommitted changes there: the
+state the session left, ready to rebase. The preserved copy is deleted only when all of it went back.
+Otherwise it stays on disk and a `warning` on the session's timeline says what is missing.
+
 Unarchive applies the same test before it replays a patch, because patches captured before the guard
 existed are still on disk. There it refuses the patch **whole** rather than filtering it: git can
 re-take a filtered diff from a live clone, but nothing can cheaply split a patch file, so a legacy

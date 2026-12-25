@@ -5185,6 +5185,13 @@ the dependency trees that make the copy slow in the first place.
 The retry rides out a tree being *written to*, not a tree being *rebuilt*: a copy racing a
 `bundle install` that runs for half a minute can exhaust all three attempts and still fail.
 
+### Work an unarchive could not restore is overwritten by the next archive
+
+When preserved commits or edits do not go back into the clone, unarchive keeps them on disk and says so
+on the session's timeline. There is one slot per session, though. If the session is archived again while
+its clone holds unpushed work, the new copy replaces the one that was kept. The trash deadline deletes it
+too, as it does for any archived session.
+
 ### A failed artifact preservation holds a whole clone for four days
 
 When `CloneArtifactService#create_artifacts` fails, `DeferredCloneCleanupJob` cannot delete the clone

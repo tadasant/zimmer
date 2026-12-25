@@ -1269,6 +1269,42 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     end
   end
 
+  # Real git throughout: the artifacts are what an archive writes for this clone.
+  test "unarchive restores unpushed commits after the branch has moved on" do
+    with_real_clone_sandbox do |bare_path, _subdirectory|
+      archived_clone = clone_with_unpushed_commit(bare_path)
+      File.write(File.join(archived_clone, "uncommitted.rb"), "# not committed\n")
+      preserve(archived_clone)
+      push_to_source("README.md", "rewritten by someone else\n")
+
+      new_clone_path = clone_from(bare_path)
+      result = unarchive_with_real_clone(new_clone_path)
+
+      assert result.success?, result.error
+      assert_equal "# committed, never pushed\n", File.read(File.join(new_clone_path, "agent_commit.rb"))
+      assert_equal "# not committed\n", File.read(File.join(new_clone_path, "uncommitted.rb"))
+      assert_not File.directory?(@artifact_service.artifacts_path_for(@session.id)),
+        "everything is back in the clone, so the preserved copy can go"
+    end
+  end
+
+  test "unarchive keeps the preserved copy of work it could not restore and says so" do
+    with_real_clone_sandbox do |bare_path, _subdirectory|
+      preserve(clone_with_unpushed_commit(bare_path))
+      bundle = File.join(@artifact_service.artifacts_path_for(@session.id), "bundle.pack")
+      File.binwrite(bundle, "truncated")
+
+      result = unarchive_with_real_clone(clone_from(bare_path))
+
+      assert result.success?, "a clone without the work is still better than no session"
+      assert File.exist?(bundle), "the only copy of the unpushed commits must not be deleted"
+      assert @session.logs.where(level: "warning").any? { |log|
+        log.content.include?("Not all of this session's unpushed work was restored") &&
+          log.content.include?("the unpushed commits could not be applied")
+      }
+    end
+  end
+
   # zimmer#921: an agent root whose directory is renamed in the catalog leaves
   # every session created before the rename naming a path that a fresh clone of
   # `main` no longer has, so Unarchive refused them forever — even though the
@@ -1475,6 +1511,27 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
     clone_path = File.join(new_tmp_root("unarchive-clone"), "repo")
     run_cmd("git", "clone", bare_path, clone_path)
     clone_path
+  end
+
+  def clone_with_unpushed_commit(bare_path)
+    clone_from(bare_path).tap do |clone_path|
+      run_git(clone_path, "config", "user.email", "agent@example.com")
+      run_git(clone_path, "config", "user.name", "Agent")
+      File.write(File.join(clone_path, "agent_commit.rb"), "# committed, never pushed\n")
+      run_git(clone_path, "add", "-A")
+      run_git(clone_path, "commit", "-m", "unpushed work")
+    end
+  end
+
+  def preserve(clone_path)
+    result = @artifact_service.create_artifacts(session_id: @session.id, clone_path: clone_path)
+    assert result.success?, result.error
+  end
+
+  def push_to_source(file, content)
+    File.write(File.join(@source_repo, file), content)
+    run_git(@source_repo, "commit", "-am", "someone else's commit")
+    run_git(@source_repo, "push", "origin", "main")
   end
 
   def unarchive_with_real_clone(clone_path)

@@ -101,8 +101,11 @@ class CloneArtifactService
   # keep the clone because it is then the only copy. See #653.
   CreateResult = Struct.new(:success?, :artifacts_path, :dropped_deletions, :clone_missing?, :error,
     keyword_init: true)
-  ApplyResult = Struct.new(:success?, :applied_bundle?, :applied_working_tree?, :refused_working_tree?, :error,
-    keyword_init: true)
+  # `unrestored` names, for a human, the preserved work that did not make it into the
+  # clone. The artifacts are then the only copy of it, so a caller deletes them only when
+  # this is empty.
+  ApplyResult = Struct.new(:success?, :applied_bundle?, :applied_working_tree?, :refused_working_tree?, :unrestored,
+    :error, keyword_init: true)
 
   attr_reader :file_system, :logger
 
@@ -346,7 +349,7 @@ class CloneArtifactService
     artifacts_dir = artifacts_path_for(session_id)
 
     unless file_system.directory?(artifacts_dir)
-      return ApplyResult.new(success?: true, applied_bundle?: false, applied_working_tree?: false)
+      return ApplyResult.new(success?: true, applied_bundle?: false, applied_working_tree?: false, unrestored: [])
     end
 
     metadata = read_metadata(artifacts_dir)
@@ -357,7 +360,7 @@ class CloneArtifactService
     # Apply git bundle (unpushed commits)
     bundle_path = File.join(artifacts_dir, "bundle.pack")
     if metadata["has_bundle"] && file_system.exists?(bundle_path)
-      applied_bundle = apply_bundle(bundle_path, clone_path)
+      applied_bundle = apply_bundle(bundle_path, clone_path, branch: metadata["branch"])
     end
 
     # Apply working tree patch (uncommitted changes)
@@ -385,8 +388,16 @@ class CloneArtifactService
       end
     end
 
+    unrestored = []
+    # Without the metadata nothing above was attempted, so nothing here is known to be safe to delete.
+    unrestored << "their description is missing or unreadable" if metadata.empty?
+    unrestored << "the unpushed commits could not be applied" if metadata["has_bundle"] && !applied_bundle
+    if metadata["has_working_tree_patch"] && !applied_working_tree && !refused_working_tree
+      unrestored << "the uncommitted changes did not apply cleanly"
+    end
+
     ApplyResult.new(success?: true, applied_bundle?: applied_bundle, applied_working_tree?: applied_working_tree,
-      refused_working_tree?: refused_working_tree)
+      refused_working_tree?: refused_working_tree, unrestored: unrestored)
   rescue => e
     @logger.error("Failed to apply artifacts", error: e.message, session_id: session_id)
     ApplyResult.new(success?: false, error: e.message)
@@ -577,7 +588,12 @@ class CloneArtifactService
     {}
   end
 
-  def apply_bundle(bundle_path, clone_path)
+  # Put the bundled commits back, on a clone that may have moved on since the archive.
+  #
+  # Fast-forwards when it can. When the branch has gained commits in the meantime there is
+  # nothing to fast-forward to, so the session's own branch is checked out at the commit it
+  # was archived on: the state it was in, which it can then rebase like any other branch.
+  def apply_bundle(bundle_path, clone_path, branch: nil)
     # Verify bundle is valid
     _, _, verify_status = run_git("bundle", "verify", bundle_path, cwd: clone_path)
     unless SubprocessStatus.success?(verify_status)
@@ -596,9 +612,17 @@ class CloneArtifactService
     _, _, merge_status = run_git("merge", "--ff-only", "FETCH_HEAD", cwd: clone_path)
     if SubprocessStatus.success?(merge_status)
       @logger.info("Applied git bundle via fast-forward merge")
+      return true
+    end
+
+    # `rev-parse --abbrev-ref HEAD` answers "HEAD" for a detached one.
+    target = branch.present? && branch != "HEAD" ? [ "-B", branch ] : [ "--detach" ]
+    _, checkout_stderr, checkout_status = run_git("checkout", *target, "FETCH_HEAD", cwd: clone_path)
+    if SubprocessStatus.success?(checkout_status)
+      @logger.info("Applied git bundle by checking out the archived commit", branch: branch)
       true
     else
-      @logger.warn("Fast-forward merge failed, remote may have diverged")
+      @logger.warn("Could not apply git bundle", error: checkout_stderr)
       false
     end
   end

@@ -403,6 +403,16 @@ class UnarchiveSessionService
         return
       end
 
+      # Part of the work is not in the clone, so the artifacts are the only copy of it.
+      if apply_result.unrestored.any?
+        @logger.warn("Some preserved artifacts were not applied, keeping them on disk",
+          session_id: session.id,
+          unrestored: apply_result.unrestored
+        )
+        note_partly_restored_artifacts(apply_result.unrestored, artifact_service.artifacts_path_for(session.id))
+        return
+      end
+
       # Clean up artifacts now that they've been successfully applied.
       # Without this, artifacts would be orphaned on disk since unarchive
       # clears trash_after, so EmptyTrashJob would never find this session.
@@ -434,6 +444,19 @@ class UnarchiveSessionService
     )
   rescue => e
     @logger.warn("Failed to record retained artifacts in the session log", error: e.message)
+  end
+
+  # The sibling of #note_retained_artifacts for a clone that was left as the restore made
+  # it: what did apply is in it, and a patch that conflicted left its conflict markers.
+  def note_partly_restored_artifacts(reasons, artifacts_path)
+    session.logs.create!(
+      level: "warning",
+      content: "Not all of this session's unpushed work was restored: #{reasons.join("; ")}. Look for conflict " \
+               "markers in the clone. The preserved copy is kept at #{artifacts_path} until this session is " \
+               "archived again with unpushed work, or its trash is emptied."
+    )
+  rescue => e
+    @logger.warn("Failed to record partly restored artifacts in the session log", error: e.message)
   end
 
   # Did restoring the artifacts damage the clone rather than restore it?
