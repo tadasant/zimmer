@@ -202,16 +202,15 @@ class ForkSessionService
     # `update_column`s `catalog_skills` on the session it was passed.
     #
     # The stamp is the one that bites. `RuntimeConfigPostProcessor#with_session_id`
-    # returns the URL unchanged when a `session_id` is already on it — deliberately,
-    # so a hand-pointed entry keeps pointing where it was aimed — so AgentSessionJob
-    # re-running `air prepare` for the fork on its first turn does NOT correct it.
+    # leaves a `session_id` already on the URL alone, so a hand-pointed entry keeps
+    # pointing where it was aimed, and used to leave the source's own stamp alone with
+    # it. (It re-stamps one naming the session this was forked from.)
     # The fork therefore ran with a connection that identified it, to Zimmer, as the
     # source session: `Mcp::Context#self_session_id` was the source's id, so every
     # self-management tool it called defaulted to the source, and the archive guard
     # that refuses one session archiving another's live turn read it as the source
     # archiving itself and stood down. That is the connection behind the #400
-    # incident, and it is closed here rather than at the stamp, which is right to
-    # leave a deliberately aimed entry alone.
+    # incident.
     generate_mcp_config(forked_session, new_working_directory)
 
     # Write truncated transcript to the new location. :skipped (a runtime with no

@@ -87,11 +87,16 @@ class SelfSessionInjector
   # Never raises, because it runs at every session start. A failure answers no, which costs
   # the session a second Zimmer server; yes could leave it with none.
   #
-  # @param session_id [Integer, nil] the session the config is for, which
-  #   RuntimeConfigPostProcessor stamps onto the entry after this is asked
+  # An entry aimed at some other session does not cover this one either: its hand-back is
+  # refused for any session but the one it names.
+  #
+  # @param session_id [Integer, nil] the session the config is for
   def self.covers_self_session?(url, session_id: nil)
     groups = tool_groups_in(url)
     return false unless groups.empty? || groups.include?("self_session")
+
+    named = Rack::Utils.parse_query(URI.parse(url.to_s).query)["session_id"].presence
+    return false if named && session_id && named != session_id.to_s
 
     context = Mcp::Context.new(tool_groups: groups, session_id: session_id, base_url: url)
     action_session = context.callable_tools.find { |tool| tool.tool_name == "action_session" }

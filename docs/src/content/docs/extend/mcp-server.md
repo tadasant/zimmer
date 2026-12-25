@@ -141,7 +141,8 @@ it to default their `session_id` argument, which is the difference between a ses
 call working and it failing on an argument the agent cannot see the value of. It is not a **scope**: `tool_groups` and `allowed_agent_roots` still decide everything the connection
 may reach, it grants no tool, and an explicit `session_id` always wins.
 `RuntimeConfigPostProcessor` stamps it onto every Zimmer entry in a session's config, including
-catalog-provided ones, and leaves alone any entry that already names a session.
+catalog-provided ones. It leaves alone an entry that already names a session, except a fork's copy of
+its source's entry, which it points at the fork.
 
 It is not *purely* a default either, and the one exception is worth knowing when you point an entry
 by hand. It is also how Zimmer answers "is this caller the session it is acting on", which is what
@@ -237,7 +238,8 @@ root gets one server, not two. A full-surface catalog entry you select yourself 
 An entry suppresses it only if it really serves the surface, `rest_in_needs_input` included
 (`SelfSessionInjector.covers_self_session?`), because a session with
 [archive when done](/sessions/triggers/#archive-when-done) on has no other way to stay open for a human.
-So `?tool_groups=self_session,live_mode`, whose `action_session` is Live Mode's, does not.
+So `?tool_groups=self_session,live_mode`, whose `action_session` is Live Mode's, does not. Nor does an
+entry aimed at some other session.
 
 Both injections are defensive about a name collision. If the catalog already supplies a `zimmer`
 entry, the subagent injection leaves it alone rather than overwriting it — the two are the same URL

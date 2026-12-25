@@ -52,10 +52,7 @@ class ArchiveWhenDoneHandBackTest < ActionDispatch::IntegrationTest
         offering = held.select { |_, url| hand_back_offered?(url) }.keys
         assert offering.any?, "none of #{held.keys} offers rest_in_needs_input"
 
-        result = rpc(held.fetch(offering.first), "tools/call", name: "action_session",
-                     arguments: { action: "rest_in_needs_input", session_id: @session.id })["result"]
-        assert_not result["isError"], result.inspect
-
+        assert_hands_back_through held.fetch(offering.first)
         @session.reload.pause!
         assert_equal false, Sessions::ArchiveWhenDone.call(@session)
         assert @session.reload.needs_input?
@@ -88,34 +85,53 @@ class ArchiveWhenDoneHandBackTest < ActionDispatch::IntegrationTest
   test "a fork's config, copied from its source, speaks for the fork" do
     source = sessions(:running)
     @session.merge_metadata!("forked_from_session_id" => source.id)
-    held = write_config("zimmer" => "#{URL}?session_id=#{source.id}")
-    result = rpc(held["zimmer"], "tools/call", name: "action_session",
-                 arguments: { action: "rest_in_needs_input", session_id: @session.id })["result"]
-    assert_not result["isError"], result.inspect
-    assert @session.reload.handed_back_to_human?
+    # Both ways a config is written: with servers of the session's own, and without.
+    %i[post_process! ensure_baseline!].each do |write|
+      held = write_config({ "zimmer" => "#{URL}?session_id=#{source.id}" }, with: write)
+      assert_equal({ "zimmer" => "#{URL}?session_id=#{@session.id}" }, held, write)
+      FileUtils.rm_rf(Dir.children(@clone).map { |name| File.join(@clone, name) })
+    end
   end
 
-  test "an entry aimed at some other session on purpose keeps its aim" do
+  test "an entry aimed at some other session keeps its aim, and the session gets one of its own" do
     aimed = "#{URL}?session_id=#{sessions(:running).id}"
-    assert_equal aimed, write_config("zimmer" => aimed)["zimmer"]
+    held = write_config({ "zimmer" => aimed })
+    assert_equal aimed, held["zimmer"]
+    assert_hands_back_through held["zimmer-self-session"]
+  end
+
+  test "a session whose own root runs without built-in tools can hand back" do
+    ENV[ROOTS] = "zimmer"
+    @session.merge_metadata!("agent_root_key" => "zimmer")
+    assert_equal :confined, Mcp::Context.new(tool_groups: "self_session", session_id: @session.id).self_session_scope
+    held = write_config({})
+    assert_equal %w[zimmer-self-session], held.keys
+    assert_hands_back_through held["zimmer-self-session"]
   end
 
   test "the system prompt names the action, this session, and both servers that can carry it" do
     prompt = OrchestratorSystemPromptBuilder.build(session: @session)
-    assert_includes prompt, "call `action_session` on your Zimmer MCP server (`zimmer`, or `zimmer-self-session` if you were not given that one)"
+    assert_includes prompt, "call `action_session` on whichever of your Zimmer MCP servers offers it (`zimmer` if you have it, otherwise usually `zimmer-self-session`)"
     assert_includes prompt, "with `\"action\": \"rest_in_needs_input\"` and `\"session_id\": #{@session.id}`"
   end
 
   private
 
   # The Zimmer servers in the config Zimmer writes for the session, by name.
-  def write_config(servers)
+  def write_config(servers, with: :post_process!)
     path = File.join(@clone, ClaudeMcpConfigPostProcessor::MCP_CONFIG_FILENAME)
     unless File.exist?(path)
       File.write(path, { mcpServers: servers.transform_values { |url| { type: "http", url: url } } }.to_json)
     end
-    ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: @clone, file_system: RealFileSystemAdapter.new).post_process!
+    ClaudeMcpConfigPostProcessor.new(session: @session, working_directory: @clone, file_system: RealFileSystemAdapter.new).public_send(with)
     JSON.parse(File.read(path)).fetch("mcpServers").select { |name, _| name.start_with?("zimmer") }.transform_values { |entry| entry["url"] }
+  end
+
+  def assert_hands_back_through(url)
+    result = rpc(url, "tools/call", name: "action_session",
+                 arguments: { action: "rest_in_needs_input", session_id: @session.id })["result"]
+    assert_not result["isError"], result.inspect
+    assert @session.reload.handed_back_to_human?
   end
 
   def hand_back_offered?(url)

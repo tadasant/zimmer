@@ -619,9 +619,8 @@ class ForkSessionServiceTest < ActiveSupport::TestCase
   # the fork record existed, so the only session AirPrepareService could be handed
   # was the SOURCE — and everything it writes into the fork's clone is written for
   # whichever session it is given. The `session_id` stamped on the injected Zimmer
-  # MCP server is the one that bites: RuntimeConfigPostProcessor#with_session_id
-  # leaves a URL that already carries one alone, so AgentSessionJob re-preparing
-  # for the fork on its first turn does not correct it. The fork then ran with a
+  # MCP server is the one that bites: AgentSessionJob re-preparing for the fork on
+  # its first turn did not correct it. The fork then ran with a
   # connection that identified it, to Zimmer, as the source session.
   test "the fork's config is prepared for the fork, never for the source" do
     prepared_for = nil

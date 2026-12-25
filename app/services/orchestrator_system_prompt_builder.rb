@@ -71,8 +71,8 @@ class OrchestratorSystemPromptBuilder
   # archived with the session. See Sessions::ArchiveWhenDone.
   #
   # Both server names, not the one on record: which one a session holds is decided when its
-  # config is written, and that record can lag it. One of the two always carries the action
-  # (SelfSessionInjector.covers_self_session?).
+  # config is written, and that record can lag it. Some Zimmer server always carries the
+  # action (SelfSessionInjector.covers_self_session?); these are the names it usually has.
   def archive_when_done_section
     return nil unless Sessions::ArchiveWhenDone.opted_in?(@session)
 
@@ -81,7 +81,7 @@ class OrchestratorSystemPromptBuilder
 
       The trigger that started this session has "Archive when done" on. When you end a turn cleanly, Zimmer archives the session, so finish your work, write your final report and end the turn.
 
-      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` on your Zimmer MCP server (`zimmer`, or `zimmer-self-session` if you were not given that one) with `"action": "rest_in_needs_input"` and `"session_id": #{@session.id}` as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
+      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` on whichever of your Zimmer MCP servers offers it (`zimmer` if you have it, otherwise usually `zimmer-self-session`) with `"action": "rest_in_needs_input"` and `"session_id": #{@session.id}` as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
 
       It also stays open while you have a wake-up armed or hold an open pull request, so waiting on either needs no extra call.
     SECTION
