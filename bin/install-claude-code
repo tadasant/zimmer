@@ -58,7 +58,8 @@ flock -w 300 9 || fail "another install has held the lock for five minutes"
 rm -rf "$VERSIONS"/../.install-??????
 
 want="${ZIMMER_CLAUDE_CODE_VERSION:-stable}"
-[ "${1:-}" != --last-verified ] || want=last-verified
+recorded=""
+[ "${1:-}" != --last-verified ] || { recorded=yes want=last-verified; }
 checksum=""
 current=""
 [ -x "$LAUNCHER" ] && current="$(basename "$(readlink "$LAUNCHER")")"
@@ -66,6 +67,7 @@ current=""
 case "$want" in
   stable|latest) target="$(fetch "$RELEASES/$want")" || fail "could not read the $want channel" ;;
   last-verified)
+    [ "$recorded" ] || fail "'last-verified' is not a version"
     read -r target checksum < <(awk -v p="$platform" '$2 == p { print $1, $3 }' "$LAST_VERIFIED") || true
     [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || fail "no $platform checksum in $LAST_VERIFIED" ;;
   *) target="$want" ;;
@@ -85,7 +87,7 @@ fi
 if [ ! -x "$VERSIONS/$target" ]; then
   work="$(mktemp -d "$VERSIONS/../.install-XXXXXX")"
   trap 'rm -rf "$work"' EXIT
-  if [ "$want" != last-verified ]; then
+  if [ ! "$recorded" ]; then
     fetch "$RELEASES/$target/manifest.json" -o "$work/manifest.json" || fail "no manifest for $target"
     fetch "$RELEASES/$target/manifest.json.sig" -o "$work/manifest.json.sig" || fail "no signature for $target"
 

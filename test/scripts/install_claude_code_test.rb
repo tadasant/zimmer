@@ -121,6 +121,7 @@ class InstallClaudeCodeTest < ActiveSupport::TestCase
   test "an unreachable channel and a name that is not a version leave things as they are" do
     install!("ZIMMER_CLAUDE_CODE_VERSION" => "2.1.350")
     assert_refused(/not a version/, "ZIMMER_CLAUDE_CODE_VERSION" => "../evil")
+    assert_refused(/not a version/, "ZIMMER_CLAUDE_CODE_VERSION" => "last-verified")
     FileUtils.rm(File.join(@releases, "stable"))
     assert_refused(/could not read the stable channel/)
   end

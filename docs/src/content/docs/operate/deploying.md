@@ -1795,12 +1795,14 @@ What a refusal does depends on where it happens:
 - **A base image build** installs the release recorded in `config/claude_code/last-verified` instead, so
   images keep publishing. The record holds the SHA-256 values from a manifest whose signature was verified
   when it was written, and the download has to match. The build stays green, so the page from the daily job is
-  what tells you. Containers keep their own installed version; the recorded one is only what a new, empty
+  what tells you. There is no page while the containers already have the version they want, such as a pinned
+  one; the build's log then has the only record. Containers keep their own installed version; the recorded one is only what a new, empty
   volume starts with.
 
-Only a refused signature uses the recorded release. If the download fails or does not match its checksum,
-the base image build fails, and so does every later merge until a build succeeds: rerun it, or revert the
-change that made a new base image necessary.
+Only a refused signature uses the recorded release. A damaged signature file counts as one. If the
+download fails or does not match its checksum, the base image build fails, and so does every later merge
+until a build succeeds: rerun it, or revert the change that made a new base image necessary. If the recorded
+release is no longer hosted, record a newer one. You can do that at any time, with steps 4 to 6 below.
 
 To update the key:
 
@@ -1809,13 +1811,31 @@ To update the key:
    [Anthropic's setup page](https://code.claude.com/docs/en/setup). If they differ, stop.
 3. If the fingerprint is new, change `FINGERPRINT` in `bin/install-claude-code` and the one above.
 4. On Linux, check it against the real release:
-   `env -u ZIMMER_CLAUDE_CODE_VERSION HOME=$(mktemp -d) bin/install-claude-code`. It leaves a download of about
-   300 MB in that directory. Only one key is accepted at a time, so this fails until the channel's current
-   release is signed with the new key. If it fails, wait.
-5. Once step 4 succeeds, put that version and its `linux-x64` and `linux-arm64` checksums, from
-   `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json`, into
-   `config/claude_code/last-verified`. Check that the `linux-x64` one matches `sha256sum` of the binary step 4
-   installed.
+
+   ```bash
+   T=$(mktemp -d)
+   env -u ZIMMER_CLAUDE_CODE_VERSION HOME=$T bin/install-claude-code
+   ```
+
+   Only one key is accepted at a time, so this fails until the channel's current release is signed with the
+   new key. If it fails, wait.
+5. Record that release, using a manifest whose signature you have checked:
+
+   ```bash
+   V=$(ls $T/.local/share/claude/versions)
+   URL=https://downloads.claude.ai/claude-code-releases/$V
+   curl -fsS $URL/manifest.json -o $T/manifest.json
+   curl -fsS $URL/manifest.json.sig -o $T/manifest.json.sig
+   mkdir -m 700 $T/gpg
+   gpg --homedir $T/gpg --import config/claude_code/release-key.asc
+   gpg --homedir $T/gpg --verify $T/manifest.json.sig $T/manifest.json
+   jq -r '.version as $v | .platforms | to_entries[] | select(.key == "linux-x64" or .key == "linux-arm64")
+     | "\($v) \(.key) \(.value.checksum)"' $T/manifest.json
+   ```
+
+   `gpg --verify` has to say "Good signature" and show the fingerprint from step 2. Its warning that the key is
+   not certified is expected. Put the two lines `jq` prints into `config/claude_code/last-verified` in place of
+   the old ones, then delete `$T`, which holds a download of about 300 MB.
 6. Open a PR. Merging it builds a new base image, and the deploy brings the new key to the containers.
 
 Do not work around a refusal by removing the check. A tampered release looks the same.

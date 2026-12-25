@@ -52,7 +52,7 @@ class ClaudeCodeUpdateJob < ApplicationJob
         Rails.logger.info "[ClaudeCodeUpdateJob] Staying on #{after_version}: #{stdout.to_s.lines.last.to_s.strip}"
       end
     else
-      # A refused signature means a new signing key or a tampered release, and nothing else
+      # A refused signature means a new signing key, or a tampered or damaged download, and nothing else
       # reports it: the image build falls back to a recorded release. ERROR pages #alerts.
       severity = status&.exitstatus == SIGNATURE_REFUSED ? :error : :warn
       Rails.logger.public_send(severity, "[ClaudeCodeUpdateJob] Update command failed " \
