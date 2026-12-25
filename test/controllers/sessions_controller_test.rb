@@ -2721,6 +2721,24 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Message queued. It will be sent when the agent completes its current task.", flash[:notice]
   end
 
+  # The composer still posts here when a turn started after the page rendered, so the message it
+  # queues has to carry what was attached to it.
+  test "follow_up on a running session queues the attachments with the message" do
+    session = sessions(:running)
+    image = store_image_for(session)
+    file = store_file_for(session, filename: "notes.txt", content: "hello")
+
+    post follow_up_session_url(session), params: {
+      follow_up_prompt: "see the screenshot",
+      images: [ { path: image[:path], media_type: "image/png" } ].to_json,
+      files_payload: [ { path: file[:path], original_filename: "notes.txt", size: 5 } ].to_json
+    }
+
+    message = session.enqueued_messages.sole
+    assert_equal [ { "path" => image[:path], "media_type" => "image/png" } ], message.images
+    assert_equal [ { "path" => file[:path], "original_filename" => "notes.txt", "size" => 5 } ], message.files
+  end
+
   test "a deadlock after the queue write retries without queuing the follow-up twice" do
     session = sessions(:running)
     calls = 0

@@ -1455,7 +1455,9 @@ class SessionsController < ApplicationController
             session: @session,
             prompt: follow_up_prompt,
             goal: goal,
-            source_context: web_turn_source.to_h
+            source_context: web_turn_source.to_h,
+            images: parse_image_params,
+            files: parse_file_params
           )
 
           # Recorded at the moment the human typed it, not at delivery: the
