@@ -75,6 +75,16 @@ class CodexLoginDriverTest < ActiveSupport::TestCase
     end
   end
 
+  test "capture! ends the runtime's login outage, so another failure is announced" do
+    outage = AccountOutage.create!(runtime: "codex", kind: AccountOutage::LOGIN,
+      started_at: 1.hour.ago, last_parked_at: 1.hour.ago)
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "auth.json"), JSON.generate({ "OPENAI_API_KEY" => "sk-test" }))
+      @driver.capture!(dir, @account)
+    end
+    assert_not_nil outage.reload.ended_at
+  end
+
   # A human re-authenticating is the ONE signal that retires the needs_reauth
   # nag. ClaudeAccount's status callback deliberately does not clear it, because
   # plenty of machinery writes `active` without a human involved.

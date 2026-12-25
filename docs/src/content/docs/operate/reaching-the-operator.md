@@ -33,7 +33,8 @@ Subscriptions, registered phones and keys are kept, and work again when it is tu
 | A session failed | Zimmer, by DM |
 | An MCP tool is [waiting for approval](/sessions/elicitation/#telling-you-a-prompt-is-waiting) | Zimmer, by DM |
 | A turn died before its agent ran, or Zimmer gave up resuming an interrupted one | Zimmer, by DM, whatever the session's bell says |
-| An account outage or a provider quota wall parked a session | Zimmer, by DM |
+| An account outage or a provider quota wall parked sessions | Zimmer, by one DM [per outage](/auth/harness/#one-message-per-outage), however many sessions park |
+| Zimmer stopped re-checking a provider quota wall after seven days | Zimmer, by DM, for each session it gave up on |
 | The [decision digest](/operate/work-backlog/#the-decision-digest) is due | Zimmer, by DM |
 | An agent stopped because it needs the operator | The agent, with `send_operator_dm` |
 | A session finished | Nobody |

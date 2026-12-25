@@ -10,10 +10,22 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_201048) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
+
+  create_table "account_outages", force: :cascade do |t|
+    t.string "runtime", null: false
+    t.string "kind", null: false
+    t.datetime "started_at", null: false
+    t.datetime "last_parked_at", null: false
+    t.datetime "usable_since"
+    t.datetime "ended_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["runtime", "kind"], name: "index_account_outages_one_open", unique: true, where: "(ended_at IS NULL)"
+  end
 
   create_table "account_rotation_events", force: :cascade do |t|
     t.bigint "rotated_from_id"

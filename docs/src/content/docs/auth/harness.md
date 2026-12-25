@@ -785,24 +785,21 @@ The `account_needs_reauth` route has one blind spot, and it is the moment that m
 notification is an agent session, so when the pool has *no* usable account it is refused for the
 very reason it was created to report. That is what happened to session 25913 on 2026-10-27.
 
-So a spawn refused for want of a token also raises `PoolOutageAlert`, which needs no Claude account:
+So a spawn refused for want of a token also raises `PoolOutageAlert`, which needs no Claude account.
+It writes an **ERROR** record, which ships to the obs stack and pages `#alerts` through the Grafana
+rule on Zimmer's error records. The operator's own notification is separate, and is sent
+[once per outage](#one-message-per-outage).
 
-- an **ERROR** record, which ships to the obs stack and pages `#alerts` through the Grafana rule on
-  Zimmer's error records, and
-- a **push notification** (web push and APNs), attached to the session that was refused, or a
-  [Slack DM to the operator](/operate/reaching-the-operator/) while push is off.
-
-Both carry one line per account in the pool saying what it needs. An account whose organization
+The page carries one line per account in the pool saying what it needs. An account whose organization
 disabled Claude Code is named as exactly that, because re-authenticating cannot fix it — someone has
 to re-enable Claude Code for that organization, or remove the account from the pool on
 `/inference`. Accounts that need re-authentication say so; accounts over quota say when their window
 resets and that they come back on their own.
 
-One alert per hour, claimed by a single conditional `UPDATE` on `app_settings.pool_outage_alerted_at`
+One page per hour, claimed by a single conditional `UPDATE` on `app_settings.pool_outage_alerted_at`
 (visible in `/supervisor`), so a fleet refused in the same minute produces one page rather than one
 per session. The wake sweep clears the stamp as soon as it resumes a parked session, so the next,
-separate outage pages straight away. The per-park push the other auth parks send is suppressed for this one, for the same
-reason. The Trigger route stays: when only one account is down, the pool still serves its session,
+separate outage pages straight away. The Trigger route stays: when only one account is down, the pool still serves its session,
 and it is the configurable one.
 
 ### An account can be capped without ever having been current
@@ -1323,13 +1320,48 @@ All route to `AuthOutageParkService`, which:
    lands in `waiting` rather than `needs_input`, so the heartbeat sweep anchors its cadence instead
    of nudging it back into the same wall.
 2. Writes a session log naming the outage.
-3. Sends a push notification.
+3. Reports the park to `AccountOutage`, which notifies the operator [once per outage](#one-message-per-outage).
 
 The dormancy and the record of it are one statement because a park that marked a session to sleep
 and then failed to say why produced a session dormant in `waiting` with no `exit_status` and no park
 reason — [#608](https://github.com/tadasant/zimmer/issues/608). The announcement in (2) and (3) runs
 after the park is committed and is separately rescued, so a failure there cannot report a parked
 session as unparked.
+
+### One message per outage
+
+When a pool runs dry, every session on it parks, often within seconds of each other, and some park
+again. The operator gets one message for all of that. It names the outage rather than a session, and
+arrives as a push or, while push is off, as a [Slack DM](/operate/reaching-the-operator/). The log and
+banner on each session are not affected.
+
+`AccountOutage` keeps one row per outage. The park that opens the row sends the message, in the same
+transaction. Every later park finds the row open and sends nothing. A unique index allows one open
+row per runtime and kind, so sessions that park at the same moment cannot both send.
+
+**An outage ends when the runtime has been usable for two hours with no park in that time.**
+`QuotaResetCheckerJob` looks at the pool every fifteen minutes. A park, or a check that finds the pool
+empty, starts the two hours again. So a pool that gets an account back and drains it twenty minutes
+later is still in the same outage. The cost is that a real second outage within two hours of the first
+one's recovery is not announced.
+
+There are three kinds, and each is its own outage, so running out of quota does not hide a login
+that needs someone:
+
+| Kind | Means | Also ends when |
+| --- | --- | --- |
+| `quota` | every account that could serve is over quota; it comes back by itself | |
+| `login` | no account can serve until someone signs one in | someone signs an account in on `/inference`. If the login fails again, that is a new message |
+| `provider_quota` | the provider key of a runtime with no pool (Pi) is out of quota or credit | |
+
+When nothing in the pool is available, the pool decides the kind, not the reason the session
+recorded: `quota` if any account is over quota, `login` if none is. Two sessions caught by one outage
+can record different reasons, and must not cause two messages.
+
+A `provider_quota` outage has no pool to check. There, a completed turn on that runtime starts the two
+hours.
+
+Outages are listed at `/supervisor/account_outages`.
 
 ### One predicate for "is the pool drained"
 
@@ -1584,7 +1616,7 @@ nothing left to do.
 | the prompt appears in the persisted transcript | the turn ran — the same comparison `TranscriptPollerService` makes to decide a follow-up landed. 6597's transcript never grew past the 115 messages it held before the park |
 | the session is not `running` | a user pause terminates the process *before* transitioning, so these exits are reachable for a session a human already stopped |
 | `paused_by` is `"user"` | same reason, stated directly — putting the session back to sleep would undo their decision |
-| `auth_outage_reason` is already set | two of the three call sites can be reached in one pass through the monitoring loop, and a double park sends two push notifications for one stop |
+| `auth_outage_reason` is already set | two of the three call sites can be reached in one pass through the monitoring loop, and a double park logs one stop twice |
 | the pool could not be *read* | an unreadable pool is not an empty one. `.runtime_has_available_account?` rescues to `false` meaning "do not wake", which is conservative; the same `false` here would mean "park", which is not — and a runtime with no accounts at all would then park, time out, finish and park again for as long as it lived |
 
 ### A turn that starts ends the park

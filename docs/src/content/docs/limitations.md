@@ -3031,7 +3031,7 @@ no pool and no quota snapshot, so `ProviderQuotaWallPark` parks the session on a
 instead: it arms a one-time wake (the same trigger `wake_me_up_later` creates) at 15 minutes, then
 30, 1 h, 2 h, 4 h, and every 8 h after that, and each wake resumes the session so the provider can
 answer again. A turn that completes ends the streak. No API-error retry budget is spent, nothing
-fails, and nothing pages; the first park of a streak sends one push notification. What this costs:
+fails, and nothing pages; the operator is told [once per outage](/auth/harness/#one-message-per-outage). What this costs:
 
 - **A 429 is a quota wall only by Pi's own wording list.** Status cannot tell
   `insufficient_quota` from `rate_limit_exceeded`, so `PiTurnError::PROVIDER_LIMIT_WORDING` is

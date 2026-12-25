@@ -68,6 +68,8 @@ class QuotaResetCheckerJob < ApplicationJob
     # this fires on is the one the loops above just created.
     QuotaAvailabilityMonitor.check!(logger: logger)
 
+    AccountOutage.observe_pools!
+
     resumed = AuthOutageParkService.wake_parked_sessions!(logger: logger)
     logger.info("Resumed sessions parked for auth outage", count: resumed) if resumed.positive?
   end

@@ -63,6 +63,7 @@ class ApnsService
     "session_complete" => "A session finished.",
     "session_failed" => "A session failed.",
     "custom_message" => "A session sent you a message.",
+    "account_outage" => "An account outage has parked sessions.",
     "decision_digest" => "Decisions are waiting on you."
   }.freeze
   ALERT_TITLE = "Zimmer"

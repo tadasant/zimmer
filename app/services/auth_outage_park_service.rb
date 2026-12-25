@@ -32,7 +32,8 @@ require "automated_prompts"
 #    one that has already come to rest is slept outright. One write, not two:
 #    a failure between them is tadasant/zimmer#608 - see #park!.
 # 2. Writes an unmistakable session log naming the outage.
-# 3. Sends a push notification so the user learns about it away from the UI.
+# 3. Reports the park to AccountOutage, which tells the operator once per outage
+#    rather than once per session.
 #
 # == Waking is an event, not a timer ==
 #
@@ -165,10 +166,8 @@ class AuthOutageParkService
   # @return [Boolean] true when the session was parked
   # @param action [String, nil] overrides the sentence that says what happened —
   #   the default describes the runtime-reported exits, not a refused spawn
-  # @param notify [Boolean] whether to send the per-park push; a refused spawn
-  #   sends PoolOutageAlert's throttled one instead
   # @param extra_metadata [Hash] keys written in the same statement as the park
-  def park!(reason:, detail: nil, action: nil, notify: true, extra_metadata: {})
+  def park!(reason:, detail: nil, action: nil, extra_metadata: {})
     raise ArgumentError, "unknown park reason: #{reason}" unless REASONS.include?(reason)
     return false unless session
 
@@ -192,7 +191,7 @@ class AuthOutageParkService
     # rest in needs_input, where this method's rescue says it does.
     return false unless record_park!(reason, recovers_at, extra_metadata)
 
-    announce_park(reason, recovers_at, detail, action: action, notify: notify)
+    announce_park(reason, recovers_at, detail, action: action)
 
     true
   rescue ArgumentError
@@ -226,8 +225,8 @@ class AuthOutageParkService
   #     to sleep would undo their decision.
   #   * It is not already parked. `auth_outage_reason` is gone once a resumed turn has
   #     started, so its presence means "parked right now" — and two of the three call sites can be reached
-  #     in the same pass through the monitoring loop, which would otherwise send two push
-  #     notifications for one stop.
+  #     in the same pass through the monitoring loop, which would otherwise park one stop
+  #     twice.
   #   * The turn is provably undelivered — see #turn_undelivered?. Not merely "the marker
   #     was never cleared": only ONE exit path clears it, and it is not one of these.
   #   * The pool is CONFIRMED empty — see #pool_confirmed_empty?. A pool we could not read
@@ -285,7 +284,7 @@ class AuthOutageParkService
   #   * a nudge to a conversation that exists keeps nothing, and the resume sends the
   #     sweep's own recovery nudge, which is the same thing said with its reason.
   #
-  # Then the operator is told directly, without a Claude session — see PoolOutageAlert.
+  # Then PoolOutageAlert pages with what each account needs, without a Claude session.
   #
   # @return [Boolean] true when the session was parked
   def self.park_refused_spawn!(session, follow_up_prompt: nil, error: nil, log_buffer: nil, logger: nil)
@@ -311,7 +310,6 @@ class AuthOutageParkService
       reason: reason,
       action: REFUSED_SPAWN_ACTION,
       detail: error.presence,
-      notify: false,
       extra_metadata: extra
     )
     return false unless parked
@@ -1098,13 +1096,13 @@ class AuthOutageParkService
   end
 
   # Everything a park says about itself once it has happened: the session log, the
-  # positive evidence for QuotaAvailabilityMonitor, and the push notification.
+  # positive evidence for QuotaAvailabilityMonitor, and the report to AccountOutage.
   #
   # Separately rescued, and NOT allowed to change #park!'s answer. The park is
   # committed before this runs, so an exception reaching #park!'s own rescue would
   # report "not parked" for a session that is dormant — the reporting half of
   # tadasant/zimmer#608, whose other half #record_park! closes.
-  def announce_park(reason, recovers_at, detail, action: nil, notify: true)
+  def announce_park(reason, recovers_at, detail, action: nil)
     add_log(park_message(reason, recovers_at, detail, action: action), level: "error")
     log_buffer&.flush
 
@@ -1116,7 +1114,7 @@ class AuthOutageParkService
     # what makes the next recovery a real rising edge.
     QuotaAvailabilityMonitor.record_unavailable!(runtime: session.agent_runtime) if reason == QUOTA_EXHAUSTED
 
-    notify!(reason) if notify
+    report_outage(reason, recovers_at)
 
     @logger.warn("Session parked for auth outage",
       reason: reason, pool_recovers_at: recovers_at&.utc&.iso8601)
@@ -1204,14 +1202,18 @@ class AuthOutageParkService
     end
   end
 
-  def notify!(reason)
-    SendPushNotificationJob.perform_later(
-      session.id,
-      :custom_message,
-      "#{headline(reason)} Session ##{session.id} is parked and resumes when the pool recovers."
-    )
-  rescue => e
-    @logger.info("Failed to enqueue auth outage push notification", error: e.message)
+  # The message is about the outage, not this session: AccountOutage sends it for the
+  # first park and drops it for the rest.
+  def report_outage(reason, recovers_at)
+    kind = AccountOutage.kind_for_pool(session.agent_runtime, reason)
+    body = if kind == AccountOutage::QUOTA
+      reset = recovers_at&.utc&.strftime(" Earliest reset: %b %-d, %H:%M UTC.")
+      "Sessions are parked and resume when quota comes back.#{reset}"
+    else
+      "Sessions are parked until an account is fixed on the Inference page."
+    end
+
+    AccountOutage.record_park!(session: session, kind: kind, body: body)
   end
 
   def headline(reason)

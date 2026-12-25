@@ -1856,8 +1856,8 @@ comparing it against the pool's current account is what tells those apart. Decis
 
 When the login pool has nothing usable left — every account `quota_exceeded`, or an identity the
 runtime keeps rejecting — the session is **parked** rather than looped or failed:
-`AuthOutageParkService` explains the outage in the session log and the session-page banner, sends a
-push notification, and schedules a one-time wake-up trigger keyed off the real quota reset time.
+`AuthOutageParkService` explains the outage in the session log and the session-page banner, notifies the
+operator [once per outage](/auth/harness/#one-message-per-outage), and schedules a one-time wake-up trigger keyed off the real quota reset time.
 Creating that trigger sleeps the session, so it sits in `waiting` where the heartbeat sweep cannot
 nudge it. `QuotaResetCheckerJob` usually wakes it earlier, as soon as the accounts come back. Which
 of the two park reasons it gets follows the pool's shape rather than the code path that arrived
@@ -1871,7 +1871,8 @@ an auth-outage park, so its quota wall takes a different park. When `ApiErrorRet
 `ProviderQuotaWallPark` records the streak in `metadata["provider_quota_wall"]` and arms a one-time
 wake — 15 minutes, doubling to every 8 hours — whose pending sleep carries the session to `waiting`.
 Each wake resumes the session with a recovery nudge; a wall still standing parks it one rung higher,
-and a turn that completes ends the streak. Once the next re-check would land more than seven days
+and a turn that completes ends the streak. The operator is told
+[once per outage](/auth/harness/#one-message-per-outage), not once per session. Once the next re-check would land more than seven days
 after the streak began, it stops arming wakes and leaves the session in `needs_input` saying so.
 `AgentSessionJob` reads `ProviderQuotaWallPark.parked?` beside `auth_outage_reason`, so a parked exit
 pauses into its sleep instead of being logged as a completed turn and handed a queued message that
