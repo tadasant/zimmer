@@ -1094,7 +1094,8 @@ wall-clock instant to wait for.
 newly created one is due on the next tick, and that first fire becomes the anchor the interval
 is measured from thereafter. The interval is counted in whole clock minutes, because the check runs
 once a minute and a fire is recorded a moment after its tick: a 15-minute schedule that fired at
-11:00:03 is due at 11:15, not 11:16.
+11:00:03 is due at 11:15, not 11:16. A fire that takes long enough to be recorded in the next minute
+moves the following one by a minute.
 
 `days` and `weeks` do have an anchor — `time`, plus `day_of_week` for weekly, both required by
 validation — and it governs the first fire exactly as it governs every later one. **A schedule
