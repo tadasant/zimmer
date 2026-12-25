@@ -1587,6 +1587,26 @@ nothing left to do.
 | `auth_outage_reason` is already set | two of the three call sites can be reached in one pass through the monitoring loop, and a double park sends two push notifications for one stop |
 | the pool could not be *read* | an unreadable pool is not an empty one. `.runtime_has_available_account?` rescues to `false` meaning "do not wake", which is conservative; the same `false` here would mean "park", which is not — and a runtime with no accounts at all would then park, time out, finish and park again for as long as it lived |
 
+### A turn that starts ends the park
+
+A parked session can be resumed by something other than the sweep: a wake it armed, a child's
+`message_parent`, a GitHub poller, the heartbeat, a queued message sent now. These do not clear the
+outage record themselves. `AgentSessionJob` does it for all of them, as soon as the turn's agent process
+has started (`AuthOutageParkService.end_park_after_spawn!`). A pool with no usable account refuses
+the spawn, so a session that is still blocked never gets that far and stays parked.
+
+Without that, the record outlives the outage. The end of the turn reads it as a park, and the
+session's queued messages are held although it is running normally.
+
+- **A turn that meets the wall itself parks again.** `#park!` writes the whole record afresh, later in
+  the same turn, and the queue is held as before.
+- **A prompt the park was holding is not dropped.** If `auth_outage_undelivered_prompt` is neither in
+  the turn that just started nor already in the conversation, it goes to the back of the queue. A
+  hand-sent follow-up clears the record before this runs, so there it is still
+  [dropped](/limitations/#a-hand-sent-follow-up-drops-a-parked-prompt).
+- **A job that dies between the spawn and the clear is covered.** The job that takes over the process
+  ends the park if the process started after `auth_outage_parked_at`.
+
 ### The sweep wakes a batch, not the fleet
 
 `wake_parked_sessions!` resumes on "the runtime has an available account again", which is a fact

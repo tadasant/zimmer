@@ -170,13 +170,17 @@ class AgentSessionJobQueuedMessageOverNudgeTest < ActiveJob::TestCase
   # A session parked on a quota or auth wall would spend the message on a turn
   # that hits the same wall and parks again — the refusal EnqueuedMessageDrainJob
   # and both end-of-turn handoff sites already make.
-  test "a session parked on an auth outage keeps its queued message" do
+  # The nudge goes first; once its turn has run, the outage is over and the message
+  # takes the next one.
+  test "a session parked on an auth outage spends the nudge, not its queued message, on finding out" do
     @session.merge_metadata!("auth_outage_reason" => "quota_exhausted")
     message = queue("do not burn me on the wall")
 
-    run_job(@session, nudge)
+    cli = run_job(@session, nudge)
 
-    assert_equal "pending", message.reload.status
+    assert_equal 1, cli.resumed_sessions.length
+    assert_includes cli.resumed_sessions.first[:prompt], AutomatedPrompts::SYSTEM_RECOVERY
+    assert_not EnqueuedMessage.exists?(message.id), "the turn ran, so the message is no longer held"
   end
 
   # The gate reads this job's ARGUMENT, but the follow-up arm resolves the prompt

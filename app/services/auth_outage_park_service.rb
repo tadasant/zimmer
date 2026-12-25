@@ -85,7 +85,9 @@ class AuthOutageParkService
   AUTH_UNRECOVERABLE = "auth_unrecoverable"
   REASONS = [ QUOTA_EXHAUSTED, AUTH_UNRECOVERABLE ].freeze
 
-  # Metadata keys written by #park!, cleared when the session resumes.
+  # Metadata keys written by #park!. Cleared by the resume paths that drop
+  # Session::STALE_RETRY_METADATA_KEYS, and for every other path by
+  # .end_park_after_spawn! once the resumed turn's process has started.
   OUTAGE_METADATA_KEYS = %w[
     auth_outage_reason
     auth_outage_parked_at
@@ -321,6 +323,85 @@ class AuthOutageParkService
       "#{session&.id} (#{e.class}): #{e.message}"
     false
   end
+
+  # A turn's agent process has started, so whatever park the session carries is over.
+  #
+  # Some resumes drop the record themselves (Session::STALE_RETRY_METADATA_KEYS), but
+  # wakes, `message_parent`, the pollers, the heartbeat and a queued message do not.
+  # The spawn is what every path has in common, and it is the evidence that counts: a
+  # pool with no usable account refuses it (.park_refused_spawn!). Left in place, the
+  # record reads as a park at the end of a turn that ran, so the session's queued
+  # messages are held behind an outage that is over.
+  #
+  # A turn that then meets the wall itself parks afresh through #park!, which writes
+  # every key again, later in the same turn.
+  #
+  # @param delivered [String] the prompt the new process was given
+  # @return [Boolean] whether a park was ended
+  def self.end_park_after_spawn!(session, delivered:, log_buffer: nil)
+    return false if session.metadata&.dig("auth_outage_reason").blank?
+
+    end_park!(session, log_buffer: log_buffer, delivered: delivered) { true }
+  end
+
+  # The same, for a session found carrying a record that a later turn has outlived:
+  # its newest agent process started after the park was taken.
+  #
+  # @return [Boolean] whether a park was ended
+  def self.end_outlived_park!(session, log_buffer: nil)
+    return false unless park_outlived?(session)
+
+    end_park!(session, log_buffer: log_buffer) { |locked| park_outlived?(locked) }
+  end
+
+  # Did an agent process start after this session's park was recorded? A real park is
+  # always newer than the spawn before it, because #park! restamps
+  # `auth_outage_parked_at` each time.
+  def self.park_outlived?(session)
+    metadata = session.metadata || {}
+    return false if metadata["auth_outage_reason"].blank?
+
+    parked_at = Time.iso8601(metadata["auth_outage_parked_at"].to_s)
+    spawned_at = Time.iso8601(metadata[Sessions::LiveTurn::SPAWNED_AT].to_s)
+    # The park stamp is whole seconds, so a spawn in the same second proves nothing.
+    spawned_at >= parked_at + 1.second
+  rescue ArgumentError
+    false
+  end
+
+  # Drop the outage record, keeping the turn it was holding: a refused prompt the
+  # session has not been given goes to the queue, in the same transaction.
+  #
+  # Never raises. A failure leaves the record for the next spawn to clear, which is
+  # better than losing the turn that is running.
+  def self.end_park!(session, log_buffer: nil, delivered: nil)
+    session.with_lock do
+      next false if session.metadata&.dig("auth_outage_reason").blank? || !yield(session)
+
+      held = session.metadata[UNDELIVERED_PROMPT_KEY]
+      if held.present? && !already_given?(session, held, delivered)
+        Sessions::RequeueSkippedPrompt.call(session, prompt: held, log_buffer: log_buffer)
+      end
+      session.remove_metadata!(OUTAGE_METADATA_KEYS)
+      true
+    end
+  rescue => e
+    Rails.logger.warn "[AuthOutageParkService] Could not end the park on session " \
+      "#{session.id} (#{e.class}): #{e.message}"
+    false
+  end
+  private_class_method :end_park!
+
+  # Whether the agent has the prompt a park was holding: in the turn just started, or
+  # already in its conversation. Compared without the turn-source note, which a first
+  # turn that joins two prompts does not repeat.
+  def self.already_given?(session, held, delivered)
+    words = TurnSource.extract(held).first.to_s.strip
+    return true if delivered.to_s.include?(words)
+
+    session.parsed_transcript.any? { |event| user_message_text(event).include?(words) }
+  end
+  private_class_method :already_given?
 
   # Run the wake sweep now, when something has just made the pool usable — a human
   # re-authenticating an account (ClaudeLoginDriver#capture!). QuotaResetCheckerJob
