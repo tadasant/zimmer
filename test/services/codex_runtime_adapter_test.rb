@@ -902,6 +902,20 @@ class CodexRuntimeAdapterTest < ActiveSupport::TestCase
     assert_nil env["SSH_PRIVATE_KEY_PATH"]
   end
 
+  # Codex passes TMPDIR on to its stdio MCP servers by default, so config.toml names it
+  # nowhere: having it in the environment `codex` starts with is all it takes.
+  test "spawn exports an isolated session's private TMPDIR over the clone's own, and none otherwise" do
+    @adapter.execute(prompt: "go", session_id: "uuid", working_dir: @test_dir)
+    refute @mock_process_manager.spawned_processes.last[:env].key?("TMPDIR")
+
+    @mock_file_system.write(File.join(@test_dir, ".env"), "TMPDIR=/tmp\n")
+    context = SessionUid::Context.new(session_id: 1, uid: 20_001, home: "/h/1", tmpdir: "/t/1")
+    SessionUid.stub(:context_for, context) do
+      @adapter.execute(prompt: "go", session_id: "uuid", working_dir: @test_dir)
+    end
+    assert_equal "/t/1", @mock_process_manager.spawned_processes.last[:env]["TMPDIR"]
+  end
+
   test "spawn exports CODEX_HOME so rollouts persist to the durable location" do
     original = ENV["CODEX_HOME"]
     ENV["CODEX_HOME"] = "/srv/codex-state"

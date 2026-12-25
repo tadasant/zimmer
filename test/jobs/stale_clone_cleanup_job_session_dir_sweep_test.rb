@@ -66,6 +66,25 @@ class StaleCloneCleanupJobSessionDirSweepTest < ActiveJob::TestCase
     assert_equal "state", File.read(File.join(scratch, "state.txt"))
   end
 
+  test "sweeps private temporary directories, but never the default ones a live deployment shares" do
+    Dir.mktmpdir do |base|
+      original = ENV["AGENT_SESSION_TMP_DIR"]
+      ENV["AGENT_SESSION_TMP_DIR"] = base
+      temp = SessionTempDirectory.path_for(@orphan_id)
+      FileUtils.mkdir_p(temp)
+      backdate(temp)
+      StaleCloneCleanupJob.perform_now
+      assert_not Dir.exist?(temp)
+
+      ENV.delete("AGENT_SESSION_TMP_DIR")
+      Dir.stubs(:tmpdir).returns(base)
+      FileUtils.mkdir_p(SessionTempDirectory.base)
+      assert_not StaleCloneCleanupJob.new.send(:sweepable_root?, "session temp", SessionTempDirectory.base)
+    ensure
+      ENV["AGENT_SESSION_TMP_DIR"] = original
+    end
+  end
+
   test "leaves a still-starting-up session's directories alone until they age past the threshold" do
     scratch, files, images = seed_all_roots(@orphan_id)
 

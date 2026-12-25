@@ -108,13 +108,6 @@ RUN install -d -m 0755 "${BUNDLE_PATH}" "${BUNDLE_PATH}/bin" && \
 # Fix ownership of runtime directories for the rails user (user already exists in base)
 RUN mkdir -p db log storage tmp && chown -R rails:rails db log storage tmp
 
-# Create shared storage directories with correct ownership before volume mount.
-# When Docker mounts an empty named volume over these directories, it copies the
-# ownership from the container's directory to the volume.
-RUN mkdir -p /tmp/agent-orchestrator-images /tmp/agent-orchestrator-files && \
-    chown rails:rails /tmp/agent-orchestrator-images /tmp/agent-orchestrator-files && \
-    chmod 755 /tmp/agent-orchestrator-images /tmp/agent-orchestrator-files
-
 # Create the DURABLE volume mountpoints, owned by rails (uid 1000), BEFORE the
 # volumes are mounted over them.
 #

@@ -1327,6 +1327,17 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
 - **HOME.** Each isolated session gets `~/.zimmer/session-homes/<id>`, with a copy of the app's git
   identity and helper config and an empty `gh` directory. `GH_CONFIG_DIR` points there.
   `SSH_PRIVATE_KEY_PATH` is unset, because the operator key is a file only uid 1000 can read.
+- **Temporary files.** `TMPDIR` is `/tmp/zimmer-sessions/<id>`, a 0700 directory the session's uid owns
+  (`SessionTempDirectory`; `AGENT_SESSION_TMP_DIR` moves the base). It is not in HOME, because HOME is
+  on the durable volume and a Unix socket path has to fit in 108 bytes. `Sandbox` makes it before
+  every spawn, so a new container or an unarchive gets a new one. It is deleted at archive, with the
+  clone, and again by `EmptyTrashJob` if anything is left. MCP servers get the variable too: Claude
+  Code and Pi pass their environment on, and Codex forwards `TMPDIR` without being told to (checked on
+  0.178.0). A session that is not isolated has no `TMPDIR` set and uses `/tmp`. Tools that hard-code
+  `/tmp` [are not covered](/limitations/#per-session-uids-are-opt-in-and-claude-code-only).
+- **The app's own temporary names** are not in `/tmp`, where another uid could take them first. The
+  boot-tasks marker is in `/rails/tmp`, the AIR install lock in `~/.cache/zimmer`, and the nested
+  `dockerd` log in `/var/log/zimmer`, which only root can write.
 - **Transcripts and MCP logs.** The shared `~/.claude/projects` would be a directory every session
   writes into. So for an isolated session `<config dir>/projects` is a real directory it owns, and
   the shared tree gets a symlink to that session's transcript directory under the usual name. Every

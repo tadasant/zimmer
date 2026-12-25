@@ -237,7 +237,7 @@ class SessionUidUnarchiveTest < ActiveSupport::TestCase
       [ SessionUid, :capable?, true ], [ SessionUid, :ambient_capabilities?, false ],
       [ SessionUid::Lockdown, :ensure_applied!, nil ], [ SessionUid::Lockdown, :expose_tools!, nil ],
       [ SessionUid::PathGuard, :owner, owner ], [ SessionUid::PathGuard, :opened_owner, ->(_io) { SessionUid::APP_UID } ],
-      [ PathSanitizer, :cache_base, File.join(@dir, "cache") ], [ WarmClonePool, :serves?, false ]
+      [ PathSanitizer, :cache_base, File.join(@dir, "cache") ], [ WarmClonePool, :serves?, false ], [ File, :lchown, 1 ]
     ]
     run = stubs.reduce(block) { |inner, (target, name, value)| ->(*) { target.stub(name, value, &inner) } }
     with_env(@env.merge(extra), &run)

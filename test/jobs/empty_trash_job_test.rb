@@ -225,6 +225,21 @@ class EmptyTrashJobTest < ActiveJob::TestCase
     assert_not_nil log, "cleanup log should mention the scratch directory"
   end
 
+  test "reaps the private temporary directory when retention expires" do
+    Dir.mktmpdir do |base|
+      original = ENV["AGENT_SESSION_TMP_DIR"]
+      ENV["AGENT_SESSION_TMP_DIR"] = base
+      temp = SessionTempDirectory.path_for(@session.id)
+      FileUtils.mkdir_p(temp)
+
+      EmptyTrashJob.perform_now
+
+      assert_not File.exist?(temp)
+    ensure
+      ENV["AGENT_SESSION_TMP_DIR"] = original
+    end
+  end
+
   test "reaps durable prompt attachments when retention expires" do
     file_service = FileStorageService.new(session_id: @session.id)
     image_service = ImageStorageService.new(session_id: @session.id)

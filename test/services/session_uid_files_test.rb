@@ -215,17 +215,21 @@ class SessionUidFilesTest < ActiveSupport::TestCase
 
       env = { "CLAUDE_SESSION_CONFIG_DIR" => File.join(dir, "claude-config"),
               "AGENT_SCRATCH_DIR" => File.join(dir, "scratch"),
-              "AGENT_SESSION_HOME_DIR" => File.join(dir, "homes") }
+              "AGENT_SESSION_HOME_DIR" => File.join(dir, "homes"),
+              "AGENT_SESSION_TMP_DIR" => File.join(dir, "temps") }
       session = create_session(metadata: { "clone_path" => clone })
       commands = []
+      chowned = []
       ok = Struct.new(:success?).new(true)
 
       with_env(env) do
         ClaudeTranscriptSource.stub(:projects_root, shared_projects) do
           PathSanitizer.stub(:cache_base, cache) do
             SessionUid::Lockdown.stub(:expose_tools!, nil) do
-              Open3.stub(:capture3, ->(*argv) { commands << argv; [ "", "", ok ] }) do
-                @home = SessionUid::Sandbox.new(session: session, uid: AGENT, working_dir: clone).prepare!
+              File.stub(:lchown, ->(*args) { chowned << args }) do
+                Open3.stub(:capture3, ->(*argv) { commands << argv; [ "", "", ok ] }) do
+                  @home = SessionUid::Sandbox.new(session: session, uid: AGENT, working_dir: clone).prepare!
+                end
               end
             end
           end
@@ -239,6 +243,8 @@ class SessionUidFilesTest < ActiveSupport::TestCase
         assert_equal private_dir, File.readlink(File.join(shared_projects, key))
         assert_equal File.join(@home, ".cache", "claude-cli-nodejs", key), File.readlink(File.join(cache, key))
         assert_equal SessionHomeDirectory.path_for(session.id), @home
+
+        assert_equal [ [ AGENT, AGENT, SessionTempDirectory.path_for(session.id) ] ], chowned
 
         handed = commands.map(&:last)
         [ clone, config_dir, SessionScratchDirectory.path_for(session.id), @home ].each do |root|
@@ -267,6 +273,58 @@ class SessionUidFilesTest < ActiveSupport::TestCase
         refute_includes sandbox.roots, credentials, "no directory, nothing to hand over"
       end
     end
+  end
+
+  # --- The private temporary directory ---------------------------------------------------
+
+  # The uid is this process's own: only a container can switch to another
+  # (test/containers/session_uid_clone_access.rb does).
+  def with_temp_base
+    Dir.mktmpdir do |dir|
+      with_env("AGENT_SESSION_TMP_DIR" => File.join(dir, "base")) { yield File.join(dir, "base") }
+    end
+  end
+
+  def ensure_temp(session)
+    SessionUid::Sandbox.new(session: session, uid: Process.uid, working_dir: "/").send(:ensure_temp!)
+    SessionTempDirectory.path_for(session.id)
+  end
+
+  test "a session's temporary directory is private, kept between turns and made again when missing" do
+    with_temp_base do |base|
+      session = create_session
+      path = ensure_temp(session)
+
+      assert_equal File.join(base, session.id.to_s), path
+      assert_equal 0o700, mode(path)
+      assert_equal 0o711, mode(base), "a session could list the others' directories, or not reach its own"
+      assert_equal Process.uid, File.stat(path).uid
+
+      File.write(File.join(path, "kept"), "")
+      assert File.exist?(File.join(ensure_temp(session), "kept"))
+
+      SessionTempDirectory.cleanup_for(session.id)
+      refute File.exist?(path)
+      assert_equal 0o700, mode(ensure_temp(session))
+    end
+  end
+
+  test "a link where the temporary base should be is refused, and its target left alone" do
+    with_temp_base do |base|
+      target = "#{base}-target"
+      Dir.mkdir(target)
+      File.chmod(0o755, target)
+      File.symlink(target, base)
+
+      assert_raises(SessionUid::Unavailable) { ensure_temp(create_session) }
+      assert_raises(Errno::EACCES) { SessionUid::Lockdown.apply!(home: "#{base}-home", rails_root: "#{base}-rails") }
+      assert_equal 0o755, mode(target)
+      assert_empty Dir.children(target)
+    end
+  end
+
+  test "the lockdown and the path guard know the temporary base" do
+    with_temp_base { |base| assert_includes SessionUid::Lockdown.per_session_bases, base }
   end
 
   # --- Spawn argv with the flag off ----------------------------------------------------

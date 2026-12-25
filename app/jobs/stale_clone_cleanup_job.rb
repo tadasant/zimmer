@@ -488,7 +488,9 @@ class StaleCloneCleanupJob < ApplicationJob
       [ "prompt files", FileStorageService.base_dir ],
       [ "prompt images", ImageStorageService.base_dir ],
       # Exists only for sessions that ran under their own uid (SessionUid).
-      [ "session home", SessionHomeDirectory.base ]
+      [ "session home", SessionHomeDirectory.base ],
+      # Likewise. A row deleted from web leaves this one behind: /tmp is the worker's own.
+      [ "session temp", SessionTempDirectory.base ]
     ]
   end
 
@@ -511,11 +513,17 @@ class StaleCloneCleanupJob < ApplicationJob
   def sweepable_root?(label, root)
     return false if root.blank? || !File.directory?(root)
     return true if SWEEPS_DEFAULT_DURABLE_ROOT.include?(Rails.env)
-    return true unless inside_default_durable_root?(root)
+    return true unless inside_default_durable_root?(root) || shared_temp_base?(root)
 
-    Rails.logger.debug "[StaleCloneCleanupJob] Skipping #{label} orphan sweep: #{root} is inside the durable " \
-      "volume and #{Rails.env} is not the deployment that owns it"
+    Rails.logger.debug "[StaleCloneCleanupJob] Skipping #{label} orphan sweep: #{root} is shared with the live " \
+      "deployment and #{Rails.env} is not the deployment that owns it"
     false
+  end
+
+  # The default SessionTempDirectory base is shared the same way: a session that runs
+  # `bin/dev` in the worker's container sees the live sessions' directories in /tmp.
+  def shared_temp_base?(root)
+    SessionTempDirectory.default_base? && root == SessionTempDirectory.base
   end
 
   # Whether a path sits at or under the durable root that backs the clones base

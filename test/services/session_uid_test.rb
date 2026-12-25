@@ -168,11 +168,12 @@ class SessionUidTest < ActiveSupport::TestCase
   end
 
   test "the isolated environment replaces HOME and drops the operator SSH key" do
-    context = SessionUid::Context.new(session_id: 1, uid: 20_001, home: "/h/1")
+    context = SessionUid::Context.new(session_id: 1, uid: 20_001, home: "/h/1", tmpdir: "/t/1")
     env = SessionUid.apply_env({ "HOME" => "/home/rails", "SSH_PRIVATE_KEY_PATH" => "/home/rails/.ssh/k" }, context)
 
     assert_equal "/h/1", env["HOME"]
     assert_equal "/h/1/.config/gh", env["GH_CONFIG_DIR"]
+    assert_equal "/t/1", env["TMPDIR"]
     assert env.key?("SSH_PRIVATE_KEY_PATH")
     assert_nil env["SSH_PRIVATE_KEY_PATH"]
   end

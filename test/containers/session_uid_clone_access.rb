@@ -42,7 +42,7 @@ module McpJsonConfigFormat
 end
 
 %w[
-  session_uid bounded_subprocess subprocess_status file_system_adapter real_file_system_adapter
+  session_temp_directory session_uid bounded_subprocess subprocess_status file_system_adapter real_file_system_adapter
   session_uid/lockdown session_uid/path_guard session_uid/sandbox session_uid/clone_copy
   session_uid/staged_file_system session_uid/prepare_stage
 ].each { |name| require File.join("/app/app/services", name) }
@@ -50,7 +50,7 @@ end
 module SessionUid
   module Lockdown
     def self.ensure_applied! = nil
-    def self.per_session_bases = [ CLONES, HOMES ]
+    def self.per_session_bases = [ CLONES, HOMES, SessionTempDirectory.base ]
   end
 
   module PathGuard
@@ -420,6 +420,59 @@ check("a config directory the repository ships as a link inside the clone is wri
   as_session(FIRST, "cd #{work} && mkdir agents && ln -s agents .claude")
   generate(work)
   File.symlink?(File.join(work, ".claude")) && File.exist?(File.join(work, "agents/skills/one/SKILL.md"))
+end
+
+# --- The private temporary directory ----------------------------------------------------
+
+def give_temp(id, uid)
+  SessionUid::Sandbox.new(session: Session.new(id, uid), uid: uid, working_dir: "/", logger: Rails.logger).send(:ensure_temp!)
+  SessionTempDirectory.path_for(id)
+end
+
+def session_can?(uid, script)
+  system(*SessionUid.wrap([ "/bin/sh", "-c", script ], uid: uid, env: {}), chdir: "/", out: File::NULL, err: File::NULL)
+end
+
+check("a session's temporary directory is its own, and no other session can list or enter it") do
+  temp = give_temp(1, FIRST)
+  give_temp(2, SECOND)
+  stat = File.lstat(temp)
+  facts = {
+    owner: stat.uid == FIRST && stat.gid == FIRST, mode: stat.mode & 0o777 == 0o700, usable: session_can?(FIRST, "TMPDIR=#{temp} mktemp"),
+    listed: !session_can?(SECOND, "ls #{temp}"), entered: !session_can?(SECOND, "ls #{temp}/."),
+    siblings: !session_can?(FIRST, "ls #{SessionTempDirectory.base}"), made: !session_can?(SECOND, "mkdir #{SessionTempDirectory.base}/3")
+  }
+  facts.values.all? || facts
+end
+
+check("a second turn keeps the temporary directory, and a removed one is made again") do
+  temp = give_temp(1, FIRST)
+  as_session(FIRST, "echo kept > #{temp}/kept")
+  kept = File.exist?(File.join(give_temp(1, FIRST), "kept"))
+  Guard.rm_rf(temp)
+  removed = !File.exist?(temp)
+  kept && removed && owner(give_temp(1, FIRST)) == FIRST
+end
+
+check("removing a temporary directory follows no link out of it") do
+  temp = give_temp(1, FIRST)
+  as_session(FIRST, "ln -s #{APP_DIR} #{temp}/dir && ln -s #{SECRET} #{temp}/file")
+  SessionTempDirectory.cleanup_for(1)
+  !File.exist?(temp) && app_untouched
+end
+
+check("a command run as the owner uses the session's temporary directory") do
+  temp = give_temp(1, FIRST)
+  out, = SessionUid.run_as_owner(first, [ "/bin/sh", "-c", "echo $TMPDIR" ])
+  out.strip == temp || out
+end
+
+check("a base another user made first is refused") do
+  as_session(SECOND, "mkdir -m 0777 /tmp/squat")
+  ENV["AGENT_SESSION_TMP_DIR"] = "/tmp/squat"
+  refused { SessionTempDirectory.ensure_base! }
+ensure
+  ENV.delete("AGENT_SESSION_TMP_DIR")
 end
 
 puts "done"

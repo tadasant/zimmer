@@ -101,7 +101,7 @@ module SessionUid
   class Refused < Unavailable; end
 
   # What a spawn needs to know about an isolated session.
-  Context = Struct.new(:session_id, :uid, :home, keyword_init: true)
+  Context = Struct.new(:session_id, :uid, :home, :tmpdir, keyword_init: true)
 
   module_function
 
@@ -286,7 +286,7 @@ module SessionUid
 
     uid = allocate!(session, env)
     home = Sandbox.new(session: session, uid: uid, working_dir: working_dir).prepare!
-    Context.new(session_id: session.id, uid: uid, home: home)
+    Context.new(session_id: session.id, uid: uid, home: home, tmpdir: SessionTempDirectory.path_for(session.id))
   end
 
   # Give an in-scope session its clone, before the app runs anything inside it.
@@ -413,6 +413,10 @@ module SessionUid
   def apply_env(env_vars, context)
     env_vars["HOME"] = context.home
     env_vars["USER"] = env_vars["LOGNAME"] = "zimmer-s#{context.uid}"
+    # Reaches the MCP servers too: Claude Code and Pi hand them this environment, and
+    # Codex forwards TMPDIR by default. Claude Code puts its own temporary directory and
+    # sockets under it.
+    env_vars["TMPDIR"] = context.tmpdir
     # The operator SSH key is a file only uid 1000 can read, and a long-lived secret an
     # agent should not hold anyway (production invariant 2).
     env_vars["SSH_PRIVATE_KEY_PATH"] = nil
@@ -478,6 +482,8 @@ module SessionUid
     base = ENV.to_h.slice("PATH", "LANG", "LC_ALL", "TZ")
     child_env = base.merge("HOME" => home, "USER" => "zimmer-s#{uid}", "LOGNAME" => "zimmer-s#{uid}")
                     .merge(env.to_h.compact)
+    tmpdir = session && SessionTempDirectory.owned_by(session.id, uid)
+    child_env["TMPDIR"] = tmpdir if tmpdir
     [ wrap(command, uid: uid, env: {}), child_env, { unsetenv_others: true } ]
   end
 

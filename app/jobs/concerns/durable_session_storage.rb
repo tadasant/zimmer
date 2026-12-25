@@ -22,12 +22,20 @@ module DurableSessionStorage
   # Whether any durable side-state exists on disk for the session.
   def durable_session_storage_exists?(session_id)
     scratch_dir_exists?(session_id) || claude_config_dir_exists?(session_id) ||
-      prompt_attachments_exist?(session_id) || session_home_exists?(session_id)
+      prompt_attachments_exist?(session_id) || session_home_exists?(session_id) ||
+      session_temp_exists?(session_id)
   end
 
   # Only a session that ran under its own uid (SessionUid) has one.
   def session_home_exists?(session_id)
     Dir.exist?(SessionHomeDirectory.path_for(session_id))
+  rescue ArgumentError
+    false
+  end
+
+  # Likewise. Not durable, and usually gone since the archive (DeferredCloneCleanupJob).
+  def session_temp_exists?(session_id)
+    Dir.exist?(SessionTempDirectory.path_for(session_id))
   rescue ArgumentError
     false
   end
@@ -92,6 +100,11 @@ module DurableSessionStorage
     if session_home_exists?(session_id)
       SessionHomeDirectory.cleanup_for(session_id)
       removed << "session home deleted" unless session_home_exists?(session_id)
+    end
+
+    if session_temp_exists?(session_id)
+      SessionTempDirectory.cleanup_for(session_id)
+      removed << "temporary directory deleted" unless session_temp_exists?(session_id)
     end
 
     if session_secrets_exist?(session_id)

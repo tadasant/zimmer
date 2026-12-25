@@ -93,7 +93,7 @@ forge a sign-in cookie. Web sign-in keeps out the tailnet and the open internet,
 read the app's process environment or its credential files: `~/.claude`, `~/.codex`, `~/.config/gh`,
 `~/.ssh`. It still holds the Zimmer API key in its `.mcp.json`, so the API remains open to it. The flag
 is off by default; see [Deploying](/operate/deploying/#running-agent-sessions-as-their-own-uid) and
-[the gaps](/limitations/#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+[the gaps](/limitations/#per-session-uids-are-opt-in-and-claude-code-only).
 :::
 
 CSRF protection applies to every write on these three surfaces, so a page on another origin, open

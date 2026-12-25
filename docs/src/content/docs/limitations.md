@@ -936,7 +936,7 @@ away from the agent:
   the session's MCP config; with the switch on it is in the environment instead. The agent could
   read it before and can read it now. What changes is that a search of the working folder no longer
   finds it. Short-lived per-session credentials are what shrink this, not where the value is put.
-- **Without [per-session uids](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production)
+- **Without [per-session uids](#per-session-uids-are-opt-in-and-claude-code-only)
   the secrets directory is readable by path.** The agent runs as the app's own user, so it can open
   `~/.zimmer/session-secrets/<id>/` if it goes looking. Under `ZIMMER_SESSION_UID` that directory is
   not handed to the session's uid, so the session cannot read it at all. The values still reach it
@@ -1781,7 +1781,7 @@ Rails app: it can read `SECRET_KEY_BASE` and forge the encrypted sign-in cookie.
 it out of the session's own environment, but the app's `/proc/<pid>/environ` is readable by the same
 user. Web sign-in keeps out the tailnet and the open internet. Keeping out the
 host's own sessions needs process isolation, which Zimmer has only behind a flag that is off by
-default ([per-session uids](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production); see also [agents run unsandboxed](#agents-run-unsandboxed-on-the-app-host)). The rest of this section is
+default ([per-session uids](#per-session-uids-are-opt-in-and-claude-code-only); see also [agents run unsandboxed](#agents-run-unsandboxed-on-the-app-host)). The rest of this section is
 what stays open either way.
 
 The HTTP Basic password that used to guard these three surfaces closed this door, because it was the
@@ -2303,7 +2303,7 @@ worker's `/proc/<pid>/environ` (with every secret above in it) and every other s
 and MCP config included, are readable from any session. Clearing the spawn environment takes the
 secrets out of `env` and out of a transcript's easy reach. It is not isolation. `ZIMMER_SESSION_UID=1`
 runs a session as a Unix user of its own, which is. It is off by default and has gaps; see
-[per-session uids](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+[per-session uids](#per-session-uids-are-opt-in-and-claude-code-only).
 
 **The cloud metadata service is refused, but only as a speed bump.** On a worker running under
 sysbox (nested Docker on), `bin/docker-entrypoint` runs `bin/block-metadata-service` as the
@@ -2383,14 +2383,14 @@ network. Cache entries are signed, so what the app reads back is something it wr
 password, nothing guarantees that an entry is still there, that it sits under the key it was written
 to, or that a counter kept by `increment` (which rate limiters use) is right.
 
-Both protections depend on sessions having [their own uid](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+Both protections depend on sessions having [their own uid](#per-session-uids-are-opt-in-and-claude-code-only).
 A session running as the app's user can read the password and the signing key from the app's
 environment.
 
 If Redis restarts from a container created before the password was set, it is open again until
 `RedisPasswordEnforcementJob` next runs, within a minute.
 
-### Per-session uids are opt-in, Claude Code only, and unproven in production
+### Per-session uids are opt-in and Claude Code only
 
 `ZIMMER_SESSION_UID=1` ([Spawning](/sessions/spawning/#a-session-can-run-as-its-own-uid),
 [Deploying](/operate/deploying/#running-agent-sessions-as-their-own-uid)) runs an in-scope session as a
@@ -2399,14 +2399,11 @@ uid of its own. Such a session can't read the worker's `/proc/<pid>/environ`, th
 session's clone, config, scratch or HOME. It also can't signal the worker or regain a capability.
 It is off by default. Here is what it does not do.
 
-- **Little of it has been confirmed on a real deployment.** On staging (2026-11-23, under sysbox) the app
-  booted with the flag on, the shipped code isolated throwaway session rows on the real image, a probe
-  from inside them found nothing it should not reach, and rolling back returned every file to uid
-  1000. Staging had no Claude login, so no Claude session was spawned there. Isolated Claude turns have
-  since run on one deployment, limited to a root in `ZIMMER_SESSION_UID_ROOTS`, where an unarchive
-  after the clone was deleted failed ([#1790](https://github.com/tadasant/zimmer/issues/1790)). Tests
-  cover the fix from the isolated run through the archive and unarchive to the next turn's handover,
-  with the uid switch stubbed. It has not been confirmed on a deployment.
+- **It has run in production, not everywhere.** Isolated Claude Code sessions have run in production on
+  dozens of agent roots, under sysbox. Under plain `runc` it has only the container tests in CI. An
+  unarchive after the clone was deleted once failed in production
+  ([#1790](https://github.com/tadasant/zimmer/issues/1790)). Tests cover the fix with the uid switch
+  stubbed.
 - **Only Claude Code.** Codex keeps one `CODEX_HOME` for every session: `auth.json`, which the account
   pool and the CLI both rotate, and every rollout. Pi keeps one `PI_CODING_AGENT_DIR`. Splitting those
   per session is its own change. Until then a deployment that isolates every root refuses both, and
@@ -2493,6 +2490,13 @@ It is off by default. Here is what it does not do.
   starts at `id mod 30000`, so a freed uid normally waits tens of thousands of sessions before it is
   handed out again. Nothing enforces that.
 - **The warm router process stands down** while router sessions are in scope, so they start cold.
+- **`/tmp` and `/dev/shm` are still shared.** An isolated session's `TMPDIR` is a private directory, and
+  what follows `TMPDIR` goes there, Claude Code's own `claude-<uid>` and `cc-socks` directories
+  included. A tool that writes to a hard-coded `/tmp` or `/dev/shm` path does not. Other sessions can
+  see the names of those files (not their contents), and a second session using the same fixed path
+  is locked out. They are deleted when the trash is emptied, not at archive. The app's git and bundler
+  commands in a session's clone also use `/tmp` when the session has no private directory yet, or no
+  longer has one.
 - **Each isolated session keeps its own caches** (npm, pip, Claude's) in its HOME on the durable
   volume, which costs disk that a shared HOME did not.
 - **Both roles start as container-root** under the flag, including web under plain `runc`. The
@@ -7112,7 +7116,7 @@ file itself stays in `~/.config/gh` on the `gh_config` volume, though. Its OAuth
 organization the account belongs to, and any process on the worker can read it, including an agent
 session that goes looking. The same goes for the full token map: sessions run as the worker's user,
 so `/proc/<pid>/environ` of the worker or one of its children shows every `GH_TOKEN__*` (unless the
-session runs under its own uid: [per-session uids](#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production)). Narrowing a
+session runs under its own uid: [per-session uids](#per-session-uids-are-opt-in-and-claude-code-only)). Narrowing a
 session to its owner's token is defense in depth, not isolation. Retiring the stored login closes the
 first half. That belongs to the `tadasant-internal` root, which owns `.github/workflows/gh-auth-prod.yml`.
 

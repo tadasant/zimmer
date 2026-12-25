@@ -472,13 +472,17 @@ if [ "$(id -u)" = "0" ]; then
     # Nothing can be using any of them yet.
     rm -f /var/run/docker.sock /var/run/docker.pid /var/run/docker/containerd/containerd.pid || true
 
+    # Root writes this log, so it goes where only root can put a file; the app may read it.
+    mkdir -p /var/log/zimmer && chgrp 1000 /var/log/zimmer && chmod 0750 /var/log/zimmer ||
+      echo "Warning: could not set up /var/log/zimmer for dockerd's log" >&2
+
     # --group 1000 hands the socket to the group the app runs as; without it the
     # socket is root-only and every `docker` call after the privilege drop fails.
     #
     # The PATH is for dockerd alone: it finds `runc` there, and the one in this directory
     # keeps a container start from hanging the sysbox-fs that agent turns also depend on.
     # bin/nested-docker/runc says how.
-    PATH="/rails/bin/nested-docker:$PATH" dockerd --group 1000 "${zimmer_dockerd_args[@]}" >/tmp/dockerd.log 2>&1 &
+    PATH="/rails/bin/nested-docker:$PATH" dockerd --group 1000 "${zimmer_dockerd_args[@]}" >/var/log/zimmer/dockerd.log 2>&1 &
     unset ZIMMER_NESTED_DOCKER_CGROUP
 
     # Wait, but never forever: a session that finds no daemon gets a clear error
@@ -488,8 +492,8 @@ if [ "$(id -u)" = "0" ]; then
       sleep 1
     done
     if [ ! -S /var/run/docker.sock ]; then
-      echo "Warning: nested dockerd did not come up in 30s; see /tmp/dockerd.log" >&2
-      tail -5 /tmp/dockerd.log >&2 2>/dev/null || true
+      echo "Warning: nested dockerd did not come up in 30s; see /var/log/zimmer/dockerd.log" >&2
+      tail -5 /var/log/zimmer/dockerd.log >&2 2>/dev/null || true
     fi
   fi
 
@@ -649,17 +653,6 @@ fi
 # replace the per-owner helper with one that hands out the stored login for every
 # repository.
 
-# Ensure image storage directory exists with correct permissions.
-# Docker volumes are created with root ownership by default, but this script
-# runs as user 1000:1000 (rails). The volume mount should be owned by the
-# container user, so mkdir -p will work if permissions are correct.
-# If the directory can't be created, log a warning but continue (the app
-# will fail gracefully when trying to upload images).
-IMAGE_STORAGE_DIR="/tmp/agent-orchestrator-images"
-if [ ! -d "$IMAGE_STORAGE_DIR" ]; then
-    mkdir -p "$IMAGE_STORAGE_DIR" 2>/dev/null || echo "Warning: Could not create $IMAGE_STORAGE_DIR - image uploads may fail"
-fi
-
 # Update Claude Code CLI and Playwright browsers in the background.
 # These are network-dependent operations that can take 30s+ (npm downloads,
 # Chromium installs), which blocks Rails from booting and causes the Kamal
@@ -677,7 +670,11 @@ fi
 # reads it on the spawn path and waits, briefly and with a deadline, before
 # launching a runtime CLI. Exporting the variable here is what arms that gate:
 # processes that never run this entrypoint (dev, test, bin/dev) never wait.
-export ZIMMER_BOOT_TASKS_MARKER="${ZIMMER_BOOT_TASKS_MARKER:-/tmp/zimmer-boot-tasks-ready}"
+#
+# In the app's own tmp, not /tmp: another user who made this name first would keep the
+# app from writing it.
+export ZIMMER_BOOT_TASKS_MARKER="${ZIMMER_BOOT_TASKS_MARKER:-$PWD/tmp/zimmer-boot-tasks-ready}"
+mkdir -p "$(dirname "$ZIMMER_BOOT_TASKS_MARKER")" 2>/dev/null || true
 rm -f "$ZIMMER_BOOT_TASKS_MARKER" 2>/dev/null || true
 
 {
