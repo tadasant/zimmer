@@ -22,16 +22,17 @@ module DelayedStart
     end
   end
 
-  # GoodJob sets no timer for a job due within 10ms and looks at once. This waits those few
-  # milliseconds out first.
+  # GoodJob sets no timer for a job due within 10ms and looks at once. This waits out the last
+  # 20ms first. GoodJob reads the clock again after this does, so waiting out only its own 10ms
+  # would miss a job that crosses into them between the two readings.
   module NoEarlyLook
-    NO_TIMER_WITHIN = 0.01
+    WAIT_OUT_WITHIN = 0.02
 
     def create_thread(state = nil)
       if (due = state && state[:scheduled_at])
         due = Time.zone.parse(due) if due.is_a?(String)
         early = due.to_time - Time.current
-        sleep(early) if early.positive? && early <= NO_TIMER_WITHIN
+        sleep(early) if early.positive? && early <= WAIT_OUT_WITHIN
       end
       super
     end

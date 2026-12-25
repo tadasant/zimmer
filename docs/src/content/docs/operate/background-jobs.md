@@ -1662,13 +1662,6 @@ Most short jobs run on `default`. Six kinds of work are deliberately isolated:
   dashboard lists it as `agents+person_turn`, and it is not a queue. See `agents:` in `config/connection_budget.rb` for both
   sets of measurements.
 
-  A delayed job, on any lane, starts from a timer the worker sets when the job is announced, and
-  the timer gets one look at the queue. GoodJob can look too early: it announces the due time cut to
-  the millisecond, and it sets no timer for a job due within 10ms. An early look finds nothing and
-  leaves the job for the next poll, up to ten seconds later.
-  `config/initializers/good_job_delayed_start.rb` announces the time to the microsecond, as the row
-  stores it, and waits out those last 10ms.
-
 - **`:triggers`** — `AoEventTriggerJob`, `ScheduleTriggerJob`, and `SessionStateEventJob`, which publishes
   `session.state_changed`. They were previously starved on
   `default`; `AoEventTriggerJob::DISPATCH_LATENCY_WARN_THRESHOLD = 120s` exists because of it.
@@ -1717,6 +1710,12 @@ Most short jobs run on `default`. Six kinds of work are deliberately isolated:
   The trigger pollers make slow external calls once per condition, and a slow tick must not stack against itself.
   Their polling is idempotent — state only advances for items that produced a session — so a skipped
   tick is simply picked up by the next run.
+
+On every lane, a worker sets a timer for a delayed job and looks at the queue once when it fires.
+GoodJob can look too early: it announces the due time cut to the millisecond, and it sets no timer
+for a job due within 10ms. An early look finds nothing and leaves the job for the next poll, up to
+ten seconds later. `config/initializers/good_job_delayed_start.rb` announces the time to the
+microsecond, as the row stores it, and waits out the last 20ms before looking.
 
 `total_limit: 1` has a corollary that matters for failure handling: a run that blocks *is* polling
 for the whole instance, and every cron tick that lands meanwhile is rejected rather than queued. So
