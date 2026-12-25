@@ -3155,9 +3155,12 @@ Zimmer adds a section to the session's system prompt saying so. The trigger's ow
 too, because it is what the agent reads closest to the work:
 
 > When the work is finished, end your turn; Zimmer archives this session for you. If you need a human
-> to decide, approve or do something, call `action_session` with `rest_in_needs_input` on the
-> self-session MCP server as your last act. A question written only in your final message will not be
-> seen.
+> to decide, approve or do something, call `action_session` on your Zimmer MCP server with action
+> `rest_in_needs_input` and your own session id, as your last act. A question written only in your
+> final message will not be seen.
+
+Every session has that action, on the `zimmer` server if it was given the full one and otherwise on
+`zimmer-self-session`. The system prompt section says so.
 :::
 
 A session stays open when any of these is true (`Sessions::ArchiveWhenDone`):

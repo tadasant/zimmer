@@ -19,7 +19,7 @@ module Mcp
       tool_name "action_session"
 
       SESSION_ID_DESC = 'Session ID (numeric) or slug (string). Required for most actions. Not required for "refresh_all" and "bulk_archive".'
-      ACTION_DESC = 'Action to perform: "follow_up", "pause", "restart", "start_now", "force_start", "archive", "unarchive", "change_mcp_servers", "change_model", "change_effort", "change_skills", "change_hooks", "change_plugins", "change_goal", "change_auto_compact_window", "set_memory_boost", "clear_memory_boost", "change_scheduling_class", "change_precedence", "pause_into_spot_queue", "toggle_push_notifications", "set_heartbeat", "fork", "regenerate_status_summary", "restore_transcript", "refresh", "refresh_all", "update_notes", "update_title", "set_visibility", "set_carplay_fit", "fast_route_verdict", "remove_uncle", "bulk_archive"'
+      ACTION_DESC = 'Action to perform: "follow_up", "pause", "restart", "start_now", "force_start", "archive", "unarchive", "change_mcp_servers", "change_model", "change_effort", "change_skills", "change_hooks", "change_plugins", "change_goal", "change_auto_compact_window", "set_memory_boost", "clear_memory_boost", "change_scheduling_class", "change_precedence", "pause_into_spot_queue", "toggle_push_notifications", "set_heartbeat", "fork", "regenerate_status_summary", "restore_transcript", "refresh", "refresh_all", "update_notes", "update_title", "set_visibility", "set_carplay_fit", "rest_in_needs_input", "fast_route_verdict", "remove_uncle", "bulk_archive"'
 
       SCHEDULING_CLASS_DESC = 'Required for "change_scheduling_class" action. "priority" (starts whenever it is ready) or "spot" (starts only while a Claude Code account is under both quota targets and a session slot is free, and then in precedence order). Send null to clear the choice and go back to deriving the class from the session\'s origin. This moves ONE session: use it to release a spot session held behind the quota gate without touching the trigger that spawned it or the policy every other session of its genesis shares. Demoting to "spot" without also passing "precedence" or "place" leaves the session wherever its existing rank puts it, which is usually the bottom — pass one of them when you mean it to be worked on soon, and "place": "top_of_spot" when you mean it to be worked on first.'
       PROMPT_DESC = 'Required for "follow_up" action. The prompt to send to the agent. Not used for other actions.'
@@ -73,6 +73,8 @@ module Mcp
 
       EXPECTED_VICTIM_ID_DESC = 'Optional for "force_start": the id of the session whose turn you decided to stop — the one `get_session` on the queued session named as the turn that would be stopped. If a different turn would be stopped by the time this call runs (that one ended, or somebody forced it first), the call is refused and nothing is touched, so you never stop a session you did not decide on.'
 
+      CANCEL_WAKES_DESC = 'Optional for "rest_in_needs_input". Leave it unset to keep your wakes armed, so a wake can still resume you if it fires before the human answers. Set it to true to cancel every one-time wake armed on yourself — `wake_me_up_later` backstops and `wake_me_up_when_session_changes_state` watchers — when the wait they were for no longer has a reason.'
+
       VERDICT_DESC = 'Required for "fast_route_verdict": "right" when the session Zimmer\'s Slack fast route delivered the message to is where it belonged, "wrong" when it is not.'
       CORRECT_SESSION_ID_DESC = 'Optional for "fast_route_verdict" with verdict "wrong": the session you routed the message to instead. Leave it out when you started new work for it.'
       VERDICT_NOTE_DESC = 'Optional for "fast_route_verdict": one sentence on why, read by whoever tunes the fast route.'
@@ -109,6 +111,7 @@ module Mcp
         update_title
         set_visibility
         set_carplay_fit
+        rest_in_needs_input
         fast_route_verdict
         remove_uncle
         bulk_archive
@@ -208,6 +211,7 @@ module Mcp
         - **update_title**: Update the title of a session (requires "title")
         - **set_visibility**: Set a session's BOARD VISIBILITY — whether its card is on the human's dashboard (requires "visibility": "visible", "hidden", "snoozed" or "backlogged"; "snoozed" also requires "snoozed_until", with an optional "timezone"; "backlogged" parks a low-priority session in the board's backlog with no end time). **This is a visual-organization device and nothing else.** It does not start, stop, pause, sleep, wake, reorder or reschedule anything, no scheduler reads it, and a snoozed session runs exactly when it would have run had nobody touched it. Use it when a human asks you to tidy their board; never use it to try to stop or defer work — `pause`, `pause_into_spot_queue` and `change_precedence` are the actions that do that. A snooze ends by itself: once "snoozed_until" passes the session is back on the board with nothing having been written to it. A backlogged session runs, queues and is ranked exactly as before too — backlogging is not deprioritizing; use `change_precedence` or `change_scheduling_class` if the work itself should wait.
         - **set_carplay_fit**: Mark whether what a session needs next from the human can be done BY VOICE, FROM A CAR (requires "carplay_fit": "carplay_ok", "laptop_only" or "clear"; optional "carplay_fit_reason"). Zimmer writes an `auto` mark itself every time a session comes to rest, from the same fork that writes its status summary, so most rows are already marked. A session started, followed up or acted on from CarPlay (including by a Live Mode conversation on CarPlay calling this tool, `start_session` or `quick_router`) is marked `carplay_ok` with source `carplay` without being asked: that mark does not go stale, the summary fork is told to lean `carplay_ok` for it, and it is demoted only by a later `laptop_only` judgement — so on CarPlay, call this only to mark `laptop_only` when a session clearly needs a screen or a keyboard. Set it by hand when a human tells you, or when you have read a summary and the auto mark is missing, stale or wrong. Provenance is taken from this connection — a session-stamped connection writes a `session` mark, any other an `assistant` one — and a standing `human` mark at the same transcript position outranks both, in which case the call reports that it kept the human's mark rather than overwriting it. A mark goes stale on its own once the session says anything new (except the `carplay` one), and the next rest re-derives it. **Presentation and triage only:** it changes which rows `get_user_view` and `quick_search_sessions` return for a `carplay_fit` filter and nothing about scheduling, precedence or execution.
+        - **rest_in_needs_input**: Make the turn YOU are in end in `needs_input`, on the human's homepage action queue, instead of asleep on a wake you armed or, when your trigger has "Archive when done" on, archived (requires "session_id", your own; optional "cancel_wakes"). Use it whenever your final message asks a human for something. It is about the calling session's own turn, never another session's. The hand-back lasts until the human replies or you arm a new wake, and your wakes stay armed unless you pass "cancel_wakes": true. Call it LAST in the turn, then end the turn
         - **fast_route_verdict**: Record whether the Slack fast route chose right, for the session making the call (requires "verdict": "right" or "wrong"; optional "correct_session_id", "note"). Only for a router whose prompt says Zimmer's fast route already delivered its Slack message to a session: say whether that session is where the message belonged, after intervening if it is not. It is how misroutes are counted, so record it either way. "session_id" is your own; a connection stamped with a session may record only that session's verdict.
         - **remove_uncle**: Detach a session recorded as an additional senior ("uncle") of this one (requires "uncle_session_id"). An uncle edge is written as a SIDE EFFECT of a follow-up or an interrupt, from an `acting_session_id` the caller declares about itself and nothing verifies — so one stale or mistyped id permanently attaches the wrong session as a senior, and because the hierarchy is the scope human messages are gathered over, it permanently widens what context both sessions carry. This is the way back. "session_id" is the JUNIOR (the session whose hierarchy grew) and "uncle_session_id" is the senior being detached; naming the pair the wrong way round is refused with the direction that does exist, rather than removing the opposite claim. It removes exactly that one edge — `parent_session_id` is never touched, no other edge is rewritten — and is recorded on BOTH sessions' timelines with when the edge was written, what entry point wrote it, and who removed it. A non-existent edge is an error rather than a silent success.
         - **bulk_archive**: Archive multiple sessions at once (requires "session_ids", no session_id needed). Sessions with queued messages, or with an agent turn in flight, are reported as errors and left alone unless "force" is set for the batch.
@@ -272,6 +276,7 @@ module Mcp
           verdict: { type: "string", enum: %w[right wrong], description: VERDICT_DESC },
           correct_session_id: { type: [ "number", "string" ], description: CORRECT_SESSION_ID_DESC },
           note: { type: "string", description: VERDICT_NOTE_DESC },
+          cancel_wakes: { type: "boolean", description: CANCEL_WAKES_DESC },
           expected_victim_id: { type: [ "number", "string" ], description: EXPECTED_VICTIM_ID_DESC },
           sync: { type: "boolean", description: "Optional for \"follow_up\". #{SyncMode::SYNC_DESC}" },
           sync_timeout_seconds: { type: "number", description: SyncMode::SYNC_TIMEOUT_DESC }
@@ -417,6 +422,7 @@ module Mcp
         when "update_title" then update_title(find_session(args["session_id"]), args)
         when "set_visibility" then set_visibility(find_session(args["session_id"]), args)
         when "set_carplay_fit" then set_carplay_fit(find_session(args["session_id"]), args)
+        when "rest_in_needs_input" then rest_in_needs_input(args)
         when "fast_route_verdict" then fast_route_verdict(args)
         when "remove_uncle" then remove_uncle(find_session(args["session_id"]), args)
         when "bulk_archive" then bulk_archive(args)
@@ -424,6 +430,58 @@ module Mcp
       end
 
       # --- Actions --------------------------------------------------------------
+
+      # End the caller's turn in `needs_input` rather than asleep on its own
+      # wakes. See Sessions::RestInNeedsInput for what is and is not overridden.
+      #
+      # On both surfaces: a session carrying the full `zimmer` server never gets the
+      # self-session one, and `archive_when_done` leaves it no other way to stay open for a
+      # human. It is a statement about the turn the caller is in, so a connection stamped with
+      # a session may make it only for that one.
+      def rest_in_needs_input(args)
+        session = requester_session(args)
+        if context.self_session_id.present? && context.self_session_id != session.id
+          raise ToolError, "\"rest_in_needs_input\" ends the turn of the session making the call, and this MCP " \
+                           "connection belongs to session ##{context.self_session_id}. Pass \"session_id\": " \
+                           "#{context.self_session_id}, your own."
+        end
+
+        result = Sessions::RestInNeedsInput.call(session: session, cancel_wakes: boolean(args["cancel_wakes"]))
+        session.reload
+
+        cancelled = result.cancelled_trigger_ids
+        rest = if result.unconditional_sleep_reason
+          "`waiting`, NOT needs_input — a sleep that does not depend on a wake is still set " \
+            "(#{result.unconditional_sleep_reason}), and this action does not override it"
+        elsif Sessions::LiveTurn.in_progress?(session)
+          "`needs_input` when this turn ends"
+        else
+          "`needs_input`"
+        end
+
+        lines = [
+          "## Resting In Needs Input",
+          "",
+          "- **Session ID:** #{session.id}",
+          "- **Comes to rest in:** #{rest}"
+        ]
+        lines << "- **Dropped:** the #{result.dropped_sleep_reason} re-sleep this turn was going to end in" if result.dropped_sleep_reason
+        lines << "- **Cancelled:** wake trigger(s) #{cancelled.join(', ')}" if cancelled.any?
+        lines << if result.wakes_still_armed
+          "- **Wakes:** still armed — the human's reply or the first wake to fire, whichever comes first, resumes this session"
+        else
+          "- **Wakes:** none armed — only a message resumes this session"
+        end
+        lines << ""
+        lines << "End your turn now with the message you want the human to read. Arming a wake after this " \
+                 "call puts the session back to sleep. A wake that already fired before this call is not " \
+                 "undone: its prompt is queued and arrives as your next turn. The human's reply ends the " \
+                 "hand-back: the turn that carries it goes back to sleep on any wake still armed, unless " \
+                 "you call this again in it."
+        lines.join("\n")
+      rescue Sessions::RestInNeedsInput::Error => e
+        raise ToolError, e.message
+      end
 
       # Record the router's judgement of the Slack fast-route choice it was started to check
       # (SlackFastRouteDecision.for_router). It speaks for the calling session, so a connection

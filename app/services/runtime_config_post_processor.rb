@@ -120,11 +120,12 @@ class RuntimeConfigPostProcessor
     servers = servers_map(config)
     drop_unattached_servers!(servers)
 
+    # Before the injections: which session an entry names is part of whether it covers this one.
+    stamp_session_id_on_zimmer_servers!(servers)
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
     inject_browser_page_server!(servers)
     retarget_zimmer_servers_to_current_env!(servers)
-    stamp_session_id_on_zimmer_servers!(servers)
     # After the steps that rewrite URLs, so nothing moves an entry that carries a
     # token. Before the elicitation header, which the rewritten entry needs too.
     inject_brokered_credentials!(servers)
@@ -157,6 +158,7 @@ class RuntimeConfigPostProcessor
     servers = servers_map(config)
     dropped = drop_unattached_servers!(servers)
 
+    stamped = stamp_session_id_on_zimmer_servers!(servers)
     inject_subagent_server!(servers)
     inject_self_session_server!(servers)
     inject_browser_page_server!(servers)
@@ -173,13 +175,14 @@ class RuntimeConfigPostProcessor
     # post_process! branch) can be present for inject_subagent_server! to skip over.
     # A catalog entry that DID reach here would be left un-retargeted by this early
     # return — but by construction one cannot.
-    if injected_mcp_servers.empty? && !removed && !dropped
+    # The one Zimmer entry that can be here already is a copy of an injected one, in a
+    # fork's clone; re-stamping it is a change to write.
+    if injected_mcp_servers.empty? && !removed && !dropped && !stamped
       forget_brokered_entries!
       return
     end
 
     retarget_zimmer_servers_to_current_env!(servers)
-    stamp_session_id_on_zimmer_servers!(servers)
     # A no-op today — everything reachable on this path is an auto-injected HTTP
     # Zimmer entry, and only stdio servers have an environment. It runs anyway so
     # the two paths stay identical: a stdio server that ever reaches here must not
@@ -871,31 +874,40 @@ class RuntimeConfigPostProcessor
   # stamped with the WRONG session's id hands over that session's exemption.
   #
   # An entry that already names a session is left alone rather than overwritten, so
-  # a deliberately hand-pointed entry keeps pointing where it was aimed. That is
-  # also why a config generated for the wrong session cannot be repaired by
-  # regenerating it, and why ForkSessionService prepares a fork's config for the
-  # fork rather than for its source.
+  # a deliberately hand-pointed entry keeps pointing where it was aimed — unless the
+  # session it names is the one this session was forked from: that stamp came along in
+  # the clone, and would have the fork speak for its source. Any other wrong stamp is
+  # not repaired by regenerating the config; SelfSessionInjector then injects an entry
+  # that does name this session.
+  #
+  # @return [Boolean] whether any entry changed
   def stamp_session_id_on_zimmer_servers!(servers)
+    changed = false
     servers.each do |name, entry|
       next unless entry.is_a?(Hash)
       next unless self_session_injector.zimmer_server_name?(name)
       next if entry["url"].blank?
 
-      entry["url"] = with_session_id(entry["url"], session.id)
+      url = with_session_id(entry["url"], session.id)
+      changed ||= url != entry["url"]
+      entry["url"] = url
     end
+    changed
   rescue => e
     # Never fatal. Without the stamp the tools simply ask for session_id explicitly,
     # which is the behaviour every session had before this existed.
     Rails.logger.warn(
       "[RuntimeConfigPostProcessor] Could not stamp session_id onto Zimmer MCP entries " \
-      "for session #{session.id}: #{e.class}: #{e.message}"
+      "for session #{session&.id}: #{e.class}: #{e.message}"
     )
+    false
   end
 
   def with_session_id(url, session_id)
     uri = URI.parse(url.to_s)
     query = Rack::Utils.parse_query(uri.query)
-    return url if query["session_id"].present?
+    stamped = query["session_id"].presence
+    return url if stamped && stamped != session.metadata&.dig("forked_from_session_id").to_s
 
     query["session_id"] = session_id.to_s
     uri.query = Rack::Utils.build_query(query)

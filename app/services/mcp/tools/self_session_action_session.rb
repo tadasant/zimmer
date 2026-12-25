@@ -16,9 +16,9 @@ module Mcp
       # be holding a general session-to-session messaging primitive instead. The full surface already
       # has that, spelled `follow_up`.
       #
-      # `rest_in_needs_input` is the other self-only action. It is a statement
-      # about the turn the caller is in — "this one ends with a human" — and only
-      # the session in that turn can make it truthfully.
+      # `rest_in_needs_input` is on both surfaces, with one body (ActionSession), for the
+      # reason `fast_route_verdict` is below: a session on the full `zimmer` server has no
+      # other way to say its turn ends with a human.
       #
       # `set_carplay_fit` is here where `set_visibility` is not. Tidying a human's
       # board is not self-management, but "what I need from the human next, and
@@ -36,8 +36,6 @@ module Mcp
 
 
       SELF_QUEUE_PROMPT_DESC = 'Optional for "pause_into_spot_queue": what you want to be resumed with when the queue reaches you, in place of the default nudge. Write it to your future self — you will read it cold, with no memory of this turn beyond the transcript.'
-
-      SELF_CANCEL_WAKES_DESC = 'Optional for "rest_in_needs_input". Leave it unset to keep your wakes armed, so a wake can still resume you if it fires before the human answers. Set it to true to cancel every one-time wake armed on yourself — `wake_me_up_later` backstops and `wake_me_up_when_session_changes_state` watchers — when the wait they were for no longer has a reason.'
 
       SELF_FORCE_DESC = 'Optional for "archive". Archiving discards any message still queued for this session — nothing delivers a queued message once the session is in the trash — so an archive over a non-empty queue is refused by default, and the error names what would be lost. Leave this alone in almost every case: a message sitting in the queue arrived while you were working and you have not seen it, so the right move is to NOT archive, end your turn, and let it be delivered as your next turn — archiving after that succeeds because the queue is empty. Set it to true ONLY when you have read the message in the error and are deliberately throwing it away.'
       SELF_ACTING_SESSION_ID_DESC = 'Optional for "archive": your own session ID, recorded as provenance on the archived session\'s timeline. Set it when you archive yourself, so the line reads as a self-archive rather than as an undeclared caller — that distinction is what lets a human later tell a session that finished its work from one that was archived out from under it by something else.'
@@ -106,7 +104,7 @@ module Mcp
           carplay_fit: { type: "string", enum: SessionCarplayFit::FITS + [ "clear" ], description: CARPLAY_FIT_DESC },
           carplay_fit_reason: { type: "string", enum: SessionCarplayFit::REASONS, description: CARPLAY_FIT_REASON_DESC },
           prompt: { type: "string", description: SELF_QUEUE_PROMPT_DESC },
-          cancel_wakes: { type: "boolean", description: SELF_CANCEL_WAKES_DESC },
+          cancel_wakes: { type: "boolean", description: CANCEL_WAKES_DESC },
           # Carried on this narrowed schema deliberately. A session archiving
           # itself is the caller that meets the queued-message refusal most, and
           # without `force` here it would be the one caller with no way past it.
@@ -137,7 +135,6 @@ module Mcp
       # anybody asked for.
       def dispatch(action, args)
         return message_parent(args) if action == "message_parent"
-        return rest_in_needs_input(find_session(args["session_id"]), args) if action == "rest_in_needs_input"
 
         super
       end
@@ -166,46 +163,6 @@ module Mcp
         raise ToolError, result.error unless result.success?
 
         message_parent_result(child, result)
-      end
-
-      # End the caller's turn in `needs_input` rather than asleep on its own
-      # wakes. See Sessions::RestInNeedsInput for what is and is not overridden.
-      def rest_in_needs_input(session, args)
-        result = Sessions::RestInNeedsInput.call(session: session, cancel_wakes: boolean(args["cancel_wakes"]))
-        session.reload
-
-        cancelled = result.cancelled_trigger_ids
-        rest = if result.unconditional_sleep_reason
-          "`waiting`, NOT needs_input — a sleep that does not depend on a wake is still set " \
-            "(#{result.unconditional_sleep_reason}), and this action does not override it"
-        elsif Sessions::LiveTurn.in_progress?(session)
-          "`needs_input` when this turn ends"
-        else
-          "`needs_input`"
-        end
-
-        lines = [
-          "## Resting In Needs Input",
-          "",
-          "- **Session ID:** #{session.id}",
-          "- **Comes to rest in:** #{rest}"
-        ]
-        lines << "- **Dropped:** the #{result.dropped_sleep_reason} re-sleep this turn was going to end in" if result.dropped_sleep_reason
-        lines << "- **Cancelled:** wake trigger(s) #{cancelled.join(', ')}" if cancelled.any?
-        lines << if result.wakes_still_armed
-          "- **Wakes:** still armed — the human's reply or the first wake to fire, whichever comes first, resumes this session"
-        else
-          "- **Wakes:** none armed — only a message resumes this session"
-        end
-        lines << ""
-        lines << "End your turn now with the message you want the human to read. Arming a wake after this " \
-                 "call puts the session back to sleep. A wake that already fired before this call is not " \
-                 "undone: its prompt is queued and arrives as your next turn. The human's reply ends the " \
-                 "hand-back: the turn that carries it goes back to sleep on any wake still armed, unless " \
-                 "you call this again in it."
-        lines.join("\n")
-      rescue Sessions::RestInNeedsInput::Error => e
-        raise ToolError, e.message
       end
 
       # The one place this surface DOES enforce its aim, and the exception is

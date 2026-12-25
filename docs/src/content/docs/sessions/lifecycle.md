@@ -979,7 +979,7 @@ and they are the same three that make the system-recovery re-sleep safe:
   was retired during the answered turn drops the intent and the session rests in `needs_input`
   ([#1172](https://github.com/tadasant/zimmer/issues/1172)).
 - **A session that does need the human says so.** It calls `action_session` with
-  `rest_in_needs_input` on the `zimmer-self-session` server as the last thing in its turn. That
+  `rest_in_needs_input` on its Zimmer MCP server as the last thing in its turn. That
   drops the wake-backed re-sleep intent, so the turn ends in `needs_input`, on the action queue,
   with its wakes still armed: whichever comes first, the human's reply or a wake, resumes it.
   `"cancel_wakes": true` cancels every one-time wake as well, for a wait that no longer has a
@@ -1013,7 +1013,9 @@ answer is *"I need a decision from you"*, and so is every other wake-backed slee
 asking the human something back in `waiting`, off the homepage action queue, until its wake fires.
 
 `action_session` `rest_in_needs_input` (`Sessions::RestInNeedsInput`) is the lever. It is on the
-self-session surface only, because it is a statement about the turn the caller is in:
+self-session surface and the full one, because a session holding the full `zimmer` server gets no
+self-session server. It is a statement about the turn the caller is in, so a connection that names its
+session may make it only for that session:
 
 - It drops the pending sleep intent when that intent is one of
   `PENDING_SLEEP_REASONS_REQUIRING_WAKE`, so `pause` leaves the session in `needs_input` and the
@@ -2456,7 +2458,7 @@ Four things bound it, and each matters:
 - **A session archiving itself is never refused.** That is the normal ending: its own turn is the one in flight, and it is the only caller that knows whether that turn is finished. Refusing it would break the completion signal the whole lifecycle policy rests on. Identity comes from the connection rather than the request body — `RuntimeConfigPostProcessor` stamps `session_id` onto the URL of the Zimmer server it injects into a session's own runtime config, and `Mcp::Context` carries it, so nothing a caller sends can forge it. `SelfSessionActionSession#enforce_self_report!` reads the same field for `message_parent`, with the opposite polarity for an unidentified caller: it lets one through, and this guard refuses one. A connection that names no session is not the session either, and `force` is one call away while the destroyed turn is not.
 - **Only a turn a live worker is executing counts** — an unfinished `AgentSessionJob` row that `JobLiveness` calls `:running`. A turn still queued in the `agents` lane is *cancelled* by an archive rather than destroyed, which is what the caller asked for; and a row left behind by a SIGKILLed worker is a corpse, so a stuck session stays archivable by the sweeps that exist to clear it.
 - **`force` still works, and the loss stops being silent.** A forced archive over a live turn writes a `warning` on the target's own timeline — *"Archived by … while an agent turn was in flight — the running process was terminated mid-turn and its uncommitted work discarded. This was not the session finishing."* — and the answer says the same thing back to the caller. The session cannot report this itself; it is the thing being terminated.
-- **A fork's connection names the fork.** `ForkSessionService` used to prepare a fork's runtime config for the *source* session, which stamped the source's `session_id` onto the fork's Zimmer MCP entry — and `RuntimeConfigPostProcessor#with_session_id` leaves a URL that already carries one alone, so re-preparing for the fork on its first turn did not correct it. A fork therefore held a connection that identified it as its source, and would have read as that source archiving *itself*. The config is now prepared for the fork.
+- **A fork's connection names the fork.** `ForkSessionService` used to prepare a fork's runtime config for the *source* session, which stamped the source's `session_id` onto the fork's Zimmer MCP entry — and re-preparing for the fork on its first turn did not correct it. A fork therefore held a connection that identified it as its source, and would have read as that source archiving *itself*. The config is prepared for the fork, and `RuntimeConfigPostProcessor#with_session_id` re-stamps an entry that names the session the fork came from.
 
 `POST /api/v1/sessions/:id/archive` and its bulk twin ask the same question, and they reach the unidentified-caller branch every time: the REST API key belongs to the whole fleet, so nothing about the request says who is calling. An agent that reaches for `curl` gets the same refusal the MCP tool would give it, and the same `force` override.
 
