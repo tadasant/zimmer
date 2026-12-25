@@ -1760,9 +1760,10 @@ container boot, and daily from `ClaudeCodeUpdateJob`. The CLI's own background u
 It follows Anthropic's `stable` channel, which is about a week behind the newest release and skips
 releases with major regressions. It never moves to an older version than the one installed.
 `ZIMMER_CLAUDE_CODE_VERSION` in the deploy's environment changes that. Both `config/deploy.*.yml` files pass
-it to the containers, but a workflow that runs the deploy has to export it to Kamal first. Staging's
-takes it from the `STAGING_CLAUDE_CODE_VERSION` repository variable, and `ZIMMER_RELEASE_AGE_DAYS` from
-`STAGING_RELEASE_AGE_DAYS`:
+it to the containers, and the workflow that runs the deploy exports it to Kamal from a repository variable,
+as it does `ZIMMER_RELEASE_AGE_DAYS`. In the repository that deploys production, the variables have those same
+names, and a malformed value stops the deploy. Staging's are `STAGING_CLAUDE_CODE_VERSION` and
+`STAGING_RELEASE_AGE_DAYS` in this one. Set the variable, then run the deploy. Unset or empty means the default:
 
 | Value | What is installed |
 | --- | --- |

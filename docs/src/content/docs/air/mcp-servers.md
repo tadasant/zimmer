@@ -616,8 +616,9 @@ gives npm and uv a date instead, and they resolve to the newest versions publish
 is seven days before the server's config is written. It applies to every entry whose `command` is `npx`
 or `uvx`, to the [ready installs](/sessions/spawning/#ready-npx-installs), and to the npm installs in the
 base image. `ReleaseCutoff` holds the rule, and `ZIMMER_RELEASE_AGE_DAYS` changes the number of days
-(`0` turns it off). Set it in the environment Kamal deploys from. The base image
-is built before that and always uses seven days.
+(`0` turns it off). [The deploy takes it from a repository
+variable](/operate/deploying/#which-claude-code-version-runs). The base image is built before that and always
+uses seven days.
 
 **To take one version early**, name it exactly and give the entry a date of its own:
 
