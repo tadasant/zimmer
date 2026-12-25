@@ -603,10 +603,14 @@ banner uses. `SpotGateService::PoolCapacity` carries the values off `ClaudeAccou
 three banner states above are the three sentences the tool prints, so the page and the tool cannot
 answer this differently.
 
-The gate stops reading the pool as soon as it can answer without it — gating turned off
-short-circuits before it ever measures — so `get_spot_policy` falls back to `ClaudeAccountPool.measure`
-when the decision carries no capacity of its own. The page has no such short-circuit, and with gating
-off the tool would otherwise go silent about a pool the page was still reporting on.
+With gating turned off, the gate answers before it reads the pool, so no quota read can slow or fail
+a session start. The readings still exist, and `get_spot_policy` reports them: it passes the decision
+through `SpotGateService.with_readings`, which fills in both windows, the burn rates and the pool's
+capacity without touching the verdict. Each window's **Has room for a spot session** line then adds
+that it is not enforced. "No reading available" means the pool has no reading for that window, or,
+when the **Detail** line says so, that the read failed. The spot gate card on `/inference` and
+`spot_policy.decision` in the REST report leave their windows blank with gating off, because the
+Account Pool section and the `pool` object beside them already carry the figures.
 
 That answer is deliberately separate from the ceilings below. **Account pool capacity** is Claude's
 quota — when an account can serve a request at all. The ceilings are Zimmer's own gate. They come

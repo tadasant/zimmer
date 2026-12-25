@@ -109,7 +109,8 @@ module Mcp
           its ladder has stopped, and `SpotHoldSweepJob` is what puts it back on
         - each window in full: estimated capacity, dollars remaining, dollars reserved, spot budget left,
           how long until it rolls over, the sustainable burn rate that empties it exactly then, and where
-          the pacing curve says the window should be right now
+          the pacing curve says the window should be right now. Reported whether or not gating is on:
+          with it off the readings are the same, and nothing is held on them
         - every genesis kind, its current class, and how many live sessions derive from it
         - every trigger that carries a class of its own
 
@@ -133,19 +134,12 @@ module Mcp
       def call(_args)
         setting = AppSetting.current
         # The same method /inference renders, so the page and this tool cannot answer
-        # the same question differently.
-        decision = SpotGateService.evaluate
-        # The gate stops reading the pool the moment it has an answer without one —
-        # gating turned off short-circuits before it ever measures — so a decision
-        # does not always carry the pool's capacity. /inference has no such
-        # short-circuit: it measures the pool whatever the gate setting is, and
-        # with gating off (the default) it would answer "when does the pool come
-        # back" while this tool said nothing at all.
-        #
-        # The decision's own copy wins when it has one, so the capacity time and
-        # the utilization figures beside it come off a single reading of the pool
-        # rather than two taken moments apart.
-        pool_capacity = decision.pool_capacity || SpotGateService::PoolCapacity.from(ClaudeAccountPool.measure)
+        # the same question differently. With gating off that decision is taken
+        # without looking at quota, so the windows are read here, for reporting only:
+        # the gate being off changes what is done with a reading, not whether there
+        # is one (tadasant/zimmer#1915).
+        decision = SpotGateService.with_readings(SpotGateService.evaluate)
+        pool_capacity = pool_capacity_for(decision)
         paused_count = SpotSessionPause.paused_count
         # The second dormant population: sessions the gate refused BEFORE a
         # turn. Reporting only `paused_count` under a heading that reads like
@@ -239,11 +233,12 @@ module Mcp
 
         lines.concat(pool_capacity_lines(pool_capacity))
 
-        lines.concat(window_lines("5-hour", decision.five_hour))
+        enforced = setting.spot_gating_enabled
+        lines.concat(window_lines("5-hour", decision.five_hour, enforced: enforced))
         # The 7-day rollover rides along with the window it describes, rather than
         # being appended after it — a window with no reading renders a sentence,
         # not a list, and a bullet glued straight onto it reads as a contradiction.
-        lines.concat(window_lines("Weekly", decision.weekly, trailing: weekly_reset_lines(pool_capacity)))
+        lines.concat(window_lines("Weekly", decision.weekly, enforced: enforced, trailing: weekly_reset_lines(pool_capacity)))
         lines.concat(top_up_lines(top_up))
         lines.concat(genesis_lines(classes, counts))
         lines.concat(trigger_lines)
@@ -252,6 +247,18 @@ module Mcp
       end
 
       private
+
+      # The decision's own copy wins when it has one, so the capacity time and the
+      # utilization figures beside it come off a single reading of the pool. A
+      # decision that carries no windows can still sit on a pool with something to
+      # say, so that case measures. A measurement that fails costs its own line and
+      # not the rest of the policy.
+      def pool_capacity_for(decision)
+        decision.pool_capacity || SpotGateService::PoolCapacity.from(ClaudeAccountPool.measure)
+      rescue StandardError => e
+        Rails.logger.warn("[GetSpotPolicy] Could not measure the account pool (#{e.class}: #{e.message})")
+        nil
+      end
 
       # The backlog top-up policy and where the fleet sits against it. Separate
       # from the gate above it because it answers the opposite question: the gate
@@ -372,8 +379,8 @@ module Mcp
       # ClaudeAccountPool::Measure — the same measurement the /inference banner
       # renders, so the page and this tool cannot answer it differently.
       #
-      # Empty when there was no pool reading to decide on at all (gating off, or
-      # nothing probed), which the "no reading" lines below already say.
+      # Empty when there is no pool reading at all (nothing probed, or the read
+      # failed), which the "no reading" lines below already say.
       def pool_capacity_lines(capacity)
         return [] if capacity.nil?
 
@@ -468,7 +475,11 @@ module Mcp
       # One window, in the units the model actually has for it. Dollars when the
       # calibration has produced a usable estimate; percentages of the window
       # when it has not, said out loud rather than dressed up as money.
-      def window_lines(label, reading, trailing: [])
+      #
+      # `enforced` is whether the gate acts on the window. With gating off the
+      # figures are as true as ever, but a bare "no" on the last line would claim a
+      # hold that is not happening.
+      def window_lines(label, reading, enforced:, trailing: [])
         if reading.nil?
           head = [ "", "### #{label} window", "", "No reading available." ]
           # A blank line, or the bullets would glue onto a sentence and render as
@@ -483,7 +494,7 @@ module Mcp
           "",
           "- **Utilization now:** #{format_pct(reading.current_pct)}",
           "- **Priority reserve:** #{window.reserve_pct}% of the window",
-          "- **Rolls over in:** #{duration(window.seconds_remaining)}" \
+          "- **Rolls over in:** #{rollover_phrase(window.seconds_remaining)}" \
           "#{window.elapsed_fraction ? " (#{format_pct(window.elapsed_fraction * 100)} through it)" : ""}"
         ]
 
@@ -509,8 +520,19 @@ module Mcp
         end
 
         head + body + [
-          "- **Has room for a spot session:** #{reading.at_limit? ? "no — #{reading.why_held}" : "yes"}"
+          "- **Has room for a spot session:** #{reading.at_limit? ? "no — #{reading.why_held}" : "yes"}" \
+          "#{" (not enforced: gating is off, so spot sessions start either way)" unless enforced}"
         ] + trailing
+      end
+
+      # The window's reset, as a countdown and a wall clock. "About", because the
+      # seconds are averaged over accounts that each reset at their own moment
+      # (ClaudeAccountPool), so on a pool of several no single account need roll
+      # over then.
+      def rollover_phrase(seconds)
+        return "unknown" if seconds.nil?
+
+        "#{duration(seconds)}, at about #{wall_clock(seconds.seconds.from_now)}, averaged across accounts"
       end
 
       # The reserve as the operator set it AND as the model derives it. Both, in
