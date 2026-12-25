@@ -717,6 +717,16 @@ class TriggerConditionTest < ActiveSupport::TestCase
     assert @schedule_condition.schedule_due?
   end
 
+  test "schedule_due? counts an interval in whole minutes, not seconds" do
+    @schedule_condition.configuration = { "unit" => "minutes", "interval" => 5 }
+
+    @schedule_condition.last_triggered_at = Time.utc(2026, 6, 1, 12, 0, 59)
+    travel_to(Time.utc(2026, 6, 1, 12, 5, 0)) { assert @schedule_condition.schedule_due? }
+
+    @schedule_condition.last_triggered_at = Time.utc(2026, 6, 1, 12, 0, 0)
+    travel_to(Time.utc(2026, 6, 1, 12, 4, 59)) { assert_not @schedule_condition.schedule_due? }
+  end
+
   test "schedule_due? returns false when not enough time for minutes" do
     @schedule_condition.configuration = { "unit" => "minutes", "interval" => 15 }
     @schedule_condition.last_triggered_at = 10.minutes.ago
