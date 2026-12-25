@@ -1862,9 +1862,10 @@ It does not react to a PR being opened, because the event that would let it, `pu
 The schedule needs no exception to that policy. It runs the workflow file on `main`, checks nothing out,
 and runs no code from a PR.
 
-A PR is closed only if all of these are true. Anything unclear leaves it open. If a request to GitHub
-still fails after three retries, the PR stays open and the run fails, which reaches #alerts. Every run also
-checks that the write-access lookup works, by asking it about the repository's owner, and fails if it does not.
+A PR is closed only if all of the points below are true. Anything unclear leaves it open. The run fails, which
+reaches #alerts, when a request to GitHub fails (after up to three retries for a temporary error) or GitHub
+gives an answer the script does not know. Every run also asks for the repository owner's access first, and
+fails if the answer is wrong, so a lookup that has stopped working shows at once.
 
 - It comes from a fork. Opening a PR from a branch of this repository takes write access.
 - GitHub does not list its author as the owner, a member or a collaborator.

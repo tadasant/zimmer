@@ -46,7 +46,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   end
 
   test "an outsider's PR gets the comment and is closed" do
-    %w[NONE CONTRIBUTOR FIRST_TIMER FIRST_TIME_CONTRIBUTOR].each do |association|
+    %w[NONE CONTRIBUTOR FIRST_TIMER FIRST_TIME_CONTRIBUTOR MANNEQUIN].each do |association|
       did = run_script(pr(association: association))
       assert_equal [ [ 7, "closed" ] ], did["closed"], association
       number, body = did["commented"].sole
@@ -89,7 +89,8 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   end
 
   test "a bot list that cannot be read closes nothing and fails the run" do
-    [ "second-agent[bot]", '"second-agent[bot]"', "{}", '["second-agent[bot] "]', '[{"login":"second-agent[bot]"}]' ].each do |bots|
+    [ "second-agent[bot]", '"second-agent[bot]"', "{}", '["second-agent[bot] "]', '[{"login":"second-agent[bot]"}]',
+      '["app/second-agent"]', '["second-agent"]' ].each do |bots|
       assert_not_empty assert_left_open(pr, bots: bots)["failures"], bots
     end
   end
@@ -98,8 +99,8 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     [ 500, 403, 404 ].each do |status|
       assert_not_empty assert_left_open(pr, permissions: { "a-stranger" => status })["failures"], status
     end
-    assert_left_open pr, permissions: { "a-stranger" => "something new" }
-    assert_left_open [ pr(association: nil), pr(8, association: "SOMETHING_NEW"), pr(9, login: nil) ]
+    assert_equal 1, assert_left_open(pr, permissions: { "a-stranger" => "something new" })["failures"].size
+    assert_equal 2, assert_left_open([ pr(association: nil), pr(8, association: "SOMETHING_NEW"), pr(9, login: nil) ])["failures"].size
     assert_not_empty assert_left_open(pr, failing: { list: 502 })["failures"]
   end
 
@@ -108,7 +109,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
       [ [], pr ].each do |prs|
         did = assert_left_open(prs, permissions: { "tadasant" => answer })
         assert_equal 1, did["failures"].size, answer
-        assert_empty assert_left_open(prs, close: false)["failures"]
+        assert_equal 1, assert_left_open(prs, close: false, permissions: { "tadasant" => answer })["failures"].size, answer
       end
     end
     assert_match(/write-access lookup is not working/, run_script([], permissions: { "tadasant" => "read" })["failures"].sole)
@@ -149,6 +150,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     did = run_script(prs, permissions: { "stranger-1" => 500 })
     assert_equal (2..11).to_a, did["closed"].map(&:first)
     assert_equal "12 open, 10 closed.", did["log"].last
+    assert_equal 20, run_script((1..25).map { |number| pr(number) }, failing: { update: 403 })["commented"].size
     assert_equal "12 open, 12 would be closed.", run_script(prs, close: false)["log"].last
   end
 
@@ -164,6 +166,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     assert_equal false, triggers.dig("workflow_dispatch", "inputs", "close", "default")
     assert_equal "${{ github.event_name == 'schedule' || inputs.close }}", step.dig("env", "CLOSE")
     assert_equal({ "pull-requests" => "write" }, workflow["permissions"])
+    assert_equal 3, step.dig("with", "retries"), "one bad answer from GitHub should not page"
     assert_match(%r{\Aactions/github-script@}, step["uses"], "the only step, so no checkout")
     assert_no_match(/\$\{\{/, step.dig("with", "script"), "nothing is pasted into the script")
   end

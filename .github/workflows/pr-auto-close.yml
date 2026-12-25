@@ -56,11 +56,12 @@ jobs:
             const close = process.env.CLOSE === 'true';
             const MARKER = '<!-- pr-auto-close -->';
             const MOST_PER_RUN = 10;
+            const MOST_TRIED = 20;
 
             // A value that is not an array of logins stops the run: guessing could close an agent's PR.
             const listed = JSON.parse(process.env.AGENT_APP_BOT_LOGINS || '[]');
-            if (!Array.isArray(listed) || !listed.every((login) => typeof login === 'string' && login === login.trim())) {
-              throw new Error('AGENT_APP_BOT_LOGINS is not a JSON array of logins');
+            if (!Array.isArray(listed) || !listed.every((login) => /^[\w-]+\[bot\]$/.test(login))) {
+              throw new Error('AGENT_APP_BOT_LOGINS is not a JSON array of App logins such as "other-agent[bot]"');
             }
             const exempt = ['dependabot[bot]', 'tadasant-zimmer-agent[bot]', ...listed]
               .map((login) => login.toLowerCase());
@@ -73,12 +74,19 @@ jobs:
             const own = await access(owner);
             if (own !== 'admin') throw new Error(`the write-access lookup is not working: it says '${own}' for the owner`);
 
+            // Any other answer fails the run. Taking it for "not an outsider" would quietly end the closing.
+            const is = (answer, yes, no) => {
+              if (yes.includes(answer)) return true;
+              if (no.includes(answer)) return false;
+              throw new Error(`GitHub gave an answer this script does not know: '${answer}'`);
+            };
+
             const outsider = async (pr) => {
               // A deleted fork leaves no head repository. A deleted account leaves no user.
               if (pr.head.repo && pr.head.repo.full_name === pr.base.repo.full_name) return false;
               if (!pr.user || exempt.includes(pr.user.login.toLowerCase())) return false;
-              if (!['NONE', 'CONTRIBUTOR', 'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'MANNEQUIN'].includes(pr.author_association)) return false;
-              return ['read', 'none'].includes(await access(pr.user.login));
+              return is(pr.author_association, ['NONE', 'CONTRIBUTOR', 'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'MANNEQUIN'], ['OWNER', 'MEMBER', 'COLLABORATOR']) &&
+                is(await access(pr.user.login), ['read', 'none'], ['write', 'admin']);
             };
 
             const farewell = (author) => {
@@ -105,9 +113,10 @@ jobs:
 
             const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
             let done = 0;
+            let tried = 0;
             for (const pr of open) {
-              if (close && done === MOST_PER_RUN) {
-                core.warning(`Stopped at ${MOST_PER_RUN}; the next run takes the rest.`);
+              if (close && (done === MOST_PER_RUN || tried === MOST_TRIED)) {
+                core.warning(`Stopped after closing ${done} of the ${tried} tried; the next run goes on.`);
                 break;
               }
               try {
@@ -118,6 +127,7 @@ jobs:
                   done += 1;
                   continue;
                 }
+                tried += 1;
                 // One comment per PR, even if closing it failed last time or somebody reopened it.
                 const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
                 if (!comments.some((c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(MARKER))) {
