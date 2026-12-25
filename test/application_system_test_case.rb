@@ -362,7 +362,9 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   # reads a row is reading two independent channels, and the DOM one can be the
   # faster: a broadcast fires from the `after_commit` of one write while the
   # request thread is still doing the work that produces the second. The read
-  # then loses a race it never had to enter.
+  # then loses a race it never had to enter. An optimistic control is the extreme
+  # case: Trash takes its row off the page before the request is even sent
+  # (lib/optimistic_actions.js).
   #
   # So this is the database-side counterpart to the two wait helpers above —
   # poll the block until it is truthy, and fail when the deadline passes. Use it
