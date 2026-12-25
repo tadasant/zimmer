@@ -1711,6 +1711,12 @@ Most short jobs run on `default`. Six kinds of work are deliberately isolated:
   Their polling is idempotent — state only advances for items that produced a session — so a skipped
   tick is simply picked up by the next run.
 
+On every lane, a worker sets a timer for a delayed job and looks at the queue once when it fires.
+GoodJob can look too early: it announces the due time cut to the millisecond, and it sets no timer
+for a job due within 10ms. An early look finds nothing and leaves the job for the next poll, up to
+ten seconds later. `config/initializers/good_job_delayed_start.rb` announces the time to the
+microsecond, as the row stores it, and waits out the last 20ms before looking.
+
 `total_limit: 1` has a corollary that matters for failure handling: a run that blocks *is* polling
 for the whole instance, and every cron tick that lands meanwhile is rejected rather than queued. So
 `SlackTriggerPollerJob` does not wait out a Slack outage on its slot. `SlackService` absorbs a short

@@ -149,6 +149,43 @@ class AgentsReservedThreadsTest < ActiveSupport::TestCase
     assert_started(turn { |id| AgentSessionJob.enqueue_with_prompt(id, PERSON.annotate("later"), delay: 1.second) })
   end
 
+  # The timer a worker sets from the announcement gets one look at the queue. An announced
+  # time cut to the millisecond makes that look early, and it finds nothing. The due time
+  # here has the most to lose to such a cut.
+  test "a delayed turn is announced for the moment its row is due, not before" do
+    start_worker(threads: 2, reserved: 1)
+    announced = Queue.new
+    @capsule.instance_variable_get(:@notifier).recipients << ->(state) { announced << state }
+
+    due = 2.seconds.from_now.change(usec: 123_900)
+    id = turn do |session_id|
+      AgentSessionJob.set(wait_until: due).perform_later(session_id, PERSON.annotate("later"))
+    end
+
+    state = Timeout.timeout(10) { announced.pop }
+    assert_equal rows.sole.scheduled_at, Time.zone.parse(state.fetch(:scheduled_at))
+    assert_started(id)
+  end
+
+  # GoodJob sets no timer for a turn due within 10ms, and looks at once. The slow pool here
+  # puts a turn announced 18ms ahead inside those 10ms by the time GoodJob reads the clock.
+  # A look's own setup can hide an early start, so this checks when the look was handed over.
+  test "a turn announced just before it is due is not looked for early" do
+    start_worker(threads: 2, reserved: 1)
+    schedulers = @capsule.instance_variable_get(:@multi_scheduler)
+    # The first call in a process is slow enough to use up the 18ms by itself.
+    schedulers.create_thread({ queue_name: "agents", scheduled_at: Time.current })
+    wait_until_idle
+    schedulers.schedulers.first.send(:performer).define_singleton_method(:next?) do |*args|
+      sleep 0.01
+      super(*args)
+    end
+
+    due = 0.018.seconds.from_now
+    assert schedulers.create_thread({ queue_name: "agents", scheduled_at: due }), "no look was started"
+    assert_operator Time.current, :>=, due
+  end
+
   private
 
   def rows = GoodJob::Job.where(queue_name: "agents")
