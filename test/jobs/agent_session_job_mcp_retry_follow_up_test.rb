@@ -104,6 +104,7 @@ class AgentSessionJobMcpRetryFollowUpTest < ActiveJob::TestCase
     run_follow_up_whose_handshake_fails
 
     assert_equal [ "context7" ], @session.degraded_mcp_server_names
+    assert_equal FOLLOW_UP, @session.metadata["pending_follow_up_prompt"], "a recovery sweep must be able to find it"
     assert_equal [ FOLLOW_UP ], enqueued_turns.map(&:prompt)
   end
 
