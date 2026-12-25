@@ -709,6 +709,27 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_not trigger.reload.skip_if_pending_session
   end
 
+  test "archive_when_done is off by default, saves from the form, and carries its warning" do
+    get new_trigger_path
+    assert_select "input[type=checkbox][name='trigger[archive_when_done]']:not([checked])"
+    assert_select "form", text: /must tell the agent to call rest_in_needs_input/
+
+    get trigger_path(@trigger)
+    assert_select "#trigger-archive-when-done", "Disabled"
+
+    patch trigger_path(@trigger), params: { trigger: { archive_when_done: "1" } }
+    assert @trigger.reload.archive_when_done
+
+    get trigger_path(@trigger)
+    assert_select "#trigger-archive-when-done", "Enabled"
+    assert_select "dd", text: /must tell the agent to call rest_in_needs_input/
+    get triggers_path
+    assert_select "span", text: "Archives when done"
+
+    patch trigger_path(@trigger), params: { trigger: { archive_when_done: "0" } }
+    assert_not @trigger.reload.archive_when_done
+  end
+
   test "the new trigger form renders the skip-while-pending checkbox" do
     get new_trigger_path
     assert_response :success

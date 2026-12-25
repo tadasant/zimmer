@@ -115,7 +115,7 @@ final class OperationsTests: XCTestCase {
             "trigger": [
                 "id": 5, "name": "Nightly", "status": "failed", "failed_at": "2026-10-11T02:00:00Z", "last_error": "boom",
                 "agent_root_name": "zimmer", "agent_root_missing_from_catalog": true,
-                "reuse_session": true, "enqueue_messages": true, "resuscitate_archived": false, "skip_if_pending_session": true,
+                "reuse_session": true, "enqueue_messages": true, "resuscitate_archived": false, "skip_if_pending_session": true, "archive_when_done": true,
                 "missed_fire_count": 2, "bursting": false, "max_sessions_per_minute": NSNull(),
                 "prompt_template": "Sweep {{date}}", "goal": "Green PRs", "last_session_id": 1031,
                 "conditions": [["condition_type": "schedule", "description": "Daily 02:00", "last_triggered_at": "2026-10-11T02:00:00Z"]],
@@ -139,7 +139,7 @@ final class OperationsTests: XCTestCase {
         XCTAssertFalse(trigger.resuscitateArchived)
         XCTAssertNil(trigger.maxSessionsPerMinute)
         XCTAssertEqual(trigger.promptTemplate, "Sweep {{date}}")
-        XCTAssertEqual(trigger.badges, ["Re-uses session", "Enqueues messages", "Skips while pending", "2 missed fires"])
+        XCTAssertEqual(trigger.badges, ["Re-uses session", "Enqueues messages", "Skips while pending", "Archives when done", "2 missed fires"])
         XCTAssertNotNil(trigger.conditions.first?.lastTriggeredAt)
         XCTAssertEqual(trigger.conditions.first?.label, "Schedule")
         XCTAssertEqual(TriggerSummary.Condition(type: "slack", description: "Slack: @zimmer in #zimmer").detail, "@zimmer in #zimmer",
@@ -155,6 +155,7 @@ final class OperationsTests: XCTestCase {
         let trigger = try ZimmerJSON.decoder.decode(TriggerSummary.self, from: Data(#"{"id": 6, "status": "disabled"}"#.utf8))
         XCTAssertFalse(trigger.reuseSession)
         XCTAssertFalse(trigger.enqueueMessages)
+        XCTAssertFalse(trigger.archiveWhenDone)
         XCTAssertEqual(trigger.missedFireCount, 0)
         XCTAssertEqual(trigger.badges, [])
         XCTAssertEqual(trigger.toggleLabel, "Turn On")

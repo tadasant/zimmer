@@ -124,6 +124,8 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
     public var resuscitateArchived: Bool
     /// A fire spawns nothing while a session it started is still waiting or running.
     public var skipIfPendingSession: Bool
+    /// Zimmer archives a session this trigger started when it ends a turn cleanly.
+    public var archiveWhenDone: Bool
     /// Scheduled runs the re-used session has not taken yet.
     public var missedFireCount: Int
     /// Over its sessions-per-minute cap: spawns are suppressed until the burst subsides.
@@ -179,6 +181,7 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
         case enqueueMessages = "enqueue_messages"
         case resuscitateArchived = "resuscitate_archived"
         case skipIfPendingSession = "skip_if_pending_session"
+        case archiveWhenDone = "archive_when_done"
         case missedFireCount = "missed_fire_count"
         case maxSessionsPerMinute = "max_sessions_per_minute"
         case coalesceWindowSeconds = "coalesce_window_seconds"
@@ -188,7 +191,7 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
     public init(id: Int, name: String, status: String, agentRoot: String? = nil, lastError: String? = nil,
                 lastTriggeredAt: Date? = nil, lastSessionID: Int? = nil, sessionsCreated: Int? = nil, conditions: [Condition] = [],
                 failedAt: Date? = nil, agentRootMissing: Bool = false, reuseSession: Bool = false, enqueueMessages: Bool = false,
-                resuscitateArchived: Bool = false, skipIfPendingSession: Bool = false, missedFireCount: Int = 0,
+                resuscitateArchived: Bool = false, skipIfPendingSession: Bool = false, archiveWhenDone: Bool = false, missedFireCount: Int = 0,
                 bursting: Bool = false, maxSessionsPerMinute: Int? = nil, coalesceWindowSeconds: Int? = nil, promptTemplate: String? = nil, goal: String? = nil,
                 effectiveCoalesceWindowSeconds: Int? = nil, coalesceWindowInert: Bool = false, skipIfPendingSessionInert: Bool = false,
                 firstMissedFireAt: Date? = nil, schedulingClass: String? = nil, effectiveSchedulingClass: String? = nil, precedence: Int? = nil,
@@ -209,6 +212,7 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
         self.enqueueMessages = enqueueMessages
         self.resuscitateArchived = resuscitateArchived
         self.skipIfPendingSession = skipIfPendingSession
+        self.archiveWhenDone = archiveWhenDone
         self.missedFireCount = missedFireCount
         self.bursting = bursting
         self.maxSessionsPerMinute = maxSessionsPerMinute
@@ -247,6 +251,7 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
         enqueueMessages = flag(.enqueueMessages)
         resuscitateArchived = flag(.resuscitateArchived)
         skipIfPendingSession = flag(.skipIfPendingSession)
+        archiveWhenDone = flag(.archiveWhenDone)
         bursting = flag(.bursting)
         missedFireCount = ((try? container.decodeIfPresent(Int.self, forKey: .missedFireCount)) ?? nil) ?? 0
         maxSessionsPerMinute = try? container.decodeIfPresent(Int.self, forKey: .maxSessionsPerMinute)
@@ -337,6 +342,9 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
         return isFailed ? "Re-arm" : "Turn On"
     }
 
+    /// What `archiveWhenDone` cannot see, in the words the web UI's form and trigger page use.
+    public static let archiveWhenDoneWarning = "A session that needs you but says so only in its text is archived too, and you could miss it. The prompt must tell the agent to call rest_in_needs_input when it needs a human."
+
     /// The small labels beside the name on the web UI's trigger page, in its order.
     public var badges: [String] {
         var badges: [String] = []
@@ -344,6 +352,7 @@ public struct TriggerSummary: Hashable, Sendable, Decodable, Identifiable {
         if enqueueMessages { badges.append("Enqueues messages") }
         if resuscitateArchived { badges.append("Resuscitates archived") }
         if skipIfPendingSession { badges.append("Skips while pending") }
+        if archiveWhenDone { badges.append("Archives when done") }
         if coalesceWindowSeconds == 0 { badges.append("No coalescing") }
         if missedFireCount > 0 { badges.append(missedFireCount == 1 ? "1 missed fire" : "\(missedFireCount) missed fires") }
         if bursting { badges.append("Bursting") }

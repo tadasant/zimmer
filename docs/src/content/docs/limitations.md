@@ -6111,6 +6111,18 @@ watcher armed. The watcher still resumes it. Pairing a watcher with a deadline a
 
 ---
 
+### Archive when done archives a session that asks for you only in its text
+
+[Archive when done](/sessions/triggers/#archive-when-done) reads marks, not prose. A session that ends
+its turn with "should I go ahead?" and never calls `rest_in_needs_input` looks finished, and is
+archived with its question unread. That is why the setting is off by default, and why the prompt on
+such a trigger has to tell the agent to make the call. Two smaller edges:
+
+- **A pull request Zimmer never recorded does not hold the session open.** Zimmer knows about the PRs
+  it saw the session open ([transcript hooks](/extend/transcript-hooks/)).
+- **A worker that dies between the end of the turn and the archive leaves the session in
+  `needs_input`.** Nothing comes back to archive it.
+
 ### A hand-back is answered by a human message, not by the turn that delivers it
 
 A `rest_in_needs_input` hand-back is released when a `HumanMessage` with an `occurred_at` after

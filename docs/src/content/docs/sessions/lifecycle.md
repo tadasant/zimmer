@@ -586,6 +586,11 @@ throwaway (marked in metadata by `SessionStatusSummaryGenerator::FORK_MARKER`). 
 one turn is finished, so it is harvested and archived instead of notifying anyone or landing in the
 action queue.
 
+A session whose trigger has [archive when done](/sessions/triggers/#archive-when-done) on goes one step
+further. After the `pause` that ends a *finished* turn, `AgentSessionJob` calls
+`Sessions::ArchiveWhenDone`, which archives the session unless something shows it is not done. That
+happens inside the settle window below, so a session archived this way announces only its archive.
+
 #### A turn boundary is not a rest
 
 `pause` runs at the end of **every** turn, and plenty of those turns end with the session on its way
@@ -2277,9 +2282,9 @@ it is still warned about.
 
 #### The archive line names who did it
 
-Every other transition has one obvious cause. `archive` has six unrelated callers — the web UI,
+Every other transition has one obvious cause. `archive` has seven unrelated callers — the web UI,
 the REST API, the MCP API, `HealthMonitorService`'s stale-session sweep, status-summary fork
-cleanup, and a session archiving itself — and they all used to leave the same five words in the
+cleanup, [archive when done](/sessions/triggers/#archive-when-done), and a session archiving itself — and they all used to leave the same five words in the
 timeline. So "why did my session get archived?" could not be answered from the session page:
 a human clicking **Trash** and another agent archiving the session out from under its own
 unfinished work looked identical, and telling them apart meant reading a different session's raw
@@ -2291,6 +2296,7 @@ Callers set `session.archive_actor` immediately before `archive!`, and the line 
 [State Machine] Session moved to trash by session #5225 via the MCP API
 [State Machine] Session moved to trash by a user in the web UI
 [State Machine] Session moved to trash by Zimmer's stale-session sweep (untouched for 7 days)
+[State Machine] Session moved to trash by Zimmer, because the trigger that started it has "Archive when done" on
 ```
 
 The actor is transient, never persisted, and never inferred. An archive from a console or a test

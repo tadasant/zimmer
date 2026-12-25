@@ -2598,6 +2598,7 @@ class AgentSessionJob < ApplicationJob
                 transcript_recovery_base_line_count
               ])
               session.pause! if session.may_pause?
+              archive_when_done(session) unless parked || exit_decision.error_message.present?
               # Broadcast status immediately for snappy UI updates (don't wait for after_update_commit)
               @broadcast_service.session_status(session)
             when :failed
@@ -2752,6 +2753,7 @@ class AgentSessionJob < ApplicationJob
             # below carries it through to `waiting` instead of the human's action queue.
             AuthOutageParkService.park_undelivered_turn!(session, log_buffer: log_buffer)
             session.pause! if session.may_pause?
+            archive_when_done(session) unless parked || exit_decision&.error_message.present?
             # Broadcast status immediately for snappy UI updates (don't wait for after_update_commit)
             @broadcast_service.session_status(session)
           end
@@ -5276,6 +5278,13 @@ class AgentSessionJob < ApplicationJob
     true
   end
 
+  # Archive a session that has just finished its turn, if the trigger that started it
+  # asks for that. Called only where a turn ended by completing: every other `pause!`
+  # in this job is an interruption, a recovery or a park.
+  def archive_when_done(session)
+    Sessions::ArchiveWhenDone.call(session)
+  end
+
   # Check if Claude has finished a turn and update status if needed
   # Fallback mechanism when process monitoring fails
   def check_and_update_status_if_turn_completed(session, process_pid, log_buffer)
@@ -5317,6 +5326,7 @@ class AgentSessionJob < ApplicationJob
         # a completed turn.
         AuthOutageParkService.park_undelivered_turn!(session, log_buffer: log_buffer)
         session.pause! if session.may_pause?
+        archive_when_done(session)
         # Broadcast status immediately for snappy UI updates (don't wait for after_update_commit)
         @broadcast_service.session_status(session)
         remove_running_loader(session)

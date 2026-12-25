@@ -354,6 +354,28 @@
       </div>
     </div>
 
+    <!-- Archive when done -->
+    <div class="mb-4">
+      <div class="flex items-start">
+        <div class="flex items-center h-5">
+          <%= f.check_box :archive_when_done,
+              class: "focus:ring-indigo-500 h-4 w-4 text-indigo-600 border-gray-300 rounded" %>
+        </div>
+        <div class="ml-3">
+          <%= f.label :archive_when_done, class: "text-sm font-medium text-gray-700" do %>
+            Archive when done
+          <% end %>
+          <p class="text-sm text-gray-500">
+            When enabled, Zimmer archives a session this trigger started when it ends a turn cleanly.
+            It stays open if the agent called <code class="bg-gray-100 px-1 rounded">rest_in_needs_input</code>
+            or sent you a DM, if you have written to it, or if it has a wake-up armed, a message queued
+            or an open pull request. Interrupted and failed turns are never archived.
+          </p>
+          <p class="mt-1 text-sm text-amber-700"><%= Trigger::ARCHIVE_WHEN_DONE_WARNING %></p>
+        </div>
+      </div>
+    </div>
+
     <!-- Prompt Template -->
     <div>
       <%= f.label :prompt_template, class: "block text-sm font-medium text-gray-700 mb-2" do %>

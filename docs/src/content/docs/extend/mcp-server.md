@@ -736,6 +736,11 @@ either one set and reuse off succeeds silently). That silence is what the reject
 [dropped](/sessions/triggers/#coalescing-a-repeated-fire), which is exactly the failure a session is
 usually sent to `action_trigger` to fix. Send `reuse_session: true` in the same call, or drop the flag.
 
+`archive_when_done` on `action_trigger` has Zimmer [archive the sessions a trigger
+starts](/sessions/triggers/#archive-when-done) when they end a turn cleanly. Turn it on only with a
+prompt that tells the agent to call `rest_in_needs_input` when it needs a human: a question asked only
+in the session's text is archived with it.
+
 `action_trigger`'s `invoke` fires a trigger now, without waiting for a condition to match — the MCP
 half of `POST /api/v1/triggers/:id/invoke`, and the same fire the **Run Now** button on the trigger
 page performs. Pass `variables` to fill in the template's placeholders. The session is linked to the

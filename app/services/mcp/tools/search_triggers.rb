@@ -144,6 +144,7 @@ module Mcp
           "- **Agent Root:** #{agent_root_summary(trigger)}",
           "- **Reuse Session:** #{trigger.reuse_session ? 'Yes' : 'No'}",
           "- **Skip While Pending:** #{skip_if_pending_summary(trigger)}",
+          "- **Archive When Done:** #{trigger.archive_when_done ? "Yes — #{Trigger::ARCHIVE_WHEN_DONE_WARNING}" : 'No'}",
           "- **Max Sessions/Minute:** #{burst_limit_summary(trigger)}",
           "- **Coalescing Window:** #{coalesce_window_summary(trigger)}",
           "- **MCP Servers:** #{mcp_servers_summary(trigger)}",

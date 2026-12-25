@@ -46,6 +46,11 @@
                 Skips while pending
               </span>
             <% end %>
+            <% if @trigger.archive_when_done %>
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
+                Archives when done
+              </span>
+            <% end %>
             <% if @trigger.coalesce_window_seconds&.zero? %>
               <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
                 No coalescing
@@ -319,6 +324,17 @@
                 <% end %>
               <% else %>
                 <span class="text-xs text-gray-400">(requires re-use session)</span>
+              <% end %>
+            </dd>
+          </div>
+          <div>
+            <dt class="text-sm font-medium text-gray-500">Archive When Done</dt>
+            <dd class="mt-1">
+              <span class="text-sm text-gray-900" id="trigger-archive-when-done">
+                <%= @trigger.archive_when_done ? "Enabled" : "Disabled" %>
+              </span>
+              <% if @trigger.archive_when_done %>
+                <p class="mt-1 text-xs text-amber-700"><%= Trigger::ARCHIVE_WHEN_DONE_WARNING %></p>
               <% end %>
             </dd>
           </div>
