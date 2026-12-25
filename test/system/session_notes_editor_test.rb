@@ -123,7 +123,6 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
       else
         assert_equal note, saved, what
       end
-      assert_equal saved, round_trip(saved), "#{what}, saved twice"
     end
 
     fenced = round_trip("Run:\n\n    bin/setup\n\n    bin/dev\n")

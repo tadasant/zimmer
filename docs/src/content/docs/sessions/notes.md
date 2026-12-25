@@ -48,8 +48,9 @@ never writes it back, and undoing your way back to the note as it loaded restore
 When you do edit, the whole note is serialized again. For ordinary agent-written markdown (headings,
 nested numbered and bulleted lists, task lists, links, emphasis, inline code, code blocks, quotes,
 and prose with `snake_case`, `R&D` or `[draft]` in it) that is the same text that went in, including
-the indentation of its paragraphs and code blocks. A character is backslash-escaped only where leaving it bare would
-change what the markdown means. A browser test round-trips a realistic agent note to prove it.
+the indentation of its paragraphs and code blocks. A character is backslash-escaped only where leaving
+it bare would change what the markdown means. A browser test round-trips a realistic agent note to
+prove it.
 A few spellings do change. They are listed in
 [Limitations](/limitations/#editing-a-note-rewrites-a-few-markdown-spellings).
 
