@@ -145,7 +145,8 @@ class TurnSourceTest < ActiveSupport::TestCase
   # goes first, never whether one may run.
   # McpEvents::Firing writes the trigger's source onto an event it folds into a session,
   # as SlackEventJob does for a folded Slack message. SlackFastRoute::Delivery writes the Slack
-  # source onto the message it queues into the session a thread reply is for, the same way.
+  # source onto the message it queues into the session a thread reply is for, the same way, and
+  # OperatorDmReplyDelivery onto the operator's reply it queues into the session that asked.
   READERS = %w[
     app/controllers/api/base_controller.rb
     app/controllers/api/v1/enqueued_messages_controller.rb
@@ -195,6 +196,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/services/sessions/restart_with_prompt.rb
     app/services/text_removals/documents.rb
     app/services/sessions/record_carplay_engagement.rb
+    app/services/operator_dm_reply_delivery.rb
     app/services/slack_fast_route/delivery.rb
     app/views/sessions/_session_metadata.html.erb
     app/services/process_lifecycle_manager.rb

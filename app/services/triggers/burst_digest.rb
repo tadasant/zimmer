@@ -118,6 +118,12 @@ module Triggers
       now = Time.current
 
       messages.each do |message|
+        # As SlackTriggerFiring#record_slack_words: a known person's id on words that cannot be called theirs.
+        unless message.attributable?
+          McpEvents::HumanCapture.mark_incomplete!(session) if User.for_slack_user_id(message.author_id)
+          next
+        end
+
         HumanMessageCapture.record_slack_message(
           session: session,
           slack_user_id: message.author_id,

@@ -25,7 +25,11 @@ class SlackAcknowledgementJob < ApplicationJob
   # every open transaction commits, so a fire that rolls back acknowledges nothing and an enqueue
   # that fails cannot take the fire's transaction with it. Never raises.
   def self.acknowledge(condition, channel_id:, timestamps:)
-    name = condition.ack_reaction
+    react(condition, channel_id: channel_id, timestamps: timestamps, name: condition.ack_reaction)
+  end
+
+  # The same for a reaction Zimmer chose itself: OperatorDmReplyDelivery's, on a reply a session has.
+  def self.react(condition, channel_id:, timestamps:, name:)
     return if name.nil? || timestamps.empty?
 
     condition_id = condition.id

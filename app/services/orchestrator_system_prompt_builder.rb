@@ -62,6 +62,7 @@ class OrchestratorSystemPromptBuilder
 
       - Do not DM about progress, finished work, or a PR waiting on the merge gate. If you are archiving, or sleeping on a machine, there is nothing to send.
       - One DM per stop. Put everything you need in it. Zimmer sends its own DM when a session fails or an MCP tool is waiting for approval, so do not send one for those.
+      - The tool's answer says whether a reply in the DM's thread will reach you. When it does, it comes as a message, and is a `here` entry on your human-message record.
       - If the tool returns an error, the operator has not been told. Say so in your final message and rest in `needs_input` anyway.
     SECTION
   end

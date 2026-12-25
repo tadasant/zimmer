@@ -29,6 +29,8 @@ class OperatorDmDelivery
   BODY_LIMIT = 3000
   TITLE_LIMIT = 150
 
+  REPLY_HINT = "_Reply in this thread to answer the session._"
+
   # A failure logs an ERROR, which pages, once per this long. Later ones are WARNs.
   PAGE_EVERY = 6.hours
   PAGED_CACHE_KEY = "operator_dm:failure_paged"
@@ -94,8 +96,9 @@ class OperatorDmDelivery
   private
 
   def post(record, channel, text)
-    SlackService.post_message(channel: channel, text: text, retry_timeouts: false)
-    record.update!(status: "sent", sent_at: Time.current, error: nil)
+    ts = SlackService.post_message(channel: channel, text: text, retry_timeouts: false)["ts"].presence
+    posted = ts ? [ OperatorDm.slack_message_key(channel, ts) ] : []
+    record.update!(status: "sent", sent_at: Time.current, error: nil, slack_messages: record.slack_messages | posted)
     Rails.cache.delete(PAGED_CACHE_KEY)
     Rails.logger.info("[OperatorDm] Sent #{@kind} DM#{about}")
     result("sent")
@@ -203,9 +206,13 @@ class OperatorDmDelivery
     [
       "*#{escape(title.squish.truncate(TITLE_LIMIT)).delete('*')}*",
       escape(@body.strip.truncate(BODY_LIMIT)),
-      "<#{AppUrl.base_url}#{path}|#{label}>"
-    ].join("\n")
+      "<#{AppUrl.base_url}#{path}|#{label}>",
+      (REPLY_HINT if answerable?)
+    ].compact.join("\n")
   end
+
+  # Whether a reply in this DM's thread would reach the session (OperatorDmReplyDelivery).
+  def answerable? = @session.present? && @kind == OperatorDm::AGENT && OperatorDmReplyDelivery.listening?
 
   # Slack's three control characters. Without this, words an agent or an MCP server
   # wrote could mention a whole channel or dress one link up as another.

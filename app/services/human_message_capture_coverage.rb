@@ -141,7 +141,8 @@ class HumanMessageCaptureCoverage
         "This deployment trusts no other Zimmer's signing key (#{MergeAttestations::TRUSTED_ISSUERS_ENV} is unset), " \
         "so no approval signed elsewhere was accepted or recorded."
       when MCP_EVENT
-        "An event from an MCP server reached this hierarchy and Zimmer did not establish who wrote what it carried. " \
+        "An event from an MCP server, or a Slack message whose author Slack did not confirm, reached this hierarchy, " \
+        "so Zimmer did not establish who wrote what it carried. " \
         "Zimmer never takes an author from an event's payload. It records one only for a Slack message from a server " \
         "named in #{McpEvents::SlackMessage::SERVERS_ENV}, once Slack itself has answered that a person on the " \
         "roster wrote it. Mail, WhatsApp and every other event are never attributed."

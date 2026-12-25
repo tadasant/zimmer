@@ -17,11 +17,17 @@
 #         reach the UI. Which user that is comes from the ZIMMER_ADMIN_USER
 #         deployment config, not from anything in the request.
 #   * SlackTriggerPollerJob (a real Slack message)
-#       → User.for_slack_user_id(message.user).
+#       → User.for_slack_user_id(message.user), unless the message is a bot's, an
+#         app's, a system line or edited, or answers a session's DM and Slack's
+#         own copy does not name the same author (SlackTriggerFiring).
 #   * McpEvents::HumanCapture (a Slack message an MCP server's event announced)
 #       → the same, for a message read back from Slack with Zimmer's own token
 #         (McpEvents::SlackMessage). Never from the event's payload, so every
 #         other event — mail, WhatsApp, any other server's — records nothing.
+#         McpEventHumanCaptureRetryJob does the same later, for one Slack had not returned.
+#   * OperatorDmReplyDelivery (the operator's reply in the thread of a session's DM)
+#       → the same read from Slack, on the session that sent the DM. The author
+#         must also be User.admin, whom the DM was sent to.
 #   * Api::V1::QuickRouterController (the browser extension)
 #       → User.admin, the same way as the web UI. It is an API controller, but
 #         the credential it takes is not the fleet's: a `quick_router` ApiKey is

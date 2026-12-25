@@ -113,6 +113,10 @@ class HumanMessage < ApplicationRecord
     provenance["slack_permalink"]
   end
 
+  # The Slack ts of a reply to a session's DM, and of the DM it answers.
+  def slack_message_ts = provenance["slack_message_ts"]
+  def slack_thread_ts = provenance["slack_thread_ts"]
+
   def slack_channel_name
     provenance["slack_channel"]
   end
@@ -133,10 +137,11 @@ class HumanMessage < ApplicationRecord
     provenance["relayed_message"].presence if channel == LIVE_MODE
   end
 
-  # The assistant line a `live_mode` message was answering — what "it" meant
-  # in "merge it". The model's words, shown as that.
+  # What the person was answering: the assistant line before a `live_mode` message —
+  # what "it" meant in "merge it" — or the DM a `slack` reply to a session's question
+  # is in the thread of (OperatorDmReplyDelivery). A model's words, shown as that.
   def replying_to
-    provenance["replying_to"].presence if channel == LIVE_MODE
+    provenance["replying_to"].presence if [ LIVE_MODE, SLACK ].include?(channel)
   end
 
   # On a `live_mode.authorize_merge` sign-off: the PR Zimmer named, and the
