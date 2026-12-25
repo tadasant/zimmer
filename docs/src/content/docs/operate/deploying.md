@@ -1863,7 +1863,8 @@ The schedule needs no exception to that policy. It runs the workflow file on `ma
 and runs no code from a PR.
 
 A PR is closed only if all of these are true. Anything unclear leaves it open. If a request to GitHub
-still fails after three retries, the PR stays open and the run fails, which reaches #alerts.
+still fails after three retries, the PR stays open and the run fails, which reaches #alerts. Every run also
+checks that the write-access lookup works, by asking it about the repository's owner, and fails if it does not.
 
 - It comes from a fork. Opening a PR from a branch of this repository takes write access.
 - GitHub does not list its author as the owner, a member or a collaborator.

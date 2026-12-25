@@ -25,7 +25,7 @@ const github = {
     repos: {
       getCollaboratorPermissionLevel: method("permission", ({ username }) => {
         did.asked.push(username)
-        const answer = scenario.permissions?.[username] ?? "read"
+        const answer = scenario.permissions?.[username] ?? (username === "tadasant" ? "admin" : "read")
         return typeof answer === "number" ? refuse(answer) : { permission: answer }
       }),
     },

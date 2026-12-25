@@ -65,18 +65,20 @@ jobs:
             const exempt = ['dependabot[bot]', 'tadasant-zimmer-agent[bot]', ...listed]
               .map((login) => login.toLowerCase());
 
+            // `read` for any stranger, because the repository is public; `none` for an App's bot.
+            const access = async (username) =>
+              (await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username })).data.permission;
+            // Asked on every run, so that a lookup this token may not make, or one that answers
+            // wrongly, fails the run now and not when an outsider's PR arrives.
+            const own = await access(owner);
+            if (own !== 'admin') throw new Error(`the write-access lookup is not working: it says '${own}' for the owner`);
+
             const outsider = async (pr) => {
               // A deleted fork leaves no head repository. A deleted account leaves no user.
               if (pr.head.repo && pr.head.repo.full_name === pr.base.repo.full_name) return false;
               if (!pr.user || exempt.includes(pr.user.login.toLowerCase())) return false;
               if (!['NONE', 'CONTRIBUTOR', 'FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'MANNEQUIN'].includes(pr.author_association)) return false;
-              try {
-                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: pr.user.login });
-                return ['read', 'none'].includes(data.permission);
-              } catch (error) {
-                if (error.status === 404 && pr.user.type === 'Bot') return true; // Not a user, so not a collaborator.
-                throw error;
-              }
+              return ['read', 'none'].includes(await access(pr.user.login));
             };
 
             const farewell = (author) => {

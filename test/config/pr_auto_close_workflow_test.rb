@@ -21,7 +21,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   def step = workflow.dig("jobs", "close", "steps").sole
 
   def pr(number = 7, login: "a-stranger", association: "NONE", head: "a-stranger/zimmer", title: "A change")
-    { number: number, title: title, author_association: association, user: login && { login: login, type: login.match?(/\[bot\]/i) ? "Bot" : "User" },
+    { number: number, title: title, author_association: association, user: login && { login: login },
       head: { repo: head && { full_name: head } }, base: { repo: { full_name: REPO } } }
   end
 
@@ -61,7 +61,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
 
   test "a PR from a branch of this repository is left open, whoever its author seems to be" do
     did = assert_left_open([ pr(head: REPO), pr(8, login: "someone-elses-app[bot]", head: REPO) ])
-    assert_empty did["asked"]
+    assert_equal [ "tadasant" ], did["asked"], "only the check that the lookup works"
   end
 
   test "the owner, members and collaborators are left open, from a fork too" do
@@ -84,8 +84,8 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     end
   end
 
-  test "another App's bot is closed, although GitHub knows no such user" do
-    assert_equal 1, run_script(pr(login: "someone-elses-app[bot]"), permissions: { "someone-elses-app[bot]" => 404 })["closed"].size
+  test "another App's bot is closed" do
+    assert_equal 1, run_script(pr(login: "someone-elses-app[bot]"), permissions: { "someone-elses-app[bot]" => "none" })["closed"].size
   end
 
   test "a bot list that cannot be read closes nothing and fails the run" do
@@ -101,6 +101,26 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     assert_left_open pr, permissions: { "a-stranger" => "something new" }
     assert_left_open [ pr(association: nil), pr(8, association: "SOMETHING_NEW"), pr(9, login: nil) ]
     assert_not_empty assert_left_open(pr, failing: { list: 502 })["failures"]
+  end
+
+  test "a write-access lookup that does not work fails every run, with or without an outsider's PR" do
+    [ 403, 404, 500, "read", "none" ].each do |answer|
+      [ [], pr ].each do |prs|
+        did = assert_left_open(prs, permissions: { "tadasant" => answer })
+        assert_equal 1, did["failures"].size, answer
+        assert_empty assert_left_open(prs, close: false)["failures"]
+      end
+    end
+    assert_match(/write-access lookup is not working/, run_script([], permissions: { "tadasant" => "read" })["failures"].sole)
+  end
+
+  test "agents' own PRs, as they open them now, are left open" do
+    prs = %w[NONE CONTRIBUTOR].flat_map do |association|
+      [ REPO, "tadasant-zimmer-agent/zimmer" ].map { |head| pr(login: AGENT_BOT, association: association, head: head) }
+    end
+    assert_left_open prs, permissions: { AGENT_BOT => "none" }
+    second = "second-agent[bot]"
+    assert_left_open pr(login: second, association: "CONTRIBUTOR"), bots: [ second ].to_json, permissions: { second => "none" }
   end
 
   test "one PR that fails does not stop the others" do
