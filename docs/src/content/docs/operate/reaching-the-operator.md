@@ -60,6 +60,39 @@ It waits for Slack and says what happened:
   sent again.
 - **An error**: the session had already sent five in the last hour, or the DM was not sent, or Slack never confirmed it. The error says which, and why.
 
+## Answering a DM in Slack
+
+A reply in the thread of a `send_operator_dm` DM is an answer to the session that sent it. Zimmer
+(`OperatorDmReplyDelivery`) puts it on that session's
+[human-message record](/sessions/hierarchy-and-human-messages/) as a `here` entry, queues it as the
+session's next message, and adds a ✅ to the reply. No router starts for it.
+
+The entry carries the operator's name, the channel, the time they wrote it, a link to the reply, its
+`ts`, the thread's `ts`, and the text of the DM it answers. Its entry point is `slack.operator_dm_reply`.
+
+Zimmer takes the author and the words from Slack, read back with its own token, and never from the
+event that announced the reply or from an agent. The author must be the operator. All of these are
+routed like any other DM instead, and are never delivered as an answer:
+
+- a reply from anybody else, or posted by a bot or an app;
+- an edited reply, because its text may not be what was first sent;
+- a reply with no text, such as a lone file;
+- a reply Slack would not return within about eight seconds;
+- a reply to a session that has archived or failed;
+- a reply to a DM Zimmer sent on its own account, such as "this session failed";
+- **a new top-level DM**, even with one question open. Zimmer cannot tell an answer typed there from a
+  new request, so it does not guess. Reply in the thread.
+
+One Slack message is delivered once, however many triggers hear it (`operator_dm_replies`).
+
+To ask for another session, call `send_operator_dm` with that session's `session_id`: the reply goes to
+that session. A question an agent posts with a Slack MCP server is not known to Zimmer, so a reply to
+it goes to the router.
+
+This needs an enabled trigger that hears the operator's DMs: a `dm_message` or `bot_mention` Slack
+condition, or an `mcp_event` condition on a server named in `MCP_EVENT_SLACK_SERVERS`. Without one, the
+DM does not ask for a reply, and the tool tells the session that none will arrive.
+
 ## Who gets the DM
 
 The operator is the user `ZIMMER_ADMIN_USER` names

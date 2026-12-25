@@ -210,6 +210,7 @@ module Mcp
           lines << "  #{TextBudget.truncation_note(shown: content_limit, total: content.length,
             restore: 'Full text: `get_session_provenance` on this session, or `get_session` with `verbose: true`.')}"
         end
+        lines.concat(slack_location_lines(entry))
         lines.concat(replying_to_lines(entry, content_limit))
         lines.concat(relayed_lines(entry, content_limit))
       end
@@ -245,11 +246,26 @@ module Mcp
           lines << "  The nearest line from the Live Mode assistant (the model's words, not theirs):"
           lines.concat(fenced(entry.replying_to, content_limit))
         end
+      elsif entry.replying_to.present? && entry.channel == HumanMessage::SLACK
+        lines << "  They were answering this Slack DM, which a session sent them through Zimmer (an agent's words, not theirs):"
+        lines.concat(fenced(entry.replying_to, content_limit))
       elsif entry.replying_to.present?
         lines << "  They were answering this line from the Live Mode assistant (the model's words, not theirs):"
         lines.concat(fenced(entry.replying_to, content_limit))
       end
       lines
+    end
+
+    # Where a `slack` entry is in Slack, so a reader can check it and tell which question it answers.
+    def slack_location_lines(entry)
+      return [] unless entry.channel == HumanMessage::SLACK
+
+      place = [
+        entry.slack_permalink.presence,
+        ("message ts #{entry.slack_message_ts}" if entry.slack_message_ts.present?),
+        ("in the thread of ts #{entry.slack_thread_ts}" if entry.slack_thread_ts.present?)
+      ].compact
+      place.any? ? [ "  In Slack: #{Sanitize.sanitize_for_markdown_line(place.join(', '))}" ] : []
     end
 
     def fenced(text, content_limit)

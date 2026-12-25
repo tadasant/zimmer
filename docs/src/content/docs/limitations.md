@@ -10225,9 +10225,9 @@ no trace anywhere in Zimmer, which is exactly the property being worked around.
 An [`mcp_event`](/sessions/triggers/#mcp_event) session errs the other way. It is answered per session
 and reads as "could not be established" unless every event that started it was attributed, so an alert
 bot's event, a mail and a WhatsApp message all leave that gap though nobody on the roster spoke. A Slack
-message edited or deleted before Zimmer reads it back is recorded as edited, or not recorded. One fire
-reads back at most 25 messages, for at most about 30 seconds, and stops at Slack's first failure; the
-rest of a larger burst is not attributed. An event the other delivery path had claimed and then gave
+message edited or deleted before Zimmer reads it back is not recorded. One fire reads back at most 25
+messages, for at most about 30 seconds, and stops at Slack's first failure; `McpEventHumanCaptureRetryJob`
+asks for the rest over the next hour or so, and a message it never gets stays a gap. An event the other delivery path had claimed and then gave
 back is fired without a read-back, so it stays a gap. Sessions an event started before attribution
 shipped stay gaps; nothing is backfilled. A session something else started, into which a re-use trigger
 delivered an event before then, carries no marker and reports none.
@@ -10235,6 +10235,20 @@ delivered an event before then, carries no marker and reports none.
 The check for software posting as a person is Slack's `bot_id` and `app_id`. A tool driving Slack with a
 person's browser session token may leave neither, and would read as the person, on this path and on the
 native one alike. The native Slack path does not check either field.
+
+## A Slack answer counts only in the thread of the DM that asked
+
+[A reply to a session's DM](/operate/reaching-the-operator/#answering-a-dm-in-slack) reaches the session
+only from that DM's thread. A new top-level DM goes to the router, and so does a reply to a question an
+agent posted with a Slack MCP server. The router can pass the words on, but the session then has them
+from an agent and not from the person, so it may ask again.
+
+- **A reply Slack will not return in time goes to the router and stays there.** The late retry records it
+  on the router's session, not on the one that asked, so that one reply never does two things.
+- **An edit made after delivery changes nothing.** The session has the words as first sent.
+- **The native Slack paths record an edited message** that is not a reply to a session's DM.
+- **DMs sent before this shipped are not matched**, because Zimmer did not keep their `ts`.
+- **None of this has run against real Slack.** The tests run the real Slack client against a local server.
 
 ## "In flight" still counts two dormant populations it does not name
 

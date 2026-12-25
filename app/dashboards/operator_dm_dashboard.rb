@@ -8,6 +8,7 @@ class OperatorDmDashboard < Administrate::BaseDashboard
     dedup_key: Field::String,
     status: Field::String,
     error: Field::String,
+    slack_messages: Field::String.with_options(searchable: false),
     attempted_at: Field::DateTime,
     sent_at: Field::DateTime,
     created_at: Field::DateTime,

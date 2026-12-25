@@ -27,6 +27,8 @@ module Mcp
 
         Send one DM, saying what you need, then rest in `needs_input`. Not for progress, finished work, or a PR waiting on the merge gate.
 
+        **How they answer:** the DM asks them to reply in its thread. That reply comes to the session as a message, and is a `here` entry on its human-message record (channel `slack`) once Slack confirms the operator wrote it. A new message outside the thread goes to the router instead. To ask on another session's behalf, pass its `session_id`, and the reply goes to that session.
+
         You cannot choose the recipient. Zimmer sends it to the operator and adds the session's title and link.
 
         **What the answer means:** this waits for Slack. "Sent" means Slack accepted the message, not that it was read. An error means it did not go out: nobody has been told, so do not proceed as if they were. The same message for the same session within an hour is sent once, so a retry is safe.
@@ -68,7 +70,7 @@ module Mcp
       def answer(result, session)
         case result.status
         when "sent"
-          "DM sent to #{result.recipient} on Slack, linking session #{session.id}. Slack accepted it; that does not mean it was read."
+          "DM sent to #{result.recipient} on Slack, linking session #{session.id}. Slack accepted it; that does not mean it was read. #{reply_route(session)}"
         when "duplicate"
           "Already sent: #{result.recipient} was sent this same message for session #{session.id} within the last hour. Nothing was sent again."
         when "unconfirmed"
@@ -76,6 +78,14 @@ module Mcp
                            "because it may have been delivered. #{FALLBACK}"
         else
           raise ToolError, "The DM was NOT sent. Nobody has been told. Reason: #{result.error} #{FALLBACK}"
+        end
+      end
+
+      def reply_route(session)
+        if OperatorDmReplyDelivery.listening?
+          "A reply in the DM's thread will come to session #{session.id} as a message."
+        else
+          "No trigger on this deployment hears Slack DMs, so a reply there will not arrive; the answer has to come through Zimmer."
         end
       end
 

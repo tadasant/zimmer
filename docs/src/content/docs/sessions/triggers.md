@@ -949,7 +949,12 @@ An event from a server named in `MCP_EVENT_SLACK_SERVERS` is read back from Slac
 gives it: the author on the [human-message record](/sessions/hierarchy-and-human-messages/#an-mcp-events-author)
 if the roster maps them, the `slack` turn source, and the `slack_channel_id` / `slack_message_ts` metadata
 that the [outage marker](#when-the-model-is-unreachable-the-outage-marker) and the error reply need. When
-Slack does not, the event still fires, and the session has none of them.
+Slack does not, the event still fires, and the session has none of them (Zimmer keeps asking for the
+[author](/sessions/hierarchy-and-human-messages/#an-mcp-events-author) afterwards).
+
+One kind of Slack message fires nothing: the operator's reply in the thread of a DM a session sent. It
+is delivered [to that session](/operate/reaching-the-operator/#answering-a-dm-in-slack), on this path
+and on the native Slack ones.
 
 #### Webhook delivery
 

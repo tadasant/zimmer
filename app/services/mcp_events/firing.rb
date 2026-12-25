@@ -56,7 +56,7 @@ module McpEvents
 
     # Claim and fire one event, or one group of events (#coalesced_groups). Returns a Session,
     # :folded (queued into the session an earlier event of the same group started), :filtered,
-    # :duplicate, :held, :rolled_back (the condition was edited while the event was in hand),
+    # :duplicate, :answered (delivered to the session whose DM it replies to), :held, :rolled_back (the condition was edited while the event was in hand),
     # :failed, or SlackPassive::OUTCOME (below).
     #
     # A group fires ONE session: its first unclaimed event is the head the template renders, and the
@@ -94,7 +94,9 @@ module McpEvents
       slack_messages = read_slack_messages(condition, keyed)
       # The Slack fast route (SlackFastRoute) may ask a model, so it decides out here too. One message
       # at a time: a burst is left to the router.
-      fast_route = prepare_fast_route(condition, occurrences.first, slack_messages) if occurrences.one?
+      # The operator's replies to DMs sessions sent them, which go to those sessions and no router.
+      answers = slack_messages.transform_values { |message| OperatorDmReplyDelivery.prepare(message) }.compact
+      fast_route = prepare_fast_route(condition, occurrences.first, slack_messages) if occurrences.one? && answers.empty?
       ActiveRecord::Base.transaction do
         # Re-read the row under a lock: an edit that landed while the event was in hand must not be
         # written over, and one that changed the subscription makes the event moot.
@@ -114,6 +116,14 @@ module McpEvents
           next
         end
         fresh = keyed.values_at(*keyed.keys.select { |key| won.include?(key) })
+
+        answered = deliver_answers!(condition, keyed.slice(*won), answers)
+        won -= answered
+        if won.empty?
+          outcome = :answered
+          next
+        end
+        fresh -= keyed.values_at(*answered)
 
         if group_key
           group = open_group(condition, group_key, anchor_ts(fresh.first), window)
@@ -146,17 +156,30 @@ module McpEvents
         end
       end
 
-      acknowledge(condition, fresh, slack_messages) if outcome.is_a?(Session) || %i[folded held].include?(outcome)
+      acknowledge(condition, fresh, slack_messages) if outcome.is_a?(Session) || %i[folded held answered].include?(outcome)
 
       unless outcome == :duplicate
-        extra = won.length > 1 ? " (+#{won.length - 1} coalesced)" : ""
-        Rails.logger.info "[#{log_tag}] Condition #{condition.id}: event #{won.first}#{extra} #{describe(outcome)}"
+        extra = fresh.length > 1 ? " (+#{fresh.length - 1} coalesced)" : ""
+        Rails.logger.info "[#{log_tag}] Condition #{condition.id}: event #{won.first || fresh.first&.event_id}#{extra} #{describe(outcome)}"
       end
       outcome
     rescue => e
       # One event's failure — a spawn that raised — is that event's, and the poll retries it.
       report(condition, e, source: log_tag)
       :failed
+    end
+
+    # Deliver each claimed event that answers a session's DM to that session, and point its claim
+    # there. Returns the keys of the ones delivered, now or by another trigger before.
+    def deliver_answers!(condition, claimed, answers)
+      claimed.filter_map do |key, occurrence|
+        answer = answers[occurrence.event_id]
+        session = OperatorDmReplyDelivery.deliver!(answer, condition: condition) if answer
+        next if session.nil?
+
+        TriggerEventClaim.attach_session!(condition, [ key ], session)
+        key
+      end
     end
 
     # The condition's opt-in reaction (SlackAcknowledgementJob) on each Slack message Slack
@@ -182,7 +205,9 @@ module McpEvents
     # did not establish one. Only Slack's own answer is used (SlackMessage), never the payload's text.
     def prepare_fast_route(condition, occurrence, slack_messages)
       message = slack_messages[occurrence.event_id]
-      return nil if message.nil?
+      # An edited message is nobody's on the record (SlackMessage#attributable_author_id), and a
+      # delivery records its author.
+      return nil if message.nil? || message.edited?
 
       author = User.for_slack_user_id(message.author_id) if message.author_id
       SlackFastRoute.prepare(
@@ -362,6 +387,7 @@ module McpEvents
       case outcome
       when Session then "fired session #{outcome.id}"
       when :folded then "folded into the session its burst already started"
+      when :answered then "delivered to the session whose operator DM it answers"
       when :held then "not fired yet (burst control, a pending session, or a busy reused session); the poll retries it"
       when :rolled_back then "rolled back (the condition was edited while the event was in hand)"
       when :filtered then "filtered out by payload_filters"

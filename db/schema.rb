@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_225500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_060000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1258,6 +1258,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_225500) do
     t.index ["key"], name: "index_operating_cost_vendors_on_key", unique: true
   end
 
+  create_table "operator_dm_replies", force: :cascade do |t|
+    t.bigint "operator_dm_id", null: false
+    t.bigint "session_id", null: false
+    t.string "channel_id", null: false
+    t.string "message_ts", null: false
+    t.datetime "created_at", null: false
+    t.index ["channel_id", "message_ts"], name: "index_operator_dm_replies_on_channel_id_and_message_ts", unique: true
+    t.index ["operator_dm_id"], name: "index_operator_dm_replies_on_operator_dm_id"
+    t.index ["session_id"], name: "index_operator_dm_replies_on_session_id"
+  end
+
   create_table "operator_dms", force: :cascade do |t|
     t.bigint "session_id"
     t.string "kind", null: false
@@ -1268,9 +1279,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_225500) do
     t.datetime "sent_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "slack_messages", default: [], null: false, array: true
     t.index ["attempted_at"], name: "index_operator_dms_on_attempted_at"
     t.index ["dedup_key"], name: "index_operator_dms_on_dedup_key", unique: true
     t.index ["session_id"], name: "index_operator_dms_on_session_id"
+    t.index ["slack_messages"], name: "index_operator_dms_on_slack_messages", using: :gin
   end
 
   create_table "outcome_analyses", force: :cascade do |t|
@@ -2119,6 +2132,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_225500) do
   add_foreign_key "operating_cost_monthly_allocations", "operating_cost_functionalities", column: "functionality_id", on_delete: :nullify
   add_foreign_key "operating_cost_observations", "operating_cost_accounts", column: "account_id", on_delete: :cascade
   add_foreign_key "operating_cost_subscriptions", "operating_cost_accounts", column: "account_id", on_delete: :cascade
+  add_foreign_key "operator_dm_replies", "operator_dms", on_delete: :cascade
+  add_foreign_key "operator_dm_replies", "sessions", on_delete: :cascade
   add_foreign_key "operator_dms", "sessions", on_delete: :cascade
   add_foreign_key "outcome_analyses", "sessions", column: "analyzer_session_id", on_delete: :nullify
   add_foreign_key "outcome_analyses", "sessions", on_delete: :cascade

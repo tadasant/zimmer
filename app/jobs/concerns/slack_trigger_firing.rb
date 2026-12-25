@@ -742,8 +742,12 @@ module SlackTriggerFiring
   # see what the previous one committed: a burst's second message finds the first one's session
   # to fold into, and skip_if_pending_session sees a session another delivery just spawned.
   #
-  # Returns the session fired, :folded, or nil (claimed already, or nothing spawned).
+  # A reply to a DM a session sent the operator goes to that session instead (#answers_operator_dm?).
+  #
+  # Returns the session fired, :folded, :answered, or nil (claimed already, or nothing spawned).
   def deliver_slack_message(condition, message, channel_id:, dm:, via:, extra_metadata: {})
+    return :answered if answers_operator_dm?(condition, message, channel_id: channel_id, dm: dm, via: via)
+
     trigger = condition.trigger
     window = trigger.effective_coalesce_window_seconds
     group_key = coalescing_group_key(message, channel_id) if window.positive?
@@ -781,6 +785,41 @@ module SlackTriggerFiring
         extra_metadata: extra_metadata)
     end
     outcome
+  end
+
+  # Deliver +message+ to the session whose `send_operator_dm` it answers, and say whether that
+  # settled it (OperatorDmReplyDelivery). Slack is asked for the message again: neither a webhook's
+  # event nor the poller's copy is what an approval is recorded from. False leaves the message to be
+  # fired as any other, which is also what a failure here does.
+  def answers_operator_dm?(condition, message, channel_id:, dm:, via:)
+    return false unless dm && slack_reply?(message) && OperatorDm.asked_in(channel_id, message.thread_ts)
+
+    answer = OperatorDmReplyDelivery.prepare(
+      McpEvents::SlackMessage.read_back(channel_id, message.ts, thread_ts: message.thread_ts, delays: McpEvents::SlackMessage::RETRY_DELAYS)
+    )
+    return false if answer.nil?
+
+    key = TriggerEventClaim.slack_event_key(channel_id, message.ts)
+    claim_via = via == "poll" && !Webhooks::Source.slack.webhook_enabled? ? "poll_record" : via
+    session = nil
+    ActiveRecord::Base.transaction do
+      if TriggerEventClaim.claim!(condition, [ key ], via: claim_via).empty?
+        # Seen before by this condition: settled if it was delivered, and otherwise already fired.
+        session = OperatorDmReply.find_by(channel_id: channel_id, message_ts: message.ts)&.session
+        next
+      end
+
+      session = OperatorDmReplyDelivery.deliver!(answer, condition: condition)
+      raise ActiveRecord::Rollback if session.nil?
+
+      TriggerEventClaim.attach_session!(condition, [ key ], session)
+    end
+    acknowledge_slack_messages(condition, [ message ], channel_id: channel_id) if session
+    session.present?
+  rescue => e
+    Rails.logger.warn "#{slack_log_tag} Could not deliver #{channel_id}/#{message.ts} as a reply to an operator DM: " \
+                      "#{e.class}: #{e.message} — routing it instead"
+    false
   end
 
   # Queue +message+ into +session+ as a note naming it, the way the poller names a folded message

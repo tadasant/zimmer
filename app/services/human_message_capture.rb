@@ -22,6 +22,10 @@
 #       → the same, for a message read back from Slack with Zimmer's own token
 #         (McpEvents::SlackMessage). Never from the event's payload, so every
 #         other event — mail, WhatsApp, any other server's — records nothing.
+#         McpEventHumanCaptureRetryJob does the same later, for one Slack had not returned.
+#   * OperatorDmReplyDelivery (the operator's reply in the thread of a session's DM)
+#       → the same read from Slack, on the session that sent the DM. The author
+#         must also be User.admin, whom the DM was sent to.
 #   * Api::V1::QuickRouterController (the browser extension)
 #       → User.admin, the same way as the web UI. It is an API controller, but
 #         the credential it takes is not the fleet's: a `quick_router` ApiKey is

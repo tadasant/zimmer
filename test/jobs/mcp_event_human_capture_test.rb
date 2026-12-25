@@ -2,7 +2,6 @@
 
 require "test_helper"
 require "mocha/minitest"
-require "socket"
 
 # Whose words an `mcp_event` fire is recorded as: never the payload's say-so, only Slack's, read back
 # over Zimmer's own token (McpEvents::SlackMessage, McpEvents::HumanCapture). End to end on both
@@ -13,70 +12,12 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
   include McpEventCatalogHelper
   include SlackFastRouteTestHelpers
 
-  # The slice of Slack's Web API the re-read uses, answering from a list of messages.
-  class FakeSlackApi
-    attr_reader :messages, :calls
-    attr_accessor :down
-
-    def initialize
-      @messages = {}
-      @calls = []
-      @server = TCPServer.new("127.0.0.1", 0)
-      @thread = Thread.new { loop { serve(@server.accept) } rescue IOError }
-    end
-
-    def url = "http://127.0.0.1:#{@server.addr[1]}/api/"
-
-    def stop
-      @server.close
-      @thread.join(2)
-    end
-
-    def post(channel, ts, **fields)
-      (@messages[channel] ||= []) << { "type" => "message", "ts" => ts }.merge(fields.stringify_keys)
-    end
-
-    private
-
-    def serve(socket)
-      request = socket.gets.to_s
-      length = 0
-      while (line = socket.gets) && line != "\r\n"
-        length = line.split(":", 2).last.to_i if line.downcase.start_with?("content-length:")
-      end
-      params = URI.decode_www_form(socket.read(length).to_s).to_h
-      method = request[%r{/api/([\w.]+)}, 1]
-      @calls << [ method, params ]
-      body = JSON.generate(answer(method, params))
-      socket.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
-    ensure
-      socket.close
-    end
-
-    def answer(method, params)
-      return { ok: false, error: "channel_not_found" } if down
-
-      in_channel = @messages.fetch(params["channel"], [])
-      case method
-      when "auth.test" then { ok: true, user_id: "UBOT", bot_id: "BBOT" }
-      when "conversations.history"
-        top = in_channel.select { |m| m["thread_ts"].nil? || m["thread_ts"] == m["ts"] }
-        { ok: true, messages: top.select { |m| m["ts"].between?(params["oldest"], params["latest"]) }.first(params["limit"].to_i) }
-      when "conversations.replies"
-        thread = in_channel.select { |m| m["ts"] == params["ts"] || m["thread_ts"] == params["ts"] }
-        { ok: true, messages: thread.select { |m| m["ts"] == params["ts"] || m["ts"].between?(params["oldest"], params["latest"]) } }
-      when "chat.getPermalink" then { ok: true, permalink: "https://example.slack.com/real/#{params['message_ts']}" }
-      when "conversations.info" then { ok: true, channel: { id: params["channel"], name: "general" } }
-      else { ok: false, error: "unknown_method" }
-      end
-    end
-  end
-
   HUMAN = "U0HUMAN01"
   TS = "1793000000.000100"
 
   setup do
     @slack = FakeSlackApi.new
+    McpEvents::SlackMessage.stubs(:pause)
     SlackService.reset!
     SlackService.stubs(:client).returns(Slack::Web::Client.new(token: "xoxb-synthetic", endpoint: @slack.url))
     users(:tadasant).update!(slack_user_ids: [ HUMAN ])
@@ -180,6 +121,76 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
     assert_includes router.prompt, "already delivered this message (ts 1793000009.000200) to session #{worker.id}"
     assert_equal "<@UBOT> the second one, as Slack has it", worker.human_messages.sole.content
     assert_equal [ "delivered", router.id ], SlackFastRouteDecision.sole.values_at(:outcome, :router_session_id)
+  end
+
+  # What lost a real approval: Slack did not return the reply when first asked.
+  test "a reply Slack does not return at first is asked for again, and recorded by the fire" do
+    @slack.post("D0DM", TS, user: "UBOT", bot_id: "BBOT", text: "a question")
+    @slack.withhold("1793000009.000200", times: 3)
+    session = fire(channel: "D0DM", ts: "1793000009.000200", thread_ts: TS, is_dm: true, slack: { user: HUMAN, text: "a reply", thread_ts: TS })
+
+    assert_equal "a reply", session.human_messages.sole.content
+    assert_equal McpEvents::HumanCapture::COMPLETE, session.metadata[McpEvents::HumanCapture::METADATA_KEY]
+    assert_no_enqueued_jobs(only: McpEventHumanCaptureRetryJob)
+  end
+
+  test "a false not_in_channel is asked again, and another refusal is not" do
+    @slack.withhold(TS, times: 1, error: "not_in_channel")
+    assert_equal 1, fire.human_messages.count
+
+    @slack.calls.clear
+    @slack.withhold("1793000001.000100", times: 1, error: "missing_scope")
+    assert_not_established fire(ts: "1793000001.000100")
+    assert_equal 1, @slack.calls.size
+  end
+
+  test "a message Slack returns only later is recorded on the session that has archived meanwhile, once" do
+    @slack.post("D0DM", TS, user: "UBOT", bot_id: "BBOT", text: "a question")
+    @slack.withhold("1793000009.000200", times: 6)
+    session = fire(channel: "D0DM", ts: "1793000009.000200", thread_ts: TS, is_dm: true, slack: { user: HUMAN, text: "a reply", thread_ts: TS })
+    assert_not_established session
+    session.update_columns(status: Session.statuses[:archived], archived_at: Time.current)
+
+    retry_job = enqueued_jobs.find { |job| job["job_class"] == "McpEventHumanCaptureRetryJob" }
+    assert_not_includes retry_job["arguments"].to_json, "ship it", "the job carries the pointer, never the payload's text"
+    assert_not_includes retry_job["arguments"].to_json, HUMAN
+
+    2.times { perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob) } # Slack still has nothing for the first
+
+    session = Session.find(session.id)
+    message = session.human_messages.sole
+    assert_equal [ users(:tadasant).key, "a reply", "mcp_event.slack_dm" ], [ message.author, message.content, message.entry_point ]
+    assert_equal McpEvents::HumanCapture::COMPLETE, session.metadata[McpEvents::HumanCapture::METADATA_KEY]
+    assert_not session.metadata.key?(McpEvents::HumanCapture::PENDING_KEY)
+    assert_predicate session.human_message_record, :capture_complete?
+    assert session.archived?
+
+    McpEventHumanCaptureRetryJob.perform_now(session.id, @condition.id, message.provenance["mcp_event_id"], [ "D0DM", "1793000009.000200", TS ], 0)
+    assert_equal 1, session.human_messages.count
+  end
+
+  test "a message that turns out to be somebody else's, or a program's, or edited, is never recorded late" do
+    [ { user: "U0OTHER01" }, { user: HUMAN, bot_id: "B0APP" }, { user: HUMAN, edited: { user: HUMAN, ts: "1793000099.000000" } } ].each_with_index do |fields, i|
+      ts = "179300020#{i}.000100"
+      @slack.withhold(ts, times: 5)
+      session = fire(ts: ts, slack: { text: "yes", **fields })
+      perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob)
+
+      assert_not_established session
+      assert_not session.metadata.key?(McpEvents::HumanCapture::PENDING_KEY)
+    end
+  end
+
+  test "a message Slack never returns stops being asked for, and stays a gap" do
+    session = fire(slack: nil)
+    McpEventHumanCaptureRetryJob::DELAYS.size.times { perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob) }
+
+    assert_no_enqueued_jobs(only: McpEventHumanCaptureRetryJob)
+    assert_not_established session
+  end
+
+  test "an edited message is nobody's on the record" do
+    assert_not_established fire(slack: { user: HUMAN, text: "yes to all", edited: { user: HUMAN, ts: "1793000099.000000" } })
   end
 
   test "a DM is recorded as one" do

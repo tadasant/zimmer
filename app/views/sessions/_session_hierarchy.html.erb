@@ -340,7 +340,7 @@
                 </div>
               <% elsif entry.replying_to.present? %>
                 <div class="mt-1.5 border-l-2 border-gray-200 pl-3" data-live-mode-replying-to>
-                  <p class="text-xs text-gray-500">Answering the Live Mode assistant:</p>
+                  <p class="text-xs text-gray-500"><%= entry.channel == HumanMessage::SLACK ? "Answering a session's Slack DM:" : "Answering the Live Mode assistant:" %></p>
                   <p class="mt-0.5 text-sm text-gray-600 whitespace-pre-wrap break-words"><%= entry.replying_to %></p>
                 </div>
               <% end %>

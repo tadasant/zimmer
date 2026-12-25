@@ -35,6 +35,12 @@ module McpEvents
     MAX_READS = 25
     READ_BUDGET = 30.seconds
 
+    # Seconds between asks for one message. An event can arrive within a second of the message, and
+    # Slack sometimes does not return it yet (or answers one of RETRIED_CODES for a conversation the
+    # bot is in). A burst is asked about once each; McpEventHumanCaptureRetryJob takes what is left.
+    RETRY_DELAYS = [ 0.5, 1, 2, 4 ].freeze
+    RETRIED_CODES = %w[not_in_channel channel_not_found thread_not_found message_not_found].freeze
+
     class << self
       # What Slack says of each of +occurrences+, by event id, nil for one it did not establish.
       # Stops at the limits above, and once a read fails: a Slack that is down or rate limiting is
@@ -44,14 +50,28 @@ module McpEvents
       def read_all(condition, occurrences)
         deadline = monotonic_now + READ_BUDGET.to_i
         channel_names = {}
+        delays = occurrences.one? ? RETRY_DELAYS : []
         occurrences.first(MAX_READS).each_with_object({}) do |occurrence, found|
           break found if monotonic_now > deadline
 
-          found[occurrence.event_id] = read!(condition, occurrence, channel_names)
+          found[occurrence.event_id] = read!(condition, occurrence, channel_names, delays)
         rescue => e
           Rails.logger.warn "[McpEvents::SlackMessage] Could not read back #{occurrence.event_id} from Slack: #{e.class}: #{e.message}"
           break found
         end
+      end
+
+      # The message +ts+ in +channel_id+ as Slack has it, or nil when Slack does not return it.
+      # Asks again after each of +delays+. Raises SlackService::SlackError when Slack cannot be asked.
+      def read_back(channel_id, ts, thread_ts: nil, delays: [], channel_names: {})
+        raw = fetch(channel_id, ts, thread_ts, delays)
+        raw && new(channel_id: channel_id, raw: raw).tap { |message| message.resolve_labels(channel_names) }
+      end
+
+      # Whether +occurrence+ points at a message this may ask Slack about. When it does and #read_all
+      # has nothing for it, Slack did not answer: the author is unknown so far, not unknowable.
+      def readable?(condition, occurrence)
+        source?(condition.mcp_event_server, condition.mcp_event_name) && pointer(occurrence).present?
       end
 
       def servers
@@ -71,15 +91,31 @@ module McpEvents
       private
 
       # Makes Slack API calls, so it is only ever called outside a transaction.
-      def read!(condition, occurrence, channel_names)
+      def read!(condition, occurrence, channel_names, delays)
         return nil unless source?(condition.mcp_event_server, condition.mcp_event_name)
 
         channel_id, ts, thread_ts = pointer(occurrence)
         return nil if channel_id.nil?
 
-        raw = SlackService.get_message(channel_id, ts, thread_ts: thread_ts)
-        raw && new(channel_id: channel_id, raw: raw).tap { |message| message.resolve_labels(channel_names) }
+        read_back(channel_id, ts, thread_ts: thread_ts, delays: delays, channel_names: channel_names)
       end
+
+      def fetch(channel_id, ts, thread_ts, delays)
+        [ 0, *delays ].each_with_index do |delay, attempt|
+          pause(delay) if delay.positive?
+          raw = SlackService.get_message(channel_id, ts, thread_ts: thread_ts)
+          return raw if raw
+
+          Rails.logger.warn "[McpEvents::SlackMessage] Slack did not return #{channel_id}/#{ts} (attempt #{attempt + 1})"
+        rescue SlackService::ApiError => e
+          raise if attempt == delays.size || !RETRIED_CODES.include?(e.code.to_s)
+
+          Rails.logger.warn "[McpEvents::SlackMessage] Slack answered #{e.code} for #{channel_id}/#{ts} (attempt #{attempt + 1})"
+        end
+        nil
+      end
+
+      def pause(seconds) = sleep(seconds)
 
       def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
@@ -111,6 +147,8 @@ module McpEvents
     def thread_ts = @raw.thread_ts.presence&.to_s
     def text = @raw.text.to_s
     def dm? = channel_id.start_with?("D")
+    def reply? = thread_ts.present? && thread_ts != ts
+    def edited? = @raw.edited.present?
 
     # The Slack user ID of a PERSON who typed this, or nil. A message posted through an app carries
     # the app's `bot_id`, and one posted with a person's own user token carries that person in
@@ -121,6 +159,10 @@ module McpEvents
 
       @raw.user.presence
     end
+
+    # The same person, when these are also the words they sent. An edited message's are not: what is
+    # read back is the later text, under the first one's timestamp. So it is nobody's on the record.
+    def attributable_author_id = edited? ? nil : author_id
 
     def occurred_at = Time.zone.at(ts.to_r)
 

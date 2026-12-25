@@ -1948,7 +1948,10 @@ class SlackTriggerPollerJob < ApplicationJob
     end
     return if relevant_ts.blank?
 
-    fire_slack_event(condition, message, channel_id: channel_id, dm: dm, via: "poll", folded: folded)
+    routed = [ message, *folded ].reject { |each| answers_operator_dm?(condition, each, channel_id: channel_id, dm: dm, via: "poll") }
+    return if routed.empty?
+
+    fire_slack_event(condition, routed.first, channel_id: channel_id, dm: dm, via: "poll", folded: routed.drop(1))
   # Deliberately NOT #note_unit_failure: this rescue keeps its ERROR even for a
   # transient Slack failure, because unlike the fetch-side rescues it is past the
   # point of no return. Every caller advances its cursor to the newest message it

@@ -957,7 +957,9 @@ per card:
   the Live Mode assistant line the person's words answered, and `confirmed_pr_url` and `read_back`
   are set on a voice Merge sign-off (`entry_point` `live_mode.authorize_merge`): the PR Zimmer named
   and the question it composed (`read_back` is null when the person had already said yes to the PR the
-  conversation had open). All three are null otherwise.
+  conversation had open). All three are null otherwise, except that on an operator's reply to a session's
+  Slack DM (`entry_point` `slack.operator_dm_reply`) `replying_to` is that DM's text. `slack_permalink`
+  links a `slack` message, and is null when Slack gave none.
 - `human_message_capture_gaps` — the input channels this hierarchy came in through that capture
   cannot write for, each with `channel`, `channel_label`, `genesis`, `session_ids`, `reason` and
   `remedy`. Normally empty.
