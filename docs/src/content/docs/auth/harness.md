@@ -1729,7 +1729,7 @@ a refresh burned the latter to learn nothing about the former.
 
 ### The screen-scrape is only as stable as the CLI's output
 
-The Claude CLI self-updates on the worker — `ClaudeCodeUpdateJob` runs `claude update` daily — so
+The Claude CLI moves on the worker without a deploy — `ClaudeCodeUpdateJob` follows the stable channel daily — so
 its output can change with no Zimmer deploy, and when it does, the flow breaks in production while
 every driver test stays green, because those tests assert against a *captured* buffer. (Codex is
 pinned in the image and moves only on a deploy, which makes the same drift visible in a diff.) That

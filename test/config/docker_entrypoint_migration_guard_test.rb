@@ -53,9 +53,8 @@ class DockerEntrypointMigrationGuardTest < ActiveSupport::TestCase
   private
 
   # Stubs `id` so the entrypoint takes the non-root path whatever uid runs the
-  # suite, and `claude` so its background `claude update` is a no-op. It runs
-  # from an empty directory, so the playwright install it would background is
-  # skipped too. LD_PRELOAD is set (empty) so it does not go looking for jemalloc.
+  # suite. It runs from an empty directory, so the installs it would background
+  # are skipped. LD_PRELOAD is set (empty) so it does not go looking for jemalloc.
   def run_entrypoint(*migrations)
     Dir.mktmpdir do |dir|
       migrate = File.join(dir, "migrate")
@@ -65,7 +64,6 @@ class DockerEntrypointMigrationGuardTest < ActiveSupport::TestCase
       migrations.each { |name| FileUtils.touch(File.join(migrate, name)) }
 
       write_stub stubs, "id", 'if [ "$1" = "-u" ]; then echo 1000; else exit 0; fi'
-      write_stub stubs, "claude", "exit 0"
 
       env = {
         "PATH" => "#{stubs}:#{ENV.fetch("PATH")}",

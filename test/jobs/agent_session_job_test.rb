@@ -10150,6 +10150,35 @@ class AgentSessionJobTest < ActiveJob::TestCase
   # `<unavailable-mcp-servers>` block on every subsequent prompt — as having had its
   # credentials rejected.
 
+  test "check_and_handle_mcp_failure leaves out a server with no version old enough, without retrying" do
+    @session.update!(
+      status: :running,
+      metadata: {},
+      custom_metadata: {
+        "should_fail_session" => true,
+        "mcp_failed_servers" => [ {
+          "name" => "good-eggs", "status" => "failed",
+          "error" => "Server stderr: npm error code ETARGET npm error notarget No matching version found for " \
+                     "good-eggs-mcp@1.2.3 with a date before 12/16/2026, 12:00:00 AM. | Connection closed"
+        } ],
+        "mcp_failure_reason" => "MCP server(s) failed to connect: good-eggs"
+      }
+    )
+    job = AgentSessionJob.new
+    job.process_manager = MockProcessManager.new
+    job.broadcast_service = BroadcastService.new
+    log_buffer = LogBuffer.new(@session)
+
+    job.send(:check_and_handle_mcp_failure, @session, 12345, log_buffer)
+    log_buffer.flush
+
+    @session.reload
+    assert_equal ReleaseCutoff.explanation, @session.metadata["mcp_degraded_servers"].sole["reason"]
+    assert_not_equal "mcp_retry", @session.metadata["paused_by"]
+    assert_match(/'good-eggs' cannot start: no version that fits/, @session.logs.pluck(:content).join("\n"))
+    assert_includes job.send(:build_degraded_mcp_block, @session), "good-eggs — no version that fits"
+  end
+
   test "check_and_handle_mcp_failure degrades only the server whose credentials were rejected and retries the one that co-failed" do
     # The concrete case from #689: one server whose stderr says "Invalid API key",
     # one that hit ERR_UNSUPPORTED_DIR_IMPORT from a corrupt npx cache.

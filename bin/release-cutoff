@@ -1,0 +1,9 @@
+#!/bin/bash
+# Print the newest publish date Zimmer installs a floating package version from, for
+# npm's `before` and uv's `exclude-newer`. The shell half of app/services/release_cutoff.rb.
+#
+#   export NPM_CONFIG_BEFORE="$(bin/release-cutoff)"
+set -euo pipefail
+days="${ZIMMER_RELEASE_AGE_DAYS:-7}"
+[[ "$days" =~ ^[0-9]+$ ]] || days=7
+exec date -u -d "$days days ago" +%Y-%m-%dT%H:%M:%SZ

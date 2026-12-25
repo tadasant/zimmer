@@ -6,15 +6,15 @@ name: Build base image
 # THIS IS NOT THE PATH A Dockerfile.base CHANGE TAKES TO PRODUCTION, and reading it
 # as though it were has cost a false alarm (#862). `release-image.yml`
 # content-addresses the base on every push to main: it hashes Dockerfile.base,
-# Gemfile, Gemfile.lock, mcp.json, bin/preinstall-mcp-packages and config/pi-extensions,
+# Gemfile, Gemfile.lock, mcp.json, config/pi-extensions and the scripts it runs,
 # and builds and pushes `zimmer-base:content-<key>` itself whenever that exact declaration has never
-# been published. A change to any of those six inputs rebuilds the base on the merge
+# been published. A change to any of those inputs rebuilds the base on the merge
 # that lands it, with nobody dispatching anything.
 #
 # This workflow covers the half release-image cannot see: fixes that move no repo
 # input, and therefore no content key — security updates in `ruby:<RUBY_VERSION>-slim` and the
-# apt packages above it, and the unpinned installers Dockerfile.base runs
-# (`claude.ai/install.sh`, `fly.io/install.sh`). Hence the monthly cron.
+# apt packages above it, and what floats: Claude Code, and npm packages under a pinned one.
+# Hence the monthly cron.
 on:
   workflow_dispatch: {}
   schedule:
@@ -80,13 +80,13 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
-          # The same six inputs, hashed the same way, as release-image.yml's "Resolve
+          # The same inputs, hashed the same way, as release-image.yml's "Resolve
           # base image" step — build_base_image_workflow_test pins the two together,
           # because they have to agree for this workflow to reach production at all.
           # release-image builds the app FROM `content-<key>` and reuses that tag for as
           # long as it exists, so a refresh published under any other name is one the app
           # image never picks up.
-          BASE_KEY=$(git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions |
+          BASE_KEY=$(git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions bin/release-cutoff bin/install-claude-code config/claude_code |
             sha256sum | cut -c1-20)
 
           # Everything is built and pushed to this scratch tag first. It is mutable, it is

@@ -119,7 +119,7 @@ From `config.good_job.cron`:
 | hourly :35 | `GithubTriggerHealthCheckJob` | Detect GitHub trigger conditions that silently stopped keeping up — the per-condition freshness half of [the poller monitor](#trigger-poll-liveness-and-freshness); one search per enabled condition per run (production and staging only) |
 | hourly :40 | `LiveCloneIntegrityJob` | Report, at `.error`, any live session whose clone directory has been deleted or stripped underneath it — see below |
 | hourly :45 | `SlackTriggerHealthCheckJob` | Detect Slack feeds that silently stopped firing — the per-condition freshness half for Slack |
-| daily 06:00 | `ClaudeCodeUpdateJob` | Update the Claude Code CLI to the latest version |
+| daily 06:00 | `ClaudeCodeUpdateJob` | Run `bin/install-claude-code`: the stable channel unless told otherwise. See [Which Claude Code version runs](/operate/deploying/#which-claude-code-version-runs) |
 | daily 08:00 | `MangledCloneReportJob` | One line saying how many clones the archive-side mass-deletion guard defused in the last day — see below |
 | daily 15:10 | `WorkBacklogDecisionDigestJob` | Push the [decisions the work backlog is waiting on](/operate/work-backlog/#the-decision-digest) to their owner, and renew the holds that reached a device. Daily so a new hold is delivered within a day and a failed delivery is retried, though a decision is only re-sent every 7 days. A push that reaches no device logs an ERROR and renews nothing, so the holds lapse and page. |
 | — | `ZombieReaperJob`, `EmptyTrashJob`, `DockerCleanupJob`, `OrphanCloneFilesystemCleanupJob`, `OrphanTranscriptDirectoryCleanupJob`, `SystemHealthMonitorJob`, `CertExpiryMonitorJob`, `EgressHealthCheckJob` | cleanup and monitoring |
@@ -1609,7 +1609,7 @@ probe "can spuriously fail" under 32 parallel workers. Both are `ENV`-overridabl
 | --- | --- |
 | `AirPrepareService::AIR_VERSION_PROBE_TIMEOUT_SECONDS` — `air --version` | 10s |
 | `DockerComposeCleanupService::COMPOSE_DOWN_TIMEOUT` — `docker compose down -v --remove-orphans` | 120s |
-| `ClaudeCodeUpdateJob::UPDATE_TIMEOUT` — `claude update` | 120s |
+| `ClaudeCodeUpdateJob::UPDATE_TIMEOUT` — `bin/install-claude-code` | 600s |
 | `ClaudeCodeUpdateJob::VERSION_TIMEOUT` — `claude --version` | 30s |
 | `CliStatusService::VERSION_TIMEOUT` — each configured `check_version` command | 10s |
 | `CodexRuntimeAdapter::VERSION_TIMEOUT` — `codex --version` | 10s |

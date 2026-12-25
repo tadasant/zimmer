@@ -4,8 +4,8 @@ require "test_helper"
 require "yaml"
 
 # `build-base-image.yml` refreshes everything Dockerfile.base pulls in that the
-# repository does not pin: the base OS, apt, and the two `curl | sh` installers.
-# `release-image.yml` owns the other half — it content-addresses the six repo inputs
+# repository does not pin: the base OS, apt, Claude Code, and floating npm dependencies.
+# `release-image.yml` owns the other half — it content-addresses the repo inputs
 # and rebuilds the base itself on the merge that changes one of them.
 #
 # Two failures are guarded here, and both look green while doing damage. A refresh that
@@ -18,7 +18,7 @@ class BuildBaseImageWorkflowTest < ActiveSupport::TestCase
   BASE_WORKFLOW = Rails.root.join(".github/workflows/build-base-image.yml")
   RELEASE_WORKFLOW = Rails.root.join(".github/workflows/release-image.yml")
   DOCKERFILE_BASE = Rails.root.join("Dockerfile.base")
-  BASE_INPUTS = "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions"
+  BASE_INPUTS = "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions bin/release-cutoff bin/install-claude-code config/claude_code"
 
   def base_steps
     YAML.load_file(BASE_WORKFLOW, aliases: true).dig("jobs", "build-base", "steps")
@@ -54,7 +54,7 @@ class BuildBaseImageWorkflowTest < ActiveSupport::TestCase
     [ BASE_WORKFLOW, RELEASE_WORKFLOW ].each do |path|
       body = path.read
       assert_includes body, BASE_INPUTS,
-        "#{path.basename}: must hash exactly the six repo inputs Dockerfile.base consumes"
+        "#{path.basename}: must hash exactly the repo inputs Dockerfile.base consumes"
       assert_includes body, "sha256sum | cut -c1-20",
         "#{path.basename}: must truncate the digest the same way, or the two keys never match"
       assert_includes body, "zimmer-base:content-",

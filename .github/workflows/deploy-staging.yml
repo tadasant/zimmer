@@ -665,6 +665,10 @@ jobs:
           # Agent roots whose sessions get no built-in tools, from a repository variable.
           # Unset renders nothing.
           ZIMMER_NO_BUILTIN_TOOLS_ROOTS: ${{ vars.STAGING_NO_BUILTIN_TOOLS_ROOTS }}
+          # Which Claude Code release and how old a package version, from repository
+          # variables. Unset means `stable` and seven days.
+          ZIMMER_CLAUDE_CODE_VERSION: ${{ vars.STAGING_CLAUDE_CODE_VERSION }}
+          ZIMMER_RELEASE_AGE_DAYS: ${{ vars.STAGING_RELEASE_AGE_DAYS }}
           # Secrets outside the clone: empty (the default) renders nothing, so the
           # config is exactly what it was without the switch.
           ZIMMER_SECRETS_OUTSIDE_CLONE: ${{ inputs.secrets_outside_clone == 'on' && '1' || '' }}

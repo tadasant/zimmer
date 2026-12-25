@@ -1441,16 +1441,16 @@ the sharp edge is real for anyone who "helpfully" adds the `/0` back to a deploy
 sweeps every `config/deploy*.yml` along with `.env.example`, `.agent-containers/.env.dev` and the value
 CI exports. ([#20](https://github.com/tadasant/zimmer/issues/20))
 
-### `claude update` still runs in the background at boot — the spawn path just waits for it now
+### The Claude Code installer still runs in the background at boot — the spawn path just waits for it now
 
-`bin/docker-entrypoint` backgrounds `claude update` and the Playwright browser install, because
+`bin/docker-entrypoint` backgrounds `bin/install-claude-code` and the Playwright browser install, because
 running them in the foreground would hold Rails behind a 30s+ network operation until Kamal's
 health check gave up. It now writes a readiness marker when that block finishes, and the spawn
 path [waits on it](/sessions/spawning/#the-boot-tasks-readiness-gate) before launching a CLI.
 
 What is left is the deliberate escape hatch. The wait is bounded by
 `ZIMMER_BOOT_TASKS_TIMEOUT_SECONDS` (default 120, measured from process start), so if
-`claude update` hangs, sessions spawn against whatever CLI is on disk rather than deadlocking the
+the installer hangs, sessions spawn against whatever CLI is on disk rather than deadlocking the
 worker. That case is loud — a warning in the session's own log and in the process log — but it is
 still a session running on the previous deploy's CLI. Recovery respawns driven by
 `ProcessLifecycleManager#handle_exit` (SIGTERM retry, context-length compaction) do not re-check
@@ -4879,7 +4879,7 @@ There is no global or agent-root default for it. A session that names no level r
 own default, and the only way to change that is per session — at spawn, or with `change_effort`.
 
 The levels and defaults are a copy of the model table in Claude Code CLI 2.1.289, kept in
-`ModelCatalog::MODELS`. The CLI is not pinned — `ClaudeCodeUpdateJob` runs `claude update` daily
+`ModelCatalog::MODELS`. The CLI follows Anthropic's stable channel (`bin/install-claude-code`)
 and the `opus`/`sonnet`/`fable` aliases float — so a release can change a model's levels or default
 the day after it ships, and the copy only changes when someone edits it. A session that names no
 level still runs at the CLI's real default, because Zimmer passes no flag; what goes stale is the

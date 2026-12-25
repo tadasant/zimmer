@@ -612,6 +612,43 @@ Tracked in [#63](https://github.com/tadasant/zimmer/issues/63).
   first launches instead; for the rest, the startup budget above absorbs the download — see
   [Limitations](/limitations/#an-npx-mcp-server-with-no-ready-install-pays-the-npm-download-in-every-new-clone).
 
+## How old a package version has to be
+
+`npx pkg@latest` runs whatever was published last, and so does every dependency under it. Zimmer
+gives npm and uv a date instead, and they resolve to the newest versions published before it. The date
+is seven days before the server's config is written. It applies to every entry whose `command` is `npx`
+or `uvx`, to the [ready installs](/sessions/spawning/#ready-npx-installs), and to the npm installs in the
+base image. `ReleaseCutoff` holds the rule, and `ZIMMER_RELEASE_AGE_DAYS` changes the number of days
+(`0` turns it off). [The deploy takes it from a repository
+variable](/operate/deploying/#which-claude-code-version-runs). The base image is built before that and always
+uses seven days.
+
+**To take one version early**, name it exactly and give the entry a date of its own:
+
+```json
+"args": ["-y", "some-mcp-server@1.2.3"],
+"env": { "NPM_CONFIG_BEFORE": "2026-12-23" }
+```
+
+For a `uvx` entry the variable is `UV_EXCLUDE_NEWER`. The later of the entry's date and the usual cutoff
+applies, so the line stops mattering once the version is a week old. A date with no
+time covers that whole day (UTC). It covers the package's
+dependencies too: they also resolve up to it.
+
+**When nothing is old enough**, such as a package first published yesterday, the server cannot start.
+npm gives the same answer for a version that does
+not exist, so check the name too. The session's log says so, and the agent's prompt lists the server as unavailable with that reason.
+Zimmer does not retry it, because the next attempt would fail the same way. The server stays in the
+config, and connects in a later session once a version is old enough.
+
+Commands an agent runs itself are not covered, and neither is a server started through a wrapper such
+as `sh -c "npx …"`.
+
+**To take a new Codex, Pi or AIR release early**, change the date on its install line in `Dockerfile.base`:
+replace `$(./bin/release-cutoff)` with the day after the release, and put it back once the
+version is a week old. Without that, a pin less than a week old
+fails the base image build, and no new image ships until the version is old enough.
+
 ## The sixteen that ship
 
 `playwright-custom` (the only one default-on, for the `zimmer` root), `context7`, `linear`, and

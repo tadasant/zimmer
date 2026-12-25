@@ -82,8 +82,8 @@ class ModelCatalog
   # `default_effort` is what the CLI runs when no `--effort` is passed, so it is
   # what Zimmer reports for a session that named none — Zimmer never passes it
   # itself, so a session that names no level always gets the CLI's real default
-  # even when this copy is stale. The CLI is not pinned: ClaudeCodeUpdateJob runs
-  # `claude update` daily and the aliases float, so a release can change either
+  # even when this copy is stale. The CLI follows the stable channel
+  # (bin/install-claude-code) and the aliases float, so a release can change either
   # field with no Zimmer deploy. Refresh discipline: re-check both against the
   # CLI's model table whenever a new model lands behind an alias. An entry
   # without `effort_levels` takes no effort setting.

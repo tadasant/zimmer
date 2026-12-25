@@ -266,13 +266,14 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
     JSON.parse(normalize_text(JSON.generate(node), repo))
   end
 
-  # Paths, and the elicitation address, whose token is signed with this machine's key.
+  # Paths, the package cutoff, and the elicitation address, whose token is signed with this machine's key.
   def normalize_text(text, repo)
     text.gsub(repo, "<WORKING_DIRECTORY>").gsub(ElicitationEndpoint.session_url(@session.id), "<ELICITATION_URL>")
+      .gsub(SecretsOutsideCloneOffGoldenTest::CUTOFF, '\1<CUTOFF>')
   end
 
   def snapshot(repo)
-    files_under(repo).reject { |path| path.include?("/.git/") }.to_h { |path| [ path, File.binread(path) ] }
+    files_under(repo).reject { |path| path.include?("/.git/") }.to_h { |path| [ path, File.binread(path).gsub(SecretsOutsideCloneOffGoldenTest::CUTOFF, '\1<CUTOFF>') ] }
       .merge("outside" => File.read(File.join(SessionSecretsDirectory.path_for(@session.id), "mcp-env.json")))
   end
 
