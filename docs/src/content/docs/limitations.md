@@ -10228,13 +10228,13 @@ bot's event, a mail and a WhatsApp message all leave that gap though nobody on t
 message edited or deleted before Zimmer reads it back is not recorded. One fire reads back at most 25
 messages, for at most about 30 seconds, and stops at Slack's first failure; `McpEventHumanCaptureRetryJob`
 asks for the rest over the next hour or so, and a message it never gets stays a gap. An event the other delivery path had claimed and then gave
-back is fired without a read-back, so it stays a gap. Sessions an event started before attribution
+back is fired without a read-back, and is a gap until the retry job records it. Sessions an event started before attribution
 shipped stay gaps; nothing is backfilled. A session something else started, into which a re-use trigger
 delivered an event before then, carries no marker and reports none.
 
 The check for software posting as a person is Slack's `bot_id` and `app_id`. A tool driving Slack with a
 person's browser session token may leave neither, and would read as the person, on this path and on the
-native one alike. The native Slack path does not check either field.
+native one alike. The native Slack path does not read a message back, except a reply to a session's DM.
 
 ## A Slack answer counts only in the thread of the DM that asked
 
@@ -10243,10 +10243,14 @@ only from that DM's thread. A new top-level DM goes to the router, and so does a
 agent posted with a Slack MCP server. The router can pass the words on, but the session then has them
 from an agent and not from the person, so it may ask again.
 
-- **A reply Slack will not return in time goes to the router and stays there.** The late retry records it
-  on the router's session, not on the one that asked, so that one reply never does two things.
+- **A reply Slack will not return in time goes to the router and stays there.** On the pushed-event path
+  a late retry records it on the router's session, not on the one that asked, so that one reply never
+  does two things. The native Slack paths have no late retry: the router's session keeps a capture gap.
+- **A trigger in a burst delivers late.** While the trigger is over its rate cap, an `mcp_event` reply
+  waits for the burst to end, like every other event of that trigger.
 - **An edit made after delivery changes nothing.** The session has the words as first sent.
-- **The native Slack paths record an edited message** that is not a reply to a session's DM.
+- **An edited message is nobody's on the record**, on any path. The poller can meet one that was edited
+  in the minute before it looked, and then the person has to say it again.
 - **DMs sent before this shipped are not matched**, because Zimmer did not keep their `ts`.
 - **None of this has run against real Slack.** The tests run the real Slack client against a local server.
 

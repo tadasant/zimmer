@@ -42,7 +42,7 @@ module McpEvents
       if !complete
         mark_incomplete!(session)
       elsif unread.any?
-        mark_pending!(session, unread.map(&:event_id))
+        mark_pending!(session, unread.map(&:event_id), started: started)
       elsif started
         session.merge_metadata!(METADATA_KEY => COMPLETE)
       end
@@ -52,10 +52,12 @@ module McpEvents
       session.merge_metadata!({ METADATA_KEY => INCOMPLETE }, [ PENDING_KEY ])
     end
 
-    def mark_pending!(session, event_ids)
+    def mark_pending!(session, event_ids, started:)
       metadata = session.metadata.to_h
-      # Already incomplete for a reason no retry can lift.
+      # Already incomplete for a reason no retry can lift: marked so, or started by an event before
+      # there were markers.
       return if metadata[METADATA_KEY] == INCOMPLETE && !metadata.key?(PENDING_KEY)
+      return mark_incomplete!(session) if !started && metadata.key?("mcp_event_server") && !metadata.key?(METADATA_KEY)
 
       session.merge_metadata!(METADATA_KEY => INCOMPLETE, PENDING_KEY => Array(metadata[PENDING_KEY]) | event_ids)
     end
@@ -63,8 +65,8 @@ module McpEvents
     # What #record! would have done with +message+ had Slack returned it in time. Once per event.
     def record_late!(session, condition, event_id, message)
       session.with_lock do
-        next if session.human_messages.where("provenance->>'mcp_event_id' = ?", event_id).exists?
-        next mark_incomplete!(session) if record_one(session, condition, event_id, message).nil?
+        recorded = session.human_messages.where("provenance->>'mcp_event_id' = ?", event_id).exists?
+        next mark_incomplete!(session) if !recorded && record_one(session, condition, event_id, message).nil?
 
         metadata = session.metadata.to_h
         next unless metadata.key?(PENDING_KEY)

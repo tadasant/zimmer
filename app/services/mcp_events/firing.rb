@@ -95,7 +95,8 @@ module McpEvents
       # The Slack fast route (SlackFastRoute) may ask a model, so it decides out here too. One message
       # at a time: a burst is left to the router.
       # The operator's replies to DMs sessions sent them, which go to those sessions and no router.
-      answers = slack_messages.transform_values { |message| OperatorDmReplyDelivery.prepare(message) }.compact
+      dm_replies = occurrences.select { |occurrence| SlackMessage.operator_dm_reply?(condition, occurrence) }.map(&:event_id)
+      answers = slack_messages.slice(*dm_replies).transform_values { |message| OperatorDmReplyDelivery.prepare(message) }.compact
       fast_route = prepare_fast_route(condition, occurrences.first, slack_messages) if occurrences.one? && answers.empty?
       ActiveRecord::Base.transaction do
         # Re-read the row under a lock: an edit that landed while the event was in hand must not be
@@ -117,7 +118,7 @@ module McpEvents
         end
         fresh = keyed.values_at(*keyed.keys.select { |key| won.include?(key) })
 
-        answered = deliver_answers!(condition, keyed.slice(*won), answers)
+        answered = deliver_answers!(condition, keyed.slice(*won), dm_replies, answers)
         won -= answered
         if won.empty?
           outcome = :answered
@@ -170,11 +171,14 @@ module McpEvents
     end
 
     # Deliver each claimed event that answers a session's DM to that session, and point its claim
-    # there. Returns the keys of the ones delivered, now or by another trigger before.
-    def deliver_answers!(condition, claimed, answers)
-      claimed.filter_map do |key, occurrence|
+    # there. Returns the keys of the ones delivered, now or by another trigger before. One this
+    # cannot deliver stays locked while it is routed, so no other trigger delivers it meanwhile.
+    def deliver_answers!(condition, claimed, dm_replies, answers)
+      claimed.select { |_key, occurrence| dm_replies.include?(occurrence.event_id) }.sort.filter_map do |key, occurrence|
+        channel_id, ts, = SlackMessage.pointer(occurrence)
+        session = OperatorDmReply.claim_message!(channel_id, ts)
         answer = answers[occurrence.event_id]
-        session = OperatorDmReplyDelivery.deliver!(answer, condition: condition) if answer
+        session ||= OperatorDmReplyDelivery.deliver!(answer, condition: condition) if answer
         next if session.nil?
 
         TriggerEventClaim.attach_session!(condition, [ key ], session)

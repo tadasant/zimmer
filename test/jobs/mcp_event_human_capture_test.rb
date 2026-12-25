@@ -123,10 +123,23 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
     assert_equal [ "delivered", router.id ], SlackFastRouteDecision.sole.values_at(:outcome, :router_session_id)
   end
 
+  test "a late record never makes complete a session that predates the marker" do
+    old = Session.create!(prompt: "x", agent_runtime: "claude_code", git_root: "https://github.com/test/repo.git", branch: "main",
+      status: :needs_input, session_id: SecureRandom.uuid, metadata: { "mcp_event_server" => "slack-zimmer" })
+    @trigger.update!(reuse_session: true, last_session_id: old.id, enqueue_messages: true)
+    @slack.withhold(TS, times: 2)
+    fire
+    perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob)
+
+    old = Session.find(old.id)
+    assert_equal 1, old.human_messages.count
+    assert_equal McpEvents::HumanCapture::INCOMPLETE, old.metadata[McpEvents::HumanCapture::METADATA_KEY]
+  end
+
   # What lost a real approval: Slack did not return the reply when first asked.
   test "a reply Slack does not return at first is asked for again, and recorded by the fire" do
     @slack.post("D0DM", TS, user: "UBOT", bot_id: "BBOT", text: "a question")
-    @slack.withhold("1793000009.000200", times: 3)
+    @slack.withhold("1793000009.000200", times: 1)
     session = fire(channel: "D0DM", ts: "1793000009.000200", thread_ts: TS, is_dm: true, slack: { user: HUMAN, text: "a reply", thread_ts: TS })
 
     assert_equal "a reply", session.human_messages.sole.content
@@ -146,7 +159,7 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
 
   test "a message Slack returns only later is recorded on the session that has archived meanwhile, once" do
     @slack.post("D0DM", TS, user: "UBOT", bot_id: "BBOT", text: "a question")
-    @slack.withhold("1793000009.000200", times: 6)
+    @slack.withhold("1793000009.000200", times: 4)
     session = fire(channel: "D0DM", ts: "1793000009.000200", thread_ts: TS, is_dm: true, slack: { user: HUMAN, text: "a reply", thread_ts: TS })
     assert_not_established session
     session.update_columns(status: Session.statuses[:archived], archived_at: Time.current)
@@ -155,7 +168,7 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
     assert_not_includes retry_job["arguments"].to_json, "ship it", "the job carries the pointer, never the payload's text"
     assert_not_includes retry_job["arguments"].to_json, HUMAN
 
-    2.times { perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob) } # Slack still has nothing for the first
+    5.times { perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob) } # Slack still has nothing for the first few
 
     session = Session.find(session.id)
     message = session.human_messages.sole
@@ -172,7 +185,7 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
   test "a message that turns out to be somebody else's, or a program's, or edited, is never recorded late" do
     [ { user: "U0OTHER01" }, { user: HUMAN, bot_id: "B0APP" }, { user: HUMAN, edited: { user: HUMAN, ts: "1793000099.000000" } } ].each_with_index do |fields, i|
       ts = "179300020#{i}.000100"
-      @slack.withhold(ts, times: 5)
+      @slack.withhold(ts, times: 2)
       session = fire(ts: ts, slack: { text: "yes", **fields })
       perform_enqueued_jobs(only: McpEventHumanCaptureRetryJob)
 

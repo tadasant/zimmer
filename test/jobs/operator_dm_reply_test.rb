@@ -323,10 +323,97 @@ class OperatorDmReplyTest < ActiveJob::TestCase
     assert_equal "yes, as Slack has it", @asker.human_messages.sole.content
   end
 
-  test "a native delivery of an edited reply is routed" do
-    message = native_message(ask, edited: { user: OPERATOR, ts: "1793000050.000000" })
-    assert_kind_of Session, Native.new.deliver_slack_message(native_condition, message, channel_id: DM, dm: true, via: "webhook")
+  def deliver_natively(message, condition: native_condition)
+    Native.new.deliver_slack_message(condition, message, channel_id: DM, dm: true, via: "webhook")
+  end
 
-    assert_empty @asker.human_messages
+  # The event names the operator each time, and Slack's own copy does not bear it out.
+  {
+    "an edited reply" => { edited: { user: OPERATOR, ts: "1793000050.000000" } },
+    "software using the operator's account" => { bot_id: "B0APP" },
+    "an app" => { app_id: "A0APP" }
+  }.each do |what, fields|
+    test "a native delivery of #{what} is routed, and is nobody's words on the router either" do
+      SlackFastRoute.expects(:prepare).never
+      session = deliver_natively(native_message(ask, **fields))
+
+      assert_kind_of Session, session
+      assert_equal 0, HumanMessage.where(channel: HumanMessage::SLACK).count
+      assert_not session.reload.human_message_record.capture_complete?
+    end
+  end
+
+  test "a native delivery Slack does not bear out is routed, and the event's word for the author is not taken" do
+    message = native_message(ask)
+    @slack.withhold(REPLY_TS, times: 10)
+    session = deliver_natively(message)
+
+    assert_kind_of Session, session
+    assert_equal 0, HumanMessage.where(channel: HumanMessage::SLACK).count
+    assert_not session.reload.human_message_record.capture_complete?
+  end
+
+  test "a native reply that a burst holds is not the operator's words in the digest unless Slack says so" do
+    thread = ask
+    message = native_message(thread, edited: { user: OPERATOR, ts: "1793000050.000000" })
+    condition = native_condition
+    firing = Native.new
+    rendered = firing.send(:render_slack_fire, condition, [ message ], channel_id: DM, dm: true)
+    firing.send(:hold_for_burst_digest!, condition, rendered, channel_id: DM, dm: true)
+
+    assert_nil HeldSlackMessage.sole.author_id
+    assert_nil OperatorDmReplyDelivery.deliver!(OperatorDmReplyDelivery::Answer.new(
+      dm: OperatorDm.sole, message: McpEvents::SlackMessage.read_back(DM, REPLY_TS, thread_ts: thread), question: nil
+    ), condition: condition), "a message held for a digest is that session's"
+  end
+
+  # ── delivered once, whatever the second trigger can see ─────────────────────
+
+  test "an edit after delivery changes nothing, and does not start a router for another trigger" do
+    message = native_message(ask)
+    assert_equal :answered, deliver_natively(message)
+    @slack.messages[DM].last["edited"] = { "user" => OPERATOR, "ts" => "1793000050.000000" }
+
+    assert_no_difference("Session.count") { assert_equal :answered, deliver_natively(message) }
+    @server.publish(channel_id: DM, ts: REPLY_TS, thread_ts: message.thread_ts, is_dm: true)
+    tick
+
+    assert_empty routers
+    assert_equal [ "yes, as Slack has it" ], @asker.human_messages.map(&:content)
+  end
+
+  test "a trigger that cannot read a delivered reply does not route it" do
+    message = native_message(ask)
+    assert_equal :answered, deliver_natively(message)
+    @slack.withhold(REPLY_TS, times: 50)
+    @server.publish(channel_id: DM, ts: REPLY_TS, thread_ts: message.thread_ts, is_dm: true)
+
+    assert_no_difference("Session.count") do
+      assert_equal :answered, deliver_natively(message)
+      tick
+    end
+  end
+
+  # ── whether a reply would be heard ──────────────────────────────────────────
+
+  test "a listener that would not hear the operator does not count" do
+    Trigger.where.not(id: @trigger.id).update_all(status: "disabled")
+    assert_predicate OperatorDmReplyDelivery, :listening?
+
+    base = @condition.reload.configuration
+    [ { "user_id" => [ OPERATOR ] }, { "is_dm" => [ "true" ] } ].each do |filters|
+      @condition.update_columns(configuration: base.merge("payload_filters" => filters))
+      assert OperatorDmReplyDelivery.listening?, filters.inspect
+    end
+    [ { "user_id" => [ "U0OTHER01" ] }, { "is_dm" => [ "false" ] }, { "text" => [ "yes" ] } ].each do |filters|
+      @condition.update_columns(configuration: base.merge("payload_filters" => filters))
+      assert_not OperatorDmReplyDelivery.listening?, filters.inspect
+    end
+
+    native = native_condition
+    native.update_columns(configuration: native.configuration.merge("allowed_user_ids" => [ "U0OTHER01" ]))
+    assert_not OperatorDmReplyDelivery.listening?
+    native.update_columns(configuration: native.configuration.merge("allowed_user_ids" => [ OPERATOR ]))
+    assert_predicate OperatorDmReplyDelivery, :listening?
   end
 end

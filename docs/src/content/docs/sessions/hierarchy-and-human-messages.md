@@ -366,7 +366,8 @@ nothing otherwise:
 6. The message has not been edited. What Slack returns then is the later text, under the time of the first.
 
 An event can arrive within a second of the message, before Slack will return it. For a single event
-Zimmer asks up to five times over about eight seconds before it starts the session. If Slack still has
+Zimmer asks once more after a second, and for a reply to a session's DM up to five times over about
+eight seconds, before it starts the session. If Slack still has
 nothing, the session starts without the record, and `McpEventHumanCaptureRetryJob` asks again after 30
 seconds, 2 minutes, 10 minutes and an hour. It records the message on that session even if the session
 has archived, and then lifts the gap. Until it does, the ids it is waiting on are in the session's

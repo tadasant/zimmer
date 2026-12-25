@@ -52,10 +52,10 @@ class SlackEventJob < ApplicationJob
   # What is kept of a delivery's event when it is handed to this job: the fields a Slack message
   # needs to be matched and rendered, and nothing else (blocks, attachments and files can run to
   # kilobytes and nothing here reads them).
-  EVENT_FIELDS = %w[type subtype channel channel_type user bot_id username text ts thread_ts hidden].freeze
+  EVENT_FIELDS = %w[type subtype channel channel_type user bot_id app_id username text ts thread_ts hidden].freeze
 
   Message = Struct.new(
-    :ts, :text, :user, :bot_id, :username, :thread_ts, :subtype, :bot_profile, :channel, :channel_type,
+    :ts, :text, :user, :bot_id, :app_id, :username, :thread_ts, :subtype, :bot_profile, :channel, :channel_type,
     keyword_init: true
   )
   BotProfile = Struct.new(:name)
@@ -120,6 +120,7 @@ class SlackEventJob < ApplicationJob
       text: event["text"],
       user: event["user"].presence,
       bot_id: event["bot_id"].presence,
+      app_id: event["app_id"].presence,
       username: event["username"].presence,
       thread_ts: event["thread_ts"].presence&.to_s,
       subtype: event["subtype"].presence,

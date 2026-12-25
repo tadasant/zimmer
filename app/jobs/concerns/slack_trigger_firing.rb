@@ -285,7 +285,7 @@ module SlackTriggerFiring
     rendered ||= render_slack_fire(condition, candidates, channel_id: channel_id, dm: dm)
     # The Slack fast route (SlackFastRoute) decides here, outside the transaction, because it may ask
     # a model. A burst is left to the router: the fast route routes one message at a time.
-    fast_route = prepare_fast_route(condition, message, channel_id, rendered) if folded.empty?
+    fast_route = prepare_fast_route(condition, message, channel_id, rendered, dm) if folded.empty?
     session = nil
     held = false
     fired = candidates
@@ -323,6 +323,13 @@ module SlackTriggerFiring
         if fired.any? && fired.size != candidates.size
           rendered = render_slack_fire(condition, fired, channel_id: channel_id, dm: dm)
         end
+      end
+
+      # Delivered by another trigger since this one looked (#answers_operator_dm?).
+      answered = fired.sort_by { |candidate| candidate.ts.to_s }.select { |candidate| delivered_as_answer?(candidate, channel_id, dm) }
+      if answered.any?
+        fired -= answered
+        rendered = render_slack_fire(condition, fired, channel_id: channel_id, dm: dm) if fired.any?
       end
 
       if fired.any?
@@ -366,15 +373,8 @@ module SlackTriggerFiring
           # the record. Without this, the second and later messages of a burst
           # would lose their human author entirely.
           rendered.messages.each do |captured|
-            HumanMessageCapture.record_slack_message(
-              session: session,
-              slack_user_id: captured.user,
-              content: captured.text.to_s,
-              entry_point: dm ? "slack.dm" : "slack.channel_message",
-              slack_channel: rendered.channel_name,
-              slack_permalink: rendered.permalink_for(captured),
-              occurred_at: slack_ts_to_time(captured.ts)
-            )
+            record_slack_words(session, captured, channel_id: channel_id, dm: dm,
+              channel_name: rendered.channel_name, permalink: rendered.permalink_for(captured))
           end
 
           fired_keys = fired.map { |fired_message| TriggerEventClaim.slack_event_key(channel_id, fired_message.ts) }
@@ -398,7 +398,7 @@ module SlackTriggerFiring
     end
 
     if fired.empty?
-      Rails.logger.info "#{slack_log_tag} Condition #{condition.id} already fired for message #{message.ts}" \
+      Rails.logger.info "#{slack_log_tag} Condition #{condition.id} already settled message #{message.ts}" \
                         "#{" (+#{folded.length} coalesced)" if folded.any?} — the other delivery path claimed it first; skipping"
       return nil
     end
@@ -489,7 +489,8 @@ module SlackTriggerFiring
         thread_ts: message.try(:thread_ts).presence&.to_s,
         event_type: condition.event_type,
         dm: dm,
-        author_id: message.user.presence,
+        # Whose words the digest records them as, so nobody's when they cannot be called theirs.
+        author_id: attributable_slack_author(message, channel_id, dm),
         author_name: get_author_name(message),
         permalink: rendered.permalink_for(message),
         text: message.text.to_s,
@@ -502,7 +503,10 @@ module SlackTriggerFiring
 
   # What the Slack fast route needs of +message+, read off the render that already resolved its link
   # and its author's name.
-  def prepare_fast_route(condition, message, channel_id, rendered)
+  def prepare_fast_route(condition, message, channel_id, rendered, dm)
+    # A delivery records its author (SlackFastRoute::Delivery.enqueue!).
+    return nil if misattributable?(message, channel_id, dm)
+
     SlackFastRoute.prepare(
       trigger: condition.trigger,
       message: SlackFastRoute::Message.new(
@@ -768,6 +772,11 @@ module SlackTriggerFiring
     ActiveRecord::Base.transaction do
       Trigger.lock_spawn_for_transaction!(trigger.id)
 
+      if delivered_as_answer?(message, channel_id, dm)
+        outcome = :answered
+        next
+      end
+
       if group_key
         group = TriggerEventClaim.open_group(condition, group_key, message.ts, window)
         target = Session.find_by(id: group.session_id) if group
@@ -792,24 +801,18 @@ module SlackTriggerFiring
   # event nor the poller's copy is what an approval is recorded from. False leaves the message to be
   # fired as any other, which is also what a failure here does.
   def answers_operator_dm?(condition, message, channel_id:, dm:, via:)
-    return false unless dm && slack_reply?(message) && OperatorDm.asked_in(channel_id, message.thread_ts)
+    return false unless operator_dm_reply?(message, channel_id, dm)
 
-    answer = OperatorDmReplyDelivery.prepare(
-      McpEvents::SlackMessage.read_back(channel_id, message.ts, thread_ts: message.thread_ts, delays: McpEvents::SlackMessage::RETRY_DELAYS)
-    )
-    return false if answer.nil?
-
+    copy = operator_dm_reply_copy(message, channel_id)
+    answer = OperatorDmReplyDelivery.prepare(copy)
     key = TriggerEventClaim.slack_event_key(channel_id, message.ts)
     claim_via = via == "poll" && !Webhooks::Source.slack.webhook_enabled? ? "poll_record" : via
     session = nil
     ActiveRecord::Base.transaction do
-      if TriggerEventClaim.claim!(condition, [ key ], via: claim_via).empty?
-        # Seen before by this condition: settled if it was delivered, and otherwise already fired.
-        session = OperatorDmReply.find_by(channel_id: channel_id, message_ts: message.ts)&.session
-        next
-      end
-
-      session = OperatorDmReplyDelivery.deliver!(answer, condition: condition)
+      won = TriggerEventClaim.claim!(condition, [ key ], via: claim_via)
+      session = OperatorDmReply.claim_message!(channel_id, message.ts)
+      # A message this condition had already claimed was either delivered, or fired.
+      session ||= OperatorDmReplyDelivery.deliver!(answer, condition: condition) if answer && won.any?
       raise ActiveRecord::Rollback if session.nil?
 
       TriggerEventClaim.attach_session!(condition, [ key ], session)
@@ -820,6 +823,68 @@ module SlackTriggerFiring
     Rails.logger.warn "#{slack_log_tag} Could not deliver #{channel_id}/#{message.ts} as a reply to an operator DM: " \
                       "#{e.class}: #{e.message} — routing it instead"
     false
+  end
+
+  def operator_dm_reply?(message, channel_id, dm)
+    dm && slack_reply?(message) && OperatorDm.asked_in(channel_id, message.thread_ts).present?
+  end
+
+  # Slack's own copy of a reply to a session's DM, or nil. Asked for once per job, however many
+  # conditions hear the message.
+  def operator_dm_reply_copy(message, channel_id)
+    @operator_dm_reply_copies ||= {}
+    key = [ channel_id, message.ts ]
+    return @operator_dm_reply_copies[key] if @operator_dm_reply_copies.key?(key)
+
+    @operator_dm_reply_copies[key] = begin
+      McpEvents::SlackMessage.read_back(channel_id, message.ts, thread_ts: message.thread_ts,
+        delays: McpEvents::SlackMessage::OPERATOR_DM_RETRY_DELAYS)
+    rescue SlackService::SlackError => e
+      Rails.logger.warn "#{slack_log_tag} Could not read #{channel_id}/#{message.ts} back from Slack: #{e.class}: #{e.message}"
+      nil
+    end
+  end
+
+  # Whether another trigger delivered +message+ to the session whose DM it answers. Call it inside
+  # the transaction that routes the message: it also keeps every other trigger from delivering it
+  # until that commits.
+  def delivered_as_answer?(message, channel_id, dm)
+    operator_dm_reply?(message, channel_id, dm) && OperatorDmReply.claim_message!(channel_id, message.ts).present?
+  end
+
+  # The Slack user whose own words +message+ is, or nil: software's, a system line's and an edited
+  # message's are nobody's (McpEvents::SlackMessage#attributable_author_id). A reply to a session's
+  # DM may be an approval, so there Slack's own copy has to name the same author.
+  def attributable_slack_author(message, channel_id, dm)
+    return nil if %i[bot_id app_id edited].any? { |field| message.try(field).present? }
+    return nil unless McpEvents::SlackMessage::AUTHORED_SUBTYPES.include?(message.try(:subtype).presence)
+
+    author = message.try(:user).presence
+    return author unless author && operator_dm_reply?(message, channel_id, dm)
+
+    author if operator_dm_reply_copy(message, channel_id)&.attributable_author_id == author
+  end
+
+  # Whether +message+ carries a known person's id on words that cannot be called theirs.
+  def misattributable?(message, channel_id, dm)
+    attributable_slack_author(message, channel_id, dm).nil? && User.for_slack_user_id(message.try(:user)).present?
+  end
+
+  # Record +message+ on +session+ as its author's words. When it names a known person and cannot be
+  # called theirs, the session is marked as one whose author was not established, so that its empty
+  # record is not read as nobody having spoken.
+  def record_slack_words(session, message, channel_id:, dm:, channel_name:, permalink:)
+    return McpEvents::HumanCapture.mark_incomplete!(session) if misattributable?(message, channel_id, dm)
+
+    HumanMessageCapture.record_slack_message(
+      session: session,
+      slack_user_id: attributable_slack_author(message, channel_id, dm),
+      content: message.text.to_s,
+      entry_point: dm ? "slack.dm" : "slack.channel_message",
+      slack_channel: channel_name,
+      slack_permalink: permalink,
+      occurred_at: slack_ts_to_time(message.ts)
+    )
   end
 
   # Queue +message+ into +session+ as a note naming it, the way the poller names a folded message
@@ -845,15 +910,8 @@ module SlackTriggerFiring
       source_context: TurnSource.for_genesis(SessionGenesis::SLACK).to_h
     )
 
-    HumanMessageCapture.record_slack_message(
-      session: session,
-      slack_user_id: message.user,
-      content: message.text.to_s,
-      entry_point: dm ? "slack.dm" : "slack.channel_message",
-      slack_channel: rendered.channel_name,
-      slack_permalink: rendered.head_permalink,
-      occurred_at: slack_ts_to_time(message.ts)
-    )
+    record_slack_words(session, message, channel_id: channel_id, dm: dm,
+      channel_name: rendered.channel_name, permalink: rendered.head_permalink)
 
     acknowledge_slack_messages(condition, [ message ], channel_id: channel_id)
 

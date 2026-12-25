@@ -37,8 +37,11 @@ module McpEvents
 
     # Seconds between asks for one message. An event can arrive within a second of the message, and
     # Slack sometimes does not return it yet (or answers one of RETRIED_CODES for a conversation the
-    # bot is in). A burst is asked about once each; McpEventHumanCaptureRetryJob takes what is left.
-    RETRY_DELAYS = [ 0.5, 1, 2, 4 ].freeze
+    # bot is in). The asking holds a worker thread, so only a reply to a session's DM is waited for:
+    # it goes to that session or to a router depending on the answer. Anything else is asked about
+    # once more, or once in a burst, and McpEventHumanCaptureRetryJob takes what is left.
+    OPERATOR_DM_RETRY_DELAYS = [ 0.5, 1, 2, 4 ].freeze
+    RETRY_DELAYS = [ 1 ].freeze
     RETRIED_CODES = %w[not_in_channel channel_not_found thread_not_found message_not_found].freeze
 
     class << self
@@ -50,11 +53,10 @@ module McpEvents
       def read_all(condition, occurrences)
         deadline = monotonic_now + READ_BUDGET.to_i
         channel_names = {}
-        delays = occurrences.one? ? RETRY_DELAYS : []
         occurrences.first(MAX_READS).each_with_object({}) do |occurrence, found|
           break found if monotonic_now > deadline
 
-          found[occurrence.event_id] = read!(condition, occurrence, channel_names, delays)
+          found[occurrence.event_id] = read!(condition, occurrence, channel_names, occurrences.one? ? RETRY_DELAYS : [])
         rescue => e
           Rails.logger.warn "[McpEvents::SlackMessage] Could not read back #{occurrence.event_id} from Slack: #{e.class}: #{e.message}"
           break found
@@ -72,6 +74,15 @@ module McpEvents
       # has nothing for it, Slack did not answer: the author is unknown so far, not unknowable.
       def readable?(condition, occurrence)
         source?(condition.mcp_event_server, condition.mcp_event_name) && pointer(occurrence).present?
+      end
+
+      # Whether +occurrence+ points into the thread of a DM a session sent the operator. The pointer
+      # is the server's word, so this decides what to ask Slack and to lock, and never who wrote it.
+      def operator_dm_reply?(condition, occurrence)
+        return false unless readable?(condition, occurrence)
+
+        channel_id, ts, thread_ts = pointer(occurrence)
+        thread_ts != ts && OperatorDm.asked_in(channel_id, thread_ts).present?
       end
 
       def servers
@@ -97,6 +108,7 @@ module McpEvents
         channel_id, ts, thread_ts = pointer(occurrence)
         return nil if channel_id.nil?
 
+        delays = OPERATOR_DM_RETRY_DELAYS if operator_dm_reply?(condition, occurrence)
         read_back(channel_id, ts, thread_ts: thread_ts, delays: delays, channel_names: channel_names)
       end
 

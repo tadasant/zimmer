@@ -27,7 +27,7 @@ module Mcp
 
         Send one DM, saying what you need, then rest in `needs_input`. Not for progress, finished work, or a PR waiting on the merge gate.
 
-        **How they answer:** the DM asks them to reply in its thread. That reply comes to the session as a message, and is a `here` entry on its human-message record (channel `slack`) once Slack confirms the operator wrote it. A new message outside the thread goes to the router instead. To ask on another session's behalf, pass its `session_id`, and the reply goes to that session.
+        **How they answer:** when this deployment can hear a reply, the DM asks for one in its thread, and this tool's answer says so. The reply comes to the session as a message, and is a `here` entry on its human-message record (channel `slack`) once Slack confirms the operator wrote it. A new message outside the thread goes to the router instead. To ask on another session's behalf, pass its `session_id`, and the reply goes to that session.
 
         You cannot choose the recipient. Zimmer sends it to the operator and adds the session's title and link.
 

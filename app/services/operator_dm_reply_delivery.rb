@@ -40,7 +40,7 @@ class OperatorDmReplyDelivery
 
       dm = OperatorDm.asked_in(message.channel_id, message.thread_ts)
       return nil if dm.nil?
-      return nil unless dm.session&.accepts_follow_up? || OperatorDmReply.delivered?(message.channel_id, message.ts)
+      return nil unless dm.session&.accepts_follow_up?
 
       Answer.new(dm: dm, message: message, question: question_text(message))
     end
@@ -53,8 +53,8 @@ class OperatorDmReplyDelivery
     def deliver!(answer, condition:)
       message = answer.message
       OperatorDmReply.transaction(requires_new: true) do
-        earlier = OperatorDmReply.find_by(channel_id: message.channel_id, message_ts: message.ts)
-        next earlier.session if earlier
+        earlier = OperatorDmReply.claim_message!(message.channel_id, message.ts)
+        next earlier if earlier
 
         session = Session.lock.find_by(id: answer.dm.session_id)
         raise ActiveRecord::Rollback unless session&.accepts_follow_up? && !routed?(message)
@@ -73,36 +73,42 @@ class OperatorDmReplyDelivery
         Rails.logger.info "[OperatorDmReply] Delivered #{message.channel_id}/#{message.ts} to session #{session.id}"
         session
       end
-    rescue ActiveRecord::RecordNotUnique
-      # Another trigger delivered it between the lookup and the insert.
-      OperatorDmReply.find_by(channel_id: message.channel_id, message_ts: message.ts)&.session
     end
 
-    # Whether any enabled trigger would hear a reply in the operator's DM. Without one, a reply
+    # Whether any enabled trigger would hear the operator reply in their DM. Without one, a reply
     # typed there reaches nobody, and the DM must not ask for it.
     def listening?
-      TriggerCondition.joins(:trigger).where(triggers: { status: "enabled" }).any? { |condition| hears_dm_replies?(condition) }
+      operator_id = User.admin&.slack_user_ids&.first
+      return false if operator_id.nil?
+
+      TriggerCondition.joins(:trigger).where(triggers: { status: "enabled" }).any? { |condition| hears_dm_replies?(condition, operator_id) }
     end
 
     private
 
-    def hears_dm_replies?(condition)
+    # A payload filter on anything not known before the reply exists reads as not hearing it.
+    def hears_dm_replies?(condition, operator_id)
       if condition.condition_type == "mcp_event"
         arguments = condition.mcp_event_arguments.to_h
         return McpEvents::SlackMessage.source?(condition.mcp_event_server, condition.mcp_event_name) &&
           !condition.serves_slack_passive? && arguments["include_dms"] != false && arguments["top_level_only"] != true &&
-          arguments["thread_ts"].blank? && arguments["channel_ids"].blank?
+          arguments["thread_ts"].blank? && arguments["channel_ids"].blank? &&
+          condition.mcp_event_payload_allowed?("user_id" => operator_id, "is_dm" => true, "channel_type" => "im")
       end
 
-      condition.condition_type == "slack" && %w[bot_mention dm_message].include?(condition.event_type) && !condition.thread_scoped?
+      condition.condition_type == "slack" && %w[bot_mention dm_message].include?(condition.event_type) && !condition.thread_scoped? &&
+        condition.user_allowed?(operator_id)
     end
 
-    # Whether another trigger already started a session on this message, before Slack would say who
-    # wrote it. Delivering it as well would have two sessions act on one reply.
+    # Whether another trigger already started a session on this message, or holds it for one, before
+    # Slack would say who wrote it. Delivering it as well would have two sessions act on one reply.
     def routed?(message)
       key = TriggerEventClaim.slack_event_key(message.channel_id, message.ts)
       keys = [ key ] + McpEvents::SlackMessage.servers.map { |server| TriggerEventClaim.mcp_event_key(server, key) }
-      TriggerEventClaim.where(event_key: keys).where.not(session_id: nil).exists?
+      # Through the conditions, which is what the claims' unique index leads with.
+      conditions = TriggerCondition.where(condition_type: %w[slack mcp_event]).select(:id)
+      TriggerEventClaim.where(trigger_condition_id: conditions, event_key: keys).where.not(session_id: nil).exists? ||
+        HeldSlackMessage.where(channel_id: message.channel_id, message_ts: message.ts).exists?
     end
 
     def record(session, answer)

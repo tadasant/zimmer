@@ -18,6 +18,7 @@ Rails.application.routes.draw do
     resources :apns_devices, only: [ :index, :show ]
     resources :apns_delivery_statuses, only: [ :index, :show ]
     resources :operator_dms, only: [ :index, :show ]
+    resources :operator_dm_replies, only: [ :index, :show ]
     resources :app_settings
     resources :catalog_pins
     resources :claude_accounts
