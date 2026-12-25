@@ -1793,8 +1793,8 @@ class SessionsController < ApplicationController
       rescue ActiveRecord::RecordInvalid
         # The session itself cannot be saved (no git_root, for one), so the reconnect
         # rolled back, its log rows included. Rails would answer this with a bare 422.
-        # Fall through instead: the restart services refuse the same row and record why
-        # on its timeline. Reload, because the rollback left the attributes dirty.
+        # Fall through instead: the restart path below refuses the same row and records
+        # why on its timeline. Reload, because the rollback left the attributes dirty.
         @session.reload
       end
     end
