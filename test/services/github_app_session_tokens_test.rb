@@ -615,4 +615,88 @@ class GithubAppSessionTokensTest < ActiveSupport::TestCase
     assert(lines.any? { |line| line.include?("session #{@session.id}: token for tadasant/zimmer, scope installation") })
     refute_includes lines.join, token
   end
+
+  # --- Dependabot alerts per agent root -----------------------------------------------
+
+  ALERTS_ROOTS = "ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS"
+  WITH_ALERTS = GithubAppSessionTokens::SESSION_PERMISSIONS.merge("vulnerability_alerts" => "read").freeze
+
+  # Two installations, a session on root "deps", and `value` as the operator's setting.
+  def with_alerts(value, granted: {})
+    original = ENV[ALERTS_ROOTS]
+    value.nil? ? ENV.delete(ALERTS_ROOTS) : ENV[ALERTS_ROOTS] = value
+    GithubAppSessionTokens.instance_variable_set(:@alerts_not_granted, nil)
+    warnings = []
+    Rails.logger.stubs(:warn).with { |line = nil| warnings << line.to_s }
+    api = FakeGithubAppApi.start(installations: { "tadasant" => 42, "other-org" => 7 }, extra_permissions: granted)
+    place(root: "deps")
+    yield api, warnings
+  ensure
+    GithubAppSessionTokens.instance_variable_set(:@alerts_not_granted, nil)
+    original.nil? ? ENV.delete(ALERTS_ROOTS) : ENV[ALERTS_ROOTS] = original
+    api&.stop
+  end
+
+  # Spawn, and return the permissions requested for the own token and for other-org's.
+  def requested_permissions(api)
+    own = GithubAppSessionTokens.mint_for_spawn!(session_id: @session.id, repository: "tadasant/zimmer",
+                                                 client: api.client, extra_owners: %w[other-org])
+    extra = File.read(GithubAppSessionTokens.extra_credential_file(@session.id, "other-org"))
+    [ own, extra ].map { |token| api.minted.fetch(token)[:body]["permissions"] }
+  end
+
+  test "alerts granted and wanted: every token of a listed root's session requests read, and only read" do
+    with_alerts("other, deps", granted: { 42 => { "vulnerability_alerts" => "read" }, 7 => { "vulnerability_alerts" => "write" } }) do |api, warnings|
+      assert_equal [ WITH_ALERTS, WITH_ALERTS ], requested_permissions(api)
+      assert_empty warnings
+    end
+  end
+
+  test "alerts wanted for one owner: only that owner's token requests them" do
+    granted = { 42 => { "vulnerability_alerts" => "read" }, 7 => { "vulnerability_alerts" => "read" } }
+    with_alerts("deps:Other-Org", granted: granted) do |api, _warnings|
+      assert_equal [ GithubAppSessionTokens::SESSION_PERMISSIONS, WITH_ALERTS ], requested_permissions(api)
+    end
+  end
+
+  test "alerts wanted but not granted: tokens are minted without them in one request each, warning once per owner" do
+    with_alerts("deps") do |api, warnings|
+      2.times { assert_equal [ GithubAppSessionTokens::SESSION_PERMISSIONS ] * 2, requested_permissions(api) }
+
+      assert_equal 4, api.calls.count { |method, path, _| method == "POST" && path.end_with?("/access_tokens") }
+      assert_equal 2, warnings.size, warnings.inspect
+      assert_match(/Dependabot alerts on tadasant,.*has not been granted/, warnings.first)
+      assert_match(/Dependabot alerts on other-org,/, warnings.last)
+    end
+  end
+
+  test "alerts granted while a session runs are picked up at its next refresh" do
+    with_alerts("deps") do |api, _warnings|
+      requested_permissions(api)
+      api.grant(42, "vulnerability_alerts" => "read")
+      row = GithubAppSessionToken.active.find_by!(session_id: @session.id, repository: "tadasant/zimmer")
+
+      assert GithubAppSessionTokens.refresh!(row, client: api.client)
+
+      token = File.read(GithubAppSessionTokens.credential_file(@session.id))
+      assert_equal WITH_ALERTS, api.minted.fetch(token)[:body]["permissions"]
+    end
+  end
+
+  test "alerts not wanted: the request is unchanged even where they are granted" do
+    granted = { 42 => { "vulnerability_alerts" => "read" }, 7 => { "vulnerability_alerts" => "read" } }
+    [ nil, "", "other", "other:tadasant", "deps:", "DEPS" ].each do |value|
+      with_alerts(value, granted: granted) do |api, warnings|
+        assert_equal [ GithubAppSessionTokens::SESSION_PERMISSIONS ] * 2, requested_permissions(api), value.inspect
+        assert_empty warnings
+      end
+    end
+  end
+
+  test "alerts are never wanted for a session with no agent root, or for no session" do
+    env = { ALERTS_ROOTS => ",:,deps" }
+    place(root: "")
+    refute GithubAppSessionTokens.dependabot_alerts_wanted?(session: @session, repository: "tadasant/zimmer", env: env)
+    refute GithubAppSessionTokens.dependabot_alerts_wanted?(session: nil, repository: "tadasant/zimmer", env: env)
+  end
 end

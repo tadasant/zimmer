@@ -8217,8 +8217,8 @@ in the store reads as configured there, and a session that selects it fails with
 - **The repository a session was created against.** A token is minted for the repository recorded on the
   session, not for wherever `origin` points. A session that repoints `origin` to its own fork mid-way
   keeps a token for the original repository.
-- **Forks of a session on a listed root.** A forked session records no agent root, so it gets neither the
-  root's `installation` scope nor its further owners.
+- **Forks of a session on a listed root.** A forked session records no agent root, so it gets none of
+  the root's `installation` scope, further owners or Dependabot alerts access.
 - **Other owners.** A session reaches another owner's repositories only when the operator lists that
   owner in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` and the App is installed there. Such a token covers
   the App's whole installation on that owner, whatever the repository scope. An owner without an

@@ -74,6 +74,14 @@ require "fileutils"
 # session's own owner can fail a spawn in mode `on`), the timeline says which owner was
 # skipped and why, and a git or gh call about that owner fails naming it.
 #
+# == Dependabot alerts
+#
+# Sessions of the agent roots in DEPENDABOT_ALERTS_ROOTS_VARIABLE also get
+# DEPENDABOT_ALERTS_PERMISSION, read only (#permissions_for). GitHub refuses a whole mint
+# that names a permission the installation has not accepted, so it is requested only when
+# the installation lookup that precedes every mint lists it. When it does not, the token
+# is minted without it and a warning is logged.
+#
 # == Lifecycle
 #
 #   spawn      #mint_for_spawn! — mint, write the file, record a row; earlier rows
@@ -142,6 +150,10 @@ module GithubAppSessionTokens
   # An extra owner's file is `owner-<login, lowercased>` beside the session's own, so
   # no owner name can collide with CREDENTIAL_FILENAME.
   EXTRA_FILE_PREFIX = "owner-"
+  # Agent roots whose sessions' tokens may also read Dependabot alerts. Comma-separated
+  # entries, each `agent_root` (every token its sessions get) or `agent_root:owner` (only
+  # the token for that owner).
+  DEPENDABOT_ALERTS_ROOTS_VARIABLE = "ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS"
   # The App's slug (the name in https://github.com/apps/<slug>). Not needed to mint;
   # it names the bot account a session's PRs and comments are authored by, so the
   # PR comment poller can tell them apart from a human's (GithubCommentAllowlist).
@@ -175,6 +187,9 @@ module GithubAppSessionTokens
     "statuses" => "read",
     "metadata" => "read"
   }.freeze
+
+  # "Dependabot alerts" in an App's settings. Only ever requested as `read`.
+  DEPENDABOT_ALERTS_PERMISSION = "vulnerability_alerts"
 
   # `repository` narrows a token to the session's own repository. `installation`
   # lets it reach every repository the owner's installation covers, for a
@@ -238,15 +253,28 @@ module GithubAppSessionTokens
   def own_scope(session:, repository:, env: ENV)
     return "installation" if repository_scope(env: env) == "installation"
 
+    return "repository" unless repository_for_session(session)&.casecmp?(repository.to_s)
+
+    root_listed?(INSTALLATION_SCOPE_ROOTS_VARIABLE, session: session, repository: repository, env: env) ? "installation" : "repository"
+  end
+
+  # Whether the operator lets `session`'s token for `repository` ("owner/name" or
+  # "owner/*") read Dependabot alerts.
+  def dependabot_alerts_wanted?(session:, repository:, env: ENV)
+    root_listed?(DEPENDABOT_ALERTS_ROOTS_VARIABLE, session: session, repository: repository, env: env)
+  end
+
+  # Whether `variable`, a list of `agent_root` or `agent_root:owner` entries, names the
+  # agent root recorded on `session` for the owner of `repository`.
+  def root_listed?(variable, session:, repository:, env: ENV)
     root = session&.metadata&.dig("agent_root_key").to_s
-    return "repository" if root.empty? || !repository_for_session(session)&.casecmp?(repository.to_s)
+    return false if root.empty?
 
     owner = GithubTokens.owner_from_slug(repository).to_s
-    listed = env[INSTALLATION_SCOPE_ROOTS_VARIABLE].to_s.split(",").any? do |entry|
+    env[variable].to_s.split(",").any? do |entry|
       entry_root, entry_owner = entry.split(":", 2).map(&:strip)
       entry_root == root && (entry_owner.nil? || entry_owner.casecmp?(owner))
     end
-    listed ? "installation" : "repository"
   end
 
   def app_id(env: ENV) = env[APP_ID_VARIABLE].to_s.strip.presence
@@ -523,10 +551,11 @@ module GithubAppSessionTokens
     raise MintError, "no Zimmer session id to key the token on" unless session_id.to_s.match?(/\A\d+\z/)
 
     session_id = Integer(session_id)
-    own = mint_token(repository, client, scope: scope)
+    session = Session.find_by(id: session_id)
+    own = mint_token(repository, client, session: session, scope: scope)
     own_owner = GithubTokens.owner_from_slug(repository).to_s.downcase
     extras = (extra_owners.map(&:downcase).uniq - [ own_owner ]).filter_map do |owner|
-      [ "#{owner}/#{OWNER_WIDE}", mint_token("#{owner}/#{OWNER_WIDE}", client) ]
+      [ "#{owner}/#{OWNER_WIDE}", mint_token("#{owner}/#{OWNER_WIDE}", client, session: session) ]
     rescue MintError => e
       report_skipped_owner(session_id, owner, e)
       nil
@@ -547,7 +576,8 @@ module GithubAppSessionTokens
   # @return [Boolean] true when a new token was written
   def refresh!(record, client:, now: Time.current)
     session = Session.find_by(id: record.session_id)
-    minted = mint_token(record.repository, client, scope: own_scope(session: session, repository: record.repository))
+    minted = mint_token(record.repository, client, session: session,
+                                                   scope: own_scope(session: session, repository: record.repository))
     record!(session_id: record.session_id, minted: [ [ record.repository, minted ] ], client: client,
             ending: wider_than_configured?(record, session) ? "superseded" : "refreshed", now: now, replacing: record)
   rescue MintError => e
@@ -674,12 +704,35 @@ module GithubAppSessionTokens
     Rails.logger.warn("[GithubAppSessionTokens] could not record a skipped owner: #{e.class}")
   end
 
+  # What to request for `session`'s token for `repository`: SESSION_PERMISSIONS, plus
+  # reading Dependabot alerts when that is both wanted and granted to the installation.
+  def permissions_for(installation, session:, repository:)
+    return SESSION_PERMISSIONS unless dependabot_alerts_wanted?(session: session, repository: repository)
+
+    if %w[read write].include?(installation.permissions[DEPENDABOT_ALERTS_PERMISSION])
+      return SESSION_PERMISSIONS.merge(DEPENDABOT_ALERTS_PERMISSION => "read")
+    end
+
+    warn_alerts_not_granted(GithubTokens.owner_from_slug(repository).to_s.downcase)
+    SESSION_PERMISSIONS
+  end
+
+  # Once per owner per process: every spawn and refresh would repeat it.
+  def warn_alerts_not_granted(owner)
+    @alerts_not_granted ||= Concurrent::Map.new
+    return if @alerts_not_granted.put_if_absent(owner, true)
+
+    Rails.logger.warn("[GithubAppSessionTokens] #{DEPENDABOT_ALERTS_ROOTS_VARIABLE} asks for Dependabot alerts on #{owner}, " \
+                      "but the GitHub App's installation there has not been granted \"Dependabot alerts: read\"; " \
+                      "minting without it")
+  end
+
   # Mint one installation token. `repository` is "owner/name", or "owner/*" for every
   # repository the owner's installation covers, which is `installation` scope whatever `scope` says.
   #
   # @return [Array(GithubAppClient::Minted, String)] the token and its repository scope
   # @raise [MintError]
-  def mint_token(repository, client, scope: "repository")
+  def mint_token(repository, client, session:, scope: "repository")
     owner, name = repository.to_s.split("/", 2)
     raise MintError, "not a GitHub repository" if owner.blank? || name.blank?
 
@@ -687,11 +740,11 @@ module GithubAppSessionTokens
     raise MintError, "no GitHub App is configured for #{owner}" if client.nil?
 
     scope = "installation" if name == OWNER_WIDE
-    installation_id = name == OWNER_WIDE ? client.installation_id_for_owner(owner) : client.installation_id_for(repository)
+    installation = name == OWNER_WIDE ? client.installation_for_owner(owner) : client.installation_for(repository)
     minted = client.create_installation_token(
-      installation_id: installation_id,
+      installation_id: installation.id,
       repositories: scope == "repository" ? [ name ] : nil,
-      permissions: SESSION_PERMISSIONS
+      permissions: permissions_for(installation, session: session, repository: repository)
     )
     [ minted, scope ]
   rescue GithubAppClient::Error => e
@@ -754,5 +807,5 @@ module GithubAppSessionTokens
       nil
     end
   end
-  private_class_method :record!, :mint_token, :revoke_minted
+  private_class_method :record!, :mint_token, :revoke_minted, :permissions_for, :warn_alerts_not_granted
 end
