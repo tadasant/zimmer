@@ -18,6 +18,7 @@ class HeldSlackMessageDashboard < Administrate::BaseDashboard
     event_type: Field::String,
     dm: Field::Boolean,
     author_id: Field::String,
+    attributable: Field::Boolean,
     author_name: Field::String,
     permalink: Field::String,
     text: Field::Text,

@@ -116,10 +116,14 @@ module Triggers
     # Everything a Slack fire records about a message it started a session for, once per message.
     def settle!(messages, session)
       now = Time.current
-      # A DM always has an author. One held without was not established as anybody's words.
-      McpEvents::HumanCapture.mark_incomplete!(session) if messages.any? { |message| message.dm? && message.author_id.nil? }
 
       messages.each do |message|
+        # As SlackTriggerFiring#record_slack_words: a known person's id on words that cannot be called theirs.
+        unless message.attributable?
+          McpEvents::HumanCapture.mark_incomplete!(session) if User.for_slack_user_id(message.author_id)
+          next
+        end
+
         HumanMessageCapture.record_slack_message(
           session: session,
           slack_user_id: message.author_id,

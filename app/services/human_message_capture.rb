@@ -17,7 +17,9 @@
 #         reach the UI. Which user that is comes from the ZIMMER_ADMIN_USER
 #         deployment config, not from anything in the request.
 #   * SlackTriggerPollerJob (a real Slack message)
-#       → User.for_slack_user_id(message.user).
+#       → User.for_slack_user_id(message.user), unless the message is a bot's, an
+#         app's, a system line or edited, or answers a session's DM and Slack's
+#         own copy does not name the same author (SlackTriggerFiring).
 #   * McpEvents::HumanCapture (a Slack message an MCP server's event announced)
 #       → the same, for a message read back from Slack with Zimmer's own token
 #         (McpEvents::SlackMessage). Never from the event's payload, so every

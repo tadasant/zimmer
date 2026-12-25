@@ -72,7 +72,7 @@ module Mcp
         when "sent"
           "DM sent to #{result.recipient} on Slack, linking session #{session.id}. Slack accepted it; that does not mean it was read. #{reply_route(session)}"
         when "duplicate"
-          "Already sent: #{result.recipient} was sent this same message for session #{session.id} within the last hour. Nothing was sent again."
+          "Already sent: #{result.recipient} was sent this same message for session #{session.id} within the last hour. Nothing was sent again. #{reply_route(session)}"
         when "unconfirmed"
           raise ToolError, "The DM may not have arrived: #{result.error} Zimmer will not send the same message again within the hour, " \
                            "because it may have been delivered. #{FALLBACK}"

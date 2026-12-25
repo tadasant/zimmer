@@ -10255,6 +10255,8 @@ from an agent and not from the person, so it may ask again.
   does two things. The native Slack paths have no late retry: the router's session keeps a capture gap.
 - **A trigger in a burst delivers late.** While the trigger is over its rate cap, an `mcp_event` reply
   waits for the burst to end, like every other event of that trigger.
+- **A DM Slack never confirmed is not matched.** Zimmer has no `ts` for an `unconfirmed` DM, so if it did
+  arrive, a reply to it goes to the router.
 - **An edit made after delivery changes nothing.** The session has the words as first sent.
 - **An edited message is nobody's on the record**, on any path. The poller can meet one that was edited
   in the minute before it looked, and then the person has to say it again.

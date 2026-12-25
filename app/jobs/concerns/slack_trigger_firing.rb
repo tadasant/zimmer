@@ -489,8 +489,8 @@ module SlackTriggerFiring
         thread_ts: message.try(:thread_ts).presence&.to_s,
         event_type: condition.event_type,
         dm: dm,
-        # Whose words the digest records them as, so nobody's when they cannot be called theirs.
-        author_id: attributable_slack_author(message, channel_id, dm),
+        author_id: message.user.presence,
+        attributable: attributable_slack_author(message, channel_id, dm).present?,
         author_name: get_author_name(message),
         permalink: rendered.permalink_for(message),
         text: message.text.to_s,

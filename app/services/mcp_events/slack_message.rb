@@ -85,6 +85,15 @@ module McpEvents
         thread_ts != ts && OperatorDm.asked_in(channel_id, thread_ts).present?
       end
 
+      # The channel and ts of the Slack DM +occurrence+ announces, read from its id, or nil. For
+      # telling whether the message was already delivered as an answer, which has to hold whatever
+      # server announced it and whatever its payload leaves out.
+      def dm_named_by(condition, occurrence)
+        return nil unless message_posted?(condition.mcp_event_server, condition.mcp_event_name)
+
+        occurrence.event_id.match(/\Aslack:(D[A-Z0-9]+):(\d+\.\d+)\z/)&.captures
+      end
+
       def servers
         ENV[SERVERS_ENV].to_s.split(",").map(&:strip).reject(&:blank?)
       end

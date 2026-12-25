@@ -384,7 +384,7 @@ a WhatsApp event's `sender_jid` is the bridge's account of a sender Zimmer has n
 
 Coverage follows the same rule, per session and not per deployment. `McpEvents::HumanCapture` marks a
 session `mcp_event_human_capture: complete` when every event that started it was recorded, and
-`incomplete` as soon as any event delivered into it was not. Anything but `complete` is a gap, including
+`incomplete` as soon as any event delivered into it was not. A native Slack fire writes `incomplete` too, for a message that carries a mapped person's ID and cannot be called theirs. Anything but `complete` is a gap, including
 no marker at all (a session from before the marker). A burst notice quotes an event and a fork of an event's
 session carries its conversation without its records, so both are marked `incomplete`. So an event-started session with
 an empty record reads *"the check could not be established"*. A bot's alert reads that way too, which is
@@ -473,7 +473,7 @@ be able to close the block, or open a bullet, and forge a `here` message.
 | A chat-bubble prompt | ✅ `web_ui.chat_bubble` | his words only — the page-context wrapper is machine-written |
 | A follow-up typed in the browser | ✅ `web_ui.follow_up` | same |
 | A message enqueued in the browser | ✅ `web_ui.enqueued_message` | recorded when typed, not when delivered |
-| A Slack message from a mapped human | ✅ `slack.channel_message` / `slack.dm` | resolved from the Slack user ID |
+| A Slack message from a mapped human | ✅ `slack.channel_message` / `slack.dm` | resolved from the Slack user ID. Not one posted by a bot or an app, or edited since, which marks the session's capture as incomplete instead |
 | A Slack message an MCP event announced, from a server named in `MCP_EVENT_SLACK_SERVERS` | ✅ `mcp_event.slack_channel_message` / `mcp_event.slack_dm` | read back from Slack, then resolved from the Slack user ID |
 | The operator's reply in the thread of a DM a session sent with `send_operator_dm` | ✅ `slack.operator_dm_reply`, on the session that asked | read back from Slack; the author must be the operator. See [Answering a DM in Slack](/operate/reaching-the-operator/#answering-a-dm-in-slack) |
 | Any other MCP event (mail, WhatsApp, another server's) | ❌ | the author is the server's or the sender's claim, so it is a gap and not an absence |

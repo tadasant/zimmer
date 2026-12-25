@@ -92,11 +92,10 @@ module McpEvents
       outcome = :rolled_back
       # Before the transaction: it makes Slack API calls.
       slack_messages = read_slack_messages(condition, keyed)
+      # The operator's replies to DMs sessions sent them, which go to those sessions and no router.
+      answers = slack_messages.transform_values { |message| OperatorDmReplyDelivery.prepare(message) }.compact
       # The Slack fast route (SlackFastRoute) may ask a model, so it decides out here too. One message
       # at a time: a burst is left to the router.
-      # The operator's replies to DMs sessions sent them, which go to those sessions and no router.
-      dm_replies = occurrences.select { |occurrence| SlackMessage.operator_dm_reply?(condition, occurrence) }.map(&:event_id)
-      answers = slack_messages.slice(*dm_replies).transform_values { |message| OperatorDmReplyDelivery.prepare(message) }.compact
       fast_route = prepare_fast_route(condition, occurrences.first, slack_messages) if occurrences.one? && answers.empty?
       ActiveRecord::Base.transaction do
         # Re-read the row under a lock: an edit that landed while the event was in hand must not be
@@ -118,7 +117,7 @@ module McpEvents
         end
         fresh = keyed.values_at(*keyed.keys.select { |key| won.include?(key) })
 
-        answered = deliver_answers!(condition, keyed.slice(*won), dm_replies, answers)
+        answered = deliver_answers!(condition, keyed.slice(*won), answers)
         won -= answered
         if won.empty?
           outcome = :answered
@@ -173,12 +172,15 @@ module McpEvents
     # Deliver each claimed event that answers a session's DM to that session, and point its claim
     # there. Returns the keys of the ones delivered, now or by another trigger before. One this
     # cannot deliver stays locked while it is routed, so no other trigger delivers it meanwhile.
-    def deliver_answers!(condition, claimed, dm_replies, answers)
-      claimed.select { |_key, occurrence| dm_replies.include?(occurrence.event_id) }.sort.filter_map do |key, occurrence|
-        channel_id, ts, = SlackMessage.pointer(occurrence)
-        session = OperatorDmReply.claim_message!(channel_id, ts)
+    def deliver_answers!(condition, claimed, answers)
+      dms = claimed.map { |key, occurrence| [ SlackMessage.dm_named_by(condition, occurrence), key, occurrence ] }
+        .select(&:first).sort_by(&:first)
+      # Every message's lock before the first delivery, which takes a session's row lock.
+      delivered = dms.to_h { |(channel_id, ts), key, _occurrence| [ key, OperatorDmReply.claim_message!(channel_id, ts) ] }
+
+      dms.filter_map do |_message, key, occurrence|
         answer = answers[occurrence.event_id]
-        session ||= OperatorDmReplyDelivery.deliver!(answer, condition: condition) if answer
+        session = delivered[key] || (OperatorDmReplyDelivery.deliver!(answer, condition: condition) if answer)
         next if session.nil?
 
         TriggerEventClaim.attach_session!(condition, [ key ], session)

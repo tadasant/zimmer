@@ -361,7 +361,12 @@ class OperatorDmReplyTest < ActiveJob::TestCase
     rendered = firing.send(:render_slack_fire, condition, [ message ], channel_id: DM, dm: true)
     firing.send(:hold_for_burst_digest!, condition, rendered, channel_id: DM, dm: true)
 
-    assert_nil HeldSlackMessage.sole.author_id
+    assert_equal [ OPERATOR, false ], HeldSlackMessage.sole.values_at(:author_id, :attributable)
+    digest = sessions(:running)
+    Triggers::BurstDigest.new(condition.trigger).send(:settle!, [ HeldSlackMessage.sole ], digest)
+    assert_empty digest.human_messages
+    assert_not digest.reload.human_message_record.capture_complete?
+    HeldSlackMessage.update_all(delivered_at: nil)
     assert_nil OperatorDmReplyDelivery.deliver!(OperatorDmReplyDelivery::Answer.new(
       dm: OperatorDm.sole, message: McpEvents::SlackMessage.read_back(DM, REPLY_TS, thread_ts: thread), question: nil
     ), condition: condition), "a message held for a digest is that session's"
@@ -392,6 +397,26 @@ class OperatorDmReplyTest < ActiveJob::TestCase
       assert_equal :answered, deliver_natively(message)
       tick
     end
+  end
+
+  test "a delivered reply is routed by no other trigger, whatever its server or payload" do
+    message = native_message(ask)
+    assert_equal :answered, deliver_natively(message)
+    ENV[McpEvents::SlackMessage::SERVERS_ENV] = nil
+    @server.publish(channel_id: DM, ts: REPLY_TS, is_dm: true)
+
+    assert_no_difference("Session.count") { tick }
+  end
+
+  test "a reply a trigger on an unnamed server has routed is not delivered" do
+    message = native_message(ask)
+    ENV[McpEvents::SlackMessage::SERVERS_ENV] = nil
+    @server.publish(channel_id: DM, ts: REPLY_TS, thread_ts: message.thread_ts, is_dm: true)
+    tick
+
+    assert_equal 1, routers.count
+    assert_kind_of Session, deliver_natively(message)
+    assert_routed_not_delivered
   end
 
   # ── whether a reply would be heard ──────────────────────────────────────────

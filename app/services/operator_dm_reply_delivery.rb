@@ -104,9 +104,11 @@ class OperatorDmReplyDelivery
     # Slack would say who wrote it. Delivering it as well would have two sessions act on one reply.
     def routed?(message)
       key = TriggerEventClaim.slack_event_key(message.channel_id, message.ts)
-      keys = [ key ] + McpEvents::SlackMessage.servers.map { |server| TriggerEventClaim.mcp_event_key(server, key) }
-      # Through the conditions, which is what the claims' unique index leads with.
-      conditions = TriggerCondition.where(condition_type: %w[slack mcp_event]).select(:id)
+      # Through the conditions, which is what the claims' unique index leads with, and any server's:
+      # one that is not trusted to name an author can still have started a router.
+      conditions = TriggerCondition.where(condition_type: %w[slack mcp_event]).to_a
+      servers = conditions.filter_map { |condition| condition.mcp_event_server if condition.condition_type == "mcp_event" }.uniq
+      keys = [ key ] + servers.map { |server| TriggerEventClaim.mcp_event_key(server, key) }
       TriggerEventClaim.where(trigger_condition_id: conditions, event_key: keys).where.not(session_id: nil).exists? ||
         HeldSlackMessage.where(channel_id: message.channel_id, message_ts: message.ts).exists?
     end
