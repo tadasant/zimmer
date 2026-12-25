@@ -16,7 +16,7 @@ pin "sortablejs", to: "sortablejs.js" # @1.15.6
 # The session-notes editor: Tiptap 3 (ProseMirror) + @tiptap/markdown, bundled
 # into one ESM file by scripts/notes-editor (see its README to rebuild). Not
 # preloaded — markdown_editor_controller imports it only when a notes panel
-# connects, so every other page skips its ~160 KB gzipped.
+# connects, so every other page skips its ~170 KB gzipped.
 pin "notes_editor", to: "notes_editor.js", preload: false # tiptap @3.35.2
 pin_all_from "app/javascript/controllers", under: "controllers"
 pin_all_from "app/javascript/lib", under: "lib"

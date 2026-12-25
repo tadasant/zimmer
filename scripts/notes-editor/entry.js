@@ -21,7 +21,8 @@ const SAFE_SCHEMES = new Set(["http", "https", "mailto"])
 
 export function isSafeHref(href) {
   if (typeof href !== "string") return false
-  const scheme = /^\s*([a-z][a-z0-9+.-]*):/i.exec(href)
+  // Browsers drop tabs and newlines anywhere in a URL, and control characters before it.
+  const scheme = /^[\0-\x20]*([a-z][a-z0-9+.-]*):/i.exec(href.replace(/[\t\n\r]/g, ""))
   return !scheme || SAFE_SCHEMES.has(scheme[1].toLowerCase())
 }
 
@@ -65,9 +66,67 @@ const htmlAsText = {
   }
 }
 
+// --- Whitespace ----------------------------------------------------------------
+
+// The same block token holding `text`. Its tokenizer has just queued the old text
+// for inline lexing, so the queue entry has to change with it.
+function withText(lexer, token, text) {
+  lexer.inlineQueue.at(-1).src = text
+  return { ...token, text }
+}
+
+// marked reads whitespace the way an HTML renderer needs it. The editor's document
+// is written back out as the note, so it needs the whitespace the note has:
+//
+// - Code text ends without the newline that belongs to the closing fence (or to the
+//   end of an indented block). @tiptap/markdown writes that newline itself, so
+//   keeping it would grow the block by a blank line on every save.
+// - Continuation lines of a paragraph, or of an underlined heading, keep their
+//   indentation. Otherwise an edit anywhere in the note would flatten text like
+//   unfenced YAML.
+const noteWhitespace = {
+  tokenizer: {
+    code(src) {
+      const token = markedDefaults.code.call(this, src)
+      return token && { ...token, text: token.text.replace(/\n+$/, "") }
+    },
+    fences(src) {
+      const token = markedDefaults.fences.call(this, src)
+      return token && { ...token, text: token.text.replace(/\n$/, "") }
+    },
+    paragraph(src) {
+      const token = markedDefaults.paragraph.call(this, src)
+      return token && withText(this.lexer, token, token.raw.replace(/\n$/, ""))
+    },
+    lheading(src) {
+      const token = markedDefaults.lheading.call(this, src)
+      return token && withText(this.lexer, token, token.raw.replace(/\n[^\n]*$/, "").trim())
+    },
+    br(src) {
+      // Taking less of the source leaves the next line's indentation to its text.
+      const token = markedDefaults.br.call(this, src)
+      return token && { ...token, raw: token.raw.replace(/\n[ \t]+$/, "\n") }
+    }
+  }
+}
+
+// Tiptap's to-do list tokenizer runs before marked's own and swallows the blank
+// lines above the list, which would drop extra ones from the note. Leave them to
+// marked, which reports them as the space between two blocks.
+const NotesTaskList = TaskList.extend({
+  markdownTokenizer: {
+    ...TaskList.config.markdownTokenizer,
+    tokenize(src, ...rest) {
+      if (/^[ \t]*\n/.test(src)) return undefined
+      return TaskList.config.markdownTokenizer.tokenize(src, ...rest)
+    }
+  }
+})
+
 function notesMarked() {
   const marked = new Marked({ gfm: true })
   marked.use(htmlAsText)
+  marked.use(noteWhitespace)
   return marked
 }
 
@@ -183,7 +242,7 @@ export function extensions({ placeholder = "" } = {}) {
       isAllowedUri: (url) => isSafeHref(url),
       HTMLAttributes: { target: "_blank", rel: "noopener noreferrer nofollow" }
     }),
-    TaskList,
+    NotesTaskList,
     TaskItem.configure({ nested: true }),
     TableKit.configure({ table: { resizable: false } }),
     Placeholder.configure({ placeholder }),
