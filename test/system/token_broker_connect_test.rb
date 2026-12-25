@@ -14,6 +14,8 @@ class TokenBrokerConnectTest < ApplicationSystemTestCase
   include OauthClientIdentityHelpers
 
   setup do
+    @saved_app_host = ENV["APP_HOST"]
+    ENV["APP_HOST"] = "zimmer.example.com"
     client = FakeStrad.new.client
     # The app is on 127.0.0.1, so `localhost` on the same port is another origin
     # that answers without CORS headers, as an authorization server does.
@@ -22,8 +24,6 @@ class TokenBrokerConnectTest < ApplicationSystemTestCase
     client.stubs(:discover).returns(metadata)
     TokenBroker::Client.stubs(:new).returns(client)
     stub_mcp_catalog("image-diff" => brokered_strad_entry("image-diff"))
-    @saved_app_host = ENV["APP_HOST"]
-    ENV["APP_HOST"] = "zimmer.example.com"
   end
 
   teardown do
