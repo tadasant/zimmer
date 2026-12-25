@@ -6112,12 +6112,10 @@ class AgentSessionJob < ApplicationJob
     log_mcp_degradations(degradations, log_buffer)
     log_buffer.flush
 
-    recovery_park = { "paused_by" => "recovery", "mcp_degraded_servers" => entries }
-    # On the row as well as in the job below, so a worker that dies before the enqueue leaves
-    # the recovery sweep a message to deliver. The job that delivers it consumes the marker.
-    follow_up = follow_up_unless_nudge(turn && turn[:prompt])
-    recovery_park["pending_follow_up_prompt"] = follow_up if follow_up
-    session.merge_metadata!(recovery_park)
+    session.merge_metadata!(
+      "paused_by" => "recovery",
+      "mcp_degraded_servers" => entries
+    )
     session.update!(running_job_id: nil)
     session.pause! if session.may_pause?
 
