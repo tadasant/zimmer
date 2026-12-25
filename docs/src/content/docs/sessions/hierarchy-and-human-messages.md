@@ -746,10 +746,10 @@ There are two places to press it: the [iOS app](/extend/ios-app/), through
 in `Sessions::AuthorizeMerge`.
 
 It is offered only when the session's newest PR is **open and CI is green**. Nothing else counts as
-green: `pending` is a run in progress, and an absent CI key means the PR has no checks at all. The
-press sends the session a message (`AutomatedPrompts.merge_authorization_message`) that tells it to
-confirm the PR is still open, **resolve any merge conflict with the base branch first**, merge, and
-then archive itself.
+green: `pending` is a run in progress, and an absent CI key means the PR's head commit has no checks,
+which includes a commit pushed while the PR conflicts with its base. The press sends the session a
+message (`AutomatedPrompts.merge_authorization_message`) that tells it to confirm the PR is still
+open, **resolve any merge conflict with the base branch first**, merge, and then archive itself.
 
 Three records are written, and they are not equal:
 

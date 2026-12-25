@@ -17,7 +17,7 @@ module Sessions
     # A PR is mergeable from the dashboard when it is open and CI has gone green
     # on it. Nothing else counts as green: `pending` is a run in progress,
     # `skipping`/`cancel` are checks that never reported, and a key that is
-    # absent means GitHub answered and the PR has no checks configured at all.
+    # absent means GitHub answered and the PR's head commit has no checks.
     # Offering a merge on any of those would be offering to merge something
     # nobody has verified.
     CI_GREEN = "pass"
