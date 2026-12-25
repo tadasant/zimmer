@@ -47,26 +47,27 @@ bin/agent-dev --skip-server   # prepare the bundle + databases, don't boot
 
 In order:
 
-1. **Drops the deployment's settings.** The session's environment carries the switches its
+1. **Points at the dev Postgres** — `zimmer-devdb` by default, overridable with
+   `ZIMMER_DEV_DB_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SSLMODE`.
+2. **Derives a per-clone database name** from the clone directory and exports it as
+   `DATABASE_NAME`.
+3. **Drops the deployment's settings.** The session's environment carries the switches its
    deployment runs with, and the app booted here must not act on them: with
-   `ZIMMER_SESSION_UID=1` it would refuse to start any session. The script unsets them and prints
+   `ZIMMER_SESSION_UID=1` it would refuse to start any session in scope. The script unsets them and prints
    their names. See
    [Settings the dev app ignores](#settings-the-dev-app-ignores).
-2. **Repairs the bundle.** `bundle check`, and when it fails, an install into `vendor/bundle`
+4. **Repairs the bundle.** `bundle check`, and when it fails, an install into `vendor/bundle`
    preceded by `bundle config unset --local path` and followed by `bundle config set --local path
    vendor/bundle`. The re-point matters: a clone
    whose `Gemfile.lock` matches the image's shares the image's read-only `/usr/local/bundle`, so
    a checkout that has since changed the Gemfile cannot install into it. The pin goes last so a
    failed install cannot strand the clone on an empty directory. See
    [Giving a clone its gems](/operate/background-jobs/#giving-a-clone-its-gems).
-3. **Points at the dev Postgres** — `zimmer-devdb` by default, overridable with
-   `ZIMMER_DEV_DB_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SSLMODE`.
-4. **Derives a per-clone database name** from the clone directory and exports it as
-   `DATABASE_NAME`.
 5. **Preflights the connection** with a TCP probe, so "no Postgres on this host" is one
    line rather than a Rails backtrace.
 6. **`db:prepare`**, then a one-shot `tailwindcss:build` (no watcher, no foreman).
-7. **Starts `bin/rails server`** on a free port, binding `127.0.0.1` unless `BINDING` says otherwise.
+7. **Starts `bin/rails server`** on a free port, binding `127.0.0.1` unless `BINDING` says otherwise,
+   with `APP_HOST` set to its own `localhost` address.
 
 Confirm it with the health endpoint rather than a "server started" line:
 
@@ -83,6 +84,7 @@ both clear them before the app boots. A deployed Zimmer never reads that file.
 | --- | --- |
 | `ZIMMER_SESSION_UID` and every `ZIMMER_SESSION_UID_*` | The app would give each session a uid, which takes capabilities only the deployed container has |
 | `ZIMMER_GITHUB_APP_SESSION_*`, `ZIMMER_GITHUB_APP_ID*`, `ZIMMER_GITHUB_APP_SLUG*` | The app would try to mint GitHub tokens as that deployment's App, without its key |
+| `APP_HOST` | OAuth callbacks are built from it, so a sign-in begun in a dev app would come back to the deployment |
 | `ZIMMER_NO_BUILTIN_TOOLS_ROOTS` | Sessions on those roots would start with no tools |
 | `ZIMMER_PUSH_NOTIFICATIONS_ENABLED` | It hides the feature, and fails every test of it |
 | `ZIMMER_NESTED_DOCKER*`, `ZIMMER_SESSION_MEMORY_MAX_MB`, `ZIMMER_SESSIONS_MEMORY_MAX_MB` | Sized for the worker container; the deploy-config and entrypoint tests check the defaults |
@@ -92,10 +94,16 @@ both clear them before the app boots. A deployed Zimmer never reads that file.
 The session's own GitHub login stays: `GH_TOKEN`, `ZIMMER_GITHUB_APP_CREDENTIAL_*` and the
 variables that route `git` and `gh` to it. The dev app clones with it.
 
-To try one of these features in a dev app, set the variable after the script has run: use
-`bin/agent-dev --skip-server`, then start `bin/rails server` yourself with the database variables
-from [Running tests](/sessions/running-tests/#point-at-the-dev-database) and
-`RAILS_ENV=development`.
+`bin/agent-dev` always clears them, so to try one of these features, start the server yourself.
+Prepare with `bin/agent-dev --skip-server`, export the database variables from
+[Running tests](/sessions/running-tests/#point-at-the-dev-database) with
+`RAILS_ENV=development`, then clear the inherited settings from your own shell and set the one you
+want:
+
+```bash
+unset $(ruby -r./config/inherited_deployment_env -e 'puts InheritedDeploymentEnv.names')
+ZIMMER_NO_BUILTIN_TOOLS_ROOTS=some-root bin/rails server -b 127.0.0.1 -p 3050
+```
 
 ## The three things that used to break it
 

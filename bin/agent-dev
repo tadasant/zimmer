@@ -258,6 +258,9 @@ if [ -z "${PORT:-}" ]; then
 fi
 export PORT
 
+# The address OAuth callbacks are built from, in place of the deployment's cleared above.
+export APP_HOST="localhost:${PORT}"
+
 if [ "${1:-}" = "--skip-server" ]; then
   say "Ready (--skip-server)"
   echo "Boot it with: PORT=${PORT} bin/agent-dev"

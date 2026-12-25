@@ -100,7 +100,7 @@ diff touches, and let CI be the one that runs everything.
 ### The suite ignores the deployment's settings
 
 A session's environment carries its deployment's switches, `ZIMMER_SESSION_UID=1` among them.
-`test/test_helper.rb` clears them before the app loads, so there is nothing to unset by hand. The
+`test/test_helper.rb` clears them before the app loads, so none of them has to be unset by hand. The
 list, and why each setting is on it, is under
 [Settings the dev app ignores](/sessions/dev-server/#settings-the-dev-app-ignores). A test that
 covers one of those settings sets it itself. The helper also sets the umask to 022, because an
@@ -153,7 +153,9 @@ Docker, unless the deployment allows it. Everything above works the same. These 
 - **Container-backed tests, even forced with `CI=true`.** They already skip inside the worker,
   for every session.
 
-CI covers all three: push, and read the job.
+CI runs the container-backed tests: push, and read the job. It does not cover the other two on a
+PR. No job starts the compose stack, and the app image is first built after the merge to `main`, or
+by a `Deploy staging` run dispatched on the branch. Say so in the PR when a change touches either.
 
 ## What this does not cover
 

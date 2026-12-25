@@ -6,8 +6,8 @@
 # A session runs in the worker container, so its environment carries the switches that
 # deployment runs with. A Zimmer started from the session's clone, or its test suite, reads
 # the same names and would believe it is that deployment: with ZIMMER_SESSION_UID=1 it tries
-# to give every session a uid, holds none of the capabilities that takes, and refuses to
-# start any.
+# to give each session in scope a uid, holds none of the capabilities that takes, and refuses
+# to start it.
 #
 # bin/agent-dev and test/test_helper.rb clear these before the app boots. Nothing under app/
 # reads this file, and a deployed Zimmer never does. A test of one of these settings sets
@@ -19,6 +19,9 @@
 # Not autoloaded: both callers run it before Rails boots.
 module InheritedDeploymentEnv
   PATTERNS = [
+    # The deployment's public address. OAuth callbacks are built from it, so a sign-in begun
+    # in a dev app would come back to the deployment.
+    /\AAPP_HOST\z/,
     # Per-session uids (SessionUid): the flag, _ROOTS, _DOCKER, _UNISOLATED_RUNTIMES, _MIN, _MAX.
     /\AZIMMER_SESSION_UID(?:_|\z)/,
     # Per-session GitHub App tokens (GithubAppSessionTokens): the mode and scopes, and each

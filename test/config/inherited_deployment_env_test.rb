@@ -35,7 +35,7 @@ class InheritedDeploymentEnvTest < ActiveSupport::TestCase
       NoBuiltinTools::ROOTS, TokenBroker::ENABLED_ENV, SecretsOutsideClone::MODE_VARIABLE,
       AppSetting::PUSH_NOTIFICATIONS_ENV_KEY, GitIdentityProvisioner::NAME_ENV_VAR,
       GitIdentityProvisioner::EMAIL_ENV_VAR, "ZIMMER_NESTED_DOCKER", "ZIMMER_NESTED_DOCKER_MEMORY_MAX_MB",
-      "ZIMMER_SESSION_MEMORY_MAX_MB", "ZIMMER_SESSIONS_MEMORY_MAX_MB"
+      "APP_HOST", "ZIMMER_SESSION_MEMORY_MAX_MB", "ZIMMER_SESSIONS_MEMORY_MAX_MB"
     ]
 
     assert_equal names.sort, InheritedDeploymentEnv.names(names.index_with("1"))
@@ -58,7 +58,7 @@ class InheritedDeploymentEnvTest < ActiveSupport::TestCase
     Dir.mktmpdir do |dir|
       seen = File.join(dir, "seen")
       stub = File.join(dir, "bundle")
-      File.write(stub, "#!/bin/sh\nenv | cut -d= -f1 > '#{seen}'\nkill $PPID\n")
+      File.write(stub, "#!/bin/sh\n'#{RbConfig.ruby}' -e 'puts ENV.keys' > '#{seen}'\nkill $PPID\n")
       File.chmod(0o755, stub)
 
       output, _status = Open3.capture2e(
@@ -67,6 +67,7 @@ class InheritedDeploymentEnvTest < ActiveSupport::TestCase
         Rails.root.join("bin/agent-dev").to_s, "--skip-server"
       )
 
+      assert File.exist?(seen), "bin/agent-dev never reached `bundle`:\n#{output}"
       names = File.readlines(seen, chomp: true)
       assert_empty names.grep(/\AZIMMER_SESSION_UID/)
       assert_includes names, "ZIMMER_GITHUB_APP_CREDENTIAL_FILE"
