@@ -323,7 +323,7 @@ class GoalCheck
       when "cancel" then [ "unmet", "cancelled" ]
       when "pending" then [ "pending", "running" ]
       when "skipping" then [ "unknown", "every check skipped" ]
-      else [ "unknown", "no CI reading (no checks configured, or not read yet)" ]
+      else [ "unknown", "no CI reading (the head commit has no checks, or not read yet)" ]
       end
     end
   end

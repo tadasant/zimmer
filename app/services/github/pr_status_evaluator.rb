@@ -105,8 +105,8 @@ module Github
 
     # What `gh pr checks` prints when the PR's head commit has no checks: "no checks
     # reported on the '<branch>' branch", on stderr, with exit code 1 rather than an empty
-    # array. GitHub answered, so it is a reading, not a failed call. A head has none when it
-    # was pushed while the PR conflicts with its base, or with every workflow skipped.
+    # array. GitHub answered, so it is a reading, not a failed call. A head has none
+    # just after a push, when the PR conflicts with its base, or when no workflow ran for it.
     NO_CHECKS_MESSAGE = /\Ano checks reported on the /
 
     # @param session [Session]
