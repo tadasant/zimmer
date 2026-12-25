@@ -439,7 +439,7 @@ one that does not:
 | --- | --- |
 | no turn is on a worker or queued for one (`Session.running_turns`, any runtime) | a switch must not land between two turns of a live session |
 | no Claude Code session has shown transcript activity for 60 minutes (`CLAUDE_REBALANCE_IDLE_MINUTES`) | Anthropic's prompt cache is per account and lives an hour; after that a switch throws nothing away |
-| nobody pressed **Switch** on /inference in the last 24 hours | a human's pick had a reason the score cannot see |
+| nobody switched accounts on purpose in the last 24 hours, with **Switch** on /inference, the iOS app or a session's [`switch_inference_account`](/extend/mcp-server/#get_inference_accounts-and-switch_inference_account) | a deliberate pick had a reason the score cannot see |
 | the current account has a reading less than two hours old | the comparison needs two numbers |
 | another account is eligible: active, credentialed, read in the last two hours, under 90% of both windows | anything else could wall the next busy stretch mid-turn |
 | the best one beats the current account by at least 0.15 (`CLAUDE_REBALANCE_MIN_SCORE_GAIN`) | hysteresis, so near-equal accounts do not swap every hour |
@@ -1729,7 +1729,7 @@ a refresh burned the latter to learn nothing about the former.
 
 ### The screen-scrape is only as stable as the CLI's output
 
-The Claude CLI self-updates on the worker — `ClaudeCodeUpdateJob` runs `claude update` daily — so
+The Claude CLI moves on the worker without a deploy — `ClaudeCodeUpdateJob` follows the stable channel daily — so
 its output can change with no Zimmer deploy, and when it does, the flow breaks in production while
 every driver test stays green, because those tests assert against a *captured* buffer. (Codex is
 pinned in the image and moves only on a deploy, which makes the same drift visible in a diff.) That

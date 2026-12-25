@@ -24,6 +24,7 @@ public struct TriggerDraft: Hashable, Sendable {
     /// nil is no limit.
     public var maxSessionsPerMinute: Int?
     public var skipIfPendingSession: Bool
+    public var archiveWhenDone: Bool
     /// nil inherits the default; 0 turns coalescing off.
     public var coalesceWindowSeconds: Int?
     /// `priority`, `spot`, or nil for the default its conditions give.
@@ -40,7 +41,7 @@ public struct TriggerDraft: Hashable, Sendable {
 
     public init(name: String = "", status: String? = nil, agentRootName: String = "", promptTemplate: String = "", goal: String = "",
                 reuseSession: Bool = false, enqueueMessages: Bool? = nil, resuscitateArchived: Bool? = nil, lastSessionID: Int? = nil,
-                maxSessionsPerMinute: Int? = nil, skipIfPendingSession: Bool = false, coalesceWindowSeconds: Int? = nil,
+                maxSessionsPerMinute: Int? = nil, skipIfPendingSession: Bool = false, archiveWhenDone: Bool = false, coalesceWindowSeconds: Int? = nil,
                 schedulingClass: String? = nil, precedence: Int? = nil, mcpServers: [String] = [], catalogSkills: [String] = [],
                 catalogHooks: [String] = [], catalogPlugins: [String] = [], conditions: [ConditionDraft] = [], removedConditionIDs: [Int] = []) {
         self.name = name
@@ -54,6 +55,7 @@ public struct TriggerDraft: Hashable, Sendable {
         self.lastSessionID = lastSessionID
         self.maxSessionsPerMinute = maxSessionsPerMinute
         self.skipIfPendingSession = skipIfPendingSession
+        self.archiveWhenDone = archiveWhenDone
         self.coalesceWindowSeconds = coalesceWindowSeconds
         self.schedulingClass = schedulingClass
         self.precedence = precedence
@@ -71,6 +73,7 @@ public struct TriggerDraft: Hashable, Sendable {
             name: trigger.name, agentRootName: trigger.agentRoot ?? "", promptTemplate: trigger.promptTemplate ?? "",
             goal: trigger.goal ?? "", reuseSession: trigger.reuseSession, lastSessionID: nil,
             maxSessionsPerMinute: trigger.maxSessionsPerMinute, skipIfPendingSession: trigger.skipIfPendingSession,
+            archiveWhenDone: trigger.archiveWhenDone,
             coalesceWindowSeconds: trigger.coalesceWindowSeconds, schedulingClass: trigger.schedulingClass,
             precedence: trigger.precedence, mcpServers: trigger.mcpServers, catalogSkills: trigger.catalogSkills,
             catalogHooks: trigger.catalogHooks, catalogPlugins: trigger.catalogPlugins,
@@ -111,6 +114,7 @@ public struct TriggerDraft: Hashable, Sendable {
             "goal": goal,
             "reuse_session": reuseSession,
             "skip_if_pending_session": skipIfPendingSession,
+            "archive_when_done": archiveWhenDone,
             "max_sessions_per_minute": maxSessionsPerMinute.map { $0 as Any } ?? NSNull(),
             "coalesce_window_seconds": coalesceWindowSeconds.map { $0 as Any } ?? NSNull(),
             "scheduling_class": schedulingClass.map { $0 as Any } ?? NSNull(),

@@ -1422,6 +1422,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     assert_equal({
       "ENABLE_TOOL_SEARCH" => "true",
       "CLAUDE_CODE_DISABLE_CRON" => "1",
+      "DISABLE_AUTOUPDATER" => "1",
       "CLAUDE_CODE_DISABLE_AUTO_MEMORY" => "1",
       "CLAUDE_CODE_AUTO_COMPACT_WINDOW" => "1000000",
       "CLAUDE_CONFIG_DIR" => File.join(@config_base, "886"),

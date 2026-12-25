@@ -1532,7 +1532,7 @@ extension FakeZimmerAPI {
             agentRootMissing: !Self.warnings(for: draft).isEmpty, reuseSession: reuse,
             enqueueMessages: reuse ? (draft.enqueueMessages ?? existing?.enqueueMessages ?? false) : (draft.enqueueMessages ?? false),
             resuscitateArchived: reuse ? (draft.resuscitateArchived ?? existing?.resuscitateArchived ?? false) : (draft.resuscitateArchived ?? false),
-            skipIfPendingSession: draft.skipIfPendingSession, missedFireCount: existing?.missedFireCount ?? 0,
+            skipIfPendingSession: draft.skipIfPendingSession, archiveWhenDone: draft.archiveWhenDone, missedFireCount: existing?.missedFireCount ?? 0,
             bursting: existing?.bursting ?? false, maxSessionsPerMinute: draft.maxSessionsPerMinute,
             coalesceWindowSeconds: draft.coalesceWindowSeconds, promptTemplate: draft.promptTemplate,
             goal: draft.goal.isEmpty ? nil : draft.goal,

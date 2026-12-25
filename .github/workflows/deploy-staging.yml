@@ -78,7 +78,8 @@ on:
           it unset; "on_with_fallback" and "on" set it on both roles. Needs the
           STAGING_GITHUB_APP_ID variable and ZIMMER_GITHUB_APP_PRIVATE_KEY in staging's
           Parameter Store. STAGING_GITHUB_APP_SLUG, STAGING_GITHUB_APP_REPOSITORY_SCOPE,
-          STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS and STAGING_GITHUB_APP_EXTRA_OWNERS are passed whenever set.
+          STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS, STAGING_GITHUB_APP_EXTRA_OWNERS and
+          STAGING_GITHUB_APP_DEPENDABOT_ALERTS_ROOTS are passed whenever set.
         type: choice
         options: [ "off", "on_with_fallback", "on" ]
         required: false
@@ -664,6 +665,10 @@ jobs:
           # Agent roots whose sessions get no built-in tools, from a repository variable.
           # Unset renders nothing.
           ZIMMER_NO_BUILTIN_TOOLS_ROOTS: ${{ vars.STAGING_NO_BUILTIN_TOOLS_ROOTS }}
+          # Which Claude Code release and how old a package version, from repository
+          # variables. Unset means `stable` and seven days.
+          ZIMMER_CLAUDE_CODE_VERSION: ${{ vars.STAGING_CLAUDE_CODE_VERSION }}
+          ZIMMER_RELEASE_AGE_DAYS: ${{ vars.STAGING_RELEASE_AGE_DAYS }}
           # Secrets outside the clone: empty (the default) renders nothing, so the
           # config is exactly what it was without the switch.
           ZIMMER_SECRETS_OUTSIDE_CLONE: ${{ inputs.secrets_outside_clone == 'on' && '1' || '' }}
@@ -681,6 +686,7 @@ jobs:
           ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE: ${{ vars.STAGING_GITHUB_APP_REPOSITORY_SCOPE }}
           ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS: ${{ vars.STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS }}
           ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS: ${{ vars.STAGING_GITHUB_APP_EXTRA_OWNERS }}
+          ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS: ${{ vars.STAGING_GITHUB_APP_DEPENDABOT_ALERTS_ROOTS }}
           ZIMMER_OAUTH_CLIENT_BASE_URL: ${{ vars.STAGING_OAUTH_CLIENT_BASE_URL }}
           STAGING_OAUTH_CLIENT_SIGNING_KEYS: ${{ secrets.STAGING_OAUTH_CLIENT_SIGNING_KEYS }}
           # Pin the domain to this host inside the containers (config/deploy.yml). On

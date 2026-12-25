@@ -2,11 +2,11 @@
 
 # The gate between a container's background boot tasks and the first session it spawns.
 #
-# `bin/docker-entrypoint` updates the Claude CLI (`claude update`) and the Playwright
+# `bin/docker-entrypoint` updates the Claude CLI (`bin/install-claude-code`) and the Playwright
 # browsers in a backgrounded block, so that Rails boots immediately and Kamal's health
 # check passes instead of timing out behind a 30s+ npm download. The cost of that choice
 # is a window: `~/.local` is a named volume that survives the deploy and shadows the
-# binary baked into the new image, so until `claude update` finishes, the CLI on disk is
+# binary baked into the new image, so until the Claude Code installer finishes, the CLI on disk is
 # the *previous* deploy's version. A session spawned inside that window runs against it,
 # silently, with nothing in the log to say so.
 #
@@ -22,7 +22,7 @@
 #     for a marker nobody writes would hang every local spawn.
 #
 #   - **The wait is bounded, and bounded from process start rather than from the call.**
-#     If `claude update` hangs, the marker never lands; after the deadline every spawn
+#     If the Claude Code installer hangs, the marker never lands; after the deadline every spawn
 #     proceeds anyway. Sessions running on a stale CLI is a bug. A worker that refuses
 #     to spawn until a hung npm process returns is an outage. Because the deadline is
 #     anchored to when this process booted, the whole mechanism is inert once the

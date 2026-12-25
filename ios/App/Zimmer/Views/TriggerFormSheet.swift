@@ -260,6 +260,18 @@ struct TriggerFormSheet: View {
         .themeRows()
 
         Section {
+            Toggle("Archive when done", isOn: $draft.archiveWhenDone)
+                .tint(Theme.accent)
+                .accessibilityIdentifier("trigger.form.archiveWhenDone")
+            Text(TriggerSummary.archiveWhenDoneWarning)
+                .font(.caption)
+                .foregroundStyle(Theme.warning)
+        } footer: {
+            Text("When enabled, Zimmer archives a session this trigger started when it ends a turn cleanly. It stays open if the agent called rest_in_needs_input or sent you a DM, if you have written to it, or if it has a wake-up armed, a message queued or an open pull request. Interrupted and failed turns are never archived.")
+        }
+        .themeRows()
+
+        Section {
             TextField("Enter the prompt template for triggered sessions.", text: $draft.promptTemplate, axis: .vertical)
                 .lineLimit(6...16)
                 .font(Theme.mono)

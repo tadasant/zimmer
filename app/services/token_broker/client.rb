@@ -57,7 +57,9 @@ module TokenBroker
       response = get("#{origin}/.well-known/oauth-authorization-server")
       raise Error.new("#{origin} has no OAuth authorization server metadata (HTTP #{response.code})", status: response.code.to_i) unless response.code == "200"
 
-      body = parse_json(response) || raise(Error, "#{origin} returned authorization server metadata that is not JSON")
+      body = parse_json(response)
+      raise Error, "#{origin} returned authorization server metadata that is not a JSON object" unless body.is_a?(Hash)
+
       Metadata.new(
         issuer: body["issuer"],
         authorization_endpoint: body["authorization_endpoint"],

@@ -172,6 +172,14 @@ module Mcp
           than more of it. This bounds the BACKLOG; max_sessions_per_minute bounds the RATE, and
           neither substitutes for the other.
 
+        **Archive when done:**
+        - **archive_when_done**: when true, Zimmer archives a session this trigger started when it ends
+          a turn cleanly, so finishing does not depend on the agent archiving itself. It stays open if
+          it called `rest_in_needs_input`, sent the operator a DM, has a wake-up armed, a message queued,
+          an unanswered approval request or an open PR, or if a person has written to it. Interrupted,
+          parked and failed turns are never archived. Default false.
+          #{Trigger::ARCHIVE_WHEN_DONE_WARNING}
+
         **Burst coalescing (Slack, and mcp_event with coalesce_key):**
         - **coalesce_window_seconds**: Slack messages that land in the same channel, thread or DM
           within this many seconds of each other are ONE event and spawn ONE session; the messages
@@ -338,6 +346,11 @@ module Mcp
                          "waiting or running. Default false. Bounds the backlog of duplicate-intent sessions; " \
                          "needs_input/archived/failed predecessors never block a fire."
           },
+          archive_when_done: {
+            type: "boolean",
+            description: "When true, Zimmer archives a session this trigger started when it ends a turn " \
+                         "cleanly. Default false. #{Trigger::ARCHIVE_WHEN_DONE_WARNING}"
+          },
           coalesce_window_seconds: {
             type: [ "number", "null" ],
             minimum: 0,
@@ -485,6 +498,7 @@ module Mcp
           enqueue_messages: args.fetch("enqueue_messages", false) || false,
           resuscitate_archived: args.fetch("resuscitate_archived", false) || false,
           skip_if_pending_session: args.fetch("skip_if_pending_session", false),
+          archive_when_done: args.fetch("archive_when_done", false) || false,
           # `.presence` would turn an explicit 0 — "never coalesce" — into nil,
           # which means the opposite (inherit the default window). Only a key the
           # caller did not send leaves the column null.
@@ -510,6 +524,7 @@ module Mcp
           - **Reuse Session:** #{trigger.reuse_session ? 'yes' : 'no'} (enqueue messages: #{trigger.enqueue_messages ? 'yes' : 'no'}, resuscitate archived: #{trigger.resuscitate_archived ? 'yes' : 'no'})
           - **Skills / Hooks / Plugins:** #{catalog_lists_summary(trigger)}
           - **Skip While Pending:** #{trigger.skip_if_pending_session ? 'yes' : 'no'}
+          - **Archive When Done:** #{trigger.archive_when_done ? 'yes' : 'no'}
           - **Max Sessions/Minute:** #{trigger.max_sessions_per_minute || '(no limit)'}
           - **Coalescing Window:** #{coalesce_window_summary(trigger)}
           - **Scheduling Class:** #{scheduling_class_summary(trigger)}
@@ -570,7 +585,7 @@ module Mcp
 
       SCRIPT_TRIGGER_REFUSED_ARGS = %w[
         prompt_template trigger_type configuration conditions goal reuse_session enqueue_messages
-        resuscitate_archived last_session_id skip_if_pending_session coalesce_window_seconds
+        resuscitate_archived last_session_id skip_if_pending_session archive_when_done coalesce_window_seconds
         scheduling_class precedence mcp_servers catalog_skills catalog_hooks catalog_plugins
       ].freeze
 
@@ -656,6 +671,8 @@ module Mcp
         attributes[:enqueue_messages] = args["enqueue_messages"] if args.key?("enqueue_messages")
         attributes[:resuscitate_archived] = args["resuscitate_archived"] if args.key?("resuscitate_archived")
         attributes[:skip_if_pending_session] = args["skip_if_pending_session"] if args.key?("skip_if_pending_session")
+        # `|| false`: an explicit null would reach a NOT NULL column.
+        attributes[:archive_when_done] = args["archive_when_done"] || false if args.key?("archive_when_done")
         # An explicit null clears the cap (back to unbounded); an omitted key means "no opinion".
         attributes[:max_sessions_per_minute] = args["max_sessions_per_minute"].presence if args.key?("max_sessions_per_minute")
         # No `.presence` here: 0 is a value an operator means (never coalesce),
@@ -694,6 +711,7 @@ module Mcp
           - **Reuse Session:** #{trigger.reuse_session ? 'yes' : 'no'} (enqueue messages: #{trigger.enqueue_messages ? 'yes' : 'no'}, resuscitate archived: #{trigger.resuscitate_archived ? 'yes' : 'no'})
           - **Skills / Hooks / Plugins:** #{catalog_lists_summary(trigger)}
           - **Skip While Pending:** #{trigger.skip_if_pending_session ? 'yes' : 'no'}
+          - **Archive When Done:** #{trigger.archive_when_done ? 'yes' : 'no'}
           - **Max Sessions/Minute:** #{trigger.max_sessions_per_minute || '(no limit)'}
           - **Coalescing Window:** #{coalesce_window_summary(trigger)}
           - **Scheduling Class:** #{scheduling_class_summary(trigger)}#{" #{reclassified}" if reclassified}

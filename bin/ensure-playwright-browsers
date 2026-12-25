@@ -1,5 +1,5 @@
 #!/bin/bash
-# Ensure Chromium browser matches the latest Playwright version.
+# Ensure Chromium browser matches the Playwright version MCP servers resolve.
 #
 # When playwright-stealth-mcp-server@latest resolves to a version with a newer
 # playwright-core dependency, it requires a matching Chromium revision. This script
@@ -24,7 +24,15 @@ fi
 
 echo "[ensure-playwright-browsers] Checking Playwright browser compatibility..."
 
-# Use npx to run the latest playwright CLI, which knows which Chromium revision
+# The MCP servers resolve playwright up to this same date (ReleaseCutoff), so this is also
+# what makes the browser installed here the one they ask for.
+if ! NPM_CONFIG_BEFORE="$("$(dirname "$0")/release-cutoff")"; then
+  echo "[ensure-playwright-browsers] ERROR: no release cutoff; leaving the browsers as they are."
+  exit 1
+fi
+export NPM_CONFIG_BEFORE
+
+# Use npx to run that playwright CLI, which knows which Chromium revision
 # it needs. --prefix /tmp avoids npm workspace resolution issues in the Rails
 # app directory. This is the same pattern used by AirPrepareService at session
 # runtime, ensuring version consistency.

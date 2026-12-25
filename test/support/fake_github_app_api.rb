@@ -24,7 +24,10 @@ class FakeGithubAppApi
 
   # @param user_owners [Array<String>] owners that are users rather than organizations:
   #   GitHub answers their installation under /users/ only
-  def initialize(installations: { "tadasant" => 42 }, ttl: 3600, user_owners: [])
+  # @param extra_permissions [Hash{Integer => Hash}] installation id => permissions its
+  #   owner accepted beyond the ones every session token needs
+  def initialize(installations: { "tadasant" => 42 }, ttl: 3600, user_owners: [], extra_permissions: {})
+    @extra_permissions = extra_permissions
     @installations = installations
     @user_owners = user_owners.map(&:downcase)
     @ttl = ttl
@@ -76,6 +79,11 @@ class FakeGithubAppApi
     @mutex.synchronize { @failures[method] = [ status, message, body_extra ] }
   end
 
+  # Change what an installation's owner has accepted, as accepting a request on GitHub does.
+  def grant(installation_id, permissions)
+    @mutex.synchronize { @extra_permissions = @extra_permissions.merge(installation_id => permissions) }
+  end
+
   def live_tokens = @mutex.synchronize { @minted.keys - @revoked }
 
   private
@@ -108,14 +116,28 @@ class FakeGithubAppApi
     socket.close
   end
 
+  def granted(installation_id)
+    GithubAppSessionTokens::SESSION_PERMISSIONS.merge(@extra_permissions.fetch(installation_id, {}))
+  end
+
+  def installation_answer(id)
+    id ? [ 200, { "id" => id, "permissions" => granted(id) } ] : [ 404, { "message" => "Not Found" } ]
+  end
+
+  # GitHub refuses a whole token request that names a permission, or a level of one, the
+  # installation does not hold.
+  def ungranted?(installation_id, requested)
+    held = granted(installation_id)
+    requested.to_h.any? { |name, level| held[name] != level && held[name] != "write" }
+  end
+
   def route(method, path, body, auth)
     case [ method, path ]
     in [ "GET", %r{\A/repos/([^/]+)/([^/]+)/installation\z} ]
       app = jwt_app(auth)
       return [ 401, { "message" => "Bad credentials" } ] unless app
 
-      id = @apps[app][1][Regexp.last_match(1).downcase]
-      id ? [ 200, { "id" => id } ] : [ 404, { "message" => "Not Found" } ]
+      installation_answer(@apps[app][1][Regexp.last_match(1).downcase])
     in [ "GET", %r{\A/(orgs|users)/([^/]+)/installation\z} ]
       app = jwt_app(auth)
       return [ 401, { "message" => "Bad credentials" } ] unless app
@@ -123,7 +145,7 @@ class FakeGithubAppApi
       owner = Regexp.last_match(2).downcase
       kind = @user_owners.include?(owner) ? "users" : "orgs"
       id = @apps[app][1][owner] if Regexp.last_match(1) == kind
-      id ? [ 200, { "id" => id } ] : [ 404, { "message" => "Not Found" } ]
+      installation_answer(id)
     in [ "POST", %r{\A/app/installations/(\d+)/access_tokens\z} ]
       app = jwt_app(auth)
       return [ 401, { "message" => "Bad credentials" } ] unless app
@@ -132,8 +154,13 @@ class FakeGithubAppApi
       # An App can mint only for its own installations.
       return [ 404, { "message" => "Not Found" } ] unless @apps[app][1].value?(installation_id)
 
+      parsed = JSON.parse(body)
+      if ungranted?(installation_id, parsed["permissions"])
+        return [ 422, { "message" => "The permissions requested are not granted to this installation." } ]
+      end
+
       token = "ghs_#{SecureRandom.alphanumeric(36)}"
-      @minted[token] = { installation_id: installation_id, body: JSON.parse(body), app_id: app }
+      @minted[token] = { installation_id: installation_id, body: parsed, app_id: app }
       [ 201, { "token" => token, "expires_at" => (Time.now.utc + @ttl).iso8601 } ]
     in [ "DELETE", "/installation/token" ]
       return [ 401, { "message" => "Bad credentials" } ] unless @minted.key?(auth) && !@revoked.include?(auth)

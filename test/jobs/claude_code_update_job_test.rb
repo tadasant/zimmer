@@ -5,7 +5,7 @@ require "mocha/minitest"
 
 class ClaudeCodeUpdateJobTest < ActiveJob::TestCase
   VERSION_CMD = [ "claude", "--version" ].freeze
-  UPDATE_CMD = [ "claude", "update" ].freeze
+  UPDATE_CMD = [ ClaudeCodeUpdateJob::INSTALLER ].freeze
 
   test "can be enqueued" do
     assert_enqueued_with(job: ClaudeCodeUpdateJob) do
@@ -71,7 +71,7 @@ class ClaudeCodeUpdateJobTest < ActiveJob::TestCase
     stub_version("2.1.87 (Claude Code)")
     BoundedSubprocess.stubs(:run)
       .with(UPDATE_CMD, timeout: ClaudeCodeUpdateJob::UPDATE_TIMEOUT)
-      .raises(BoundedSubprocess::TimeoutError, "command timed out (process group killed): claude update")
+      .raises(BoundedSubprocess::TimeoutError, "command timed out (process group killed): install-claude-code")
 
     logs = nil
     assert_nothing_raised { logs = capture_job_log { ClaudeCodeUpdateJob.perform_now } }
@@ -81,13 +81,27 @@ class ClaudeCodeUpdateJobTest < ActiveJob::TestCase
     assert_match(/Update command failed \(.*process group killed/, logs)
   end
 
-  test "a missing claude binary is reported, not raised" do
+  test "a refused signature is an error, and any other failure a warning, with the installer's reason" do
+    stub_version("2.1.87 (Claude Code)")
+    { 3 => "ERROR", 1 => "WARN" }.each do |exit_status, severity|
+      reason = "[install-claude-code] ERROR: a reason. Staying on 2.1.87."
+      BoundedSubprocess.stubs(:run)
+        .with(UPDATE_CMD, timeout: ClaudeCodeUpdateJob::UPDATE_TIMEOUT)
+        .returns([ "", reason, fake_process_status(exitstatus: exit_status) ])
+
+      entries = capture_log_entries { ClaudeCodeUpdateJob.perform_now }
+
+      assert_equal [ severity ], entries.select { |_, line| line.include?(reason) }.map(&:first)
+    end
+  end
+
+  test "a missing installer is reported, not raised" do
     BoundedSubprocess.stubs(:run).raises(Errno::ENOENT, "claude")
 
     logs = nil
     assert_nothing_raised { logs = capture_job_log { ClaudeCodeUpdateJob.perform_now } }
 
-    assert_includes logs, "claude binary not found in PATH"
+    assert_includes logs, "install-claude-code not found"
   end
 
   # A hung `claude --version` used to be able to hold the maintenance thread for

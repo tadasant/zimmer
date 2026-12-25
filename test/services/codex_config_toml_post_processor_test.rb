@@ -680,6 +680,7 @@ class CodexConfigTomlPostProcessorTest < ActiveSupport::TestCase
   # (and only that entry), and the elicitation address written into the stdio
   # entry's env table (and only that entry's).
   test "post_process! produces byte-for-byte stable .codex/config.toml (golden file)" do
+    freeze_time
     stub_secrets("ACME_API_KEY" => "sk-acme-123", "ACME_TOKEN" => "tok-acme-xyz")
 
     write_config(
@@ -721,6 +722,7 @@ class CodexConfigTomlPostProcessorTest < ActiveSupport::TestCase
       ELICITATION_REQUEST_URL = "#{ElicitationEndpoint.session_url(@session.id)}"
       ELICITATION_SESSION_ID = "#{@session.id}"
       ELICITATION_TTL_MS = "#{Elicitation::DEFAULT_EXPIRATION.to_i * 1000}"
+      NPM_CONFIG_BEFORE = "#{ReleaseCutoff.before}"
       NPM_CONFIG_CACHE = "#{File.join(@working_dir, '.npm-cache')}"
       [mcp_servers.zimmer]
       url = "http://localhost:3000/mcp?session_id=#{@session.id}"

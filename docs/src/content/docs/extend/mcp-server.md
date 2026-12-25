@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 65 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 69 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -86,7 +86,7 @@ session gets exactly the surface it should have and no more.
 
 | URL | Tools |
 | --- | --- |
-| `/mcp` | The default surface — 31 tools; the opt-in groups are not among them |
+| `/mcp` | The default surface — 34 tools; the opt-in groups are not among them |
 | `/mcp?tool_groups=sessions` | Session orchestration: spawn, search, inspect, act on other sessions |
 | `/mcp?tool_groups=self_session` | Self-management: the 8 tools a session needs to run itself |
 | `/mcp?tool_groups=gate_decisions` | The [gate decision ledger](/operate/gate-decisions/): search past ratings, read the human corrections, record one |
@@ -247,14 +247,14 @@ production.
 
 ## The tool surface
 
-65 tools, fifteen domains — 31 of them on the unscoped surface.
+69 tools, sixteen domains — 34 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
 | `sessions` | `quick_search_sessions`, `get_session`, `get_session_provenance`, `get_configs`, `get_transcript_archive`, `get_user_view`, `quick_router`, `start_session`, `action_session`, `manage_enqueued_messages`, `manage_models`, `manage_board_categories`, `respond_to_elicitation`, `get_outcome_analysis`, `get_cycle_time`, `save_outcome_analysis` |
 | `notifications` | `get_notifications`, `send_operator_dm` ([a Slack DM to the operator](/operate/reaching-the-operator/#send_operator_dm)), `send_push_notification` (listed while push is on), `action_notification` |
 | `triggers` | `search_triggers`, `action_trigger`, `list_mcp_event_sources`, `compare_trigger_fires`, `wake_me_up_later`, `wake_me_up_when_session_changes_state` |
-| `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_costs` (self-scoped variant on `self_session`) |
+| `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`) |
 | `gate_decisions` (opt-in) | `search_gate_decisions`, `get_gate_decision_feedback`, `record_gate_decision` |
 | `work_backlog` (opt-in) | `get_work_backlog`, `append_work_backlog_item`, `pull_work_backlog_items`, `hold_work_backlog_item_for_decision` |
 | `outcome_analyses` (opt-in) | `action_outcome_analysis` (its read, `get_outcome_analysis`, is in `sessions`) |
@@ -736,6 +736,11 @@ either one set and reuse off succeeds silently). That silence is what the reject
 [dropped](/sessions/triggers/#coalescing-a-repeated-fire), which is exactly the failure a session is
 usually sent to `action_trigger` to fix. Send `reuse_session: true` in the same call, or drop the flag.
 
+`archive_when_done` on `action_trigger` has Zimmer [archive the sessions a trigger
+starts](/sessions/triggers/#archive-when-done) when they end a turn cleanly. Turn it on only with a
+prompt that tells the agent to call `rest_in_needs_input` when it needs a human: a question asked only
+in the session's text is archived with it.
+
 `action_trigger`'s `invoke` fires a trigger now, without waiting for a condition to match — the MCP
 half of `POST /api/v1/triggers/:id/invoke`, and the same fire the **Run Now** button on the trigger
 page performs. Pass `variables` to fill in the template's placeholders. The session is linked to the
@@ -1167,6 +1172,40 @@ key is configured, so an empty list can be told apart from a poller that is not 
 
 It is a read in `health`, so `health_readonly` carries it too, which puts it on `zimmer-fleet`.
 See [TestFlight crash reports](/operate/observability/#testflight-crash-reports).
+
+### `get_inference_accounts` and `switch_inference_account`
+
+`get_inference_accounts` lists each runtime's accounts as [/inference](/auth/harness/) shows them: id,
+email, which is current, status, and both quota windows with the time of the reading, plus the last
+time the pool moved and who moved it. It carries no token, API key or login link.
+
+`switch_inference_account` takes an `account_id` and is the page's **Switch** button. It goes through the
+same `ClaudeAccountActions.switch!` as the page and the iOS app, and a refusal comes back as a tool
+error with the reason. The rotation history names the calling session. An OAuth client is recorded as
+the person who approved it, and one approved only to relay messages is refused, as it is on the REST
+API. A connection that names no session is recorded as that.
+
+- **It is fleet-wide.** Every turn that starts afterwards on that runtime runs on the new account. A
+  Claude Code turn already running finishes on the account it started with. Codex turns share one
+  credential file, which the switch rewrites.
+- **A label that would undo it is checked first.** A session start moves off a current account whose
+  status is not `active`. So an account marked `quota_exceeded` gets a fresh reading before the switch: if
+  its quota has been reset it is restored and accepted, and otherwise it is refused, as is one marked
+  `needs_reauth`.
+- **It holds for 24 hours against [rebalancing](/auth/harness/#proactive-rebalancing), not against a
+  quota wall.** If the account runs out, the pool rotates as usual, and that ends the hold. Choosing the account
+  that is already current adds no history and starts no hold.
+- **A turn left on the old account can undo it.** See
+  [the limitation](/limitations/#a-turn-left-on-the-old-account-can-undo-a-manual-switch).
+
+Both are in `health`. The unscoped `/mcp` surface has them, which is how a router gets the switch, and
+so does any root that declares `default_subagent_roots`, because Zimmer injects the unscoped server there;
+`health_readonly` (so `zimmer-fleet`) has the list alone; `self_session`, `sessions` and `live_mode` have
+neither. As everywhere here, that decides what a session is offered. It is not an authorization check.
+
+Switching is the only account write an agent has a tool for. Adding or deleting an account and logging
+one in are a person's, on /inference or in the iOS app, and the
+[REST routes](/extend/rest-api/#inference) still refuse an API key for every write, this one included.
 
 ### `get_costs`
 

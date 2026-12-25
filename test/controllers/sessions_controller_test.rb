@@ -1678,7 +1678,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
 
   test "undo of a session trashed while running drops the process it ran with" do
     session = sessions(:running)
-    session.merge_metadata!("process_pid" => 4242)
+    session.merge_metadata!("process_pid" => 999_999_999)
 
     post archive_session_url(session, force: 1), as: :turbo_stream
     post undo_archive_session_url(session), as: :turbo_stream
@@ -1777,7 +1777,7 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     # message whose own prose contains a pipe must not be parsed as one — the
     # third field has to look like an id, and "Research" does not.
     session = sessions(:running)
-    session.update_columns(metadata: (session.metadata || {}).merge("process_pid" => 999_999))
+    session.update_columns(metadata: (session.metadata || {}).merge("process_pid" => 999_999_999))
     SessionsController.any_instance.stubs(:wait_for_pending_message_delivery)
     ProcessLifecycleManager.stubs(:new).raises(RuntimeError, "Design|Research|blew up")
 

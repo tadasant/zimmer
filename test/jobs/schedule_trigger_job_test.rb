@@ -46,6 +46,30 @@ class ScheduleTriggerJobTest < ActiveJob::TestCase
     end
   end
 
+  # `last_triggered_at` is stamped when the spawn finishes, so it always lands a moment after the
+  # tick that fired. Measured to the second, the tick one interval later is short by that moment
+  # and the fire slips to the minute after it, every time.
+  {
+    { "unit" => "minutes", "interval" => 1 } => [ 0, 1, 2, 3, 4 ],
+    { "unit" => "minutes", "interval" => 15 } => [ 0, 15, 30, 45, 60 ],
+    { "unit" => "hours", "interval" => 1 } => [ 0, 60, 120 ]
+  }.each do |configuration, expected|
+    test "a schedule every #{configuration.values_at("interval", "unit").join(" ")} keeps its interval when the spawn takes a moment" do
+      start = Time.utc(2026, 5, 12, 11, 0, 1)
+      @condition.update!(configuration: configuration, last_triggered_at: nil)
+      Trigger.any_instance.stubs(:create_session!).with { travel_to(Time.current + 2.seconds) || true }.returns(nil)
+
+      fired = (0..expected.last).select do |minute|
+        travel_to(start + minute.minutes)
+        before = @condition.reload.last_triggered_at
+        ScheduleTriggerJob.perform_now
+        @condition.reload.last_triggered_at != before
+      end
+
+      assert_equal expected, fired
+    end
+  end
+
   # #447 as it was actually reported: a job tick, not a model predicate. A daily schedule
   # created at 04:35 PT for an 03:00 PT slot produced a session at 04:49 PT and advanced
   # last_triggered_at, so the 03:00 run it existed for never happened.

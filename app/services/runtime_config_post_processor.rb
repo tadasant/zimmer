@@ -131,6 +131,7 @@ class RuntimeConfigPostProcessor
     inject_elicitation_env!(servers)
     inject_elicitation_header!(servers)
     resolve_secrets!(servers)
+    apply_release_cutoff!(servers)
     pin_npx_caches_to_clone!(servers)
     apply_startup_timeouts!(servers)
 
@@ -189,6 +190,7 @@ class RuntimeConfigPostProcessor
     # Also a no-op today, and for the same reason: nothing reachable here is an npx
     # entry. It runs anyway so the two paths stay identical, on the same argument as
     # the elicitation injection above.
+    apply_release_cutoff!(servers)
     pin_npx_caches_to_clone!(servers)
     # And again, for the third time and the same reason. This one is the least
     # hypothetical of the three: #read_or_synthesize_config parses whatever
@@ -901,6 +903,49 @@ class RuntimeConfigPostProcessor
   rescue URI::InvalidURIError
     url
   end
+
+  # Hold what `npx` and `uvx` install to versions old enough to trust (ReleaseCutoff). In
+  # each entry's own env, for the reason #pin_npx_caches_to_clone! gives: Codex passes a
+  # server nothing else.
+  def apply_release_cutoff!(servers)
+    servers.each_value do |entry|
+      variable = ReleaseCutoff.variable_for(entry)
+      next if variable.nil?
+
+      env = (entry["env"] ||= {})
+      next unless env.is_a?(Hash)
+
+      env[variable] = ReleaseCutoff.before(env[variable])
+      drop_forwarded_env_var!(entry, variable)
+    end
+    record_servers_with_nothing_to_install!(servers)
+  end
+
+  # Tell the session up front about a server the install pool has found no old enough
+  # version for. Codex and Pi report such a server as merely not connected.
+  def record_servers_with_nothing_to_install!(servers)
+    return unless session.respond_to?(:degraded_mcp_servers) && session.persisted?
+
+    missing = servers.select do |_, entry|
+      key = NpxCacheIsolator.cache_key(entry)
+      key && entry["env"].is_a?(Hash) && NpxInstallPool.too_new?(key, entry["env"][ReleaseCutoff::NPM_VARIABLE])
+    end.keys
+    names = missing.map { |key| selected_mcp_servers.map(&:to_s).find { |name| config_key_for(name) == key } || key }
+    on_record = session.degraded_mcp_servers
+    kept = on_record.reject { |entry| entry["cause"] == TOO_NEW_CAUSE && names.exclude?(entry["name"]) }
+    added = names - kept.map { |entry| entry["name"] }
+    return if added.empty? && kept.size == on_record.size
+
+    added.each do |name|
+      session.logs.create!(content: "MCP server '#{name}' cannot start: #{ReleaseCutoff.explanation}.", level: "warning")
+    end
+    entries = added.map do |name|
+      { "name" => name, "reason" => ReleaseCutoff.explanation, "cause" => TOO_NEW_CAUSE, "degraded_at" => Time.current.iso8601 }
+    end
+    session.merge_metadata!("mcp_degraded_servers" => kept + entries)
+  end
+
+  TOO_NEW_CAUSE = "too_new"
 
   # Write every `npx`-launched stdio server's npm cache location into its own env
   # table: the clone's shared cache, or an isolated root within it for a server

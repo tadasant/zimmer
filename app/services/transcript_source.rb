@@ -286,6 +286,20 @@ class TranscriptSource
     nil
   end
 
+  # Do these events, as #parse_events returns them, end on a turn the runtime itself
+  # recorded as finished?
+  #
+  # Positive evidence only. An agent also writes text before a tool call, so "the last
+  # thing in the transcript is the agent talking" is not an ending, and a turn killed
+  # there would read as one. The default is no: a runtime that cannot say so is never
+  # taken to have finished (Sessions::ArchiveWhenDone).
+  #
+  # @param events [Array<Hash>]
+  # @return [Boolean]
+  def turn_finished?(events)
+    false
+  end
+
   protected
 
   attr_reader :file_system

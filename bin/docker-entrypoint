@@ -683,8 +683,8 @@ rm -f "$ZIMMER_BOOT_TASKS_MARKER" 2>/dev/null || true
 {
   boot_tasks_status=""
 
-  if command -v claude &>/dev/null; then
-    claude update 2>&1 || {
+  if [ -x ./bin/install-claude-code ]; then
+    timeout 600 ./bin/install-claude-code 2>&1 || {
       echo "Warning: Claude CLI update failed, continuing with existing version"
       boot_tasks_status="${boot_tasks_status}claude-update-failed "
     }

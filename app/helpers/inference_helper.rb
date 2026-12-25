@@ -532,7 +532,7 @@ module InferenceHelper
     when :fleet_unreadable
       "Holding on #{current}: the fleet's running turns could not be read, and the pool never switches on a guess that nothing is running."
     when :manual_hold
-      "Holding on #{current}: someone switched to it by hand, so rebalancing leaves it alone for another " \
+      "Holding on #{current}: it was chosen by a manual switch, so rebalancing leaves it alone for another " \
         "#{distance_of_time_in_words(plan.now, plan.manual_until)}."
     when :inside_idle_window
       "Holding on #{current}: the last Claude Code activity was #{time_ago_in_words(plan.last_activity_at)} ago. " \

@@ -34,6 +34,18 @@ class OrchestratorSystemPromptBuilderTest < ActiveSupport::TestCase
     ENV["ZIMMER_LOCAL_BASE_URL"] = @original_local_base_url if @original_local_base_url
   end
 
+  test "a session its trigger will archive is told that only rest_in_needs_input keeps it open" do
+    heading = "## Zimmer Archives This Session When It Is Done"
+    trigger = triggers(:enabled_slack_trigger)
+    @session.merge_metadata!("trigger_id" => trigger.id)
+    assert_not_includes OrchestratorSystemPromptBuilder.build(session: @session), heading
+
+    trigger.update!(archive_when_done: true)
+    prompt = OrchestratorSystemPromptBuilder.build(session: @session)
+    assert_operator prompt.index(heading), :>, prompt.index("### 7. Session Lifecycle Management")
+    assert_includes prompt, "does not keep this session open"
+  end
+
   test "builds prompt with orchestrator context section" do
     prompt = OrchestratorSystemPromptBuilder.build(session: @session)
 

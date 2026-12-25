@@ -1441,16 +1441,16 @@ the sharp edge is real for anyone who "helpfully" adds the `/0` back to a deploy
 sweeps every `config/deploy*.yml` along with `.env.example`, `.agent-containers/.env.dev` and the value
 CI exports. ([#20](https://github.com/tadasant/zimmer/issues/20))
 
-### `claude update` still runs in the background at boot — the spawn path just waits for it now
+### The Claude Code installer still runs in the background at boot — the spawn path just waits for it now
 
-`bin/docker-entrypoint` backgrounds `claude update` and the Playwright browser install, because
+`bin/docker-entrypoint` backgrounds `bin/install-claude-code` and the Playwright browser install, because
 running them in the foreground would hold Rails behind a 30s+ network operation until Kamal's
 health check gave up. It now writes a readiness marker when that block finishes, and the spawn
 path [waits on it](/sessions/spawning/#the-boot-tasks-readiness-gate) before launching a CLI.
 
 What is left is the deliberate escape hatch. The wait is bounded by
 `ZIMMER_BOOT_TASKS_TIMEOUT_SECONDS` (default 120, measured from process start), so if
-`claude update` hangs, sessions spawn against whatever CLI is on disk rather than deadlocking the
+the installer hangs, sessions spawn against whatever CLI is on disk rather than deadlocking the
 worker. That case is loud — a warning in the session's own log and in the process log — but it is
 still a session running on the previous deploy's CLI. Recovery respawns driven by
 `ProcessLifecycleManager#handle_exit` (SIGTERM retry, context-length compaction) do not re-check
@@ -4879,7 +4879,7 @@ There is no global or agent-root default for it. A session that names no level r
 own default, and the only way to change that is per session — at spawn, or with `change_effort`.
 
 The levels and defaults are a copy of the model table in Claude Code CLI 2.1.289, kept in
-`ModelCatalog::MODELS`. The CLI is not pinned — `ClaudeCodeUpdateJob` runs `claude update` daily
+`ModelCatalog::MODELS`. The CLI follows Anthropic's stable channel (`bin/install-claude-code`)
 and the `opus`/`sonnet`/`fable` aliases float — so a release can change a model's levels or default
 the day after it ships, and the copy only changes when someone edits it. A session that names no
 level still runs at the CLI's real default, because Zimmer passes no flag; what goes stale is the
@@ -6110,6 +6110,23 @@ any one-time schedule still armed. Between the two is a turn handed over but not
 watcher armed. The watcher still resumes it. Pairing a watcher with a deadline avoids it.
 
 ---
+
+### Archive when done archives a session that asks for you only in its text
+
+[Archive when done](/sessions/triggers/#archive-when-done) reads marks, not prose. A session that ends
+its turn with "should I go ahead?" and never calls `rest_in_needs_input` looks finished, and is
+archived with its question unread. That is why the setting is off by default, and why the prompt on
+such a trigger has to tell the agent to make the call. Zimmer says it in the session's system prompt as
+well, but a session already running when the setting is switched on does not see that until its next
+turn. Smaller edges:
+
+- **A pull request Zimmer never recorded does not hold the session open.** Zimmer knows about the PRs
+  it saw the session open ([transcript hooks](/extend/transcript-hooks/)).
+- **Running child sessions do not hold it open.** A session that started others and ended its turn
+  without a wake armed on them is archived. A child's later `message_parent` is refused, and says how
+  to bring the parent back.
+- **A worker that dies between the end of the turn and the archive leaves the session in
+  `needs_input`.** Nothing comes back to archive it.
 
 ### A hand-back is answered by a human message, not by the turn that delivers it
 
@@ -8217,8 +8234,8 @@ in the store reads as configured there, and a session that selects it fails with
 - **The repository a session was created against.** A token is minted for the repository recorded on the
   session, not for wherever `origin` points. A session that repoints `origin` to its own fork mid-way
   keeps a token for the original repository.
-- **Forks of a session on a listed root.** A forked session records no agent root, so it gets neither the
-  root's `installation` scope nor its further owners.
+- **Forks of a session on a listed root.** A forked session records no agent root, so it gets none of
+  the root's `installation` scope, further owners or Dependabot alerts access.
 - **Other owners.** A session reaches another owner's repositories only when the operator lists that
   owner in `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` and the App is installed there. Such a token covers
   the App's whole installation on that owner, whatever the repository scope. An owner without an
@@ -8409,8 +8426,20 @@ hour after the last transcript entry can still throw away a cache that some side
 
 Each quota rotation and each rebalance re-ranks `priority` by `ClaudeAccountScore`, so a priority
 set by hand lasts only until the next one. There is no way to pin an account's position. A manual
-**Switch** on /inference holds off rebalancing for 24 hours (`AccountRebalanceService::MANUAL_HOLD`);
-after that the pool may move again.
+switch, from /inference, the iOS app or a session's `switch_inference_account`, holds off rebalancing
+for 24 hours (`AccountRebalanceService::MANUAL_HOLD`); after that the pool may move again. Choosing
+the account that is already current starts no hold.
+
+## A turn left on the old account can undo a manual switch
+
+A manual switch moves the pool, but a turn already running stays on the account it started with. If
+that turn hits the old account's quota limit more than 60 seconds after the switch
+(`AccountRotationService::COLLAPSE_WINDOW`), the rotation cannot tell its complaint from one about the
+new account. It marks the new account `quota_exceeded`, moves the pool to a third one, and so ends the
+24-hour hold on rebalancing. `QuotaResetCheckerJob` clears the label once a reading shows room, but the
+pool does not move back. This applies to **Switch** on /inference, the iOS app and
+`switch_inference_account` alike, and it is likeliest when the switch was made because the old account
+was nearly spent. Switch again once the long turns have finished.
 
 ## A held spot session has exactly one thread back to life
 

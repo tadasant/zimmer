@@ -1080,14 +1080,15 @@ cannot be *read* is not that case: it is a failed mint, handled as below.
 **Where the settings come from.** Rails reads them from the container's environment only.
 `config/deploy.production.yml` and `config/deploy.staging.yml` render each of
 `ZIMMER_GITHUB_APP_SESSION_TOKENS`, `ZIMMER_GITHUB_APP_ID`, `ZIMMER_GITHUB_APP_SLUG`,
-`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`
-and `ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` from the
+`ZIMMER_GITHUB_APP_SESSION_REPOSITORY_SCOPE`, `ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`,
+`ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS` and `ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS` from the
 deploy environment into the environment web and the worker share, and only when it is set. A
 deployment that sets none of them renders exactly what it did before they existed, which is off.
 The private key is never one of them. On staging, the `Deploy staging` workflow's
 `github_app_session_tokens` input sets the mode, and the repository variables
 `STAGING_GITHUB_APP_ID`, `STAGING_GITHUB_APP_SLUG`, `STAGING_GITHUB_APP_REPOSITORY_SCOPE`,
-`STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS` and `STAGING_GITHUB_APP_EXTRA_OWNERS` set the rest.
+`STAGING_GITHUB_APP_INSTALLATION_SCOPE_ROOTS`, `STAGING_GITHUB_APP_EXTRA_OWNERS` and
+`STAGING_GITHUB_APP_DEPENDABOT_ALERTS_ROOTS` set the rest.
 
 **Agents' PRs and comments are then authored by the App's bot**, `<slug>[bot]`, not by a person.
 Two things in Zimmer depend on knowing that name, and they need to be ready before the switch goes on:
@@ -1186,6 +1187,9 @@ must be granted at least these, or GitHub refuses every mint:
 | Commit statuses | read | `gh pr checks` |
 | Metadata | read | required by every App |
 
+One more permission is optional, and only the sessions an operator names get it: see
+[Dependabot alerts for named roots](#dependabot-alerts-for-named-roots).
+
 **Other owners.** A token is minted from one owner's installation, so it cannot write to a
 repository of another owner. Some sessions need to. A gate or maintenance root cloned from one
 owner labels, comments on or merges PRs in another owner's repositories. A fork root pushes to its
@@ -1198,7 +1202,7 @@ ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS=gate-root:upstream-org,fork-root:upstream
 ```
 
 Each further owner's token is minted at spawn alongside the session's own, with the same
-permissions. It covers every repository the App's installation on that owner covers, because no
+permissions ([Dependabot alerts](#dependabot-alerts-for-named-roots) aside, which are decided per owner). It covers every repository the App's installation on that owner covers, because no
 single repository is known, so an entry is a deliberate widening. It is refreshed and revoked like
 the session's own and recorded as a row whose repository is `owner/*` and whose scope is `installation`. Taking an owner out of the
 list takes effect within ten minutes for running sessions: the refresh job revokes that owner's
@@ -1383,6 +1387,44 @@ To check it after the deploy, start a session on `merge-gate` and one on any oth
 `/supervisor/github_app_session_tokens`: the first row's scope is `installation`, the second's is
 `repository`. If `merge-gate` shows `repository`, the entry does not match the root's catalog name or
 its repository's owner.
+
+##### Dependabot alerts for named roots
+
+By default a session's token cannot read a repository's Dependabot alerts: `GET /repos/{owner}/{repo}/dependabot/alerts`
+answers `403 Resource not accessible by integration`. A root that maintains dependencies needs them.
+Two steps, in either order:
+
+1. **Grant the permission on GitHub.** In the App's settings, under **Permissions & events** →
+   **Repository permissions**, set **Dependabot alerts** to **Read-only**. Then each owner the App is
+   installed on accepts the new permission on its installation; until then that installation does not
+   have it. Do this on every App that mints for an owner whose alerts are wanted, per-owner Apps
+   included. **Dependabot secrets** is a different permission and is not needed.
+2. **Name the roots.** Set `ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS` and deploy. It is
+   comma-separated, and each entry is `agent_root` (every token its sessions get, further owners'
+   included) or `agent_root:owner` (only the token for that owner):
+
+```
+ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS=deps-root:example-org
+```
+
+Prefer `agent_root:owner`, with one entry per owner. A caller may start a root against a repository
+other than its own, and a bare `agent_root` then reads that repository's alerts too.
+
+Those sessions' tokens then also request `vulnerability_alerts: read`. Zimmer never requests write,
+so a session can list alerts and not dismiss them. Unset, no token requests it.
+
+The setting does not change which repositories a token reaches. A root that reads alerts across
+several repositories of its own owner also needs an entry in
+`ZIMMER_GITHUB_APP_SESSION_INSTALLATION_SCOPE_ROOTS`, and one that reads another owner's needs
+`ZIMMER_GITHUB_APP_SESSION_EXTRA_OWNERS`.
+
+GitHub refuses a whole mint that names a permission the installation does not have. So Zimmer reads
+the installation's granted permissions, in the lookup it makes before every mint, and leaves this one
+out when it is missing. The token is minted as usual, and each process logs one warning per owner:
+`ZIMMER_GITHUB_APP_SESSION_DEPENDABOT_ALERTS_ROOTS asks for Dependabot alerts on <owner>`. Once the
+owner accepts, a session gets the permission at its next turn or token refresh. Taking a root off the
+list works the same way: a token already minted keeps the read until it is replaced or expires, within
+the hour.
 
 ## A writer identity, for the namespace migration
 

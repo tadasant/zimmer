@@ -1,0 +1,5 @@
+# A Claude Code release whose signed manifest was verified, with the SHA-256 it states for each
+# platform. A base image build installs this one if the current release's signature is refused.
+# To move it: operate/deploying.md, "When the signing key changes".
+2.1.352 linux-x64 8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa
+2.1.352 linux-arm64 c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588

@@ -87,6 +87,31 @@ class TokenBrokerControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "connect refuses an authorization endpoint a browser cannot be sent to" do
+    [ "/oauth/authorize", "https://strad.example.com/a b", "javascript:alert(1)" ].each do |endpoint|
+      metadata = @strad.client.discover(FakeStrad::ORIGIN)
+      metadata.authorization_endpoint = endpoint
+      TokenBroker::Client.new.stubs(:discover).returns(metadata)
+      with_oauth_client_identity do
+        post connect_token_broker_path, params: { authorization_server: FakeStrad::ORIGIN }
+
+        assert_redirected_to token_broker_path
+        assert_match(/not a web address/, flash[:error])
+        assert_equal 0, McpOauthPendingFlow.where.not(broker_authorization_server: nil).count
+      end
+    end
+  end
+
+  test "connect says so when the discovery document is not a JSON object" do
+    @strad.stubs(:metadata_response).returns(stub(code: "200", body: "[1]"))
+    with_oauth_client_identity do
+      post connect_token_broker_path, params: { authorization_server: FakeStrad::ORIGIN }
+
+      assert_redirected_to token_broker_path
+      assert_match(/not a JSON object/, flash[:error])
+    end
+  end
+
   test "connect refuses without the client identity" do
     post connect_token_broker_path, params: { authorization_server: FakeStrad::ORIGIN }
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
-# The account verbs /inference and `/api/v1/inference` share: add an account to a
+# The account verbs /inference and `/api/v1/inference` share, one of which — the
+# switch — the MCP tool `switch_inference_account` calls too: add an account to a
 # pool, probe one account's quota, switch the current account, delete one, start
 # its CLI login, and converge a stale status column against the reading on file.
 #

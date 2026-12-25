@@ -12,6 +12,11 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MCP_CONFIG="${SCRIPT_DIR}/../mcp.json"
 
+# What a session's servers resolve up to (app/services/release_cutoff.rb). A package with
+# nothing that old is skipped with a warning, like any other that cannot be installed.
+NPM_CONFIG_BEFORE="$("$SCRIPT_DIR/release-cutoff")"
+export NPM_CONFIG_BEFORE UV_EXCLUDE_NEWER="$NPM_CONFIG_BEFORE"
+
 # Check if jq is available
 if ! command -v jq &> /dev/null; then
     echo "Error: jq is required but not installed"

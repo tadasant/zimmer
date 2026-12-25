@@ -19,12 +19,15 @@
 #
 # The read takes an API key. Every write takes only the iOS app's sign-in, on a
 # grant that acts as its person — these are the operator's levers over which
-# account the fleet runs on and how much work it does, and an agent must not
-# reach them through the fleet's key. So does the login poll, and the roster
-# carries an in-flight login's verification URL and device code only to a
-# person: with those, a holder of the fleet's key could finish the login with
-# an account of its own and have it captured under the operator's email. The
-# web page is the other way in.
+# account the fleet runs on and how much work it does, and on this API an agent
+# must not reach them through the fleet's key. Two have an MCP tool an agent may
+# use instead, which records the calling session: `switch_inference_account` for
+# activate, `action_spot_policy` for the policy writes. Adding or deleting an
+# account and every login step have none. The login poll is a person's too, and
+# the roster carries an in-flight login's verification URL and device code only
+# to a person: with those, a holder of the fleet's key could finish the login
+# with an account of its own and have it captured under the operator's email.
+# The web page is the other way in.
 #
 # The policy writes take the parameter names `action_spot_policy` takes and
 # apply its validation; the account verbs share ClaudeAccountActions with the

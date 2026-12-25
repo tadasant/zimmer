@@ -80,6 +80,11 @@ class Api::V1::TriggersController < Api::BaseController
   #   - skip_if_pending_session: Boolean (default: false). When true, a fire creates
   #         nothing while a session this trigger already spawned is still `waiting` or
   #         `running`. Bounds the BACKLOG, where max_sessions_per_minute bounds the rate.
+  #   - archive_when_done: Boolean (default: false). When true, Zimmer archives a session
+  #         this trigger started when it ends a turn cleanly, unless something shows it is
+  #         not done (Sessions::ArchiveWhenDone). A session that asks for a human only in
+  #         its text is archived too, so the prompt must tell the agent to call
+  #         rest_in_needs_input when it needs one.
   #   - coalesce_window_seconds: Integer, seconds. Slack messages that land in the same
   #     channel, thread or DM within this many seconds of each other are ONE event and
   #     spawn ONE session; the rest are folded into that session's prompt, with their
@@ -339,7 +344,7 @@ class Api::V1::TriggersController < Api::BaseController
       :name, :status, :agent_root_name, :goal,
       :prompt_template, :reuse_session, :enqueue_messages, :resuscitate_archived,
       :last_session_id, :max_sessions_per_minute, :skip_if_pending_session,
-      :coalesce_window_seconds,
+      :archive_when_done, :coalesce_window_seconds,
       :scheduling_class, :precedence,
       mcp_servers: [],
       catalog_skills: [], catalog_hooks: [], catalog_plugins: [],
@@ -410,6 +415,7 @@ class Api::V1::TriggersController < Api::BaseController
       # is stored but does nothing. It applies again on a fire that has to spawn.
       # Reported rather than silently ignored.
       skip_if_pending_session_inert: trigger.skip_if_pending_session_inert?,
+      archive_when_done: trigger.archive_when_done,
       # The stored value (null when the trigger inherits the default) beside the
       # one actually in force, so a caller can tell "inherits 60s" from "set to
       # 60s" — and `_inert` reports a window stored on a trigger no Slack

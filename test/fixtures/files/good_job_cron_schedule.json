@@ -236,7 +236,7 @@
     "claude_code_update": {
       "cron": "0 6 * * *",
       "class": "ClaudeCodeUpdateJob",
-      "description": "Update Claude Code CLI to the latest version"
+      "description": "Install the Claude Code release Zimmer runs (the stable channel by default)"
     },
     "status_summary_backstop": {
       "cron": "30 2-59/5 * * * *",
@@ -651,7 +651,7 @@
     "claude_code_update": {
       "cron": "0 6 * * *",
       "class": "ClaudeCodeUpdateJob",
-      "description": "Update Claude Code CLI to the latest version"
+      "description": "Install the Claude Code release Zimmer runs (the stable channel by default)"
     },
     "status_summary_backstop": {
       "cron": "30 2-59/5 * * * *",
@@ -1026,7 +1026,7 @@
     "claude_code_update": {
       "cron": "0 6 * * *",
       "class": "ClaudeCodeUpdateJob",
-      "description": "Update Claude Code CLI to the latest version"
+      "description": "Install the Claude Code release Zimmer runs (the stable channel by default)"
     },
     "refresh_runtime_auth_tokens": {
       "cron": "30 4-59/5 * * * *",

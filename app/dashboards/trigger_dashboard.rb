@@ -41,6 +41,7 @@ class TriggerDashboard < Administrate::BaseDashboard
     resuscitate_archived: Field::Boolean,
     enqueue_messages: Field::Boolean,
     skip_if_pending_session: Field::Boolean,
+    archive_when_done: Field::Boolean,
     coalesce_window_seconds: Field::Number,
     max_sessions_per_minute: Field::Number,
     # The burst limiter's live state. Together these say whether the trigger is

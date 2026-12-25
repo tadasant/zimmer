@@ -67,7 +67,7 @@
   },
   "zimmer-fleet": {
     "title": "Zimmer Fleet",
-    "description": "Zimmer's native MCP server, scoped to what a fleet-maintenance session needs: session orchestration plus the read-only spot policy it must respect before starting anything.",
+    "description": "Zimmer's native MCP server, scoped to what a fleet-maintenance session needs: session orchestration plus the health reads, chiefly the spot policy it must respect before starting anything. It can list the inference accounts but not switch between them.",
     "type": "streamable-http",
     "url": "https://zimmer.example.com/mcp?tool_groups=sessions,health_readonly",
     "headers": {

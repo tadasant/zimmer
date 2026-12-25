@@ -64,6 +64,11 @@
                   Skips while pending
                 </span>
               <% end %>
+              <% if trigger.archive_when_done %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 text-emerald-800">
+                  Archives when done
+                </span>
+              <% end %>
               <%# A trigger whose fires are being coalesced looks healthy on every
                   other signal in this row — last_triggered_at advances either way
                   — so the missed-fire count is the only thing that distinguishes

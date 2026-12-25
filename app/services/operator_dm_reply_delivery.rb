@@ -149,8 +149,9 @@ class OperatorDmReplyDelivery
         "The DM they replied to:\n#{SlackFastRoute::Delivery.fence('question', answer.question)}\n\n"
       end
       <<~NOTE.strip
-        The operator replied in Slack to a DM you sent them with `send_operator_dm`. Slack confirmed they
-        wrote it, and it is on your human-message record as a `here` entry (`get_session_provenance`).
+        The operator replied in Slack to a DM sent with `send_operator_dm` for this session, by you or by
+        another session on your behalf. Slack confirmed they wrote it, and it is on your human-message
+        record as a `here` entry (`get_session_provenance`). Read the DM before you act on a short answer.
         No other session was given this reply, so acting on it is yours. Where it is: #{where}.
 
         #{question}What they wrote:

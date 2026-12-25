@@ -159,6 +159,7 @@ class TokenBrokerController < ApplicationController
   # could not serve the broker anyway.
   def consent_problem(origin, metadata)
     return "#{origin} advertises no authorization endpoint." if metadata.authorization_endpoint.blank?
+    return "#{origin} advertises an authorization endpoint that is not a web address." unless web_url?(metadata.authorization_endpoint)
     unless HttpsTokenEndpoint.secure?(metadata.token_endpoint)
       return "#{origin} advertises a token endpoint Zimmer will not use (#{HttpsTokenEndpoint.describe(metadata.token_endpoint)})."
     end
@@ -169,6 +170,15 @@ class TokenBrokerController < ApplicationController
     end
 
     nil
+  end
+
+  # A relative or unparseable endpoint would send the browser to a Zimmer path,
+  # or raise once the pending flow is saved.
+  def web_url?(value)
+    uri = URI.parse(value.to_s)
+    uri.is_a?(URI::HTTP) && uri.host.present?
+  rescue URI::InvalidURIError
+    false
   end
 
   def redirect_with_error(message)

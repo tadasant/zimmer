@@ -10150,6 +10150,35 @@ class AgentSessionJobTest < ActiveJob::TestCase
   # `<unavailable-mcp-servers>` block on every subsequent prompt — as having had its
   # credentials rejected.
 
+  test "check_and_handle_mcp_failure leaves out a server with no version old enough, without retrying" do
+    @session.update!(
+      status: :running,
+      metadata: {},
+      custom_metadata: {
+        "should_fail_session" => true,
+        "mcp_failed_servers" => [ {
+          "name" => "good-eggs", "status" => "failed",
+          "error" => "Server stderr: npm error code ETARGET npm error notarget No matching version found for " \
+                     "good-eggs-mcp@1.2.3 with a date before 12/16/2026, 12:00:00 AM. | Connection closed"
+        } ],
+        "mcp_failure_reason" => "MCP server(s) failed to connect: good-eggs"
+      }
+    )
+    job = AgentSessionJob.new
+    job.process_manager = MockProcessManager.new
+    job.broadcast_service = BroadcastService.new
+    log_buffer = LogBuffer.new(@session)
+
+    job.send(:check_and_handle_mcp_failure, @session, 12345, log_buffer)
+    log_buffer.flush
+
+    @session.reload
+    assert_equal ReleaseCutoff.explanation, @session.metadata["mcp_degraded_servers"].sole["reason"]
+    assert_not_equal "mcp_retry", @session.metadata["paused_by"]
+    assert_match(/'good-eggs' cannot start: no version that fits/, @session.logs.pluck(:content).join("\n"))
+    assert_includes job.send(:build_degraded_mcp_block, @session), "good-eggs — no version that fits"
+  end
+
   test "check_and_handle_mcp_failure degrades only the server whose credentials were rejected and retries the one that co-failed" do
     # The concrete case from #689: one server whose stderr says "Invalid API key",
     # one that hit ERR_UNSUPPORTED_DIR_IMPORT from a corrupt npx cache.
@@ -12027,6 +12056,73 @@ class AgentSessionJobTest < ActiveJob::TestCase
     logs = @session.logs.map(&:content)
     assert logs.any? { |l| l.start_with?("Session paused: Provider quota wall still standing") }
     assert logs.none? { |l| l.include?("CLI completed turn successfully") }
+  end
+
+  # `archive_when_done` (Sessions::ArchiveWhenDone, which owns the exceptions), driven
+  # through the monitoring loop: only an exit read as a completed turn reaches it.
+  def run_archive_when_done_turn(exit_status: MockProcessManager::MockStatus.new(0), reaped: true, decision: nil, setting: true)
+    trigger = triggers(:enabled_slack_trigger)
+    trigger.update!(archive_when_done: setting)
+    clone_path = "/tmp/test-clone-archive-when-done"
+    @session.update!(
+      session_id: SecureRandom.uuid, status: :running,
+      metadata: { "process_pid" => 12345, "clone_path" => clone_path, "trigger_id" => trigger.id },
+      transcript: [
+        { type: "user", message: { role: "user", content: "Test prompt" } },
+        { type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [ { type: "text", text: "Done." } ] } }
+      ].map(&:to_json).join("\n")
+    )
+    job = build_resume_monitoring_job(clone_path: clone_path, pid: 12345, exit_status: exit_status)
+    unless reaped
+      # Re-attached and alive on the first look, gone on the next, with no status to collect.
+      looks = 0
+      job.process_manager.wait_hook = ->(_pid, _flags) { nil }
+      job.process_manager.running_hook = ->(_pid) { (looks += 1) <= 1 }
+    end
+    ProcessLifecycleManager.any_instance.stubs(:handle_exit).returns(decision) if decision
+    perform_with_stubs(job: job) { job.perform(@session.id, nil, resume_monitoring: true) }
+    @session.reload
+  end
+
+  test "archive_when_done: a turn that completes is archived" do
+    run_archive_when_done_turn
+    assert @session.archived?, "got #{@session.status}: #{@session.logs.pluck(:content).last(5)}"
+    assert_nil @session.running_job_id
+  end
+
+  test "archive_when_done: a completed turn whose process nobody reaped is archived" do
+    run_archive_when_done_turn(reaped: false)
+    assert @session.archived?, "got #{@session.status}: #{@session.logs.pluck(:content).last(5)}"
+    assert @session.logs.pluck(:content).any? { |l| l.include?("detected via signal check") }
+  end
+
+  test "archive_when_done: with the setting off the same turn rests in needs_input" do
+    run_archive_when_done_turn(setting: false)
+    assert @session.needs_input?
+  end
+
+  test "archive_when_done: a turn that stopped for a reason, failed or was interrupted is not archived" do
+    Sessions::ArchiveWhenDone.expects(:call).never
+
+    { needs_input: "needs_input", failed: "failed", aborted: "running" }.each do |action, status|
+      run_archive_when_done_turn(decision: ProcessLifecycleManager::ExitDecision.new(action: action, error_message: "stopped"))
+      assert_equal status, @session.status
+    end
+  end
+
+  test "archive_when_done: the end_turn fallback archives too" do
+    trigger = triggers(:enabled_slack_trigger)
+    trigger.update!(archive_when_done: true)
+    @session.update!(
+      status: :running, metadata: { "process_pid" => 99999, "trigger_id" => trigger.id },
+      transcript: '{"type":"assistant","message":{"role":"assistant","content":"Done.","stop_reason":"end_turn"}}'
+    )
+    job = AgentSessionJob.new
+    job.process_manager = MockProcessManager.new
+    job.process_manager.getpgid_hook = ->(_pid) { raise Errno::ESRCH }
+
+    job.send(:check_and_update_status_if_turn_completed, @session, 99999, LogBuffer.new(@session))
+    assert @session.reload.archived?
   end
 
   test "resume_monitoring falls back to clone_path when metadata has no working_directory" do

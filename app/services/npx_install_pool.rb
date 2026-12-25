@@ -19,6 +19,7 @@ require "json"
 #   <clones base>/.npx-installs/<hash>/template-<epoch>/     what copies are made from
 #   <clones base>/.npx-installs/<hash>/ready-<epoch>-<hex>/  a copy waiting for a session
 #   <clones base>/.npx-installs/<hash>/refused | failed      no template; try again later
+#   <clones base>/.npx-installs/<hash>/too-new               ReleaseCutoff leaves nothing to install
 #
 # `<hash>` is npx's own directory name for a package spec, so a claim is one rename
 # onto `<npm cache>/_npx/<hash>`. Each session gets a copy of its own rather than a
@@ -26,8 +27,8 @@ require "json"
 # another session runs. (An agent running as the app's own user can reach this directory
 # too, as it can every clone; SessionUid is what closes that.)
 #
-# npx still asks the registry what `@latest` is on every launch, and reinstalls when the
-# copy is behind, so an old copy costs time and never pins a version.
+# npx still asks the registry what `@latest` is on every launch, up to ReleaseCutoff's date,
+# and reinstalls when the copy is behind, so an old copy costs time and never pins a version.
 #
 # == What it will not install
 #
@@ -97,7 +98,8 @@ module NpxInstallPool
     return result if wanted.empty?
 
     result[:removed] += remove_unwanted!(wanted.keys)
-    wanted.each do |hash, specs|
+    wanted.each do |hash, package|
+      specs = package[:specs]
       dir = File.join(root_dir, hash)
       FileUtils.mkdir_p(dir)
       result[:removed] += prune!(dir)
@@ -106,21 +108,24 @@ module NpxInstallPool
 
       if result[:attempted].zero? && install_due?(dir, specs)
         result[:attempted] += 1
-        result[:installed] += 1 if install_template!(dir, hash, specs)
+        result[:installed] += 1 if install_template!(dir, hash, specs, package[:before])
       end
       result[:copied] += fill!(dir)
     end
     result
   end
 
-  # { npx directory name => package specs } for every npx server in the catalog.
+  # { npx directory name => { specs:, before: } } for every npx server in the catalog.
   def wanted_specs
     ServersConfig.config.values.each_with_object({}) do |entry, wanted|
       cache_key = NpxCacheIsolator.cache_key(entry)
       # A spec with a variable in it is only known once a session resolves it.
       next if cache_key.nil? || cache_key.include?("${")
 
-      wanted[install_hash(cache_key)] ||= cache_key.split("\n")
+      hash = install_hash(cache_key)
+      before = ReleaseCutoff.before(entry.dig("env", ReleaseCutoff::NPM_VARIABLE))
+      # Entries that share a package share its copies, so they are made for the strictest.
+      wanted[hash] = { specs: cache_key.split("\n"), before: [ wanted.dig(hash, :before), before ].compact.min }
     end
   end
 
@@ -141,6 +146,20 @@ module NpxInstallPool
     false
   end
 
+  # Whether an entry that installs up to `before` has nothing to install, going by the last
+  # try at its package. That try may have used an earlier date, which says nothing about an
+  # entry with an exception of its own; the default cutoff moving on since is not one.
+  # @param cache_key [String, nil] NpxCacheIsolator.cache_key
+  # @param before [String] ISO 8601
+  def too_new?(cache_key, before)
+    return false if cache_key.blank? || !enabled? || ReleaseCutoff.days.zero?
+
+    tried = Time.zone.parse(File.read(File.join(root_dir, install_hash(cache_key), "too-new")))
+    Time.zone.parse(before) <= [ tried, ReleaseCutoff.days.days.ago ].max
+  rescue Errno::ENOENT, ArgumentError, NoMethodError
+    false
+  end
+
   # Whether the clones volume can spare the space. Sessions' own clones come first.
   def room_to_build?
     stats = CloneDiskGuard.volume_stats(ClonesDirectory.base)
@@ -148,7 +167,7 @@ module NpxInstallPool
   end
 
   def install_due?(dir, specs)
-    return false if { "refused" => REFUSAL_AGE, "failed" => FAILURE_AGE }.any? do |marker, wait|
+    return false if { "refused" => REFUSAL_AGE, "failed" => FAILURE_AGE, "too-new" => FAILURE_AGE }.any? do |marker, wait|
       path = File.join(dir, marker)
       File.exist?(path) && age_of(path) < wait
     end
@@ -160,13 +179,20 @@ module NpxInstallPool
   # Whether what the spec installs can change: anything but `name@1.2.3`.
   def floating?(specs) = specs.any? { |spec| !spec.match?(/.@\d+\.\d+\.\d+[^\s]*\z/) }
 
-  def install_template!(dir, hash, specs)
+  def install_template!(dir, hash, specs, before)
     building = File.join(dir, ".building-#{SecureRandom.hex(4)}")
     command = [ "npm", "exec", "--yes", "--ignore-scripts", *specs.map { |spec| "--package=#{spec}" }, "--", "true" ]
-    _out, err, status = BoundedSubprocess.run(command, env: install_env(building), cwd: dir, timeout: INSTALL_TIMEOUT_SECONDS)
+    _out, err, status = BoundedSubprocess.run(command, env: install_env(building, before), cwd: dir, timeout: INSTALL_TIMEOUT_SECONDS)
     tree = File.join(building, NpxCacheLayout::NPX_DIRNAME, hash)
 
     unless SubprocessStatus.success?(status)
+      if ReleaseCutoff.too_new?(err)
+        skip!(dir, specs, "too-new", "nothing was published before #{before}")
+        File.write(File.join(dir, "too-new"), before)
+        return false
+      end
+
+      FileUtils.rm_f(File.join(dir, "too-new"))
       return skip!(dir, specs, "failed", "npm failed: #{err.to_s.lines.first.to_s.strip.truncate(200)}")
     end
     scripted = packages_with_install_scripts(tree)
@@ -176,7 +202,7 @@ module NpxInstallPool
     FileUtils.touch(tree)
     File.rename(tree, File.join(dir, "template-#{Time.now.to_i}"))
     older.each { |path| discard!(path) }
-    %w[refused failed].each { |marker| FileUtils.rm_f(File.join(dir, marker)) }
+    %w[refused failed too-new].each { |marker| FileUtils.rm_f(File.join(dir, marker)) }
     true
   rescue BoundedSubprocess::TimeoutError, SystemCallError, JSON::ParserError => e
     skip!(dir, specs, "failed", e.class.name)
@@ -202,9 +228,10 @@ module NpxInstallPool
   end
 
   # Everything the worker holds is unset, so npm and whatever it starts see none of it.
-  def install_env(cache_dir)
+  def install_env(cache_dir, before)
     ENV.keys.index_with { nil }.merge(
-      "PATH" => ENV["PATH"], "HOME" => ENV["HOME"], NpxCacheIsolator::NPM_CACHE_VAR => cache_dir
+      "PATH" => ENV["PATH"], "HOME" => ENV["HOME"], NpxCacheIsolator::NPM_CACHE_VAR => cache_dir,
+      ReleaseCutoff::NPM_VARIABLE => before
     )
   end
 

@@ -128,6 +128,18 @@ class OperatorDmReplyTest < ActiveJob::TestCase
     assert_includes @told, "will not arrive"
   end
 
+  test "a question sent for another session is answered to that session, which is not told it sent the DM" do
+    context = Mcp::Context.new(tool_groups: "self_session", session_id: sessions(:running).id)
+    Mcp::Tools::SendOperatorDm.call(server_context: context, message: "May it go ahead?", session_id: @asker.id)
+    reply(thread_ts: @slack.messages[DM].last["ts"], text: "yes")
+
+    assert_equal [ "yes" ], @asker.human_messages.map(&:content)
+    assert_empty sessions(:running).human_messages
+    note = @asker.enqueued_messages.sole.content
+    assert_includes note, "by you or by\nanother session on your behalf"
+    assert_includes note, "May it go ahead?"
+  end
+
   test "two sessions' questions are told apart by thread, and a second reply is delivered too" do
     other = sessions(:running)
     first = ask

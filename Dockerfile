@@ -16,8 +16,8 @@
 # has never published. It then passes that exact tag as BASE_IMAGE, so the default
 # below is never what a released image is built from — it is for a hand-run
 # `docker build` and for await-ghcr.sh's probe. `build-base-image.yml` is the separate
-# refresh path for fixes that arrive with no repo input changing (base-OS patches, the
-# unpinned installers); it is not on the release path.
+# refresh path for fixes that arrive with no repo input changing (base-OS patches,
+# Claude Code); it is not on the release path.
 ARG BASE_IMAGE=ghcr.io/tadasant/zimmer-base:latest
 FROM ${BASE_IMAGE} AS base
 

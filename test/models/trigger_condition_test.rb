@@ -723,6 +723,15 @@ class TriggerConditionTest < ActiveSupport::TestCase
     assert_not @schedule_condition.schedule_due?
   end
 
+  # One tick that ran late must not pull the next one early, which a flat allowance would do.
+  test "schedule_due? counts whole minutes, so a late fire does not make the next one early" do
+    @schedule_condition.configuration = { "unit" => "minutes", "interval" => 15 }
+    @schedule_condition.last_triggered_at = Time.utc(2026, 5, 12, 11, 0, 40)
+
+    travel_to(Time.utc(2026, 5, 12, 11, 14, 59)) { assert_not @schedule_condition.schedule_due? }
+    travel_to(Time.utc(2026, 5, 12, 11, 15, 1)) { assert @schedule_condition.schedule_due? }
+  end
+
   test "schedule_due? returns true when never triggered for hours" do
     @schedule_condition.configuration = { "unit" => "hours", "interval" => 2 }
     @schedule_condition.last_triggered_at = nil

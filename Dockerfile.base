@@ -42,7 +42,16 @@ RUN bundle install && \
 
 # Copy MCP config and pre-install script for package caching
 COPY mcp.json ./
-COPY bin/preinstall-mcp-packages ./bin/
+COPY bin/preinstall-mcp-packages bin/release-cutoff ./bin/
+
+# uv and flyctl, by version and checksum. Both checksums come from the release's own
+# checksum file; move them together with the version.
+ARG UV_VERSION=0.13.16
+ARG UV_SHA256_AMD64=26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806
+ARG UV_SHA256_ARM64=749fd234af76f25cbcce0d2d2e9be86e3c0d66fbfe41d8154f29f29b9face1fe
+ARG FLYCTL_VERSION=0.5.35
+ARG FLYCTL_SHA256_AMD64=7827114d49d24f76ddc1c2cfd41cf84e93c2a3e3c74607aea171efd9cd364992
+ARG FLYCTL_SHA256_ARM64=ea930b9ea2e1162c2b246dc3e9c4815c59daadc6e43fe2647391a5457965a81a
 
 # Install CLI tools for agent execution
 # - Node.js 22 LTS (from NodeSource) and npm for Playwright and MCP server packages
@@ -102,13 +111,22 @@ RUN apt-get update -qq && \
     # Install uv (Python package manager) which includes uvx
     # This is needed for Python-based MCP servers like postgres-mcp and redis-mcp-server
     # Install to /usr/local/bin for system-wide access (by all users including rails)
-    (set -o pipefail; for i in 1 2 3; do curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh && s=0 && break || s=$?; echo "uv install attempt $i failed (exit $s), retrying in 5s..."; sleep 5; done; exit $s) && \
+    case "$(dpkg --print-architecture)" in \
+      amd64) uv_arch=x86_64 uv_sha="$UV_SHA256_AMD64" ;; \
+      arm64) uv_arch=aarch64 uv_sha="$UV_SHA256_ARM64" ;; \
+      *) echo "no uv build pinned for this architecture" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 3 --retry-delay 5 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv_arch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz && \
+    echo "${uv_sha}  /tmp/uv.tar.gz" | sha256sum --check && \
+    # Root unpacks an archive with the owner recorded in it. That uid is somebody else's here,
+    # and the app image refuses a program on PATH that another uid owns.
+    tar xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner && rm /tmp/uv.tar.gz && \
     # Install Playwright with Chromium browser and system dependencies
     # Install to /opt/playwright as a shared location accessible by all users
     # Pin to playwright@^1: unpinned `npx playwright` resolves @latest at build time,
     # which is how puppeteer@25.0.0 silently broke this image (see #3651). Playwright
     # has been on 1.x for years; bump intentionally when moving to a new major.
-    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright npx playwright@^1 install --with-deps chromium && \
+    NPM_CONFIG_BEFORE="$(./bin/release-cutoff)" PLAYWRIGHT_BROWSERS_PATH=/opt/playwright npx playwright@^1 install --with-deps chromium && \
     chmod -R 755 /opt/playwright && \
     # Pre-install npm MCP server packages to avoid cold-start delays
     # This reads from mcp.json and installs all packages with pinned versions
@@ -129,7 +147,7 @@ RUN ./bin/preinstall-mcp-packages --python-only
 # on a digest of the package SET, so adding an adapter changes it and any host
 # holding the old marker reinstalls instead of silently skipping the new package.
 # air_config_parity_test asserts both.
-RUN npm install --prefix /opt/air-cli \
+RUN NPM_CONFIG_BEFORE="$(./bin/release-cutoff)" npm install --prefix /opt/air-cli \
     @pulsemcp/air-cli@0.13.0 \
     @pulsemcp/air-adapter-claude@0.13.0 \
     @pulsemcp/air-adapter-codex@0.13.0 \
@@ -145,6 +163,7 @@ RUN npm install --prefix /opt/air-cli \
 # ao-upgrade-codex skill (mirrors the ao-upgrade-air pattern).
 # `codex --version` runs in the build so a broken install fails fast.
 RUN set -eo pipefail; \
+    NPM_CONFIG_BEFORE="$(./bin/release-cutoff)"; export NPM_CONFIG_BEFORE; \
     for i in 1 2 3; do npm install -g @openai/codex@0.178.0 && break || { echo "codex install attempt $i failed, retrying in 5s..."; sleep 5; }; done; \
     codex --version
 
@@ -153,6 +172,7 @@ RUN set -eo pipefail; \
 # alongside `claude` and `codex`. The version is pinned for reproducible image
 # builds; `pi --version` runs in the build so a broken install fails fast.
 RUN set -eo pipefail; \
+    NPM_CONFIG_BEFORE="$(./bin/release-cutoff)"; export NPM_CONFIG_BEFORE; \
     for i in 1 2 3; do npm install -g @earendil-works/pi-coding-agent@0.84.4 && break || { echo "pi install attempt $i failed, retrying in 5s..."; sleep 5; }; done; \
     pi --version
 
@@ -237,13 +257,30 @@ RUN mkdir -p /home/rails/.pi/agent && \
 
 # Install Fly.io CLI for the rails user (installs to ~/.fly)
 USER 1000:1000
-RUN set -o pipefail; for i in 1 2 3; do curl -L https://fly.io/install.sh | sh && s=0 && break || s=$?; echo "Attempt $i failed (exit $s), retrying in 5s..."; sleep 5; done; exit $s
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) fly_arch=x86_64 fly_sha="$FLYCTL_SHA256_AMD64" ;; \
+      arm64) fly_arch=arm64 fly_sha="$FLYCTL_SHA256_ARM64" ;; \
+      *) echo "no flyctl build pinned for this architecture" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 --retry-delay 5 "https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/flyctl_${FLYCTL_VERSION}_Linux_${fly_arch}.tar.gz" -o /tmp/flyctl.tar.gz; \
+    echo "${fly_sha}  /tmp/flyctl.tar.gz" | sha256sum --check; \
+    mkdir -p "$HOME/.fly/bin"; \
+    tar xzf /tmp/flyctl.tar.gz -C "$HOME/.fly/bin" flyctl; \
+    ln -s flyctl "$HOME/.fly/bin/fly"; \
+    rm /tmp/flyctl.tar.gz
 
-# Install Claude Code CLI via native installer (replaces deprecated npm install)
+# Install the Claude Code CLI: a release whose signature the script has checked.
 # Installs to ~/.local/bin/claude (symlink) and ~/.local/share/claude/versions/ (binary)
-# ~/.local is volume-mounted in production; bin/docker-entrypoint runs `claude update`
-# at startup to keep the CLI current since the volume shadows the image-baked binary
-RUN set -o pipefail; for i in 1 2 3; do curl -fsSL https://claude.ai/install.sh | bash && s=0 && break || s=$?; echo "Attempt $i failed (exit $s), retrying in 5s..."; sleep 5; done; exit $s
+# ~/.local is volume-mounted in production; bin/docker-entrypoint runs the same script
+# at startup, since the volume shadows the image-baked binary. The CLI's own background
+# updater is off, so the script is the only thing that changes the version.
+COPY config/claude_code ./config/claude_code
+COPY bin/install-claude-code ./bin/
+ENV DISABLE_AUTOUPDATER=1
+# Exit 3 is a refused signature. The recorded release keeps that from stopping every image build
+# after it; any other failure still stops this one.
+RUN ./bin/install-claude-code || { [ $? -eq 3 ] && ./bin/install-claude-code --last-verified; }
 
 # Install Playwright browsers to rails user's default cache directory
 # Some MCP servers have their own playwright dependency that looks in the default location
@@ -251,7 +288,7 @@ RUN set -o pipefail; for i in 1 2 3; do curl -fsSL https://claude.ai/install.sh 
 # Unset PLAYWRIGHT_BROWSERS_PATH to use the default ~/.cache/ms-playwright location
 # Pin to playwright@^1 for the same reason as the earlier install step — avoid silent
 # breakage from a future major release (see #3651 for the puppeteer precedent).
-RUN PLAYWRIGHT_BROWSERS_PATH= npx playwright@^1 install chromium
+RUN NPM_CONFIG_BEFORE="$(./bin/release-cutoff)" PLAYWRIGHT_BROWSERS_PATH= npx playwright@^1 install chromium
 
 # Pre-install Puppeteer's Chrome for Testing to ~/.cache/puppeteer/
 # This is needed by chrome-devtools-mcp which uses Puppeteer (not Playwright) to launch Chrome.
@@ -265,7 +302,7 @@ RUN PLAYWRIGHT_BROWSERS_PATH= npx playwright@^1 install chromium
 # setup even on Node 22. Track upstream for a 25.x release that restores a working install
 # CLI before unpinning. chrome-devtools-mcp@0.26.0 bundles puppeteer@24.43.0 internally,
 # so this pin only affects the chrome-browser install step in this image.
-RUN npx puppeteer@^24 browsers install chrome
+RUN NPM_CONFIG_BEFORE="$(./bin/release-cutoff)" npx puppeteer@^24 browsers install chrome
 
 # Configure git's credential helper for GitHub: bin/zimmer-git-credential, which
 # hands git the token for the repository's OWNER from the token map
