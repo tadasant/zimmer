@@ -3592,6 +3592,23 @@ both in one turn, the 17:45 fire held the 18:00 wake, the 17:45 turn's pause ret
 session slept for sixteen hours until the nightly fleet sweep nudged it. The agent's last words
 were about the 18:00 wake.
 
+**A wake ends one wait, once.** A hold can outlive the turn it was made for: a quota wall or a recovery
+pause keeps the group, so a held watcher can still fire hours later. Its wait was already over by
+then, so firing again holds nothing new. `Trigger#shares_wait_with?` puts a held wake in a group only
+with wakes that are held too, and every other wake of the session stays armed. Session 35878 is why.
+Its first time wake held a watcher and said two later `wake_me_up_later` wakes were "still armed, and
+not affected". That turn hit the quota wall. Two hours later the watched session archived, the held
+watcher fired into a busy session with a message queued, and its prompt was absorbed as a duplicate.
+The fire still held both later wakes, and the next pause destroyed them.
+
+**A wake that goes without firing says so.** Destroying a one-time wake none of whose conditions fired
+writes `Wake-up removed before it fired: …` on the timeline of the session it was aimed at, with the
+trigger id, what it was waiting for and why it went (`Trigger#record_unfired_wake_removal`). It is a
+model callback, so it covers every path that destroys the row: retirement, `rest_in_needs_input` with
+`cancel_wakes`, a spot-queue park, `CleanupStaleTriggersJob`, and a delete from the web UI, the API or
+MCP. A takeover does not destroy the row, so it writes its own line, `Cancelled N pending wake-up(s)`,
+naming each one.
+
 **The woken turn is told.** A watcher paired with a time wake looks the same whether it is that
 wake's backstop pair or an unrelated wait, so the rule above cannot keep every independent wake.
 Instead `Trigger#follow_up_session!` appends `Trigger#wake_group_notice` to the wake's prompt: which

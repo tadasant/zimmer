@@ -97,6 +97,7 @@ module Sessions
       Session.transaction do
         if @cancel_wakes
           cancelled = cancellable_triggers.map do |trigger|
+            trigger.wake_removal_reason = "this session cancelled its wakes when it handed back to a human"
             trigger.destroy!
             trigger.id
           end

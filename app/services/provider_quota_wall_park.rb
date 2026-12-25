@@ -176,7 +176,10 @@ class ProviderQuotaWallPark
     trigger_id = record&.dig("wake_trigger_id")
     return if trigger_id.blank?
 
-    Trigger.where(id: trigger_id, last_session_id: session.id, wake_held_at: nil).destroy_all
+    Trigger.where(id: trigger_id, last_session_id: session.id, wake_held_at: nil).find_each do |trigger|
+      trigger.wake_removal_reason = "the quota wall it was going to re-check is over"
+      trigger.destroy
+    end
   rescue => e
     Rails.logger.warn "[ProviderQuotaWallPark] Could not withdraw the quota-wall re-check for session " \
       "#{session&.id} (#{e.class}): #{e.message}"

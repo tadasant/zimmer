@@ -2516,6 +2516,16 @@ module SessionStateMachine
       )
     end
 
+    cancelled = conditions.map(&:trigger).uniq
+    # Savepointed: this runs inside the resume's transaction, and a failed insert
+    # would otherwise abort the resume itself.
+    self.class.transaction(requires_new: true) do
+      logs.create!(
+        content: "Cancelled #{cancelled.size} pending wake-up(s), because this resume takes the session over " \
+          "rather than adding to its wait: #{cancelled.map(&:wake_description).join('; ')}",
+        level: "info"
+      )
+    end
   rescue => e
     # Don't raise — trigger bookkeeping failures shouldn't block the resume. But
     # do alert: on the cancel branch an uncancelled one-time wake stays armed and
@@ -2774,7 +2784,10 @@ module SessionStateMachine
     ids = held.pluck(:id)
     return if ids.empty?
 
-    Trigger.where(id: ids).destroy_all
+    Trigger.where(id: ids).find_each do |trigger|
+      trigger.wake_removal_reason = "it belonged to the same wait as a wake that fired, and the turn that wake started has ended"
+      trigger.destroy
+    end
     Rails.logger.info(
       "[SessionStateMachine] Retired #{ids.size} held wake trigger(s) (#{ids.join(', ')}) for " \
       "session #{id} — the turn they were held across has come to rest"
@@ -2978,6 +2991,7 @@ module SessionStateMachine
       siblings_count = trigger.trigger_conditions.where.not(id: condition.id).count
 
       if siblings_count.zero?
+        trigger.wake_removal_reason = "the session it watched, ##{archived_session_id}, was archived"
         trigger.destroy!
         destroyed_trigger_ids << trigger.id
       else

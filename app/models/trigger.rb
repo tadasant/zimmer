@@ -192,6 +192,9 @@ class Trigger < ApplicationRecord
   MISSED_FIRE_MIN_QUEUE_AGE = 1.hour
 
   belongs_to :last_session, class_name: "Session", optional: true
+  # Ahead of the conditions' own destroy, because what the timeline line says is
+  # read off them.
+  before_destroy :record_unfired_wake_removal
   has_many :trigger_conditions, dependent: :destroy
   # The Zimmer plugins allowed to invoke this trigger (ExternalApp). No
   # `dependent:` on purpose: the FK cascades on delete, and a Rails-side delete
@@ -1518,7 +1521,20 @@ class Trigger < ApplicationRecord
   # pair this way, so it stays in the group — and #wake_group_notice names it in
   # the woken prompt, so the turn knows to re-arm it if it was not part of this
   # wait.
+  #
+  # `wake_held_at` settles it before any of that. A held wake's wait is already
+  # over: the fire that held it decided then which wakes went with it, and told
+  # the turn the rest were unaffected. A hold can outlive that turn (a quota wall,
+  # a recovery pause), so the held wake can still fire, and a fire of it ends no
+  # second wait: it shares one only with wakes held like itself. Session 35878's
+  # held watcher fired two hours later and took two independent `wake_me_up_later`
+  # wakes with it, its own prompt absorbed as a duplicate, so nothing said so.
+  # Likewise a wake that is already held is going, whatever fires next, so it is
+  # never "kept".
   def shares_wait_with?(other)
+    return true if other.wake_held_at?
+    return false if wake_group_held?
+
     !(time_wake? && other.time_wake?)
   end
 
@@ -1602,13 +1618,14 @@ class Trigger < ApplicationRecord
   # the prompt and the notice while the group is still held and retired at the
   # next pause, so the agent ends its turn counting on a backstop that is gone
   # (session 29423).
-  #
-  # Read from the row, not this instance: a sibling's fire stamps it with
-  # update_all.
   def wake_owed_its_own_message?
-    return false unless one_time_reuse_trigger?
+    one_time_reuse_trigger? && !wake_group_held?
+  end
 
-    Trigger.where(id: id).pick(:wake_held_at).nil?
+  # Whether an earlier fire already ended the wait this wake belongs to. Read from
+  # the row: #hold_wake_group! and the resume callback stamp it with update_all.
+  def wake_group_held?
+    Trigger.where(id: id).pick(:wake_held_at).present?
   end
 
   # One line naming a wake by what it waits for, for #wake_group_notice.
@@ -1624,7 +1641,37 @@ class Trigger < ApplicationRecord
     "trigger ##{id} (#{name}): #{parts.join(', ')}"
   end
 
+  # Why this wake is about to be destroyed, for the line #record_unfired_wake_removal
+  # leaves on the requester's timeline. Set by whatever destroys it on Zimmer's own
+  # initiative; a person or an agent deleting the trigger needs none.
+  attr_writer :wake_removal_reason
+
   private
+
+  # Leave a line on the session a wake was aimed at when the wake is destroyed
+  # without having fired.
+  #
+  # A callback rather than a line at each call site, so a deleter cannot forget
+  # it: a missing wake makes no noise, and the Rails log's INFO lines do not leave
+  # the production box. A wake any of whose conditions fired did its job, and says
+  # nothing here.
+  def record_unfired_wake_removal
+    return unless one_time_reuse_trigger? && last_session
+    return if TriggerCondition.where(trigger_id: id).where.not(last_triggered_at: nil).exists?
+
+    self.class.transaction(requires_new: true) do
+      last_session.logs.create!(
+        content: "Wake-up removed before it fired: #{wake_description} — " \
+          "#{@wake_removal_reason || 'its trigger was deleted'}.",
+        level: "info"
+      )
+    end
+  rescue => e
+    # The savepoint has rolled back, and a missing log line is no reason to keep a
+    # wake somebody asked to remove.
+    Rails.logger.error "[Trigger] Could not record the removal of wake #{id} on session #{last_session_id}: " \
+      "#{e.class}: #{e.message}"
+  end
 
   def normalize_scheduling_class
     self.scheduling_class = nil if scheduling_class.blank?
