@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "securerandom"
 require "tmpdir"
 
 # SessionTempDirectory — the private TMPDIR an isolated session runs with.
@@ -74,11 +75,15 @@ module SessionTempDirectory
     nil
   end
 
+  # Renamed before it is deleted: deleting can take a while, and a session unarchived
+  # meanwhile must get a new directory, not one that is about to go. A copy an interrupted
+  # delete left goes with the next cleanup, or when SessionUid.release! clears /tmp.
   def cleanup_for(session_id)
     return if session_id.blank?
 
     path = path_for(session_id)
-    SessionUid::PathGuard.rm_rf(path) if Dir.exist?(path)
+    SessionUid::PathGuard.rename(path, "#{path}.deleting-#{SecureRandom.hex(4)}") if Dir.exist?(path)
+    Dir.glob("#{path}.deleting-*").each { |doomed| SessionUid::PathGuard.rm_rf(doomed) }
   rescue => e
     Rails.logger.warn("[SessionTempDirectory] Failed to clean up the temporary directory of session #{session_id}: #{e.message}")
   end

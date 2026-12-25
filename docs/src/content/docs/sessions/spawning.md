@@ -1331,7 +1331,8 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   (`SessionTempDirectory`; `AGENT_SESSION_TMP_DIR` moves the base). It is not in HOME, because HOME is
   on the durable volume and a Unix socket path has to fit in 108 bytes. `Sandbox` makes it before
   every spawn, so a new container or an unarchive gets a new one. It is deleted at archive, with the
-  clone, and again by `EmptyTrashJob` if anything is left. MCP servers get the variable too: Claude
+  clone (renamed first, so a session unarchived meanwhile gets a new one), and again by
+  `EmptyTrashJob` if anything is left. MCP servers get the variable too: Claude
   Code and Pi pass their environment on, and Codex forwards `TMPDIR` without being told to (checked on
   0.178.0). A session that is not isolated has no `TMPDIR` set and uses `/tmp`. Tools that hard-code
   `/tmp` [are not covered](/limitations/#per-session-uids-are-opt-in-and-claude-code-only).

@@ -420,6 +420,9 @@ module SessionUid
     # The operator SSH key is a file only uid 1000 can read, and a long-lived secret an
     # agent should not hold anyway (production invariant 2).
     env_vars["SSH_PRIVATE_KEY_PATH"] = nil
+    # A file in the app's own tmp, which a session cannot see: a Zimmer it runs itself
+    # would wait for it until the deadline (BootTasksReadiness).
+    env_vars[BootTasksReadiness::MARKER_ENV] = nil
     # The login-free gh directory GithubTokens hands every routed session is shared and
     # owned by the app; each isolated session gets one of its own in its HOME.
     env_vars["GH_CONFIG_DIR"] = File.join(context.home, ".config/gh")

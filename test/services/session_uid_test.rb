@@ -174,6 +174,7 @@ class SessionUidTest < ActiveSupport::TestCase
     assert_equal "/h/1", env["HOME"]
     assert_equal "/h/1/.config/gh", env["GH_CONFIG_DIR"]
     assert_equal "/t/1", env["TMPDIR"]
+    assert env.key?("ZIMMER_BOOT_TASKS_MARKER") && env["ZIMMER_BOOT_TASKS_MARKER"].nil?, "it inherits a path it cannot read"
     assert env.key?("SSH_PRIVATE_KEY_PATH")
     assert_nil env["SSH_PRIVATE_KEY_PATH"]
   end

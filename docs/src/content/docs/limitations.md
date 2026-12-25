@@ -5150,7 +5150,7 @@ triaged, and it is only worth anything if the line is loud enough to have been t
 Two smaller edges remain. The tombstone is only unresolvable by *name*: a process that already holds
 an open path inside the clone keeps reading it as the tree is unlinked. And the per-session
 directories `StaleCloneCleanupJob` sweeps — scratch, the Claude config dir, the two prompt-attachment
-trees — are still deleted in place; they are not clones and nothing resolves a partial one as state,
+trees, an isolated session's HOME — are still deleted in place; they are not clones and nothing resolves a partial one as state,
 but an interrupt there still leaves a subset behind.
 
 The guards from [#411](https://github.com/tadasant/zimmer/issues/411) stay in place either way:

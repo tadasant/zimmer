@@ -96,6 +96,12 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
       @session.update_columns(status: Session.statuses[:running])
       DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
       assert File.exist?(temp), "a live session is using it"
+
+      # An unarchive that starts while the transcript is being stored.
+      @session.update_columns(status: Session.statuses[:archived])
+      Session.stubs(:reap_protected?).returns(false).then.returns(true)
+      DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+      assert File.exist?(temp), "an unarchived session may be using it"
     ensure
       ENV["AGENT_SESSION_TMP_DIR"] = original
     end

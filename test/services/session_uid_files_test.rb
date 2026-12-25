@@ -309,6 +309,21 @@ class SessionUidFilesTest < ActiveSupport::TestCase
     end
   end
 
+  test "a session that starts while its old temporary directory is being deleted keeps the new one" do
+    with_temp_base do |base|
+      session = create_session
+      File.write(File.join(ensure_temp(session), "old"), "")
+      remove = SessionUid::PathGuard.method(:rm_rf)
+
+      SessionUid::PathGuard.stub(:rm_rf, ->(path) { ensure_temp(session) && remove.call(path) }) do
+        SessionTempDirectory.cleanup_for(session.id)
+      end
+
+      assert_equal [ session.id.to_s ], Dir.children(base)
+      assert_empty Dir.children(SessionTempDirectory.path_for(session.id))
+    end
+  end
+
   test "a link where the temporary base should be is refused, and its target left alone" do
     with_temp_base do |base|
       target = "#{base}-target"
