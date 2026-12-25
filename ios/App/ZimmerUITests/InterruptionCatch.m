@@ -15,6 +15,10 @@ XCUIScreenshot *_Nullable ZimmerScreenshot(id<XCUIScreenshotProviding> source) {
     return shot;
 }
 
+void ZimmerLaunch(XCUIApplication *app) {
+    ZimmerCatchingInterruption(^{ [app launch]; });
+}
+
 void ZimmerPress(XCUIElement *element, NSTimeInterval duration) {
     ZimmerCatchingInterruption(^{ [element pressForDuration:duration]; });
 }

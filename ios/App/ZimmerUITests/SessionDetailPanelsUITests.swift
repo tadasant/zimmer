@@ -200,7 +200,7 @@ final class SessionDetailPanelsUITests: XCTestCase {
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + arguments
-        app.launch()
+        launchApp(app)
         return app
     }
 

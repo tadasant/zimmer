@@ -75,7 +75,7 @@ final class BoardFiltersUITests: XCTestCase {
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture", "-ZimmerFixtureBoard", "all"] + extra
-        app.launch()
+        launchApp(app)
         return app
     }
 

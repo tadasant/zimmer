@@ -12,6 +12,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// `source.screenshot`, or nil when it failed.
 XCUIScreenshot *_Nullable ZimmerScreenshot(id<XCUIScreenshotProviding> source);
 
+/// `app.launch()`.
+void ZimmerLaunch(XCUIApplication *app);
+
 /// `element.press(forDuration:)`.
 void ZimmerPress(XCUIElement *element, NSTimeInterval duration);
 

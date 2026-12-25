@@ -214,7 +214,7 @@ final class SessionActionsUITests: XCTestCase {
     private func launch(arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + arguments
-        app.launch()
+        launchApp(app)
         return app
     }
 }

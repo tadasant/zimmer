@@ -95,7 +95,7 @@ final class CarPlayDrillUITests: XCTestCase {
         // Empty rather than absent: Zimmer writes its first line only when the car connects.
         XCTAssertNoThrow(try Data().write(to: zimmerRecord))
         zimmer.launchEnvironment["ZIMMER_CARPLAY_DRILL_RECORD"] = zimmerRecord.path
-        zimmer.launch()
+        launchApp(zimmer)
         openInTheCar()
         // Each kind of line is checked once, here and below: one that was never written would make
         // a tap Zimmer heard read as one it did not.

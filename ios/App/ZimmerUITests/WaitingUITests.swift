@@ -79,7 +79,7 @@ final class WaitingUITests: XCTestCase {
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + extra
-        app.launch()
+        launchApp(app)
         return app
     }
 }

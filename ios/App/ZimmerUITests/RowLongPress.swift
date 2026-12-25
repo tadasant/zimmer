@@ -122,7 +122,7 @@ extension XCTestCase {
     /// kept as an expected failure. Every other issue fails the test.
     ///
     /// XCTest throws after an XCUITest action fails, and Swift cannot catch it, so `action` must
-    /// make its call through `ZimmerScreenshot`, `ZimmerPress` or `ZimmerDrag`, which do. A plain
+    /// make its call through a function in `InterruptionCatch.m`, which does. A plain
     /// call would end the test there with its failure absorbed, so that the test passed with the
     /// rest of it unrun: the teardown block fails a test that happens to. `continueAfterFailure`
     /// is held true for an issue recorded without a throw. An unmatched issue under it still fails

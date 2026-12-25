@@ -149,7 +149,7 @@ final class InferenceUITests: XCTestCase {
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture", "-ZimmerFixtureInference"] + extra
-        app.launch()
+        launchApp(app)
         return app
     }
 

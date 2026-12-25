@@ -472,8 +472,10 @@ report_load() {
 printf '==> running the UI tests\n'
 report_load
 status=0
-# One ordered test that spends a minute and a half reaching the car before it starts.
-test_allowance=300
+# Five minutes for a test, and three more for a launch that `launchApp` rides out: XCTest took 86
+# seconds to give up on one in run 51761694426, and the app then has 90 to arrive.
+test_allowance=480
+# The drill is one ordered test that spends a minute and a half reaching the car before it starts.
 if [ -n "$carplay" ]; then test_allowance=600; fi
 xcodebuild test-without-building \
   -project App/Zimmer.xcodeproj \
