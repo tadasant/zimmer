@@ -365,6 +365,9 @@ Leaving a server out means:
   and say so if it genuinely needs the missing capability, rather than improvising a substitute.
 - The session is resumed with a `SYSTEM_RECOVERY` nudge, which preserves its scheduled wake-ups. A session whose
   runtime never started ignores the nudge and runs its original prompt instead.
+  If the failure stopped a follow-up the runtime had not written down yet, that follow-up is sent instead of the
+  nudge, with its attachments. A retry follows the same rule, so it carries the turn that failed rather than the
+  session's first prompt.
 - Nothing is rewritten in `.mcp.json`. The server stays configured, so if whatever broke it is fixed the next
   spawn reconnects for free. The record exists so the *same* server failing again is a no-op instead of another
   terminate-and-resume.
