@@ -29,12 +29,42 @@ module Sessions
   class ArchiveWhenDone
     METADATA_KEY = "archive_when_done"
 
+    # Session metadata: the `needs_input` rest at which an open pull request was the only
+    # thing keeping the session open. See .pull_request_settled.
+    HELD_FOR_PR = "archive_when_done_held_for_pr"
+
     # Raised under the archive's lock to leave the session where it is.
     class StayOpen < StandardError; end
+    class HoldingPullRequest < StayOpen; end
 
     # @return [Boolean] whether the session was archived
     def self.call(session)
       new(session).call
+    end
+
+    # Whether Zimmer will archive this session when it is done. See "Whose setting counts".
+    def self.opted_in?(session)
+      metadata = session.metadata || {}
+      return false if metadata["trigger_id"].blank?
+      # A burst notice asks a person to look at a storm. It is not the trigger's own work.
+      return false if metadata["burst_notice"]
+
+      live = Trigger.where(id: metadata["trigger_id"]).pick(:archive_when_done)
+      live.nil? ? metadata[METADATA_KEY] == true : live
+    end
+
+    # Ask again once a pull request the session was held for has merged or closed. A merge
+    # Zimmer watched happen wakes the session with a notice, and that turn's ending asks.
+    # A PR closed unmerged, or already merged when Zimmer first read it, wakes nobody.
+    #
+    # Only for the rest the hold was recorded at: a later turn that ended some other way
+    # has moved the counter on.
+    def self.pull_request_settled(session)
+      session.reload
+      return false unless session.needs_input?
+      return false unless session.metadata&.dig(HELD_FOR_PR) == session.needs_input_transition_count
+
+      call(session)
     end
 
     def initialize(session)
@@ -42,7 +72,7 @@ module Sessions
     end
 
     def call
-      return false unless opted_in?
+      return false unless self.class.opted_in?(@session)
 
       @session.reload
       # Asleep on a wake, parked, or already taken over by another turn.
@@ -53,9 +83,13 @@ module Sessions
       ArchiveGuard.guarded_archive!(@session, force: false, actor: actor) do
         reason = finished ? reason_to_stay_open : "the transcript does not end with the agent's closing message"
         raise StayOpen, reason if reason
+        raise HoldingPullRequest, "it is holding an open pull request" if @session.unresolved_pr_urls.any?
       end
     rescue ArchiveGuard::Refused
       stay_open("a message is queued for it")
+    rescue HoldingPullRequest => e
+      @session.merge_metadata!(HELD_FOR_PR => @session.needs_input_transition_count)
+      stay_open(e.message)
     rescue StayOpen => e
       stay_open(e.message)
     rescue StandardError => e
@@ -67,17 +101,8 @@ module Sessions
 
     private
 
-    def opted_in?
-      metadata = @session.metadata || {}
-      return false if metadata["trigger_id"].blank?
-      # A burst notice asks a person to look at a storm. It is not the trigger's own work.
-      return false if metadata["burst_notice"]
-
-      live = Trigger.where(id: metadata["trigger_id"]).pick(:archive_when_done)
-      live.nil? ? metadata[METADATA_KEY] == true : live
-    end
-
-    # @return [String, nil] why this session is not done, or nil when it is
+    # @return [String, nil] why this session is not done, or nil when nothing but a pull
+    #   request could be holding it
     def reason_to_stay_open
       return "it is no longer at rest" unless @session.needs_input?
       return "it was paused, not finished" if @session.metadata&.dig("paused_by").present?
@@ -85,9 +110,16 @@ module Sessions
       return "it sent the operator a DM" if operator_asked?
       return "an approval request is unanswered" if @session.lost_elicitation? || @session.elicitations.active.exists?
       return "a person has written to it" if person_wrote?
-      return "it has a wake-up armed" if @session.armed_one_time_wake? || @session.heartbeat_enabled?
 
-      "it is holding an open pull request" if @session.unresolved_pr_urls.any?
+      "it has a wake-up armed" if @session.armed_one_time_wake? || @session.heartbeat_enabled? || recurring_wake?
+    end
+
+    # A trigger that keeps following up into this session, such as an hourly one it set up
+    # for itself. Not the one that started it: that one starts a new session next time.
+    def recurring_wake?
+      Trigger.where(reuse_session: true, status: "enabled", last_session_id: @session.id)
+        .where.not(id: @session.metadata["trigger_id"])
+        .preload(:trigger_conditions).any? { |trigger| !trigger.one_time_reuse_trigger? }
     end
 
     # Any attempt counts, delivered or not: the agent meant to reach the operator.
@@ -101,10 +133,12 @@ module Sessions
       @session.human_messages.where("occurred_at > ?", @session.created_at).exists?
     end
 
-    # Whether the conversation ends on the agent's own words, written in this turn. A
-    # process can exit normally having written nothing, and a process nobody reaped
-    # reports no exit status at all.
+    # Whether the runtime recorded this turn as finished, on the agent's own words. The
+    # process's exit does not say so: it can exit normally having written nothing, and a
+    # process nobody reaped reports no exit status at all.
     def finished_speaking?
+      return false unless TranscriptRuntime.source_for(@session).turn_finished?(@session.parsed_transcript)
+
       last = @session.formatted_conversation.last
       return false unless last && last[:role] == "assistant" && !last[:has_tool_use]
 

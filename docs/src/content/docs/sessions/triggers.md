@@ -3148,7 +3148,8 @@ Sessions a person starts are never affected.
 :::caution[A session that asks for you only in its text is archived too]
 Zimmer cannot tell "I need a decision from you" from "all done" by reading the last message. With the
 setting on, a session that needs you and only says so in its text is archived, and you could miss it.
-The prompt on such a trigger must tell the agent to call `rest_in_needs_input` when it needs a human:
+Zimmer adds a section to the session's system prompt saying so. The trigger's own prompt must say it
+too, because it is what the agent reads closest to the work:
 
 > When the work is finished, end your turn; Zimmer archives this session for you. If you need a human
 > to decide, approve or do something, call `action_session` with `rest_in_needs_input` on the
@@ -3163,18 +3164,23 @@ A session stays open when any of these is true (`Sessions::ArchiveWhenDone`):
 - A person has written to it since it started. It is theirs to close from then on, on every later turn.
   "A person" means a [recorded human message](/sessions/hierarchy-and-human-messages/), so a message
   sent with the shared API key does not count. The Slack messages that started the session do not
-  count either.
-- It has a wake-up armed, or its heartbeat is on. One armed on a time puts it to sleep, as always.
+  count either, but one [folded into it](#coalescing-a-burst-of-slack-messages) after it started does.
+- It has a wake-up armed, its heartbeat is on, or another recurring trigger keeps following up into it.
+  A wake armed on a time puts it to sleep, as always.
 - A message is queued for it. The check and the archive share one lock on the session, so a message
   queued before the archive is seen and delivered.
 - An approval request expired unanswered.
 - It is holding a pull request that Zimmer has recorded and not yet seen merged or closed. When the
-  PR merges, the merge notice gives the session one more turn, and that turn's clean ending archives it.
+  PR merges, the merge notice gives the session one more turn, and that turn's clean ending archives
+  it. If the PR settles without a notice (closed unmerged, or merged before Zimmer first read it),
+  Zimmer archives the session then.
 
 The session's timeline says which one it was. A burst-notice session is never archived this way.
 
-**What counts as a clean ending.** The agent's process finished on its own and the conversation ends
-with the agent's own message, written in that turn. A turn that failed, was paused or interrupted, or
+**What counts as a clean ending.** The agent's process finished, and the transcript shows a finished
+turn: it ends with the agent's own message, written in that turn, and the runtime recorded the turn as
+complete (`TranscriptSource#turn_finished?`: `end_turn` for Claude Code, `task_complete` for Codex,
+`stop` for Pi). A turn that failed, was paused or interrupted, or
 was parked on an auth or quota wall is not a clean ending. If Zimmer resumes it, the turn that finishes
 the work is.
 

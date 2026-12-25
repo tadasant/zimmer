@@ -5332,7 +5332,7 @@ class AgentSessionJob < ApplicationJob
         remove_running_loader(session)
 
         log_buffer.add(
-          "Turn completed - ready for follow-up prompt",
+          session.archived? ? "Turn completed" : "Turn completed - ready for follow-up prompt",
           level: "info"
         )
 

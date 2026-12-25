@@ -199,6 +199,14 @@ class CodexTranscriptSource < TranscriptSource
     CodexTurnError.terminal(read_raw(path))
   end
 
+  # @see TranscriptSource#turn_finished?
+  def turn_finished?(events)
+    last = events.reverse_each.find do |event|
+      event["type"] == "event_msg" && CodexTurnError::TURN_LIFECYCLE_EVENTS.include?(event.dig("payload", "type"))
+    end
+    last.present? && last.dig("payload", "type") == "task_complete" && last.dig("payload", "error").blank?
+  end
+
   private
 
   # Select a rollout before this session's own Codex UUID has been captured.

@@ -190,6 +190,67 @@ class Sessions::ArchiveWhenDoneTest < ActiveSupport::TestCase
     assert_stays_open "the transcript does not end with the agent's closing message"
   end
 
+  # A process killed between the model's "Let me check" and its tool call leaves text last.
+  test "text written on the way to a tool call is not a clean ending" do
+    @session.update!(transcript: @session.transcript.sub('"stop_reason":"end_turn"', '"stop_reason":"tool_use"'))
+    assert_stays_open "the transcript does not end with the agent's closing message"
+  end
+
+  test "an API error line is not a clean ending" do
+    line = { type: "assistant", isApiErrorMessage: true, timestamp: Time.current.iso8601(3), message: {
+      role: "assistant", stop_reason: "stop_sequence", content: [ { type: "text", text: "API Error: 529" } ]
+    } }.to_json
+    @session.update!(transcript: "#{@session.transcript}\n#{line}")
+    assert_stays_open "the transcript does not end with the agent's closing message"
+  end
+
+  # Codex writes the agent's message as a `response_item` too, which this recording was
+  # trimmed of and Zimmer reads the conversation from.
+  def codex_completed
+    message = { timestamp: Time.current.iso8601(3), type: "response_item", payload: {
+      type: "message", role: "assistant", content: [ { type: "output_text", text: "hello from fake" } ]
+    } }.to_json
+    file_fixture("codex_rollouts/completed.jsonl").read.sub(/^(?=.*"task_complete")/, "#{message}\n")
+  end
+
+  # Recordings from each runtime.
+  { "codex" => "codex_rollouts", "pi" => "pi_sessions" }.each do |runtime, recordings|
+    test "a #{runtime} turn is done when #{runtime} recorded it complete, and only then" do
+      @session.update!(agent_runtime: runtime, transcript: file_fixture("#{recordings}/server_500.jsonl").read)
+      assert_stays_open "the transcript does not end with the agent's closing message"
+
+      @session.update!(transcript: runtime == "codex" ? codex_completed : file_fixture("pi_sessions/completed.jsonl").read)
+      assert Sessions::ArchiveWhenDone.call(@session)
+    end
+  end
+
+  test "a codex turn that never recorded its end is not a clean ending" do
+    lines = codex_completed.lines.reject { |line| line.include?('"task_complete"') }
+    @session.update!(agent_runtime: "codex", transcript: lines.join)
+    assert_stays_open "the transcript does not end with the agent's closing message"
+  end
+
+  test "stays open while another recurring trigger follows up into it" do
+    Trigger.create!(
+      name: "Hourly", agent_root_name: "zimmer", prompt_template: "check again", reuse_session: true, last_session_id: @session.id,
+      trigger_conditions_attributes: [ { condition_type: "schedule", configuration: { "interval" => 1, "unit" => "hours", "timezone" => "UTC" } } ]
+    )
+    assert_stays_open "it has a wake-up armed"
+  end
+
+  test "a settled pull request is only asked about for the rest it held open" do
+    url = "https://github.com/example/repo/pull/1"
+    @session.merge_custom_metadata!("github_pull_request_urls" => [ url ])
+    end_turn
+    @session.merge_custom_metadata!("github_pull_request_statuses" => { url => "closed" })
+
+    @session.resume!
+    @session.start!
+    @session.pause! # a later rest, which this hold says nothing about
+    assert_equal false, Sessions::ArchiveWhenDone.pull_request_settled(@session)
+    assert @session.reload.needs_input?
+  end
+
   test "a follow-up turn that wrote nothing is not a clean ending" do
     finish_turn!(at: 10.minutes.ago)
     @session.merge_metadata!(AgentSessionJob::ACTIVE_PROMPT_SET_AT => 1.minute.ago.iso8601(6))

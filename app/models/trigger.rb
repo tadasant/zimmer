@@ -2889,9 +2889,8 @@ class Trigger < ApplicationRecord
       genesis: session_genesis,
       scheduling_class: session_scheduling_class,
       precedence: session_precedence,
-      metadata: (@fire_session_metadata || {}).merge(
-        "trigger_id" => id, "trigger_name" => name, Sessions::ArchiveWhenDone::METADATA_KEY => archive_when_done
-      ),
+      metadata: (@fire_session_metadata || {}).merge("trigger_id" => id, "trigger_name" => name)
+        .merge(Sessions::ArchiveWhenDone::METADATA_KEY => archive_when_done),
       source: fire_turn_source
     ) do |created|
       @last_fire_created_session = created

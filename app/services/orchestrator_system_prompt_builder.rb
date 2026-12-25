@@ -41,6 +41,7 @@ class OrchestratorSystemPromptBuilder
       operating_principles_section,
       operator_dm_section,
       guidelines_section,
+      archive_when_done_section,
       self_only_section
     ].compact
 
@@ -62,6 +63,23 @@ class OrchestratorSystemPromptBuilder
       - Do not DM about progress, finished work, or a PR waiting on the merge gate. If you are archiving, or sleeping on a machine, there is nothing to send.
       - One DM per stop. Put everything you need in it. Zimmer sends its own DM when a session fails or an MCP tool is waiting for approval, so do not send one for those.
       - If the tool returns an error, the operator has not been told. Say so in your final message and rest in `needs_input` anyway.
+    SECTION
+  end
+
+  # After the lifecycle principle, which it overrides: that one says to name in the final
+  # message why the session stays in needs_input, and here a reason given only in text is
+  # archived with the session. See Sessions::ArchiveWhenDone.
+  def archive_when_done_section
+    return nil unless Sessions::ArchiveWhenDone.opted_in?(@session)
+
+    <<~SECTION.strip
+      ## Zimmer Archives This Session When It Is Done
+
+      The trigger that started this session has "Archive when done" on. When you end a turn cleanly, Zimmer archives the session, so finish your work, write your final report and end the turn.
+
+      If you need a human for anything (a decision, an approval, an answer, an action), call `action_session` with `rest_in_needs_input` on the self-session MCP server as the last thing in the turn. **This overrides the lifecycle section above: naming a reason to stay in `needs_input` in your final message does not keep this session open.** Without that call the session is archived and nobody sees the question.
+
+      It also stays open while you have a wake-up armed or hold an open pull request, so waiting on either needs no extra call.
     SECTION
   end
 
