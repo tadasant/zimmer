@@ -19,7 +19,6 @@
 # - Postgres and Redis images (compose file, workflows, config/deploy*.yml): floating
 #   major tags, kept on the major production runs.
 # - vendor/javascript/sortablejs.js: downloaded by hand (config/importmap.rb).
-# - The iOS app's WebRTC package: Dependabot needs a committed Package.resolved to read it.
 # - ios/Package.swift and browser-extension/: no third-party dependencies.
 #
 # pr-auto-close.yml leaves `dependabot[bot]` PRs open; every other outside PR is
@@ -157,6 +156,15 @@ updates:
 
   - package-ecosystem: terraform
     directory: "/infra/terraform"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+
+  # The app target's packages, read from the Xcode project and its Package.resolved.
+  - package-ecosystem: swift
+    directory: "/ios/App"
     schedule:
       interval: weekly
     cooldown:
