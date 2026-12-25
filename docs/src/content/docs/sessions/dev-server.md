@@ -22,16 +22,16 @@ container and spawns the agent CLI as a child process there, in a clone under
 
 | | |
 | --- | --- |
-| User | uid 1000 (`rails`), no root, no sudo |
-| Docker | `/usr/bin/docker` exists. No host socket is mounted; with [nested Docker](/operate/nested-docker/) armed it reaches the worker's own inner daemon, and with the switch off it reaches nothing |
+| User | uid 1000 (`rails`), or a uid of the session's own where the deployment [isolates sessions](/sessions/spawning/#a-session-can-run-as-its-own-uid). No root, no sudo either way |
+| Docker | `/usr/bin/docker` exists. No host socket is mounted; with [nested Docker](/operate/nested-docker/) armed it reaches the worker's own inner daemon, and with the switch off it reaches nothing. An isolated session cannot use the inner daemon either, unless the deployment allows it |
 | Postgres client | none — no `psql`, no `pg_isready`, no server binaries. Only `libpq` and the `pg` gem |
 | Network | the Kamal Docker bridge. Sibling accessories resolve by name (`zimmer-redis`, `zimmer-devdb`) |
 
 Two consequences follow, and they are the whole story:
 
 1. **A session cannot reliably start a database for itself.** Not with a package manager
-   (no root), not from the image (no Postgres binaries), and not with Docker on a worker
-   deployed with nested Docker off. The database has to already be running and reachable.
+   (no root), not from the image (no Postgres binaries), and not with Docker when the session is
+   isolated or the worker is deployed with nested Docker off. The database has to already be running and reachable.
    A shared accessory is also simply the better answer than one Postgres per clone.
 2. **`bin/dev` cannot work there.** It assumes Postgres on `localhost`, Redis on
    `localhost`, and `foreman` — which is in the `:development` gem group the deployed
@@ -47,27 +47,55 @@ bin/agent-dev --skip-server   # prepare the bundle + databases, don't boot
 
 In order:
 
-1. **Repairs the bundle.** `bundle check`, and when it fails, an install into `vendor/bundle`
+1. **Drops the deployment's settings.** The session's environment carries the switches its
+   deployment runs with, and the app booted here must not act on them: with
+   `ZIMMER_SESSION_UID=1` it would refuse to start any session. The script unsets them and prints
+   their names. See
+   [Settings the dev app ignores](#settings-the-dev-app-ignores).
+2. **Repairs the bundle.** `bundle check`, and when it fails, an install into `vendor/bundle`
    preceded by `bundle config unset --local path` and followed by `bundle config set --local path
    vendor/bundle`. The re-point matters: a clone
    whose `Gemfile.lock` matches the image's shares the image's read-only `/usr/local/bundle`, so
    a checkout that has since changed the Gemfile cannot install into it. The pin goes last so a
    failed install cannot strand the clone on an empty directory. See
    [Giving a clone its gems](/operate/background-jobs/#giving-a-clone-its-gems).
-2. **Points at the dev Postgres** — `zimmer-devdb` by default, overridable with
+3. **Points at the dev Postgres** — `zimmer-devdb` by default, overridable with
    `ZIMMER_DEV_DB_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SSLMODE`.
-3. **Derives a per-clone database name** from the clone directory and exports it as
+4. **Derives a per-clone database name** from the clone directory and exports it as
    `DATABASE_NAME`.
-4. **Preflights the connection** with a TCP probe, so "no Postgres on this host" is one
+5. **Preflights the connection** with a TCP probe, so "no Postgres on this host" is one
    line rather than a Rails backtrace.
-5. **`db:prepare`**, then a one-shot `tailwindcss:build` (no watcher, no foreman).
-6. **Starts `bin/rails server`** on a free port, binding `0.0.0.0`.
+6. **`db:prepare`**, then a one-shot `tailwindcss:build` (no watcher, no foreman).
+7. **Starts `bin/rails server`** on a free port, binding `127.0.0.1` unless `BINDING` says otherwise.
 
 Confirm it with the health endpoint rather than a "server started" line:
 
 ```bash
 curl -sf http://localhost:$PORT/up && echo UP
 ```
+
+## Settings the dev app ignores
+
+`config/inherited_deployment_env.rb` lists them, and `bin/agent-dev` and `test/test_helper.rb`
+both clear them before the app boots. A deployed Zimmer never reads that file.
+
+| Setting | Why a dev app or its tests must not see it |
+| --- | --- |
+| `ZIMMER_SESSION_UID` and every `ZIMMER_SESSION_UID_*` | The app would give each session a uid, which takes capabilities only the deployed container has |
+| `ZIMMER_GITHUB_APP_SESSION_*`, `ZIMMER_GITHUB_APP_ID*`, `ZIMMER_GITHUB_APP_SLUG*` | The app would try to mint GitHub tokens as that deployment's App, without its key |
+| `ZIMMER_NO_BUILTIN_TOOLS_ROOTS` | Sessions on those roots would start with no tools |
+| `ZIMMER_PUSH_NOTIFICATIONS_ENABLED` | It hides the feature, and fails every test of it |
+| `ZIMMER_NESTED_DOCKER*`, `ZIMMER_SESSION_MEMORY_MAX_MB`, `ZIMMER_SESSIONS_MEMORY_MAX_MB` | Sized for the worker container; the deploy-config and entrypoint tests check the defaults |
+| `ZIMMER_GIT_USER_NAME`, `ZIMMER_GIT_USER_EMAIL` | The commit identity that deployment writes into its own git config |
+| `ZIMMER_TOKEN_BROKER_ENABLED`, `ZIMMER_SECRETS_OUTSIDE_CLONE` | `CliSpawnEnv` already clears these from a session; listed so the list is whole |
+
+The session's own GitHub login stays: `GH_TOKEN`, `ZIMMER_GITHUB_APP_CREDENTIAL_*` and the
+variables that route `git` and `gh` to it. The dev app clones with it.
+
+To try one of these features in a dev app, set the variable after the script has run: use
+`bin/agent-dev --skip-server`, then start `bin/rails server` yourself with the database variables
+from [Running tests](/sessions/running-tests/#point-at-the-dev-database) and
+`RAILS_ENV=development`.
 
 ## The three things that used to break it
 

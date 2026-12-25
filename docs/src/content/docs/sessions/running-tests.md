@@ -66,6 +66,10 @@ Three of those lines are load-bearing and none of them is guesswork:
 - **`unset DATABASE_URL`.** It outranks every discrete variable above, and Rails' own
   `each_current_configuration` drops the *test* databases whenever it is set.
 
+Every session on the deployment uses that one login, so any of them can read or drop another's
+scratch databases, whether or not sessions run as their own uid. Put test data there and nothing
+else.
+
 Then create the schema once per clone:
 
 ```bash
@@ -93,6 +97,15 @@ the 6 GiB cap on the sessions pool as a whole, not the per-session one. See
 thousands of tests against a shared database on a busy droplet. CI runs it. Run what your
 diff touches, and let CI be the one that runs everything.
 
+### The suite ignores the deployment's settings
+
+A session's environment carries its deployment's switches, `ZIMMER_SESSION_UID=1` among them.
+`test/test_helper.rb` clears them before the app loads, so there is nothing to unset by hand. The
+list, and why each setting is on it, is under
+[Settings the dev app ignores](/sessions/dev-server/#settings-the-dev-app-ignores). A test that
+covers one of those settings sets it itself. The helper also sets the umask to 022, because an
+isolated session runs with 077 and some tests compare file modes.
+
 ## System tests work too
 
 Chrome is in the image. It cannot start its setuid sandbox in this container, and
@@ -107,6 +120,11 @@ so every page render fails with `The asset 'tailwind.css' was not found in the l
 bin/rails tailwindcss:build                                   # once per clone
 CHROME_NO_SANDBOX=true bin/rails test test/system/code_block_copy_test.rb
 ```
+
+Each parallel worker has its own Chrome profile, `tmp/chrome_user_data/worker_<n>`, so the default
+two workers run side by side. Capybara's ports are fixed, 9800 plus the worker number, and every
+session shares the worker container's network: if another session is running system tests at the
+same time, one of the two fails with `EADDRINUSE`. Run it again when the other is done.
 
 Screenshots land in `tmp/capybara/` — Capybara writes one automatically for every failing
 system test, which is usually the fastest way to see what a session's change actually did.
@@ -123,6 +141,19 @@ The session container is recreated on every deploy, and the clone goes with it. 
 that has to outlive that belongs under `$AO_SESSION_SCRATCH_DIR`, which is on the durable
 volume. Test databases do not need this — they live in `devdb` — but a fixture corpus or a
 captured artifact does.
+
+## What an isolated session loses
+
+On a deployment that runs sessions as
+[a uid of their own](/sessions/spawning/#a-session-can-run-as-its-own-uid), a session has no
+Docker, unless the deployment allows it. Everything above works the same. These do not:
+
+- **The compose stack** in `.agent-containers/`. Use [`bin/agent-dev`](/sessions/dev-server/).
+- **Building the image locally**, for a change to `Dockerfile` or `Dockerfile.base`.
+- **Container-backed tests, even forced with `CI=true`.** They already skip inside the worker,
+  for every session.
+
+CI covers all three: push, and read the job.
 
 ## What this does not cover
 

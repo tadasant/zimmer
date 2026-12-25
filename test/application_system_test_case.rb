@@ -52,22 +52,18 @@ ChromeWildcardStorageClear.install!
 # with a poll that re-reads the document. Full diagnosis in the support file.
 require_relative "support/turbo_stream_connection_wait"
 
-# Generate a unique user data directory for each parallel test worker
-# This allows Chrome to reuse profile data between tests, significantly
-# reducing browser startup time while maintaining isolation between workers.
+# A Chrome user data directory for each parallel test worker, so that a worker reuses its
+# own profile between tests and never opens another's. Two Chromes cannot share one: the
+# second hands its request to the first and exits, and Selenium loses its browser.
 #
-# Rails sets TEST_ENV_NUMBER for parallel workers: "" for first worker, "2" for second, etc.
-# We normalize empty string to "0" for consistent directory naming.
+# Rails numbers its workers from 0 in `parallel_worker_id`, which is nil when the run is not
+# forked. It does not set TEST_ENV_NUMBER; that is the parallel_tests gem's.
 #
-# Note: These directories persist between test runs for performance.
+# These directories persist between test runs for performance.
 # To clean up: rm -rf tmp/chrome_user_data
 def chrome_user_data_dir
-  @chrome_user_data_dir ||= begin
-    worker_id = ENV["TEST_ENV_NUMBER"].to_s.empty? ? "0" : ENV["TEST_ENV_NUMBER"]
-    dir = Rails.root.join("tmp", "chrome_user_data", "worker_#{worker_id}")
-    FileUtils.mkdir_p(dir)
-    dir.to_s
-  end
+  worker_id = ActiveSupport::TestCase.parallel_worker_id || 0
+  Rails.root.join("tmp", "chrome_user_data", "worker_#{worker_id}").tap(&:mkpath).to_s
 end
 
 def build_selenium_options

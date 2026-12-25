@@ -185,10 +185,8 @@ jobs:
 
   # Chrome-driven system tests (test/system/*.rb), the browser suite `bin/rails test`
   # never descends into. Ported from the AO parent's `test-system` job. Kept a SEPARATE
-  # job (not folded into test-unit) because `PARALLEL_WORKERS` is pinned to 1 here — the
-  # persistent per-worker `--user-data-dir` in test/application_system_test_case.rb does not
-  # tolerate concurrent Chrome instances (higher worker counts fail with "Chrome instance
-  # exited") — and running beside test-unit costs no wall-clock. It is sharded across runners
+  # job (not folded into test-unit) because `PARALLEL_WORKERS` is pinned to 1 here, one
+  # Chrome per runner, and running beside test-unit costs no wall-clock. It is sharded across runners
   # instead, by the same test/support/test_shard.rb as test-unit.
   #
   # The browser is the Google Chrome the hosted ubuntu image ships, named through CHROME_BIN
@@ -241,8 +239,7 @@ jobs:
       DATABASE_HOST: localhost
       DATABASE_USERNAME: postgres
       DATABASE_PASSWORD: postgres
-      # The persistent per-worker Chrome profile does not survive concurrent workers;
-      # pin to 1 so the suite runs effectively serial. See the job comment above.
+      # One Chrome per runner; the shards are the parallelism. See the job comment above.
       PARALLEL_WORKERS: 1
       SHARD_INDEX: ${{ matrix.shard }}
       SHARD_TOTAL: ${{ strategy.job-total }}
