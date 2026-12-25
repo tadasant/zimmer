@@ -7706,8 +7706,12 @@ links are inlined, and an autolink `<https://…>` becomes `[https://…](https:
 saved as the characters they stand for (`&amp;` as `&`, `&lt;tag&gt;` as `<tag>`), which still shows
 as the same text. A table's cells are padded to line up, with blank lines around it. A processing
 instruction (`<?php … ?>`) that starts a line ends its paragraph there. A link with an unsafe scheme
-is saved as its text alone, and trailing blank lines are dropped. What the note *says* is kept. Only
-these spellings change, and only once someone edits the note.
+is saved as its text alone, and trailing blank lines are dropped. Lines that continue
+a list item's first paragraph lose their indentation. Apart from link definitions, what an ordinary
+note *says* is kept, and nothing changes until someone edits the note.
+
+A link definition (`[docs]: https://…`) is dropped once the links that use it are inlined. One that
+nothing uses is dropped too, and its URL goes with it.
 
 ### The notes editor has no dark theme
 

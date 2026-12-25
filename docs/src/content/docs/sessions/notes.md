@@ -43,13 +43,14 @@ serialized back to markdown.
 
 ### What an edit does to an agent's note
 
-The editor saves only when you change something. Opening a note, clicking into it, or selecting
-text never writes it back, and undoing your way back to the note as it loaded restores it
-byte-for-byte. When you do edit, the whole note is serialized again. For ordinary agent-written
-markdown (headings, nested numbered and bulleted lists, task lists, links, emphasis, inline code,
-code blocks, quotes, and prose with `snake_case`, `R&D` or `[draft]` in it) that is the same text
-that went in. A character is backslash-escaped only where leaving it bare would change what the
-markdown means. A browser test round-trips a realistic agent note to prove it.
+The editor saves only when you change something. Opening a note, clicking into it, or selecting text
+never writes it back, and undoing your way back to the note as it loaded restores it byte-for-byte.
+When you do edit, the whole note is serialized again. For ordinary agent-written markdown (headings,
+nested numbered and bulleted lists, task lists, links, emphasis, inline code, code blocks, quotes,
+and prose with `snake_case`, `R&D` or `[draft]` in it) that is the same text that went in, including
+the indentation of its paragraphs and code blocks. A character is backslash-escaped only where leaving
+it bare would change what the markdown means. A browser test round-trips a realistic agent note to
+prove it.
 A few spellings do change. They are listed in
 [Limitations](/limitations/#editing-a-note-rewrites-a-few-markdown-spellings).
 
@@ -68,7 +69,7 @@ only hold the node types its schema knows.
 The editor is [Tiptap](https://tiptap.dev) 3 (ProseMirror) with `@tiptap/markdown`. It is bundled
 into one ES module, `vendor/javascript/notes_editor.js`, which the app serves itself like
 SortableJS. It is pinned with `preload: false` and imported by `markdown_editor_controller.js` only
-when a notes panel connects, so other pages never fetch it. It is about 160 KB gzipped. To rebuild
+when a notes panel connects, so other pages never fetch it. It is about 170 KB gzipped. To rebuild
 it, run `npm install && npm run build` in `scripts/notes-editor/`. The versions are pinned in its
 `package.json`.
 

@@ -37,6 +37,33 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
     ```
   MD
 
+  # Whitespace marked normalizes for HTML but a note has to keep (noteWhitespace and
+  # NotesTaskList in scripts/notes-editor/entry.js).
+  WHITESPACE_NOTES = {
+    "indentation of unfenced YAML" => "---\ntitle: x\nsidebar:\n  order: 3\n---",
+    "indentation of a continuation line" => "deploy:\n  region: nyc\n    size: small",
+    "indentation after a hard break" => "first  \n  second",
+    "a blank line ending a code block" => "```\ncode\n\n```\n\nafter",
+    "extra blank lines above a to-do list" => "# Heading\n\n\n\n- [ ] one\n- [x] two",
+    "extra blank lines between a paragraph and a to-do list" => "text\n\n\n\n- [ ] one"
+  }.freeze
+
+  # Raw HTML is read back as the characters it is, so escaping inside it would add
+  # backslashes on every save.
+  HTML_NOTES = {
+    "markdown characters inside an HTML block" => "<details>\nrun `x_y_` *now*\n</details>",
+    "text under a stray closing tag" => "</pre>\nrun `x`",
+    "markdown characters inside a tag" => "see <x a=\"*b*\"> there",
+    "an entity inside a tag" => "see <x a=\"&amp;lt;b&amp;gt;\"> there",
+    "an indented HTML block" => " <div>\n*a*",
+    "an HTML block in a quote" => "> <div>\n> *a*\n> </div>",
+    "an HTML block opening a list item" => "- <div>\n  *a*\n  </div>\n- b",
+    "escaped text beside a tag in a heading" => "## <div> \\*a\\*",
+    "escaped text beside a tag in a to-do" => "- [ ] <div> \\*a\\*",
+    "escaped text beside a tag in a table" => "\n| a           |\n| ----------- |\n| <div> \\*a\\* |",
+    "escaped text beside a tag in bold" => "**<div> \\*a\\* b**"
+  }.freeze
+
   # The desktop sidebar's editor; the mobile drawer holds a second, synced copy.
   EDITOR = ".hidden.lg\\:flex .ProseMirror"
 
@@ -44,6 +71,13 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
     page.driver.browser.manage.window.resize_to(1400, 1000)
     @session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "x",
       title: "Notes editor", status: :needs_input, session_notes: NOTE)
+  end
+
+  def round_trip(note)
+    page.evaluate_async_script(<<~JS, note)
+      const [note, done] = arguments
+      import("notes_editor").then((lib) => done(lib.roundTrip(note)))
+    JS
   end
 
   def visit_ready(session = @session)
@@ -83,11 +117,32 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
   test "an agent-written note round-trips through the editor unchanged" do
     visit_ready
 
-    round_tripped = page.evaluate_async_script(<<~JS, NOTE)
-      const [note, done] = arguments
-      import("notes_editor").then((lib) => done(lib.roundTrip(note)))
-    JS
-    assert_equal NOTE.rstrip, round_tripped
+    assert_equal NOTE.rstrip, round_trip(NOTE)
+  end
+
+  test "whitespace in a note survives the editor and does not grow on each save" do
+    visit_ready
+
+    WHITESPACE_NOTES.each do |what, note|
+      saved = round_trip(note)
+      # An underlined heading is respelled as `##`, so YAML is checked by its indented line.
+      if note.start_with?("---")
+        assert_includes saved, "sidebar:\n  order: 3", what
+      else
+        assert_equal note, saved, what
+      end
+    end
+
+    fenced = round_trip("Run:\n\n    bin/setup\n\n    bin/dev\n")
+    assert_equal "Run:\n\n```\nbin/setup\n\nbin/dev\n```", fenced
+    assert_equal fenced, round_trip(fenced)
+  end
+
+  test "raw HTML in a note is saved as written and never costs the text around it" do
+    visit_ready
+
+    HTML_NOTES.each { |what, note| assert_equal note, round_trip(note), what }
+    assert_equal "Intro\n\n<!-- links -->", round_trip("Intro\n\n<!-- links -->\n[docs]: http://example.com")
   end
 
   test "clicking into a note and reading it never saves it" do
@@ -109,7 +164,7 @@ class SessionNotesEditorTest < ApplicationSystemTestCase
 
   test "agent-written HTML stays text and unsafe links are not links" do
     @session.update!(session_notes: <<~MD)
-      Bad [click me](javascript:window.__pwned=1) and <img src=x onerror="window.__pwned=1">
+      Bad [click me](javascript:window.__pwned=1), [tabbed](<java\tscript:window.__pwned=1>) and <img src=x onerror="window.__pwned=1">
 
       <script>window.__pwned = 1</script>
     MD
