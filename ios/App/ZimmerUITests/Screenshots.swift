@@ -9,7 +9,7 @@ extension XCTestCase {
     /// the test: it is asked for twice, and then a note is attached in its place.
     @MainActor
     func attachScreenshot(_ source: any XCUIScreenshotProviding, named name: String) {
-        guard let shot = screenshotAskingTwice({ source.screenshot() }) else {
+        guard let shot = screenshotAskingTwice({ ZimmerScreenshot(source) }) else {
             let note = XCTAttachment(string: "No picture: XCTest did not get one from the simulator. The test's issues say why.")
             note.name = "\(name) (no picture)"
             note.lifetime = .keepAlways
@@ -38,8 +38,6 @@ extension XCTestCase {
     @MainActor
     func screenshotAskingTwice<Picture>(_ take: @MainActor () -> Picture?) -> Picture? {
         for _ in 1...2 {
-            // Read only after a request that did not time out: `screenshot()` is declared to
-            // always return a picture, and what it returns after a timeout is not one.
             var shot: Picture?
             let answered = absorbingFailure("XCTest timed out asking the simulator for a picture", where: {
                 $0.contains("Failed to get screenshot") && $0.contains("Timed out while requesting screenshot")
@@ -50,13 +48,31 @@ extension XCTestCase {
     }
 }
 
-/// `screenshotAskingTwice`, against issues recorded by hand: nothing here launches the app.
+/// The helper, against issues recorded by hand and one real failure: nothing here launches the app.
 @MainActor
 final class ScreenshotsUITests: XCTestCase {
     private static let timeout = "Failed to get screenshot: Timed out while requesting screenshot."
 
+    private var reachedTheEnd = true
+
+    override func tearDown() {
+        XCTAssertTrue(reachedTheEnd, "XCTest ended the test at the picture")
+    }
+
     override func setUp() {
         continueAfterFailure = false
+    }
+
+    func test_the_test_goes_on_after_a_picture_that_failed() {
+        // A real failure, because XCTest throws after one and not after an `XCTFail`. Without the
+        // catch the test would end inside the block and pass, so the end of the test is what
+        // `tearDown` looks for.
+        reachedTheEnd = false
+        let absent = XCUIApplication(bundleIdentifier: "com.tadasant.zimmer.absent")
+        XCTExpectFailure("an app that is not running has no picture, and that is not absorbed") {
+            XCTAssertNil(screenshotAskingTwice { ZimmerScreenshot(absent) })
+        }
+        reachedTheEnd = true
     }
 
     func test_a_picture_that_timed_out_once_is_asked_for_again() {
