@@ -2828,7 +2828,9 @@ class AgentSessionJob < ApplicationJob
         # 4b. Check if MCP connection failure was detected by transcript hook
         # The McpConnectionFailureHook sets should_fail_session in custom_metadata
         # when configured MCP servers fail to connect
-        if check_and_handle_mcp_failure(session, process_pid, log_buffer)
+        if check_and_handle_mcp_failure(session, process_pid, log_buffer,
+                                        turn: { prompt: follow_up_prompt, delivered: prompt_with_goal,
+                                                images: images, files: files })
           # MCP failure detected and handled - exit the monitoring loop
           break
         end
@@ -5319,8 +5321,10 @@ class AgentSessionJob < ApplicationJob
   # @param session [Session] The current session
   # @param process_pid [Integer] The Claude CLI process PID
   # @param log_buffer [LogBuffer] Buffer for logging
+  # @param turn [Hash, nil] the turn the failed handshake cut off: the :prompt this job was
+  #   given (nil on a first turn), what was :delivered to the runtime, :images and :files
   # @return [Boolean] true if MCP failure was detected and handled, false otherwise
-  def check_and_handle_mcp_failure(session, process_pid, log_buffer)
+  def check_and_handle_mcp_failure(session, process_pid, log_buffer, turn: nil)
     session.reload
     custom_metadata = session.custom_metadata || {}
 
@@ -5649,7 +5653,8 @@ class AgentSessionJob < ApplicationJob
           retryable_failures,
           MCP_BUDGET.count_for(session),
           log_buffer,
-          degraded_entries: degraded_entries
+          degraded_entries: degraded_entries,
+          turn: turn
         )
       end
 
@@ -5685,7 +5690,7 @@ class AgentSessionJob < ApplicationJob
         end
       end
 
-      return degrade_mcp_servers!(session, degradations, log_buffer)
+      return degrade_mcp_servers!(session, degradations, log_buffer, turn: turn)
     end
 
     session.fail! if session.may_fail?
@@ -5908,8 +5913,9 @@ class AgentSessionJob < ApplicationJob
   # @param degraded_entries [Array<Hash>, nil] the session's full `mcp_degraded_servers`
   #   record, when the same pass also wrote off a server definitively — see
   #   #merged_degraded_entries. nil leaves the existing record untouched.
+  # @param turn [Hash, nil] the turn this failure cut off; see #check_and_handle_mcp_failure
   # @return [Boolean] always true (MCP failure was handled)
-  def schedule_mcp_retry(session, failed_servers, mcp_retry_count, log_buffer, degraded_entries: nil)
+  def schedule_mcp_retry(session, failed_servers, mcp_retry_count, log_buffer, degraded_entries: nil, turn: nil)
     delay = MCP_RETRY_BASE_DELAY * (2**mcp_retry_count)
 
     log_buffer.add(
@@ -5934,16 +5940,26 @@ class AgentSessionJob < ApplicationJob
     # Remove the running loader since we're pausing
     remove_running_loader(session)
 
-    # Re-send the original prompt since MCP failures happen before the agent
-    # processes it. Fall back to SYSTEM_RECOVERY if prompt is missing.
     require "automated_prompts"
-    # Neutralized because the stored prompt is words, never a note Zimmer wrote: a signed
-    # turn pasted into it whole would otherwise verify and queue as a person's.
-    retry_prompt = TurnSource.neutralize(session.prompt).presence || AutomatedPrompts::SYSTEM_RECOVERY
-    AgentSessionJob.set(wait: delay.seconds).perform_later(
-      session.id,
-      retry_prompt
-    )
+    if turn && turn[:prompt].present?
+      # `session.prompt` is the session's first prompt, not this turn's, and this job's
+      # argument is the only copy of a follow-up once it has been picked up.
+      enqueue_after_mcp_failure(
+        session, turn, delay: delay.seconds,
+        reason: "MCP server(s) could not connect, so this turn was stopped and is being tried again"
+      )
+    else
+      # Re-send the original prompt since MCP failures happen before the agent
+      # processes it. Fall back to SYSTEM_RECOVERY if prompt is missing.
+      #
+      # Neutralized because the stored prompt is words, never a note Zimmer wrote: a signed
+      # turn pasted into it whole would otherwise verify and queue as a person's.
+      retry_prompt = TurnSource.neutralize(session.prompt).presence || AutomatedPrompts::SYSTEM_RECOVERY
+      AgentSessionJob.set(wait: delay.seconds).perform_later(
+        session.id,
+        retry_prompt
+      )
+    end
 
     log_buffer.add(
       "[DIAGNOSTIC] Exiting monitoring loop - MCP retry scheduled in #{delay}s",
@@ -5951,6 +5967,30 @@ class AgentSessionJob < ApplicationJob
     )
 
     true
+  end
+
+  # Start the turn that follows one a failed MCP handshake cut off.
+  #
+  # The handshake runs beside the runtime writing its prompt down, so the process can be
+  # stopped on either side of that. A follow-up the conversation does not hold is sent
+  # again, attachments included, because nothing else carries it. One it does hold must
+  # not be: the agent would act on it twice, so that turn is only told to carry on.
+  #
+  # @param turn [Hash, nil] see #check_and_handle_mcp_failure
+  # @param reason [String] why the session was resumed, for the nudge
+  def enqueue_after_mcp_failure(session, turn, reason:, delay: nil)
+    if turn && turn[:prompt].present?
+      # The process is gone, so this read is the last word on what it wrote.
+      poll_and_broadcast_transcript(session)
+      session.reload
+      if AuthOutageParkService.turn_undelivered?(session, prompt: turn[:delivered])
+        return AgentSessionJob.enqueue_with_prompt(
+          session.id, turn[:prompt], images: turn[:images], files: turn[:files], delay: delay
+        )
+      end
+    end
+
+    AgentSessionJob.enqueue_with_prompt(session.id, AutomatedPrompts.system_recovery(reason: reason), delay: delay)
   end
 
   # The failed servers this session has not already given up on.
@@ -5990,7 +6030,8 @@ class AgentSessionJob < ApplicationJob
   # routes a recovery nudge through `resume_for_system_recovery!`, which preserves the
   # session's scheduled wake-ups. A session whose runtime never started ignores the
   # nudge and runs its original prompt (see the `session_id.blank?` branch in #perform),
-  # which is exactly what a first-spawn failure needs.
+  # which is exactly what a first-spawn failure needs. The exception is a follow-up the
+  # runtime had not written down yet, which is sent again (#enqueue_after_mcp_failure).
   #
   # `paused_by: "recovery"` — and not a bespoke marker — because that is the value both
   # recovery sweeps match exactly. If the enqueue below is lost (a worker dying in the
@@ -6007,8 +6048,9 @@ class AgentSessionJob < ApplicationJob
   # @param degradations [Array<Hash>] entries shaped
   #   { server: { "name" =>, "error" => }, reason: String }, as built by #mcp_degradations
   # @param log_buffer [LogBuffer]
+  # @param turn [Hash, nil] the turn this failure cut off; see #check_and_handle_mcp_failure
   # @return [Boolean] always true (the MCP failure was handled)
-  def degrade_mcp_servers!(session, degradations, log_buffer)
+  def degrade_mcp_servers!(session, degradations, log_buffer, turn: nil)
     require "automated_prompts"
 
     # The one class of loss this method must not resume through: a server whose
@@ -6033,11 +6075,9 @@ class AgentSessionJob < ApplicationJob
 
     remove_running_loader(session)
 
-    AgentSessionJob.perform_later(
-      session.id,
-      AutomatedPrompts.system_recovery(
-        reason: "MCP server(s) #{names.join(', ')} could not connect and have been left out of this session"
-      )
+    enqueue_after_mcp_failure(
+      session, turn,
+      reason: "MCP server(s) #{names.join(', ')} could not connect and have been left out of this session"
     )
 
     log_buffer.add(
