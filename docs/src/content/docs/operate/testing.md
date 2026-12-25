@@ -50,8 +50,9 @@ stays quiet on `cancelled`.
 
 `test-system` runs `test/system/*.rb` through Capybara + Selenium against headless Google Chrome. It is a
 separate job from `test-unit` because `bin/rails test` does not descend into `test/system`, and
-because it pins `PARALLEL_WORKERS=1` — the persistent per-worker `--user-data-dir` in
-`test/application_system_test_case.rb` does not tolerate concurrent Chrome instances. The browser
+because it pins `PARALLEL_WORKERS=1`: one Chrome per runner, and shards for the parallelism. Each
+parallel worker has a `--user-data-dir` of its own in `test/application_system_test_case.rb`, so a
+local run can use more than one. The browser
 is the Google Chrome the hosted ubuntu runner image ships: the job sets `CHROME_BIN` to it, and
 under `CI` that file adds `--no-sandbox`. This closes
 [#87](https://github.com/tadasant/zimmer/issues/87).

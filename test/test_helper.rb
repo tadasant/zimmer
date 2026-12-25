@@ -1,4 +1,13 @@
 ENV["RAILS_ENV"] ||= "test"
+
+# A suite run from an agent session inherits its deployment's settings, ZIMMER_SESSION_UID=1
+# among them. Before the environment loads, so no initializer sees them either.
+require_relative "../config/inherited_deployment_env"
+InheritedDeploymentEnv.clear!
+
+# An isolated session runs with umask 077, and tests compare the modes of files they write.
+File.umask(0o022)
+
 require_relative "../config/environment"
 require "rails/test_help"
 

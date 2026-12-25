@@ -2095,8 +2095,7 @@ needs in-job:
   `${{ job.services.postgres.ports[5432] }}` into `DATABASE_PORT` / `REDIS_URL`.
 - **`test-unit` is four matrix shards, each `PARALLEL_WORKERS=4`**, the vCPU count of a
   standard hosted Linux runner, and **`test-system` is five, each `PARALLEL_WORKERS=1`**,
-  because its persistent per-worker Chrome profile does not tolerate concurrent browser
-  instances. How a shard picks its tests is on
+  which keeps it to one Chrome per runner. How a shard picks its tests is on
   [Testing philosophy](/operate/testing/#the-suites-are-sharded-by-test). The browser is the
   Google Chrome the hosted image ships, named through `CHROME_BIN`.
 - **Deploy jobs bring their own access.** SSH keys are written from secrets into `~/.ssh`

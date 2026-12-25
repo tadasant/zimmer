@@ -31,6 +31,9 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
     # config dirs and the transcript symlink target out of the real ~/.claude.
     @adapter.zimmer_session_id = 886
     @config_base = Dir.mktmpdir("claude-config-base")
+    # A suite run from an agent session inherits that session's own gh routing, which would
+    # add a GH_CONFIG_DIR to every environment built here.
+    @original_routing = ENV.delete(GithubTokens::ROUTING_VARIABLE)
     @original_config_dir = ENV["CLAUDE_SESSION_CONFIG_DIR"]
     ENV["CLAUDE_SESSION_CONFIG_DIR"] = @config_base
     ClaudeTranscriptSource.stubs(:projects_root).returns(File.join(@config_base, "shared-projects"))
@@ -39,6 +42,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   teardown do
     FileUtils.rm_rf(@test_dir) if @test_dir && File.exist?(@test_dir)
     FileUtils.rm_rf(@config_base) if @config_base
+    ENV[GithubTokens::ROUTING_VARIABLE] = @original_routing
     if @original_config_dir
       ENV["CLAUDE_SESSION_CONFIG_DIR"] = @original_config_dir
     else

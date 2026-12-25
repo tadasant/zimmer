@@ -3,21 +3,24 @@
 # bin/agent-dev — boot the Zimmer dev server from inside an agent session.
 #
 # `bin/dev` assumes a laptop: a Postgres on localhost, a Redis on localhost, and
-# foreman. An agent session has none of those. It runs as uid 1000 inside the Kamal
-# *worker* container with no root, no sudo, and no Postgres binaries in the image, so
-# it cannot start a database for itself. Everything it needs has to already be
-# reachable on the container network.
+# foreman. An agent session has none of those. It runs inside the Kamal *worker*
+# container, as uid 1000 or, on a deployment that isolates sessions, as a uid of its
+# own, with no root, no sudo, and no Postgres binaries in the image, so it cannot
+# start a database for itself. Everything it needs has to already be reachable on the
+# container network.
 #
 # This script is the boot path that works there. It:
 #
 #   1. Points the app at the shared dev Postgres accessory (`zimmer-devdb`)
 #      instead of the deployment's real database, with a database name derived
 #      from the clone directory so parallel sessions never collide.
-#   2. Makes sure the clone's bundle actually satisfies this checkout.
+#   2. Clears the deployment settings the session inherited, so the app it boots
+#      behaves as a development app and not as that deployment.
+#   3. Makes sure the clone's bundle actually satisfies this checkout.
 #      BundleInstallJob gives a clone either a share of the image's bundle or a
 #      vendor/bundle of its own, but a checkout that has since changed the
 #      Gemfile satisfies neither. `bundle check || bundle install` heals that.
-#   3. Prepares the database, builds the CSS once (no foreman, no watcher), and
+#   4. Prepares the database, builds the CSS once (no foreman, no watcher), and
 #      starts Rails on a free port.
 #
 # Usage:
@@ -125,6 +128,24 @@ if [ "${1:-}" = "--print-database-name" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Deployment settings
+#
+# The session inherits the switches its deployment runs with, ZIMMER_SESSION_UID=1 among
+# them, and the app booted here would act on them: it would try to give each session it
+# starts a uid, which needs capabilities only the deployed container has.
+# config/inherited_deployment_env.rb is the list, and why each is on it. Names only are
+# printed, never values.
+# ---------------------------------------------------------------------------
+inherited_settings=$(ruby -r./config/inherited_deployment_env -e 'puts InheritedDeploymentEnv.names')
+if [ -n "$inherited_settings" ]; then
+  say "Ignoring this deployment's settings"
+  for name in $inherited_settings; do
+    echo "  ${name}"
+    unset "$name"
+  done
+fi
+
+# ---------------------------------------------------------------------------
 # Bundler
 #
 # CliSpawnEnv deliberately strips BUNDLE_* from the agent's environment, so where
@@ -198,8 +219,8 @@ Faster, from an operator shell:
     kamal accessory reboot devdb -d <dest>    # replace it (it holds no data)
 
 A session cannot do that itself: no root, no sudo, no Postgres binaries in the
-image, and no host Docker socket -- the only daemon it reaches is the nested one,
-which cannot see host accessories.
+image, and no host Docker socket -- the only daemon it can reach, if any, is the
+nested one, which cannot see host accessories.
 
 Point somewhere else with ZIMMER_DEV_DB_HOST / _PORT / _USERNAME / _PASSWORD.
 EOF
@@ -237,9 +258,12 @@ if [ -z "${PORT:-}" ]; then
 fi
 export PORT
 
+# The address OAuth callbacks are built from, in place of the deployment's cleared above.
+export APP_HOST="localhost:${PORT}"
+
 if [ "${1:-}" = "--skip-server" ]; then
   say "Ready (--skip-server)"
-  echo "Boot it yourself with: bin/rails server -b ${BINDING} -p ${PORT}"
+  echo "Boot it with: PORT=${PORT} bin/agent-dev"
   exit 0
 fi
 

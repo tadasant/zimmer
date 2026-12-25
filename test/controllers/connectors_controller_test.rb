@@ -32,6 +32,9 @@ class ConnectorsControllerTest < ActionDispatch::IntegrationTest
   }.freeze
 
   setup do
+    # An agent session with that server attached holds the real key, and the pages under test
+    # report the variable as unresolved.
+    @original_strad_api_key = ENV.delete("STRAD_API_KEY")
     AirCatalogService.stubs(:entries_for).returns({})
     AirCatalogService.stubs(:entries_for).with(:mcp).returns(CATALOG)
     # The global fixtures carry credentials for servers this stubbed catalog does
@@ -44,6 +47,8 @@ class ConnectorsControllerTest < ActionDispatch::IntegrationTest
     # the page under test.
     WebAuth::Configuration.stubs(:current).returns(WebAuth::Configuration.new({}))
   end
+
+  teardown { ENV["STRAD_API_KEY"] = @original_strad_api_key }
 
   test "index lists every catalog server" do
     get connectors_path
