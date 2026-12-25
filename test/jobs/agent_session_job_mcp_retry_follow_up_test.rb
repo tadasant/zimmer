@@ -17,6 +17,11 @@ class AgentSessionJobMcpRetryFollowUpTest < ActiveJob::TestCase
   FOLLOW_UP = "Please rename the button to Submit"
   IMAGES = [ { "path" => "/tmp/button.png", "media_type" => "image/png" } ].freeze
 
+  FAILED_HANDSHAKE = {
+    "should_fail_session" => true,
+    "mcp_failed_servers" => [ { "name" => "context7", "status" => "failed", "error" => "Connection refused" } ]
+  }.freeze
+
   setup do
     @dir = Dir.mktmpdir
     @session = Session.create!(
@@ -50,6 +55,47 @@ class AgentSessionJobMcpRetryFollowUpTest < ActiveJob::TestCase
     assert_equal 1, enqueued_turns.size
     assert AutomatedPrompts.system_recovery?(enqueued_turns.first.prompt),
       "the agent has the message; the turn is only told to carry on"
+  end
+
+  # "continue" is said more than once in a session; the earlier one is not this one.
+  test "an earlier message with the same words does not count as this one" do
+    @session.update!(transcript: @session.transcript + jsonl(
+      user(FOLLOW_UP).merge("timestamp" => 1.hour.ago.utc.iso8601(3)), assistant("Renamed")
+    ))
+
+    run_follow_up_whose_handshake_fails
+
+    assert_equal [ FOLLOW_UP ], enqueued_turns.map(&:prompt)
+  end
+
+  test "a follow-up is found in a Codex rollout, which stores messages in its own shape" do
+    @session.update!(agent_runtime: "codex", transcript: jsonl(
+      "timestamp" => Time.current.utc.iso8601(3), "type" => "response_item",
+      "payload" => { "type" => "message", "role" => "user", "content" => [ { "type" => "input_text", "text" => FOLLOW_UP } ] }
+    ))
+    @session.merge_metadata!(Sessions::LiveTurn::SPAWNED_AT => 1.second.ago.iso8601(6))
+    job = AgentSessionJob.new
+
+    assert job.send(:prompt_recorded_since_spawn?, @session, FOLLOW_UP)
+    assert_not job.send(:prompt_recorded_since_spawn?, @session, "Something else")
+  end
+
+  # The job that started the turn is gone, so the row is the only record of its prompt.
+  test "a job that adopted a running turn retries that turn, not the session's first prompt" do
+    @session.update!(status: :running)
+    @session.merge_metadata!(
+      "active_follow_up_prompt" => FOLLOW_UP, "process_pid" => 12_345,
+      Sessions::LiveTurn::SPAWNED_AT => 1.minute.ago.iso8601(6)
+    )
+    @session.merge_custom_metadata!(FAILED_HANDSHAKE)
+    job = AgentSessionJob.new
+    wire(job)
+    TranscriptPollerService.any_instance.stubs(:poll_and_broadcast).returns(true)
+
+    job.send(:check_and_handle_mcp_failure, @session, 12_345, LogBuffer.new(@session),
+             turn: { prompt: nil, delivered: nil, images: nil, files: nil, monitoring: true })
+
+    assert_equal [ FOLLOW_UP ], enqueued_turns.map(&:prompt)
   end
 
   test "leaving the server out also carries a follow-up the runtime had not written down" do
@@ -94,10 +140,7 @@ class AgentSessionJobMcpRetryFollowUpTest < ActiveJob::TestCase
     TranscriptPollerService.any_instance.stubs(:poll_and_broadcast).with do
       row = Session.find(row_id)
       row.update!(transcript: row.transcript + test.send(:jsonl, test.send(:user, spawned_with.first))) if recorded
-      row.merge_custom_metadata!(
-        "should_fail_session" => true,
-        "mcp_failed_servers" => [ { "name" => "context7", "status" => "failed", "error" => "Connection refused" } ]
-      )
+      row.merge_custom_metadata!(FAILED_HANDSHAKE)
       true
     end.returns(true)
   end
