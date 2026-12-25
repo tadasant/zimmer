@@ -380,6 +380,20 @@ messages count. Every other XCUITest action runs the same
 check unprotected, so the same hang anywhere else in the suite still fails its test, and a failure
 reading "Failed to get list of active applications" means a re-run, not a code change.
 
+### A picture an iOS UI test never got does not fail the test
+
+A UI test keeps pictures of the screens it reaches, as evidence. No assertion reads them. In
+[run 51692622116](https://github.com/tadasant/zimmer/actions/runs/51692622116) (operations shard) the
+simulator did not answer one request for a picture within XCTest's 30 seconds, with the app drawn, idle
+and showing what the test had just asserted, and the test failed on it. `attachScreenshot` in
+`ios/App/ZimmerUITests/Screenshots.swift` asks once more, and if that times out too it attaches a note
+in the picture's place and the test goes on. So a green run can be missing a picture: look for an
+attachment ending "(no picture)". Any other failure while taking one still fails the test, and so does a
+simulator that stays stuck, at the next query or at the test's own time limit. Why the simulator
+stalled is not known.
+`test/config/ios_ui_test_screenshots_test.rb` fails on a UI test that takes a picture any other way.
+The photographs of key screens in the `photos` shard are taken by `simctl` and do not go through this.
+
 ### The iOS UI tests run on an overloaded Mac, and waiting does not help
 
 GitHub's `macos-26` runner has three cores, and a booted simulator keeps it overloaded for the whole
@@ -472,8 +486,8 @@ uses them.
 
 Seventeen of the UI test files still have waits of their own, and can fail, or pass, the same way. They
 are listed in `test/config/ios_ui_test_waits_test.rb`, which fails on a new one. They move a few at a
-time because a pull request runs every UI test class it touches, and all of them do not fit in the
-`ios_smoke` job's budget.
+time because a pull request runs every UI test class it touches, and all of them together take the
+`ios_smoke` job over an hour.
 
 `BoardStaysCurrentUITests` waits with no late look, because there the clock is part of what is tested:
 it gives a row five seconds to go, to tell a read on return from the fifteen-second poll, and a late

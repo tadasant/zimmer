@@ -108,31 +108,43 @@ extension XCTestCase {
     /// (actions/runs/51056430832, photos shard). Nothing was pressed. The app did nothing
     /// wrong, and pressing again is the honest answer.
     ///
-    /// `continueAfterFailure` is held true for the action, so the test goes on past the absorbed
-    /// timeout whatever XCTest does with an expected failure in a test that stops on failures.
-    /// An unmatched issue under it still fails the test, and the test then stops at its next
-    /// assertion rather than at the action. The waits and taps around it run the same check
+    /// The waits and taps around the action run the same check
     /// unguarded: this covers the presses, and `AccountUITests`' drags, where the hang was seen.
     @MainActor
     func absorbingAXIPCTimeout(_ action: @MainActor () -> Void) -> Bool {
-        let timedOut = Flag()
+        absorbingFailure("XCUITest's accessibility IPC to the simulator timed out; the action is retried", where: { text in
+            text.contains("kAXErrorIPCTimeout")
+                || (text.contains("Failed to get list of active applications") && text.contains("Timed out while fetching attributes"))
+        }, action)
+    }
+
+    /// Runs `action`, and returns false when it recorded an issue whose text `matches`, which is
+    /// kept as an expected failure. Every other issue fails the test.
+    ///
+    /// `continueAfterFailure` is held true for the action, so the test goes on past the absorbed
+    /// issue whatever XCTest does with an expected failure in a test that stops on failures.
+    /// An unmatched issue under it still fails the test, and the test then stops at its next
+    /// assertion rather than at the action.
+    @MainActor
+    func absorbingFailure(_ explanation: String, where matches: @escaping @Sendable (String) -> Bool,
+                          _ action: @MainActor () -> Void) -> Bool {
+        let absorbed = Flag()
         let options = XCTExpectedFailure.Options()
         options.isStrict = false
         options.issueMatcher = { issue in
             let text = [issue.compactDescription, issue.detailedDescription ?? "",
                         issue.associatedError.map { String(describing: $0) } ?? ""].joined(separator: " ")
-            let matches = text.contains("kAXErrorIPCTimeout")
-                || (text.contains("Failed to get list of active applications") && text.contains("Timed out while fetching attributes"))
-            if matches { timedOut.raised = true }
-            return matches
+            let matched = matches(text)
+            if matched { absorbed.raised = true }
+            return matched
         }
         let stopsOnFailure = !continueAfterFailure
         continueAfterFailure = true
         defer { continueAfterFailure = !stopsOnFailure }
-        XCTExpectFailure("XCUITest's accessibility IPC to the simulator timed out; the action is retried", options: options) {
+        XCTExpectFailure(explanation, options: options) {
             action()
         }
-        return !timedOut.raised
+        return !absorbed.raised
     }
 }
 

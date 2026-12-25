@@ -91,11 +91,4 @@ final class SessionListUITests: XCTestCase {
         app.launch()
         return app
     }
-
-    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
 }

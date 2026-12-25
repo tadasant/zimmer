@@ -648,18 +648,12 @@ final class CarPlayDrillUITests: XCTestCase {
 
     /// The phone's own screen, kept with the run.
     private func photographThePhone(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.screens[0].screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
+        attachScreenshot(XCUIScreen.screens[0], named: name)
     }
 
     /// The CarPlay window, kept with the run.
     private func photograph(_ name: String) {
         guard XCUIScreen.screens.count > 1 else { return }
-        let shot = XCTAttachment(screenshot: XCUIScreen.screens[1].screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
+        attachScreenshot(XCUIScreen.screens[1], named: name)
     }
 }

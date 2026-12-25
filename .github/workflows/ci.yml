@@ -714,10 +714,11 @@ jobs:
     # ships (see Known limitations).
     runs-on: macos-26
     # The headroom is for a pull request that touches several UI test files, whose classes the
-    # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. So
-    # this is the budget of `ios-ui-tests.yml`, which runs the same classes. A job cut off here
+    # smoke run adds whole: six of them did not fit in 45 minutes, twice, with no test failed. A
+    # change to a helper every test uses touches some 18 of them, about 52 minutes of tests when
+    # the runner is not slow, before the build and the boot. A job cut off here
     # fails `all-checks-pass`, though the run concludes `cancelled` (see Known limitations).
-    timeout-minutes: 75
+    timeout-minutes: 120
 
     steps:
       - uses: actions/checkout@v4
