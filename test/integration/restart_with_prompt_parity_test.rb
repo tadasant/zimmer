@@ -60,6 +60,23 @@ class RestartWithPromptParityTest < ActionDispatch::IntegrationTest
     )
   end
 
+  # The web door reconnects to a live pid before it considers a restart, and the
+  # reconnect cannot save a session with no git_root. That refusal belongs on the
+  # timeline, and must not queue a turn beside the live process.
+  test "the web door records a refusal when it can neither reconnect to a live process nor restart" do
+    session = failed_mid_conversation_session
+    session.merge_metadata!("process_pid" => Process.pid)
+    session.update_column(:git_root, nil)
+    clear_enqueued_jobs
+
+    assert_no_enqueued_jobs(only: AgentSessionJob) { restart_through(:web, session) }
+
+    assert_redirected_to session_path(session)
+    assert_match(/Git root can't be blank/, flash[:alert])
+    assert_equal "failed", session.reload.status
+    assert_equal [ "Error resuming session: Validation failed: Git root can't be blank" ], session.logs.pluck(:content)
+  end
+
   def restart_through(surface, session)
     case surface
     when :web

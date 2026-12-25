@@ -1121,6 +1121,11 @@ rows, the `resume`, the enqueue of a fresh first turn carrying its attachments, 
 new job's id. Each surface keeps only its own authorization and its own way of rendering the answer,
 so a dropped Postgres connection during a restart is retried identically through every door.
 
+The Restart button has one step the other two do not: when the recorded `process_pid` answers a
+signal, it reconnects monitoring to that process instead of restarting. If the session's own
+validation refuses that write (it has no `git_root`, say), the button falls through to an ordinary
+restart, which is refused in turn and records why on the session's timeline.
+
 Refusing a session **asleep on a wake-up it has not reached** stays at the surface, because the doors
 genuinely disagree: MCP and the REST API refuse (an agent working a ranked queue must not start a
 session that asked to be left alone), and the Restart button does not (a person clicking it on one

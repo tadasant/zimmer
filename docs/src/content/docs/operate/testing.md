@@ -436,7 +436,9 @@ for the untracked pid only.
 The same rule covers a pid a test makes up. A fake `process_pid` that reaches a real
 `SystemProcessManager` (a pause, an interrupt, a restart) gets real signals. `999999` sits under a
 64-bit host's `pid_max` (up to 4194304) and can belong to a live agent, so use `999_999_999`, which is
-above Linux's hard `PID_MAX_LIMIT` of 2²².
+above Linux's hard `PID_MAX_LIMIT` of 2²². `RestartFromScratchParityTest` used `4242`, and went red on
+`main` when a process on the runner held that number: the Restart button took its reconnect branch
+instead of the refusal under test.
 
 ### Process-global caches leak between tests in the same worker
 
