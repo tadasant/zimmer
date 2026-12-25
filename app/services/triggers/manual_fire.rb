@@ -100,7 +100,9 @@ module Triggers
 
       return result(session, :burst_notice) if session.metadata["burst_notice"]
 
-      return result(session, :dropped) if @trigger.last_follow_up_turned_away?
+      # A wake whose group already queued its prompt has done its job, so only a real drop counts.
+      dropped = @trigger.one_time_reuse_trigger? ? @trigger.last_follow_up_dropped? : @trigger.last_follow_up_turned_away?
+      return result(session, :dropped) if dropped
 
       # A one-time reuse trigger whose target session still exists but is no
       # longer reusable gets that stale session handed straight back, unfired
@@ -162,6 +164,7 @@ module Triggers
     def fired_sentence
       case @trigger.last_follow_up_status
       when :queued then "Prompt queued in the re-used session."
+      when :skipped_pending_exists then "Its wake group's prompt is already in the re-used session."
       when :delivered then "Prompt delivered to the re-used session."
       else "Session created."
       end

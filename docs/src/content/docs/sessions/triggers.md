@@ -2939,9 +2939,9 @@ both queued. Two whose prompts are word for word the same tell the session one t
 event matters, put something in the template that identifies it, such as `{{link}}`.
 
 Two differences are ignored, because Zimmer made them rather than the event: the random code in an
-`|untrusted` fence, and `{{time}}` / `{{date}}` on a trigger whose conditions are all recurring
-schedules. Tonight's run of a nightly prompt is a duplicate of last night's undelivered one. On any
-other trigger the clock counts.
+`|untrusted` fence, and `{{time}}` / `{{date}}` when a recurring schedule is what fired. Tonight's run
+of a nightly prompt is a duplicate of last night's undelivered one. For any other event the clock
+counts.
 
 ### A dropped event is not a fire
 
@@ -2955,7 +2955,8 @@ What happens to the event itself depends on whether its source still has it:
 - **GitHub items and MCP events** stay unhandled, and the poller tries them again until the session
   takes them.
 - **A Slack message** holds no claim, so a poller that has not passed it yet tries it again. Once the
-  poller's cursor is past it, it is gone.
+  poller's cursor is past it, it is gone. The retry is claimed as `poll_record`, so the webhook
+  summary on `/health` does not read it as a message the webhook missed.
 - **A recurring schedule** gives up that slot and waits for the next one. The condition's
   `last_skipped_at` records the slot, so the schedule neither retries every minute nor claims it ran.
 - **A one-time schedule** on a trigger that also has a recurring condition stays due.
@@ -2999,7 +3000,9 @@ check covers an idle session as well as a busy one.
 `missed_fire_count` (stamped from `first_missed_fire_at`) counts consecutive fires dropped while the
 session sat on a queue it was not consuming: a duplicate, or any fire onto an idle session that still
 holds messages with **Enqueue messages** off. A fire dropped only because a turn was underway is not
-counted. For an event its poller retries, each try counts. The count resets the moment a fire lands.
+counted. For an event its poller retries, each try counts. The count resets the moment a fire gets
+through. One queued behind messages an *idle* session has not taken does not reset it, and Zimmer sends
+the same alert if the oldest of those messages has waited an hour.
 
 It is shown wherever a trigger is: a badge in the trigger list and on the trigger page, a
 `missed_fire_count` field on the REST API, and a warning line in `search_triggers`. **Zimmer alerts**

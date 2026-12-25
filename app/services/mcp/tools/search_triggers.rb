@@ -155,7 +155,7 @@ module Mcp
         # and worth reading before changing either, because with enqueue_messages
         # off a fire onto a busy session is dropped.
         if trigger.reuse_session
-          lines << "- **Enqueue Messages:** #{trigger.enqueue_messages ? 'Yes' : 'No — a fire onto a busy session is dropped'}"
+          lines << "- **Enqueue Messages:** #{trigger.enqueue_messages ? 'Yes' : 'No — a fire onto a session that is busy or holds a queue is dropped'}"
           lines << "- **Resuscitate Archived:** #{trigger.resuscitate_archived ? 'Yes' : 'No'}"
         end
         lines << "- **Goal:** #{trigger.goal}" if trigger.goal.present?

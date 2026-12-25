@@ -278,7 +278,10 @@ module SlackTriggerFiring
     candidates = [ message ] + folded
     webhook_on = Webhooks::Source.slack.webhook_enabled?
     claiming = via != "poll" || webhook_on || condition.passive_listen?
-    claim_via = via == "poll" && !webhook_on ? "poll_record" : via
+    # A trigger that has dropped something since this message was posted may have dropped this very one
+    # off the webhook, so this claim is no evidence that the webhook missed it.
+    dropped_since = trigger.last_dropped_at.present? && trigger.last_dropped_at >= slack_ts_to_time(message.ts)
+    claim_via = via == "poll" && (!webhook_on || dropped_since) ? "poll_record" : via
 
     # Rendered before the transaction: it makes Slack API calls (permalinks, author names), and
     # those should not hold a transaction open.
@@ -390,10 +393,9 @@ module SlackTriggerFiring
             )
           end
         elsif session.nil? && (releases_unspawned_claims?(via) || (turned_away && !held))
-          # A message a re-used session did not take has not been handled, so no claim says it was:
-          # a poller that has not passed it yet tries it again. For the passive push,
-          # nothing was spawned, so the push gives its claims back and the poller, which owns the
-          # cursors and has not passed these messages yet, decides on them at its next pass.
+          # A message a re-used session did not take has not been handled, and one the passive push
+          # spawned nothing for is the poller's to decide. Either way the claims go back, and the
+          # poller, which owns the cursors, takes the messages it has not passed yet at its next pass.
           TriggerEventClaim.where(
             trigger_condition_id: condition.id,
             event_key: fired.map { |fired_message| TriggerEventClaim.slack_event_key(channel_id, fired_message.ts) }

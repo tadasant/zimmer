@@ -4614,12 +4614,8 @@ class TriggerTest < ActiveSupport::TestCase
       "the archive stranded one message per missed night instead of the single coalesced prompt"
   end
 
-  test "a trigger mixing recurring and one-shot conditions is never coalesced" do
-    # ScheduleTriggerJob keys its auto-delete on `condition.one_time_schedule?`
-    # and checks only #last_follow_up_dropped? before destroying the trigger. A
-    # coalesced fire is not `:dropped`, so coalescing such a trigger would let a
-    # one-shot schedule be consumed — and the trigger deleted — having delivered
-    # nothing. #purely_recurring? is what keeps them out.
+  test "a trigger mixing recurring and one-shot conditions still delivers a new prompt to an idle session holding a queue" do
+    # Its one-shot has no later occurrence to make up for a drop (#waits_behind_queue?).
     @trigger.trigger_conditions.create!(
       condition_type: "schedule",
       configuration: { "type" => "one_time", "scheduled_at" => 1.day.from_now.iso8601 }

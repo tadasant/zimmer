@@ -80,6 +80,32 @@ class TriggerDroppedEventsTest < ActiveJob::TestCase
     assert_equal 2, trigger.reload.missed_fire_count
   end
 
+  test "a scheduled run is a duplicate of the last one even on a trigger that also listens to Slack" do
+    trigger = reuse_trigger(daily, template: "Groom for {{date}}.")
+    trigger.trigger_conditions.create!(slack_condition)
+    condition = trigger.trigger_conditions.schedule.first
+    condition.update_columns(armed_at: Time.utc(2026, 3, 31))
+
+    3.times { |night| travel_to(Time.utc(2026, 4, 1 + night, 3, 0)) { ScheduleTriggerJob.perform_now } }
+
+    assert_equal [ "Groom for 2026-04-01." ], queued
+  end
+
+  test "an event queued behind an idle session's stalled queue keeps the run of misses and reports it" do
+    trigger = reuse_trigger(slack_condition)
+    @target.update_column(:status, Session.statuses[:waiting])
+    hold("Event: one").update_column(:created_at, 2.hours.ago)
+    reported = []
+    ErrorReporter.stubs(:report_message).with { |title, **| reported << title }
+
+    trigger.create_session!(prompt: "Event: one")
+    trigger.create_session!(prompt: "Event: two")
+
+    assert_equal [ "Event: one", "Event: two" ], queued
+    assert_equal 1, trigger.reload.missed_fire_count
+    assert_equal [ "Recurring trigger is not reaching its session" ], reported
+  end
+
   test "an event's own clock keeps it apart from another event" do
     trigger = reuse_trigger(slack_condition, template: "{{time}}: {{text}}")
 
@@ -132,6 +158,19 @@ class TriggerDroppedEventsTest < ActiveJob::TestCase
     assert_equal :dropped, off.outcome
     assert_match(/Enqueue messages is off/, off.message)
     assert_no_match(/Session created/, off.message)
+  end
+
+  test "a wake fired by hand after its group queued a prompt is not reported as dropped" do
+    wake = reuse_trigger({ condition_type: "schedule", configuration: { "type" => "one_time", "scheduled_at" => 1.hour.from_now.iso8601, "timezone" => "UTC" } }, enqueue: false)
+    hold("The group's prompt")
+    wake.update_columns(wake_held_at: Time.current)
+
+    result = Triggers::ManualFire.call(trigger: wake, genesis: SessionGenesis::API)
+
+    assert_equal :fired, result.outcome
+    assert_match(/wake group's prompt is already in/, result.message)
+    assert_nil wake.reload.last_dropped_at
+    assert_not_nil wake.last_triggered_at
   end
 
   # ── the jobs ───────────────────────────────────────────────────────────────
@@ -213,6 +252,18 @@ class SlackDroppedEventsTest < ActiveJob::TestCase
 
     assert_nil @condition.reload.last_triggered_at
     assert_equal "enqueue_messages_off", @trigger.reload.last_drop_reason
+  end
+
+  test "the poller retries a message the webhook's fire dropped, and does not count it as one the webhook missed" do
+    ts = "#{1.minute.ago.to_i}.000100"
+    deliver(ts)
+    @target.update_columns(status: "needs_input", session_id: SecureRandom.uuid)
+    AgentSessionJob.stubs(:enqueue_with_prompt)
+
+    assert_difference("TriggerEventClaim.count", 1) { poll_channel([ polled_message(ts: ts) ]) }
+
+    assert_equal [ "poll_record", @target.id ], TriggerEventClaim.last.values_at(:claimed_via, :session_id)
+    assert_not_nil @condition.reload.last_triggered_at
   end
 
   test "with enqueue_messages on, messages from one channel all reach a busy session" do

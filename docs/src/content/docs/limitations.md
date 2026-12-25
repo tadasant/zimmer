@@ -2661,7 +2661,7 @@ gap: the queue drain, not the trigger, is what should wake a `waiting` session. 
 [zimmer#690](https://github.com/tadasant/zimmer/issues/690).
 
 The mitigation is that it is loud rather than silent — `missed_fire_count` climbs and the alert fires
-on the second miss, and the alert text tells the operator to check that something will actually make
+on the second miss, or on the first new prompt queued behind one that has waited an hour, and the alert text tells the operator to check that something will actually make
 the session take a turn.
 
 ### A coalesced fire runs the earlier prompt, so `{{date}}` in a reused template goes stale

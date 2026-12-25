@@ -1007,7 +1007,10 @@ class Trigger < ApplicationRecord
   #   It starts its session whatever the cap says and does not count toward it, and
   #   one that a busy re-used session cannot take is not a missed fire: the digest
   #   retries it every minute.
-  def create_session!(prompt:, genesis: nil, workflow_run: nil, session_metadata: {}, turn_source: nil, burst_digest: false)
+  # @param scheduled [Boolean] a recurring schedule condition is what fired, so this
+  #   run repeats the one before it whatever the clock in its prompt says
+  #   (#beat_pattern).
+  def create_session!(prompt:, genesis: nil, workflow_run: nil, session_metadata: {}, turn_source: nil, burst_digest: false, scheduled: false)
     @last_fire_burst_suppressed = false
     @last_fire_pending_session = nil
     # Reset with its siblings, and for the same reason: a caller reads it after
@@ -1026,6 +1029,7 @@ class Trigger < ApplicationRecord
     @fire_session_metadata = session_metadata.to_h.stringify_keys
     @fire_turn_source = turn_source
     @fire_is_burst_digest = burst_digest
+    @fire_is_scheduled = scheduled
 
     # After the resets, so a caller reading them after this raise does not read
     # an earlier fire's outcome.
@@ -2147,6 +2151,7 @@ class Trigger < ApplicationRecord
     @last_follow_up_status = :dropped
     @last_fire_drop_reason = "session_unavailable"
     missed = false
+    behind_idle_queue = false
 
     # A wake tells the turn it wakes what it did to the requester's other wakes —
     # see #wake_group_notice. Which turn that is depends on the branch below, so
@@ -2180,7 +2185,8 @@ class Trigger < ApplicationRecord
         )
         @last_follow_up_status = :skipped_pending_exists
         @last_fire_drop_reason = "duplicate"
-        missed = true
+        # A one-shot beside a recurring condition is retried every minute, which is not a run of misses.
+        missed = purely_recurring?
       elsif Sessions::LiveTurn.underway?(session)
         # A turn is already on a worker, or ready in the `agents` queue with a
         # worker coming for it. Delivering here would start a second turn against
@@ -2232,6 +2238,7 @@ class Trigger < ApplicationRecord
         if enqueue_messages
           queue_follow_up!(session, prompt)
           @last_follow_up_status = :queued
+          behind_idle_queue = true
         else
           Rails.logger.info "[Trigger#follow_up_session!] Dropping fire of trigger #{id} - enqueue_messages is disabled and session #{session.id} already has pending enqueued messages"
           @last_fire_drop_reason = "enqueue_messages_off"
@@ -2275,7 +2282,7 @@ class Trigger < ApplicationRecord
     # Outside the transaction that locked the session: this only writes the
     # trigger's own bookkeeping and may raise an alert, and neither belongs
     # inside a lock held on somebody else's row.
-    record_fire_outcome!(session, missed: missed)
+    record_fire_outcome!(session, missed: missed, behind_idle_queue: behind_idle_queue)
 
     session
   end
@@ -2311,7 +2318,7 @@ class Trigger < ApplicationRecord
   # the session, and two whose prompts differ in anything are both queued.
   #
   # Two differences are Zimmer's and not the event's, so they do not count: the random code in an
-  # `|untrusted` fence, and, for a trigger that only runs on a schedule, the clock (#beat_pattern).
+  # `|untrusted` fence, and, for a scheduled run, the clock (#beat_pattern).
   def already_queued?(session, prompt)
     fired = comparable_prompt(prompt)
     queued = session.enqueued_messages.pending.pluck(:content).map { |content| comparable_prompt(content) }
@@ -2327,11 +2334,13 @@ class Trigger < ApplicationRecord
     prompt.to_s.gsub(FENCE_CODE_PATTERN, '\1').strip
   end
 
-  # Matches any run of this trigger's template, whatever `{{time}}` and `{{date}}` said. nil unless
-  # every condition is a recurring schedule and the template names one of the two: tonight's run and
-  # last night's are the same drumbeat, while two Slack messages a minute apart are two events.
+  # Matches any scheduled run of this trigger's template, whatever `{{time}}` and `{{date}}` said.
+  # nil unless a recurring schedule is what fired (or could only be: a hand-fired trigger with no
+  # other kind of condition) and the template names one of the two. Tonight's run and last night's
+  # are the same drumbeat, while two Slack messages a minute apart are two events.
   def beat_pattern
-    return nil unless purely_recurring? && trigger_conditions.all? { |condition| condition.condition_type == "schedule" }
+    only_schedules = purely_recurring? && trigger_conditions.all? { |condition| condition.condition_type == "schedule" }
+    return nil unless @fire_is_scheduled || only_schedules
 
     template = prompt_template.to_s.strip
     return nil unless template.match?(/\{\{(?:time|date)\}\}/)
@@ -2361,12 +2370,16 @@ class Trigger < ApplicationRecord
   # A fire turned away by a turn underway with `enqueue_messages` off is
   # deliberately not one. It is common and benign — but it is not progress
   # either, so clearing a run of real misses on one would hide them.
-  def record_fire_outcome!(session, missed: false)
+  def record_fire_outcome!(session, missed: false, behind_idle_queue: false)
     if last_follow_up_turned_away?
       return if one_time_reuse_trigger? || @fire_is_burst_digest
 
       update_columns(last_dropped_at: Time.current, last_drop_reason: @last_fire_drop_reason)
       record_missed_fire!(session) if missed
+    elsif behind_idle_queue
+      # Queued, but behind messages an idle session has not taken, so it has not got through: a run
+      # of misses is not over, and a queue that has stopped moving still has to reach a human.
+      report_stalled_queue!(session, "queued another prompt behind it")
     else
       # The trigger is reaching its session again; whatever run it was carrying
       # is over.
@@ -2390,16 +2403,22 @@ class Trigger < ApplicationRecord
     first_at = first_missed_fire_at || Time.current
     return unless count >= MISSED_FIRE_ALERT_THRESHOLD
 
+    report_stalled_queue!(session, "had #{count} consecutive fires dropped since #{first_at.iso8601}, " \
+                                   "the last because #{last_fire_drop_explanation}")
+  end
+
+  # Page when the re-used session has held an undelivered prompt for MISSED_FIRE_MIN_QUEUE_AGE.
+  # `what` finishes the sentence "Trigger X has …".
+  def report_stalled_queue!(session, what)
     # By `created_at`, not by `position`: #reorder_to lets a caller shuffle
     # positions, so the lowest-positioned row is not necessarily the oldest, and
     # age is the whole point of this gate.
     stalled_since = session.enqueued_messages.pending.minimum(:created_at)
     return if stalled_since.blank? || stalled_since > MISSED_FIRE_MIN_QUEUE_AGE.ago
 
-    details = "Trigger '#{name}' (ID: #{id}) has had #{count} consecutive fires dropped since " \
-              "#{first_at.iso8601}. It reuses session #{session.id}, which has been holding an " \
+    details = "Trigger '#{name}' (ID: #{id}) has #{what}. It reuses session #{session.id}, which has been holding an " \
               "undelivered prompt since #{stalled_since.iso8601}.\n\n" \
-              "Last reason: #{last_fire_drop_explanation}. The trigger gets through again as soon as " \
+              "The trigger gets through again as soon as " \
               "session #{session.id} takes a turn and drains its queue.\n\n" \
               "Check that something WILL make it take one. A spot session held for quota headroom " \
               "re-checks on its own; a session sitting in `waiting` for any other reason may need to " \
@@ -2409,16 +2428,16 @@ class Trigger < ApplicationRecord
               "for any other reason, that is the thing to fix.\n\n" \
               "Trigger: #{trigger_url(id)}"
 
-    Rails.logger.error("[Trigger#record_missed_fire!] #{details}")
+    Rails.logger.error("[Trigger#report_stalled_queue!] #{details}")
     ErrorReporter.report_message(
       "Recurring trigger is not reaching its session",
       level: :error,
       context: {
-        source: "Trigger#record_missed_fire!",
+        source: "Trigger#report_stalled_queue!",
         details: details,
         trigger_id: id,
         session_id: session.id,
-        missed_fire_count: count
+        missed_fire_count: missed_fire_count
       }
     )
   end

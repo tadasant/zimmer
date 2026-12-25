@@ -329,9 +329,9 @@ module Mcp
           reuse_session: { type: "boolean", description: "Whether to reuse existing sessions." },
           enqueue_messages: {
             type: "boolean",
-            description: "Requires reuse_session. When the reused session is still running, queue the fire's " \
-                         "prompt for it to pick up instead of dropping the fire on the floor. Default false, " \
-                         "which means a fire that lands on a busy session is discarded. Rejected — not " \
+            description: "Requires reuse_session. When the reused session is busy or already holds queued " \
+                         "messages, queue the fire's prompt behind them instead of dropping it (a prompt that is " \
+                         "already queued is dropped as a duplicate). Default false, which means such a fire is discarded. Rejected — not " \
                          "silently ignored — when reuse_session is off."
           },
           resuscitate_archived: {

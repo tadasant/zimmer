@@ -75,7 +75,7 @@ class ScheduleTriggerJob < ApplicationJob
     prompt = trigger.interpolate_prompt
 
     # Create or reuse session
-    session = trigger.create_session!(prompt: prompt)
+    session = trigger.create_session!(prompt: prompt, scheduled: !condition.one_time_schedule?)
 
     # A burst-suppressed fire delivered NOTHING. Treat it like the dropped-wake
     # case below: don't advance the condition (so the schedule stays due and
@@ -130,9 +130,9 @@ class ScheduleTriggerJob < ApplicationJob
       # A pure wake — `one_time_reuse_trigger?` — never reaches this for the
       # `enqueue_messages: false` reason, because #follow_up_session! bypasses
       # that flag for wakes by design. What DOES reach it is a requester in a
-      # state no branch of #follow_up_session! delivers to (archived, failed), or
-      # a mixed trigger whose schedule rides alongside a recurring condition. So
-      # the log below names the outcome rather than guessing at a cause.
+      # state no branch of #follow_up_session! delivers to (archived, failed).
+      # A mixed trigger's drop returned above. The log below names the outcome
+      # rather than guessing at a cause.
       #
       # Holding rather than destroying is tadasant/zimmer#569: the destroy used
       # to run here, at fire time, before the woken turn had a chance to re-arm
