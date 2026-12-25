@@ -45,7 +45,9 @@ class RestartFromScratchParityTest < ActionDispatch::IntegrationTest
         "clone_path" => "/tmp/half-a-clone",
         "working_directory" => "/tmp/half-a-clone",
         "runtime_started" => true,
-        "process_pid" => 4242,
+        # Above Linux's PID_MAX_LIMIT, so never a live process: the web door signals
+        # this pid, and a live one sends it down the reconnect branch instead.
+        "process_pid" => 999_999_999,
         "api_error_retry_count" => 3,
         "paused_by" => "recovery",
         SpotSessionHold::HELD_COUNT => 3,
@@ -151,25 +153,39 @@ class RestartFromScratchParityTest < ActionDispatch::IntegrationTest
 
   test "every surface refuses a session with no git_root, identically, and records why" do
     SURFACES.each do |surface|
-      session = broken_before_setup_session
-      session.update_column(:git_root, nil)
-      clear_enqueued_jobs
-
-      assert_no_enqueued_jobs(only: AgentSessionJob) do
-        begin
-          restart_through(surface, session.reload)
-        rescue Mcp::ToolError => e
-          assert_equal "cannot restart from scratch: no git_root configured", e.message,
-            "#{surface} refused with a different sentence"
-        end
-      end
-
-      session.reload
-      assert_equal "failed", session.status, "#{surface} moved a session it refused to restart"
-      assert session.logs.where(
-        "content LIKE ?", "%cannot restart from scratch: no git_root configured%"
-      ).exists?, "#{surface} refused the restart without recording it on the session's timeline"
+      assert_refuses_and_records_no_git_root(surface, broken_before_setup_session)
     end
+  end
+
+  # The web door probes `process_pid` and reconnects to a live process. The reconnect
+  # cannot save a session with no git_root either, so that refusal needs recording too.
+  test "every surface records the no-git_root refusal when the recorded pid is a live process" do
+    SURFACES.each do |surface|
+      session = broken_before_setup_session
+      session.merge_metadata!("process_pid" => Process.pid)
+
+      assert_refuses_and_records_no_git_root(surface, session)
+    end
+  end
+
+  def assert_refuses_and_records_no_git_root(surface, session)
+    session.update_column(:git_root, nil)
+    clear_enqueued_jobs
+
+    assert_no_enqueued_jobs(only: AgentSessionJob) do
+      begin
+        restart_through(surface, session.reload)
+      rescue Mcp::ToolError => e
+        assert_equal "cannot restart from scratch: no git_root configured", e.message,
+          "#{surface} refused with a different sentence"
+      end
+    end
+
+    session.reload
+    assert_equal "failed", session.status, "#{surface} moved a session it refused to restart"
+    assert session.logs.where(
+      "content LIKE ?", "%cannot restart from scratch: no git_root configured%"
+    ).exists?, "#{surface} refused the restart without recording it on the session's timeline"
   end
 
   # --- the drift this closed --------------------------------------------------
