@@ -4446,13 +4446,13 @@ class AgentSessionJobTest < ActiveJob::TestCase
     # An auth/quota park marks the still-running session before the loop reaches
     # its pause. Sending the queued message would re-spawn straight into the wall
     # the park exists to describe.
-    @session.update!(metadata: (@session.metadata || {}).merge(
-      "auth_outage_reason" => AuthOutageParkService::QUOTA_EXHAUSTED
-    ))
     @session.enqueued_messages.create!(content: "next thing please", position: 1, status: "pending")
 
     mock_cli_adapter.execute_hook = ->(opts) { { pid: 12345, stderr_log_path: "/tmp/test-clone/claude_stderr.log" } }
-    mock_process_manager.wait_hook = ->(pid, flags) { nil }
+    mock_process_manager.wait_hook = ->(pid, flags) {
+      Session.find(@session.id).merge_metadata!("auth_outage_reason" => AuthOutageParkService::QUOTA_EXHAUSTED)
+      nil
+    }
     mock_process_manager.running_hook = ->(pid) { false }
 
     GitCloneService.stub(:create_clone, { clone_path: "/tmp/test-clone", working_directory: "/tmp/test-clone" }) do
