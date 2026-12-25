@@ -2724,7 +2724,9 @@ Unarchive puts the preserved work back by fast-forwarding the fresh clone to the
 the branch has gained commits since the archive there is nothing to fast-forward to, so it checks the
 session's own branch out at the commit it was archived on and applies the uncommitted changes there: the
 state the session left, ready to rebase. The preserved copy is deleted only when all of it went back.
-Otherwise it stays on disk and a `warning` on the session's timeline says what is missing.
+Otherwise it is set aside on disk, where no later unarchive replays it, and a `warning` on the session's
+timeline says what is missing. The old commit is not checked out when it lacks the directory the session
+runs in, because a session could not start there.
 
 Unarchive applies the same test before it replays a patch, because patches captured before the guard
 existed are still on disk. There it refuses the patch **whole** rather than filtering it: git can

@@ -340,15 +340,23 @@ class CloneArtifactService
       @logger.error("Failed to create artifacts", error: e.message, session_id: session_id)
     end
 
-    file_system.rm_rf(artifacts_dir) if artifacts_dir && file_system.directory?(artifacts_dir)
+    discard_applied_artifacts(session_id) if artifacts_dir && file_system.directory?(artifacts_dir)
     CreateResult.new(success?: false, clone_missing?: missing, error: e.message)
   end
 
   # Apply saved artifacts to a freshly cloned repository.
-  def apply_artifacts(session_id:, clone_path:)
+  #
+  # @param subdirectory [String, nil] the directory the session runs in, which has to
+  #   exist in whatever commit the clone ends up on
+  def apply_artifacts(session_id:, clone_path:, subdirectory: nil)
     artifacts_dir = artifacts_path_for(session_id)
 
     unless file_system.directory?(artifacts_dir)
+      return ApplyResult.new(success?: true, applied_bundle?: false, applied_working_tree?: false, unrestored: [])
+    end
+
+    # A directory holding only what an earlier unarchive set aside.
+    if current_artifacts(artifacts_dir).empty?
       return ApplyResult.new(success?: true, applied_bundle?: false, applied_working_tree?: false, unrestored: [])
     end
 
@@ -360,7 +368,7 @@ class CloneArtifactService
     # Apply git bundle (unpushed commits)
     bundle_path = File.join(artifacts_dir, "bundle.pack")
     if metadata["has_bundle"] && file_system.exists?(bundle_path)
-      applied_bundle = apply_bundle(bundle_path, clone_path, branch: metadata["branch"])
+      applied_bundle = apply_bundle(bundle_path, clone_path, branch: metadata["branch"], subdirectory: subdirectory)
     end
 
     # Apply working tree patch (uncommitted changes)
@@ -390,10 +398,10 @@ class CloneArtifactService
 
     unrestored = []
     # Without the metadata nothing above was attempted, so nothing here is known to be safe to delete.
-    unrestored << "their description is missing or unreadable" if metadata.empty?
+    unrestored << "the preserved copy's metadata is missing or unreadable" if metadata.empty?
     unrestored << "the unpushed commits could not be applied" if metadata["has_bundle"] && !applied_bundle
     if metadata["has_working_tree_patch"] && !applied_working_tree && !refused_working_tree
-      unrestored << "the uncommitted changes did not apply cleanly"
+      unrestored << "the uncommitted changes did not apply cleanly, so look for conflict markers in the clone"
     end
 
     ApplyResult.new(success?: true, applied_bundle?: applied_bundle, applied_working_tree?: applied_working_tree,
@@ -418,6 +426,12 @@ class CloneArtifactService
     { deleted: deleted, changed: lines.size }
   end
 
+  # The branch a clone is on ("HEAD" when detached), or nil if it cannot be read.
+  def current_branch(clone_path)
+    stdout, _, status = run_git("rev-parse", "--abbrev-ref", "HEAD", cwd: clone_path)
+    SubprocessStatus.success?(status) ? stdout.strip.presence : nil
+  end
+
   # The commit a clone is checked out at, or nil if it cannot be read.
   def head_sha(clone_path)
     stdout, _, status = run_git("rev-parse", "HEAD", cwd: clone_path)
@@ -430,7 +444,10 @@ class CloneArtifactService
   # commits are themselves the damage would survive a reset to HEAD. Ignored
   # files (vendor/bundle, node_modules) are left alone: `clean -fd` is not
   # `-fdx`, and they are not part of what a restore writes.
-  def restore_working_tree_to(clone_path, ref)
+  #
+  # @param branch [String, nil] the branch it was checked out on, which a restore can also change
+  def restore_working_tree_to(clone_path, ref, branch: nil)
+    run_git("checkout", "--force", branch, cwd: clone_path) if branch.present? && branch != "HEAD"
     _, _, reset_status = run_git("reset", "--hard", ref, cwd: clone_path)
     _, _, clean_status = run_git("clean", "-fd", cwd: clone_path)
     SubprocessStatus.success?(reset_status) && SubprocessStatus.success?(clean_status)
@@ -441,7 +458,28 @@ class CloneArtifactService
     file_system.directory?(artifacts_path_for(session_id))
   end
 
-  # Delete artifacts for a given session.
+  # Delete the current artifacts, leaving anything an earlier unarchive set aside.
+  def discard_applied_artifacts(session_id)
+    artifacts_dir = artifacts_path_for(session_id)
+    current_artifacts(artifacts_dir).each { |path| file_system.rm_rf(path) }
+    file_system.rm_rf(artifacts_dir) if file_system.children(artifacts_dir).empty?
+  end
+
+  # Move artifacts that could not be fully restored out of the way, into a directory of
+  # their own inside the session's. Left where they are, a later unarchive would replay
+  # work the session has since finished another way, and the next archive would write
+  # over them. #cleanup_artifacts still deletes them with everything else.
+  #
+  # @return [String] where they are kept
+  def set_aside_artifacts(session_id)
+    artifacts_dir = artifacts_path_for(session_id)
+    kept_dir = File.join(artifacts_dir, "unrestored-#{Time.current.utc.strftime("%Y%m%dT%H%M%S%6N")}")
+    file_system.mkdir_p(kept_dir)
+    current_artifacts(artifacts_dir).each { |path| file_system.rename(path, File.join(kept_dir, File.basename(path))) }
+    kept_dir
+  end
+
+  # Delete every artifact of a given session, set aside or not.
   def cleanup_artifacts(session_id)
     artifacts_dir = artifacts_path_for(session_id)
     if file_system.directory?(artifacts_dir)
@@ -459,6 +497,13 @@ class CloneArtifactService
   end
 
   private
+
+  ARTIFACT_FILES = %w[bundle.pack working_tree.patch metadata.json].freeze
+  private_constant :ARTIFACT_FILES
+
+  def current_artifacts(artifacts_dir)
+    ARTIFACT_FILES.map { |name| File.join(artifacts_dir, name) }.select { |path| file_system.exists?(path) }
+  end
 
   # Was the clone deleted out from under us? The disk is the only honest answer,
   # so this asks the disk rather than reading the exception.
@@ -593,7 +638,9 @@ class CloneArtifactService
   # Fast-forwards when it can. When the branch has gained commits in the meantime there is
   # nothing to fast-forward to, so the session's own branch is checked out at the commit it
   # was archived on: the state it was in, which it can then rebase like any other branch.
-  def apply_bundle(bundle_path, clone_path, branch: nil)
+  # Not when that commit lacks the directory the session runs in (its agent root was added
+  # or renamed since): a session cannot start there.
+  def apply_bundle(bundle_path, clone_path, branch: nil, subdirectory: nil)
     # Verify bundle is valid
     _, _, verify_status = run_git("bundle", "verify", bundle_path, cwd: clone_path)
     unless SubprocessStatus.success?(verify_status)
@@ -615,9 +662,23 @@ class CloneArtifactService
       return true
     end
 
-    # `rev-parse --abbrev-ref HEAD` answers "HEAD" for a detached one.
-    target = branch.present? && branch != "HEAD" ? [ "-B", branch ] : [ "--detach" ]
-    _, checkout_stderr, checkout_status = run_git("checkout", *target, "FETCH_HEAD", cwd: clone_path)
+    if subdirectory.present?
+      _, _, tree_status = run_git("cat-file", "-e", "FETCH_HEAD:#{subdirectory}", cwd: clone_path)
+      unless SubprocessStatus.success?(tree_status)
+        @logger.warn("Not applying git bundle: its commit lacks the session's subdirectory", subdirectory: subdirectory)
+        return false
+      end
+    end
+
+    checkout_stderr = checkout_status = nil
+    # `rev-parse --abbrev-ref HEAD` answers "HEAD" for a detached one. A branch git will not
+    # create here (`main/x` beside `main`) still has its commits, so those come back detached.
+    targets = [ [ "--detach" ] ]
+    targets.unshift([ "-B", branch ]) if branch.present? && branch != "HEAD"
+    targets.each do |target|
+      _, checkout_stderr, checkout_status = run_git("checkout", *target, "FETCH_HEAD", cwd: clone_path)
+      break if SubprocessStatus.success?(checkout_status)
+    end
     if SubprocessStatus.success?(checkout_status)
       @logger.info("Applied git bundle by checking out the archived commit", branch: branch)
       true

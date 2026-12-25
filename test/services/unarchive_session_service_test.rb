@@ -1297,7 +1297,16 @@ class UnarchiveSessionServiceTest < ActiveSupport::TestCase
       result = unarchive_with_real_clone(clone_from(bare_path))
 
       assert result.success?, "a clone without the work is still better than no session"
-      assert File.exist?(bundle), "the only copy of the unpushed commits must not be deleted"
+      kept = Dir[File.join(File.dirname(bundle), "unrestored-*", "bundle.pack")]
+      assert_equal [ "truncated" ], kept.map { |path| File.binread(path) }, "the only copy must not be deleted"
+
+      # A later archive writes its own artifacts and a later unarchive applies only those.
+      preserve(clone_with_unpushed_commit(bare_path))
+      assert_empty @artifact_service.apply_artifacts(session_id: @session.id, clone_path: clone_from(bare_path)).unrestored
+      @artifact_service.discard_applied_artifacts(@session.id)
+      assert File.exist?(kept.first), "a later round must not take the kept copy with it"
+      @artifact_service.cleanup_artifacts(@session.id)
+      assert_not File.exist?(kept.first), "the reapers still delete it"
       assert @session.logs.where(level: "warning").any? { |log|
         log.content.include?("Not all of this session's unpushed work was restored") &&
           log.content.include?("the unpushed commits could not be applied")

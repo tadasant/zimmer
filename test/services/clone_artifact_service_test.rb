@@ -775,6 +775,20 @@ class CloneArtifactServiceTest < ActiveSupport::TestCase
     FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
   end
 
+  test "apply_artifacts stays off a commit that lacks the session's subdirectory" do
+    create_test_repo(unpushed_commits: true)
+    @service.create_artifacts(session_id: @session_id, clone_path: @repo_path)
+    push_from_another_clone("new_root.rb")
+    fresh_clone = create_fresh_clone
+
+    result = @service.apply_artifacts(session_id: @session_id, clone_path: fresh_clone, subdirectory: "new_root.rb")
+
+    assert_equal [ "the unpushed commits could not be applied" ], result.unrestored
+    assert File.exist?(File.join(fresh_clone, "new_root.rb"))
+  ensure
+    FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
+  end
+
   test "apply_artifacts names the work it could not restore" do
     create_test_repo(unpushed_commits: true)
     artifacts = @service.create_artifacts(session_id: @session_id, clone_path: @repo_path).artifacts_path
@@ -787,7 +801,7 @@ class CloneArtifactServiceTest < ActiveSupport::TestCase
     assert_equal [ "the unpushed commits could not be applied" ], result.unrestored
 
     File.write(File.join(artifacts, "metadata.json"), "{")
-    assert_equal [ "their description is missing or unreadable" ],
+    assert_equal [ "the preserved copy's metadata is missing or unreadable" ],
       @service.apply_artifacts(session_id: @session_id, clone_path: fresh_clone).unrestored
   ensure
     FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
