@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
 const scenario = JSON.parse(readFileSync(0, "utf8"))
-const did = { closed: [], commented: [], log: [], failures: [], asked: [] }
+const did = { closed: [], commented: [], log: [], failures: [], asked: [], listed: [] }
 
 const refuse = (status) => { throw Object.assign(new Error(`HTTP ${status}`), { status }) }
 const method = (name, run) => async (args) => {
@@ -15,7 +15,7 @@ const method = (name, run) => async (args) => {
 const github = {
   rest: {
     pulls: {
-      list: method("list", () => scenario.prs),
+      list: method("list", (args) => { did.listed.push(args); return scenario.prs }),
       update: method("update", ({ pull_number, state }) => { did.closed.push([pull_number, state]) }),
     },
     issues: {

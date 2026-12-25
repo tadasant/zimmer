@@ -21,7 +21,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   def step = workflow.dig("jobs", "close", "steps").sole
 
   def pr(number = 7, login: "a-stranger", association: "NONE", head: "a-stranger/zimmer", title: "A change")
-    { number: number, title: title, author_association: association, user: login && { login: login },
+    { number: number, title: title, author_association: association, user: login && { login: login, type: login.match?(/\[bot\]/i) ? "Bot" : "User" },
       head: { repo: head && { full_name: head } }, base: { repo: { full_name: REPO } } }
   end
 
@@ -54,7 +54,9 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
       assert_match(/\AHi @a-stranger, and thank you/, body)
       assert_includes body, "https://github.com/tadasant/zimmer/issues/new?template=bug_report.yml"
       assert_empty did["failures"]
+      assert_equal [ { "owner" => "tadasant", "repo" => "zimmer", "state" => "open", "per_page" => 100 } ], did["listed"]
     end
+    assert_equal 1, run_script(pr, permissions: { "a-stranger" => "none" })["closed"].size
   end
 
   test "a PR from a branch of this repository is left open, whoever its author seems to be" do
@@ -87,13 +89,15 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   end
 
   test "a bot list that cannot be read closes nothing and fails the run" do
-    [ "second-agent[bot]", '"second-agent[bot]"', "{}" ].each do |bots|
+    [ "second-agent[bot]", '"second-agent[bot]"', "{}", '["second-agent[bot] "]', '[{"login":"second-agent[bot]"}]' ].each do |bots|
       assert_not_empty assert_left_open(pr, bots: bots)["failures"], bots
     end
   end
 
   test "an answer it does not have leaves the PR open" do
-    assert_not_empty assert_left_open(pr, permissions: { "a-stranger" => 500 })["failures"]
+    [ 500, 403, 404 ].each do |status|
+      assert_not_empty assert_left_open(pr, permissions: { "a-stranger" => status })["failures"], status
+    end
     assert_left_open pr, permissions: { "a-stranger" => "something new" }
     assert_left_open [ pr(association: nil), pr(8, association: "SOMETHING_NEW"), pr(9, login: nil) ]
     assert_not_empty assert_left_open(pr, failing: { list: 502 })["failures"]
@@ -120,8 +124,12 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     assert_equal 1, run_script(pr, comments: { "7" => [ copied ] })["commented"].size
   end
 
-  test "it closes at most ten in a run" do
-    assert_equal 10, run_script((1..12).map { |number| pr(number) })["closed"].size
+  test "it closes at most ten in a run, not counting the ones that failed, and lists them all" do
+    prs = (1..12).map { |number| pr(number, login: "stranger-#{number}") }
+    did = run_script(prs, permissions: { "stranger-1" => 500 })
+    assert_equal (2..11).to_a, did["closed"].map(&:first)
+    assert_equal "12 open, 10 closed.", did["log"].last
+    assert_equal "12 open, 12 would be closed.", run_script(prs, close: false)["log"].last
   end
 
   test "listing closes nothing, and never prints a title" do

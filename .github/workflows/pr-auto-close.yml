@@ -50,17 +50,20 @@ jobs:
           CLOSE: ${{ github.event_name == 'schedule' || inputs.close }}
           AGENT_APP_BOT_LOGINS: ${{ vars.AGENT_APP_BOT_LOGINS }}
         with:
+          retries: 3
           script: |
             const { owner, repo } = context.repo;
             const close = process.env.CLOSE === 'true';
             const MARKER = '<!-- pr-auto-close -->';
             const MOST_PER_RUN = 10;
 
-            // A value that is not a JSON array stops the run: guessing could close an agent's PR.
+            // A value that is not an array of logins stops the run: guessing could close an agent's PR.
             const listed = JSON.parse(process.env.AGENT_APP_BOT_LOGINS || '[]');
-            if (!Array.isArray(listed)) throw new Error('AGENT_APP_BOT_LOGINS is not a JSON array');
+            if (!Array.isArray(listed) || !listed.every((login) => typeof login === 'string' && login === login.trim())) {
+              throw new Error('AGENT_APP_BOT_LOGINS is not a JSON array of logins');
+            }
             const exempt = ['dependabot[bot]', 'tadasant-zimmer-agent[bot]', ...listed]
-              .map((login) => String(login).toLowerCase());
+              .map((login) => login.toLowerCase());
 
             const outsider = async (pr) => {
               // A deleted fork leaves no head repository. A deleted account leaves no user.
@@ -71,7 +74,7 @@ jobs:
                 const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username: pr.user.login });
                 return ['read', 'none'].includes(data.permission);
               } catch (error) {
-                if (error.status === 404) return true; // Not a user account, so not a collaborator.
+                if (error.status === 404 && pr.user.type === 'Bot') return true; // Not a user, so not a collaborator.
                 throw error;
               }
             };
@@ -101,7 +104,7 @@ jobs:
             const open = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
             let done = 0;
             for (const pr of open) {
-              if (done === MOST_PER_RUN) {
+              if (close && done === MOST_PER_RUN) {
                 core.warning(`Stopped at ${MOST_PER_RUN}; the next run takes the rest.`);
                 break;
               }
@@ -109,16 +112,19 @@ jobs:
                 if (!(await outsider(pr))) continue;
                 // Logins and associations come from GitHub's own fixed alphabets. Titles are never printed.
                 core.info(`${close ? 'Closing' : 'Would close'} #${pr.number} by ${pr.user.login} (${pr.author_association})`);
-                done += 1;
-                if (!close) continue;
+                if (!close) {
+                  done += 1;
+                  continue;
+                }
                 // One comment per PR, even if closing it failed last time or somebody reopened it.
                 const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
                 if (!comments.some((c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(MARKER))) {
                   await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: farewell(pr.user.login) });
                 }
                 await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+                done += 1;
               } catch (error) {
                 core.setFailed(`#${pr.number} was left open: ${error.message}`);
               }
             }
-            core.info(`${open.length} open, ${done} ${close ? 'from outsiders' : 'would be closed'}.`);
+            core.info(`${open.length} open, ${done} ${close ? 'closed' : 'would be closed'}.`);
