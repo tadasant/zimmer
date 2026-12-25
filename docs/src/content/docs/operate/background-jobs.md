@@ -1353,6 +1353,12 @@ mergeability after a push and a REST read straight after the push returns `null`
 gets `null` is stamped so the next one comes on the polled two-minute cadence. A repository-wide
 `ci` signal counts only for a PR whose recorded CI is `pending` or not recorded yet.
 
+A read the [rate-limit breaker](/sessions/triggers/#rate-limit-budget) refused is not a read, in either mode. The pass
+does not stamp the status or comment gate when the breaker held the budget that gate reads on, so a
+signal stays pending and an idle session does not wait a full interval after the budget is back. The
+status gate retries on every tick, which sends nothing while the breaker holds. The comment gate is
+not due until its budget is back. A read that failed for any other reason is stamped as usual.
+
 A session tracking a PR with no recorded status yet keeps the polled cadence until one is recorded.
 The merge announcement needs the PR seen `open` first, and a PR tracked after its `opened` delivery
 has no signal coming that would read it before it merges.

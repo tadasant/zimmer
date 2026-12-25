@@ -257,6 +257,19 @@ module GithubRateLimit
     nil
   end
 
+  # Whether a breaker is holding this call's budget, counting the whole reopening spread,
+  # so two questions in a row get one answer. .refusal_for draws its own moment per call.
+  def held?(command, env: {})
+    resource = resource_for(command)
+    return false unless resource
+
+    hold = read_hold(credential_for(env), resource)
+    !hold.nil? && (hold[:reset_at] + hold[:spread]).future?
+  rescue => e
+    Rails.logger.warn "[GithubRateLimit] Could not read the rate-limit breaker (#{e.class}: #{e.message})"
+    false
+  end
+
   # What GithubCli asks before sending a call: .refusal_for, and, for a search sent outside
   # .on_poller_budget, a charge against the non-poller share (.charge_search_share).
   def admit(command, env: {})

@@ -71,6 +71,11 @@ module Github
     COMMENT_BACKOFF_KEY = "github_comment_poller"
     COMMENT_INTERVAL_SECONDS = 30
 
+    # One call of each kind the pass makes, to ask GithubRateLimit whether the budget it
+    # spends is held: PR status and CI are GraphQL, comments are REST.
+    STATUS_READ_COMMAND = %w[gh pr view].freeze
+    COMMENT_READ_COMMAND = %w[gh api repos].freeze
+
     # Ceiling on the backed-off interval for a session that still holds a PR
     # Zimmer has not seen reach a terminal state.
     #
@@ -160,7 +165,12 @@ module Github
 
       deferred = webhook && deferred_comments?(session, refs)
 
-      unless due?(session, ceiling, webhook ? reading : nil, stamps, suspicion, deferred)
+      # While the rate-limit breaker holds the budget comments are read on, that gate is not
+      # due: every read would be refused unsent, and a pass run for it would only spend the
+      # other budget.
+      comments_held = refs.any? && refs.all? { |ref| rate_limited?(ref, COMMENT_READ_COMMAND) }
+
+      unless due?(session, ceiling, webhook ? reading : nil, stamps, suspicion, deferred, comments_held)
         reason = webhook ? "no new webhook signal, fallback not due" : "PollBackoff: stale user activity"
         Rails.logger.info "[Github::PrPollPass] Skipping session #{session.id} (#{reason})"
         return
@@ -168,7 +178,7 @@ module Github
 
       snapshots = refs.to_h { |ref| [ ref.url, PrSnapshot.fetch(ref) ] }
 
-      stamped_keys = [ POLL_BACKOFF_KEY ]
+      stamped_keys = []
 
       # PR status first: it is the cheapest of the three and it carries the fleet's
       # archive signal, so nothing slower gets to run in front of it.
@@ -209,20 +219,29 @@ module Github
         stamped_keys << MERGE_CONFLICT_BACKOFF_KEY unless merge_conflict_retry
       end
 
-      comments_due = PollBackoff.should_poll?(
-        session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS,
-        min_interval: webhook ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
-      ) || (webhook && reading.comments_pending?(stamps[:comments])) ||
-        (deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS))
+      comments_due = !comments_held && (
+        PollBackoff.should_poll?(
+          session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS,
+          min_interval: webhook ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
+        ) || (webhook && reading.comments_pending?(stamps[:comments])) ||
+          (deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS))
+      )
 
       if comments_due
-        stamped_keys << COMMENT_BACKOFF_KEY
         run_evaluator(session, "CommentEvaluator") do
           CommentEvaluator.new.evaluate(session, refs, snapshots)
         end
       end
 
-      PollBackoff.record_poll!(session, job_key: stamped_keys, at: started_at)
+      # A gate is stamped only if GitHub could be asked. Stamping one whose calls the
+      # rate-limit breaker refused would mark a webhook signal as handled unread, and leave
+      # an idle session waiting a full interval after the budget is back. Asked after the
+      # evaluators, so a breaker that tripped during the pass counts. Any other failed read
+      # is still stamped, or a deleted PR would be polled on every tick.
+      stamped_keys.unshift(POLL_BACKOFF_KEY) unless refs.any? { |ref| rate_limited?(ref, STATUS_READ_COMMAND) }
+      stamped_keys << COMMENT_BACKOFF_KEY if comments_due && refs.none? { |ref| rate_limited?(ref, COMMENT_READ_COMMAND) }
+
+      PollBackoff.record_poll!(session, job_key: stamped_keys, at: started_at) if stamped_keys.any?
       if merge_conflict_retry
         PollBackoff.record_poll!(
           session, job_key: MERGE_CONFLICT_BACKOFF_KEY,
@@ -241,13 +260,14 @@ module Github
     # PrWebhookIngest::FALLBACK_POLL_INTERVAL — unless a conflict suspicion is fresh, whose
     # confirming reading keeps its two-minute ceiling. A comment CommentEvaluator deferred
     # (+deferred+) is re-read on the comment gate's polled cadence until it settles. Without a
-    # reading, the curve as it always was.
-    def due?(session, ceiling, reading, stamps, suspicion, deferred)
+    # reading, the curve as it always was. Neither comment condition counts while the budget
+    # comments are read on is held (+comments_held+).
+    def due?(session, ceiling, reading, stamps, suspicion, deferred, comments_held)
       if reading
         return true if reading.status_pending?(stamps[:status]) ||
-                       reading.comments_pending?(stamps[:comments]) ||
+                       (!comments_held && reading.comments_pending?(stamps[:comments])) ||
                        reading.merge_conflict_pending?(stamps[:merge_conflict])
-        return true if deferred && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS)
+        return true if deferred && !comments_held && PollBackoff.should_poll?(session, job_key: COMMENT_BACKOFF_KEY, base_interval: COMMENT_INTERVAL_SECONDS)
       end
 
       PollBackoff.should_poll?(
@@ -257,6 +277,11 @@ module Github
         max_interval: ceiling,
         min_interval: reading && !suspicion ? PrWebhookIngest::FALLBACK_POLL_INTERVAL : nil
       )
+    end
+
+    # Whether the rate-limit breaker is refusing `command`'s calls for this PR's owner.
+    def rate_limited?(ref, command)
+      GithubRateLimit.held?(command, env: GithubTokens.env_for(ref.owner))
     end
 
     # The backoff ceiling to hand PollBackoff for this session, or nil to let the

@@ -734,7 +734,94 @@ class Github::PrPollPassTest < ActiveSupport::TestCase
     end
   end
 
+  # ---- a read the rate-limit breaker refused is not a read ----
+
+  test "a pass whose reads the rate-limit breaker refused stamps neither gate" do
+    idle_session_with_stamps(2.days.ago)
+    isolate
+    before = stamps
+
+    with_memory_cache do
+      hold("graphql")
+      hold("core")
+      Github::PrPollPass.new.run
+    end
+
+    keys = [ Github::PrPollPass::POLL_BACKOFF_KEY, Github::PrPollPass::COMMENT_BACKOFF_KEY ]
+    assert_equal before.slice(*keys), stamps.slice(*keys)
+  end
+
+  test "comments are not asked for while only their budget is held, and are due once it is back" do
+    idle_session_with_stamps(2.days.ago)
+    isolate
+    before = stamps
+
+    with_memory_cache do
+      hold("core")
+      Github::CommentEvaluator.any_instance.expects(:evaluate).never
+      Github::PrPollPass.new.run
+      assert_not_equal before[Github::PrPollPass::POLL_BACKOFF_KEY], stamps[Github::PrPollPass::POLL_BACKOFF_KEY]
+      assert_equal before[Github::PrPollPass::COMMENT_BACKOFF_KEY], stamps[Github::PrPollPass::COMMENT_BACKOFF_KEY]
+      Github::CommentEvaluator.any_instance.unstub(:evaluate)
+
+      travel 40.minutes do
+        Github::CommentEvaluator.any_instance.expects(:evaluate).once
+        Github::PrPollPass.new.run
+      end
+    end
+  end
+
+  test "a breaker that trips while comments are being read leaves the comment gate unstamped" do
+    idle_session_with_stamps(2.days.ago)
+    isolate
+    before = stamps
+
+    with_memory_cache do
+      Github::CommentEvaluator.any_instance.stubs(:evaluate).with { hold("core") || true }
+      Github::PrPollPass.new.run
+    end
+
+    assert_equal before[Github::PrPollPass::COMMENT_BACKOFF_KEY], stamps[Github::PrPollPass::COMMENT_BACKOFF_KEY]
+  end
+
+  test "a read that failed for any other reason is still stamped" do
+    idle_session_with_stamps(2.days.ago)
+    isolate
+    before = stamps
+
+    with_memory_cache do
+      Github::PrSnapshot.stubs(:fetch).returns(nil)
+      Github::PrPollPass.new.run
+    end
+
+    keys = [ Github::PrPollPass::POLL_BACKOFF_KEY, Github::PrPollPass::COMMENT_BACKOFF_KEY ]
+    keys.each { |key| assert_not_equal before[key], stamps[key] }
+  end
+
   private
+
+  # Idle past a day, so both gates ride an interval rather than running on every tick.
+  def idle_session_with_stamps(at)
+    active_session_tracking(PR_URL, stamps: all_stamps(at), activity_age: 30.hours)
+    stub_gh(pr_view: { state: "OPEN", mergeable: "MERGEABLE" }, pr_checks: [], comments: [])
+  end
+
+  def stamps
+    @session_with_pr.reload.custom_metadata["poller_last_polled_at"]
+  end
+
+  # The test cache is a null store, and the breaker lives in the cache.
+  def with_memory_cache
+    saved = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    yield
+  ensure
+    Rails.cache = saved
+  end
+
+  def hold(resource)
+    GithubRateLimit.trip(GithubRateLimit.credential_for(GithubTokens.env_for("owner")), resource, 20.minutes.from_now)
+  end
 
   def goal_session_with_pr(goal)
     active_session_tracking(PR_URL)
