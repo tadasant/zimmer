@@ -85,7 +85,7 @@ final class InteractionUITests: XCTestCase {
     private func launch(_ session: Int) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture", "-ZimmerFixtureOpenSession", String(session)]
-        app.launch()
+        launchApp(app)
         return app
     }
 

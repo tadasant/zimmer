@@ -83,7 +83,7 @@ final class SessionExtrasUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture", "-ZimmerFixtureOpenSession", "1042"]
-        app.launch()
+        launchApp(app)
         return app
     }
 

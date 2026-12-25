@@ -116,7 +116,7 @@ final class QuickRouterKeyboardUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"]
-        app.launch()
+        launchApp(app)
         return app
     }
 }

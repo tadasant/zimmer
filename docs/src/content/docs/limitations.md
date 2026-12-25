@@ -400,6 +400,24 @@ query, unless the picture was the test's last step. Why the simulator stalled is
 `test/config/ios_ui_test_screenshots_test.rb` fails on a UI test that takes a picture any other way.
 The photographs of key screens in the `photos` shard are taken by `simctl` and do not go through this.
 
+### An iOS UI test waits for an app whose launch was slow to be acknowledged
+
+XCTest asks `xcodebuild`, on the Mac, to launch the app, and fails the test if the request is not
+acknowledged in 60 seconds: `Timed out while launching application via Xcode.` `xcodebuild` acknowledges
+it before it installs or starts the app, so nothing the app does can cause that failure. In
+[run 51761694426, attempt 1](https://github.com/tadasant/zimmer/actions/runs/51761694426/attempts/1) (the CarPlay
+drill) the acknowledgement took 60.8 seconds, and `xcodebuild` launched the app 17 seconds after XCTest had
+given up. In the green runs of the same week it took a few seconds at most as a rule, and 25 at worst. Why it was
+slow is not known: the Mac's load average was 390 on three cores, and `xcodebuild` had just failed to
+look up its debugger's version, which it does on every launch, with or without a debugger in the scheme.
+
+So every UI test launches the app through `launchApp` in `ios/App/ZimmerUITests/Launch.swift`. After that one
+failure it gives the app 90 seconds to arrive, and fails the test if it does not. Any other failure to launch
+fails the test. An app that crashes or hangs as it starts still fails, at the test's next look at it. A test
+that met this shows an expected failure in its result. The wait has been forced by freezing `xcodebuild` for
+75 seconds at a launch, and the CarPlay drill ran to its end after one.
+`test/config/ios_ui_test_launches_test.rb` fails on a UI test that launches the app any other way.
+
 ### The iOS UI tests run on an overloaded Mac, and waiting does not help
 
 GitHub's `macos-26` runner has three cores, and a booted simulator keeps it overloaded for the whole

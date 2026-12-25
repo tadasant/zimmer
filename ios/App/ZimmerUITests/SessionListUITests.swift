@@ -88,7 +88,7 @@ final class SessionListUITests: XCTestCase {
     private func launch(signedOut: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + (signedOut ? ["-ZimmerFixtureSignedOut"] : [])
-        app.launch()
+        launchApp(app)
         return app
     }
 }

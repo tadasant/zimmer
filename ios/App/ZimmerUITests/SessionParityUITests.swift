@@ -110,7 +110,7 @@ final class SessionParityUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"]
-        app.launch()
+        launchApp(app)
         return app
     }
 
@@ -290,7 +290,7 @@ final class BoardViewUITests: XCTestCase {
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + arguments
-        app.launch()
+        launchApp(app)
         return app
     }
 
@@ -448,7 +448,7 @@ final class RankedUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture", "-ZimmerFixtureFilter", "active", "-ZimmerFixtureView", "ranked"]
-        app.launch()
+        launchApp(app)
         return app
     }
 }

@@ -165,7 +165,7 @@ final class SessionSectionsUITests: XCTestCase {
     private func launch(_ arguments: [String] = ["-ZimmerFixtureLongTranscript", "-ZimmerFixtureOpenSession", "1044"]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ZimmerFixture"] + arguments
-        app.launch()
+        launchApp(app)
         return app
     }
 
