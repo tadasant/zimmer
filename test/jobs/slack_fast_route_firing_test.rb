@@ -17,6 +17,7 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     configure_condition("channel_id" => CHANNEL, "event_type" => "bot_mention", "allowed_user_ids" => [ "U_ALICE" ])
     AgentRootsConfig.stubs(:router_root_name).returns(@trigger.agent_root_name)
     @worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    stub_thread
   end
 
   teardown { teardown_slack_webhook }
@@ -192,6 +193,23 @@ class SlackFastRouteFiringTest < ActiveJob::TestCase
     SlackService.stubs(:get_message).raises(SlackService::SlackError.new("channel_not_found"))
     SlackFastRouteDecisionJob.perform_now(SlackFastRouteDecision.sole.id)
     assert_equal "unreadable", SlackFastRouteDecision.sole.outcome
+    assert_empty requests
+  end
+
+  test "shadow: a thread that cannot be read is unreadable, and one Slack is briefly unable to give is asked for again" do
+    fast_route("shadow")
+    requests = stub_fast_model(answer: { session_id: @worker.id, confidence: 0.9 })
+    SlackService.stubs(:get_message).returns(Slack::Messages::Message.new("ts" => "1799100100.000200", "user" => "U_ALICE", "text" => "hi"))
+    reply
+    decision = SlackFastRouteDecision.sole
+
+    SlackService.stubs(:get_thread_until).raises(SlackService::TransientError.new("ratelimited"))
+    assert_enqueued_with(job: SlackFastRouteDecisionJob) { SlackFastRouteDecisionJob.perform_now(decision.id) }
+    assert_equal "pending", decision.reload.outcome
+
+    SlackService.stubs(:get_thread_until).raises(SlackService::ApiError.new("too long", code: "thread_too_long"))
+    SlackFastRouteDecisionJob.perform_now(decision.id)
+    assert_equal "unreadable", decision.reload.outcome
     assert_empty requests
   end
 

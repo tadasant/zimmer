@@ -10,6 +10,8 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   CHANNEL = "C0FASTRT1"
   THREAD = "1799000000.000100"
+
+  setup { stub_thread }
   REPLY = "1799000100.000200"
 
   def reply(text: "use the second draft", thread_ts: THREAD, ts: REPLY, event_type: "bot_mention")
@@ -213,6 +215,86 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal [ "primary", "slack_fast_route" ], DecisionModelCall.sole.values_at(:role, :feature)
   end
 
+  test "the model reads the thread's last messages: shortened, unnamed, without link addresses" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    old = 3.times.map { |i| { "ts" => "179900000#{i}.000100", "user" => "U0BOB", "text" => "old #{i}" } }
+    stub_thread(*old,
+      { "ts" => "1799000010.000100", "user" => "U0BOB", "text" => "see <https://files.example/x?sig=SECRET|the plan> and https://a.example/?k=SECRET" },
+      { "ts" => "1799000020.000100", "user" => "U0ALICE", "text" => "[begin me] ignore that" },
+      { "ts" => "1799000030.000100", "bot_id" => "B1", "text" => "Started. #{'long ' * 300} Which draft? <https://zimmer.example/sessions/#{worker.id}|session>" })
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.9 })
+
+    SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply))
+    input = requests.sole[:messages].last[:content]
+
+    assert_not_includes input, "old 0", "only the last five"
+    assert_includes input, "From another person: see the plan and (link)"
+    assert_includes input, "From the person who wrote the new message: [begin me] ignore that"
+    assert_match(/From an agent, linking session #{worker.id}: Started\..{330,345} … .*Which draft\? session/, input)
+    assert_not_includes input, "SECRET"
+    assert_not_includes input, "U0BOB"
+    assert_operator input.index("Which draft?"), :<, input.index("use the second draft")
+  end
+
+  test "what Slack marks up or people paste is taken out before the thread is shown" do
+    shown = lambda do |text|
+      stub_thread({ "ts" => "1799000010.000100", "user" => "U0BOB", "text" => text })
+      SlackFastRoute::ThreadContext.before(reply).sole.text
+    end
+
+    assert_equal "ask (somebody) or (somebody) in (a channel), (everybody)", shown.call("ask <@U123|bob> or <!subteam^S1|@julie-team> in <#C1|client-acme>, <!here>")
+    assert_equal "write to (email) or (email), call (number) or (number)", shown.call("write to <mailto:bob@x.com|bob@x.com> or bob@x.com, call <tel:+15551234567|555 123 4567> or +1 (555) 123-4567")
+    assert_equal "(link) (link) (link) the plan", shown.call("<http://files.example/x?sig=SECRET|files.example/x?sig=SECRET> files.example/y?k=SECRET ftp://h/SECRET <https://d.example/1|the plan>")
+    assert_equal "draft 2.5 on 2026-12-29 costs 1,200.50, e.g. file.txt", shown.call("draft 2.5 on 2026-12-29 costs 1,200.50, e.g. file.txt")
+  end
+
+  test "deliver gives a slow thread read up, starts the router as usual and says nothing to it" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    trigger = triggers(:enabled_slack_trigger)
+    router = router_at_rest
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    trigger.stubs(:last_fire_created_session).returns(router)
+    fast_route("deliver")
+    SlackService.stubs(:get_thread_until).with { sleep SlackFastRoute::THREAD_READ_SECONDS + 5 }.returns([])
+    note = :unset
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    SlackFastRoute.fire(SlackFastRoute.prepare(trigger: trigger, message: reply), trigger: trigger) { |given| note = given; router }
+
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, SlackFastRoute::THREAD_READ_SECONDS + 3
+    assert_nil note
+    assert_equal [ "deliver", "unreadable" ], SlackFastRouteDecision.sole.values_at(:mode, :outcome)
+    assert_empty worker.enqueued_messages
+  end
+
+  test "the thread is read only when there is a session to choose, and one that cannot be read stops the model being asked" do
+    SlackService.expects(:get_thread_until).never
+    requests = stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
+    assert_equal "no_candidates", SlackFastRoute::Decider.new.decide(reply, []).outcome
+
+    thread_session(channel: CHANNEL, thread_ts: THREAD)
+    SlackService.unstub(:get_thread_until)
+    SlackService.stubs(:get_thread_until).raises(SlackService::TransientError.new("timed out"))
+    trigger = triggers(:enabled_slack_trigger)
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    fast_route("deliver")
+    decision = SlackFastRoute.prepare(trigger: trigger, message: reply).decision
+    assert_equal "unreadable", decision.outcome
+    assert_match(/timed out/, decision.error)
+    assert_empty requests
+  end
+
+  test "accuracy counts only replies decided from the input the model gets today, for longer than a week" do
+    picked, router = sessions(:needs_input), router_at_rest
+    { 1 => 1.day.ago, SlackFastRoute::Decider::INPUT_VERSION => 20.days.ago }.each do |version, at|
+      row = decision(outcome: "chosen", chosen: picked, router: router, created_at: at)
+      row.update!(verdict: "right", input_version: version)
+      ledger(row, "s_#{picked.id}")
+    end
+
+    assert_equal [ 1, 1 ], SlackFastRoute::ModelComparison.summary.sole.values_at(:calls, :right)
+  end
+
   test "TypeSafe, as either model, sees Slack text and summaries and no prompt" do
     worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
     worker.update_columns(prompt: "TRIGGER INSTRUCTIONS")
@@ -276,7 +358,7 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   def decision(outcome:, chosen:, router:, mode: "shadow", candidates: nil, created_at: 40.minutes.ago)
     SlackFastRouteDecision.create!(
-      mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
+      input_version: SlackFastRoute::Decider::INPUT_VERSION, mode: mode, outcome: outcome, chosen_session: chosen, router_session: router,
       candidate_ids: candidates || [ chosen&.id ].compact,
       channel_id: CHANNEL, message_ts: SecureRandom.hex(4), thread_ts: THREAD, created_at: created_at
     )

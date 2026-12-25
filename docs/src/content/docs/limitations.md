@@ -10792,7 +10792,7 @@ has run. Other edges:
   replaced by a new one with different servers, does not count as a miss. A server added for
   a later, unrelated request does. Nor can it tell that a server the router attached went unused.
 - **Removing a challenger leaves the model it was compared with unscored.** That model still counts only in
-  pairs until its last compared call leaves the window: 7 days for the fast route, 30 for MCP server prediction.
+  pairs until its last compared call leaves the window: 60 days for the fast route, 30 for MCP server prediction.
 - **The comparison needs shadow.** Delivered messages are not scored for a challenger, because the router
   was told the first model's pick before judging it.
 

@@ -398,6 +398,7 @@ module Mcp
             "Verdicts: #{counts.call(route[:passive][:verdicts])}#{finished_choices(route[:passive])}." ]
         end
         model = route[:model] ? " Model: `#{route[:model]}`#{", challenger `#{route[:challenger]}`" if route[:challenger]}." : ""
+        models.unshift("  - by model since #{route[:measured_since].utc.strftime('%Y-%m-%d %H:%M UTC')}, when what it reads last changed:") if route[:measured_since] && models.any?
         [
           "- **Slack fast route:** #{route[:status].message}#{model} Outcomes: #{counts.call(route[:outcomes])}. " \
           "Verdicts: #{counts.call(route[:verdicts])}#{finished_choices(route)}#{latency}.",

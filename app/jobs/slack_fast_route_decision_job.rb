@@ -22,7 +22,7 @@ class SlackFastRouteDecisionJob < ApplicationJob
   # a reply the measurement loses.
   retry_on SlackService::TransientError, wait: :polynomially_longer, attempts: 6 do |job, error|
     SlackFastRouteDecision.where(id: job.arguments.first, outcome: "pending")
-      .update_all(outcome: "unreadable", error: "#{UNREADABLE}: #{error.message}".truncate(500), updated_at: Time.current)
+      .update_all(outcome: "unreadable", error: "Slack could not be read: #{error.message}".truncate(500), updated_at: Time.current)
   end
 
   def perform(decision_id)
@@ -40,6 +40,10 @@ class SlackFastRouteDecisionJob < ApplicationJob
     decision.update!(
       SlackFastRoute.decision_attributes(choice).merge(outcome: choice.outcome)
     )
+  rescue SlackService::TransientError
+    raise
+  rescue SlackService::SlackError => e
+    decision.update!(outcome: "unreadable", error: "the thread could not be read: #{e.message}".truncate(500))
   end
 
   private

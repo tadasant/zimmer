@@ -51,6 +51,8 @@ module SlackFastRoute
   # the `slack_fast_route` decision-model feature; Settings → Decision models can set a floor per model.
   CONFIDENCE_FLOOR = 0.8
 
+  THREAD_READ_SECONDS = 3
+
   # The kinds of Slack fire the fast route may deliver: a message addressed to Zimmer.
   ADDRESSED_EVENT_TYPES = %w[bot_mention dm_message].freeze
 
@@ -124,12 +126,21 @@ module SlackFastRoute
     return nil if current.nil? || !applies?(trigger, message)
     return Prepared.new(mode: "shadow", trigger: trigger, message: message, decision: nil) if current == "shadow"
 
-    decision = Decider.new.decide(message, Candidates.for(message))
+    decision = decide_now(message)
     Prepared.new(mode: "deliver", trigger: trigger, message: message, decision: decision)
   rescue StandardError => e
     Rails.logger.warn "[SlackFastRoute] Could not prepare a route for #{message&.channel_id}/#{message&.ts}: #{e.class}: #{e.message}"
     ErrorReporter.report_exception(e, level: :warning, context: { title: "Slack fast route could not decide", source: "SlackFastRoute" })
     nil
+  end
+
+  # The router is waiting, so the thread gets one short read. Without it the model is not asked, and the
+  # router handles the message: shadow measured the model with the thread in front of it.
+  def decide_now(message)
+    thread = -> { Timeout.timeout(THREAD_READ_SECONDS, SlackService::TransientError) { ThreadContext.before(message) } }
+    Decider.new.decide(message, Candidates.for(message), thread: thread)
+  rescue SlackService::SlackError => e
+    Decider.unreadable(e)
   end
 
   # Inside the fire's transaction. Yields the note to append to the router's prompt (nil unless the
@@ -239,6 +250,9 @@ module SlackFastRoute
   def decision_attributes(choice)
     {
       chosen_session_id: choice.session_id,
+      # Written with the answer, not with the pending row: a worker still on the previous release may be
+      # the one that answers it.
+      input_version: Decider::INPUT_VERSION,
       candidate_ids: choice.candidate_ids,
       finished_ids: choice.finished_ids,
       confidence: choice.confidence,

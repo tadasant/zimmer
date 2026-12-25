@@ -418,6 +418,26 @@ class SlackService
       end
     end
 
+    # A thread's messages before one of them, the parent included, oldest first.
+    # @param before [String] the ts to stop at, itself left out
+    # @param pages [Integer] how many pages of 200 to read
+    # @raise [ApiError] when the thread is longer than that, rather than return only its beginning
+    def get_thread_until(channel_id, thread_ts, before:, pages:)
+      with_error_handling do
+        messages = []
+        cursor = nil
+        pages.times do
+          response = client.conversations_replies(channel: channel_id, ts: thread_ts, latest: before, limit: 200, cursor: cursor)
+          messages.concat(response.messages || [])
+          cursor = response.response_metadata&.next_cursor.presence
+          break if cursor.nil?
+        end
+        raise ApiError.new("The thread is longer than #{pages} pages", code: "thread_too_long") if cursor
+
+        messages.select { |message| message.ts.to_r < before.to_r }.uniq(&:ts).sort_by { |message| message.ts.to_r }
+      end
+    end
+
     # Get a permalink to a message
     # @param channel_id [String] the channel ID
     # @param message_ts [String] the message timestamp
