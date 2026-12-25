@@ -51,7 +51,7 @@ the fast route has only that power:
 
 Anything else falls through to the router, unchanged.
 
-## What the model sees, and why gathering it is free
+## What the model sees
 
 The candidates are the live sessions, and [lately finished ones](#finished-sessions), whose metadata names
 the thread. Routers record
@@ -70,10 +70,17 @@ For each candidate the model reads what Zimmer already keeps on the session as i
 TypeSafe gets less: no prompts, and only messages that came from Slack. See
 [Decision models](/sessions/decision-models/#providers).
 
-Then it reads the new message and who wrote it. The candidates' text and the message each sit inside
-marked blocks it is told are data, not instructions. Nothing is fetched from Slack or generated at
-message time: the read is a few queries over the thread's sessions (a handful of rows) plus the latest human
-message for each candidate, so the model call is the only real cost.
+Then it reads the thread's last five messages before the new one, because many replies only make sense
+after what they answer. Each is cut to about 600 characters, keeping its start and end. Link addresses are
+removed and other people are not named. An agent's message is labelled with the session it links.
+
+Last comes the new message and who wrote it. The candidates' text, the thread and the message each sit
+inside marked blocks the model is told are data, not instructions.
+
+The thread is read from Slack only when there is a session to choose from. If it cannot be read, the model is
+not asked and the outcome is `unreadable`: without the thread it would be answering a different question from
+the one shadow measured. Shadow tries again when Slack is briefly down. Deliver gives the read 3 seconds, then
+leaves the message to the router.
 
 Every reply in a thread starts a router stamped with the thread, so a busy thread has several live
 routers at once. Only the thread's owner is offered: the router its root message started, or failing
@@ -170,7 +177,7 @@ confidence, how long the model took, and the outcome.
 | `model_unavailable` | The model could not be asked or did not answer |
 | `target_unavailable` | The chosen session stopped taking follow-ups, or another fire already delivered the message |
 | `pending` | Shadow mode: the decision job has not run yet |
-| `unreadable` | Shadow mode: the message could not be read, from the router's record of it or from Slack, so the model was not asked |
+| `unreadable` | The message (shadow mode) or its thread (either mode) could not be read from Slack, so the model was not asked |
 
 Then each pick gets a verdict:
 
@@ -197,6 +204,9 @@ Then each pick gets a verdict:
 wrong, and the model's median answer time. `get_system_health` and `GET /api/v1/health` carry the same
 section (`slack_fast_route_health`).
 
+The table by model covers replies since what the model reads last changed, up to 60 days, because an older
+verdict says nothing about the input it gets now. The counts above it cover the last week.
+
 With a [challenger](/sessions/decision-models/#challengers) set, the card also scores each model on the same
 shadow messages. A pick counts as right when it is the session the message belonged in, or another session
 the router sent it to. The percentage covers picks only, because a pick is what deliver would act on. When a
@@ -213,7 +223,7 @@ model only sees what Slack itself returned, never the event payload's text.
 
 In shadow mode the decision runs in `SlackFastRouteDecisionJob` on the `inference` queue after the
 router has started, so shadow adds nothing to the router's start. In deliver mode it runs before the
-router starts, so the router starts later by however long the model takes, at most 8 seconds. The
+router starts, so the router starts later by however long the thread read and the model take, at most 11 seconds. The
 session it delivers to has the message as soon as the fire commits, rather than after a router has
 read the thread. How long that takes in practice has not been measured yet; the health card's median
 model time is the number to watch.

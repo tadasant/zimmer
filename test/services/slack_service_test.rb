@@ -964,4 +964,16 @@ class SlackServiceTest < ActiveSupport::TestCase
     end
     assert_equal "message_not_found", error.code
   end
+
+  test "get_thread_until returns the messages before one, across pages, and refuses a thread too long to reach the end of" do
+    page = ->(ts, cursor) { OpenStruct.new(messages: ts.map { |t| OpenStruct.new(ts: t) }, response_metadata: OpenStruct.new(next_cursor: cursor)) }
+    mock_client = mock
+    SlackService.stubs(:client).returns(mock_client)
+    mock_client.stubs(:conversations_replies).with { |args| args[:cursor].nil? && args[:latest] == "9.0" }.returns(page.(%w[1.0 2.0], "next"))
+    mock_client.stubs(:conversations_replies).with { |args| args[:cursor] == "next" }.returns(page.(%w[1.0 3.0 9.0], ""))
+
+    assert_equal %w[1.0 2.0 3.0], SlackService.get_thread_until("C1", "1.0", before: "9.0", pages: 2).map(&:ts)
+    error = assert_raises(SlackService::ApiError) { SlackService.get_thread_until("C1", "1.0", before: "9.0", pages: 1) }
+    assert_equal "thread_too_long", error.code
+  end
 end

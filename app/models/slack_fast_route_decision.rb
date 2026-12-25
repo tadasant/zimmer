@@ -25,8 +25,8 @@ class SlackFastRouteDecision < ApplicationRecord
   # model_unavailable   the model could not be asked (no key) or did not answer in time
   # target_unavailable  deliver mode: the chosen session stopped taking follow-ups, or the message
   #                     was already delivered by another fire
-  # unreadable          shadow mode: the message could not be read, from the router's record of it or
-  #                     from Slack, so the model was not asked
+  # unreadable          the message (shadow mode) or its thread (either mode) could not be read from
+  #                     Slack, so the model was not asked
   OUTCOMES = %w[pending delivered chosen chosen_finished abstained no_candidates model_unavailable target_unavailable unreadable].freeze
 
   # right       the choice was where the message belonged
@@ -37,6 +37,9 @@ class SlackFastRouteDecision < ApplicationRecord
   # abstain_missed the model abstained but the router sent the message to a session in the thread
   VERDICTS = %w[right wrong unchecked no_route abstain_ok abstain_missed].freeze
   VERDICT_SOURCES = %w[router scorer human].freeze
+
+  # The database default is 1, which is what a row written without knowing about versions is.
+  attribute :input_version, default: -> { SlackFastRoute::Decider::INPUT_VERSION }
 
   belongs_to :trigger, optional: true
   belongs_to :router_session, class_name: "Session", optional: true

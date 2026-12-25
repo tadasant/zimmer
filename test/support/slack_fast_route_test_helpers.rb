@@ -40,6 +40,11 @@ module SlackFastRouteTestHelpers
     requests
   end
 
+  # What Slack returns for the thread before a reply: nothing, unless a test says otherwise.
+  def stub_thread(*messages)
+    SlackService.stubs(:get_thread_until).returns(messages.map { |fields| Slack::Messages::Message.new(fields) })
+  end
+
   # The model's answer as the decision-model schema asks for it ({route, route_confidence}), from the
   # shorthand the tests write ({session_id, confidence}). A session id that is not a candidate is
   # passed through as an option the schema did not offer, which DecisionModels discards.

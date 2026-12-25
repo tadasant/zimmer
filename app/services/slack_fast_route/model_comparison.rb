@@ -7,6 +7,7 @@ module SlackFastRoute
   # `calls`, `errors` and the latency cover every call in the window. `right` and `wrong` cover less, so
   # that no model is scored on easier messages than another:
   #
+  # - Only decisions made from the input the model gets today (Decider::INPUT_VERSION).
   # - Shadow decisions only. In deliver mode the router is told the primary's pick before it judges it,
   #   and a verdict of `right` names no other session, so a challenger that disagreed could not win.
   # - For a model that has been compared, only messages both it and its challenger answered and that can
@@ -29,7 +30,11 @@ module SlackFastRoute
   #   no_route / abstain_ok     the router sent the message to no session in the thread: any pick is wrong
   #   abstain_missed            the router sent it to a candidate: picking one it reached is right
   class ModelComparison
-    def self.summary(window: 7.days)
+    # Longer than the week the health card's counts cover: at a few replies a day, enough judged picks to
+    # decide on take weeks.
+    WINDOW = 60.days
+
+    def self.summary(window: WINDOW)
       new(window: window).rows
     end
 
@@ -39,7 +44,9 @@ module SlackFastRoute
 
     # @return [Array<Hash>] one row per role, model and kind of reply (addressed or passive)
     def rows
-      @decisions = SlackFastRouteDecision.where(created_at: @window.ago..).index_by(&:id)
+      @decisions = SlackFastRouteDecision.where(created_at: @window.ago.., input_version: Decider::INPUT_VERSION)
+        .select(:id, :event_type, :mode, :outcome, :verdict, :chosen_session_id, :corrected_session_id, :router_target_ids, :candidate_ids, :finished_ids, :created_at)
+        .index_by(&:id)
       @setting = DecisionModelSetting.for(Decider::FEATURE)
       primaries = DecisionModelCall.primary.where(feature: Decider::FEATURE, subject_type: "SlackFastRouteDecision", subject_id: @decisions.keys).to_a
       # Found through their primary, whose subject is always settled: in deliver mode a challenger can

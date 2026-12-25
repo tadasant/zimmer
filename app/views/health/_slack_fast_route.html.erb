@@ -49,6 +49,9 @@
     <% end %>
 
     <% if Array(route[:models]).any? %>
+      <p class="text-sm text-gray-600 mb-2 break-words">
+        By model, since <%= route[:measured_since]&.to_date&.iso8601 || "the last change" %>, when what the model reads last changed (60 days at most):
+      </p>
       <div class="mb-4 overflow-x-auto">
         <table class="min-w-full text-sm">
           <thead>

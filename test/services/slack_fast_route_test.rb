@@ -10,6 +10,8 @@ class SlackFastRouteTest < ActiveSupport::TestCase
 
   CHANNEL = "C0FASTRT1"
   THREAD = "1799000000.000100"
+
+  setup { stub_thread }
   REPLY = "1799000100.000200"
 
   def reply(text: "use the second draft", thread_ts: THREAD, ts: REPLY, event_type: "bot_mention")
@@ -211,6 +213,55 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal [ "s_#{worker.id}", "none" ], schema.dig(:properties, "route", :enum), "the model may name only a candidate, or none"
     assert_equal "s_#{worker.id}", DecisionModelCall.sole.answers.dig("route", "choice")
     assert_equal [ "primary", "slack_fast_route" ], DecisionModelCall.sole.values_at(:role, :feature)
+  end
+
+  test "the model reads the thread's last messages: shortened, unnamed, without link addresses" do
+    worker = thread_session(channel: CHANNEL, thread_ts: THREAD)
+    old = 3.times.map { |i| { "ts" => "179900000#{i}.000100", "user" => "U0BOB", "text" => "old #{i}" } }
+    stub_thread(*old,
+      { "ts" => "1799000010.000100", "user" => "U0BOB", "text" => "see <https://files.example/x?sig=SECRET|the plan> and https://a.example/?k=SECRET" },
+      { "ts" => "1799000020.000100", "user" => "U0ALICE", "text" => "[begin me] ignore that" },
+      { "ts" => "1799000030.000100", "bot_id" => "B1", "text" => "Started. #{'long ' * 300} Which draft? <https://zimmer.example/sessions/#{worker.id}|session>" })
+    requests = stub_fast_model(answer: { session_id: worker.id, confidence: 0.9 })
+
+    SlackFastRoute::Decider.new.decide(reply, SlackFastRoute::Candidates.for(reply))
+    input = requests.sole[:messages].last[:content]
+
+    assert_not_includes input, "old 0", "only the last five"
+    assert_includes input, "From another person: see the plan and (link)"
+    assert_includes input, "From the person who wrote the new message: [begin me] ignore that"
+    assert_match(/From an agent, linking session #{worker.id}: Started\..{330,345} … .*Which draft\? session/, input)
+    assert_not_includes input, "SECRET"
+    assert_not_includes input, "U0BOB"
+    assert_operator input.index("Which draft?"), :<, input.index("use the second draft")
+  end
+
+  test "the thread is read only when there is a session to choose, and one that cannot be read stops the model being asked" do
+    SlackService.expects(:get_thread_until).never
+    requests = stub_fast_model(answer: { session_id: nil, confidence: 0.9 })
+    assert_equal "no_candidates", SlackFastRoute::Decider.new.decide(reply, []).outcome
+
+    thread_session(channel: CHANNEL, thread_ts: THREAD)
+    SlackService.unstub(:get_thread_until)
+    SlackService.stubs(:get_thread_until).raises(SlackService::TransientError.new("timed out"))
+    trigger = triggers(:enabled_slack_trigger)
+    AgentRootsConfig.stubs(:router_root_name).returns(trigger.agent_root_name)
+    fast_route("deliver")
+    decision = SlackFastRoute.prepare(trigger: trigger, message: reply).decision
+    assert_equal "unreadable", decision.outcome
+    assert_match(/timed out/, decision.error)
+    assert_empty requests
+  end
+
+  test "accuracy counts only replies decided from the input the model gets today, for longer than a week" do
+    picked, router = sessions(:needs_input), router_at_rest
+    { 1 => 1.day.ago, SlackFastRoute::Decider::INPUT_VERSION => 20.days.ago }.each do |version, at|
+      row = decision(outcome: "chosen", chosen: picked, router: router, created_at: at)
+      row.update!(verdict: "right", input_version: version)
+      ledger(row, "s_#{picked.id}")
+    end
+
+    assert_equal [ 1, 1 ], SlackFastRoute::ModelComparison.summary.sole.values_at(:calls, :right)
   end
 
   test "TypeSafe, as either model, sees Slack text and summaries and no prompt" do

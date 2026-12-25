@@ -40,6 +40,10 @@ class SlackFastRouteDecisionJob < ApplicationJob
     decision.update!(
       SlackFastRoute.decision_attributes(choice).merge(outcome: choice.outcome)
     )
+  rescue SlackService::TransientError
+    raise
+  rescue SlackService::SlackError => e
+    decision.update!(outcome: "unreadable", error: "the thread could not be read: #{e.message}".truncate(500))
   end
 
   private
