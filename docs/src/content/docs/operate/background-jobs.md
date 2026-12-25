@@ -1351,7 +1351,7 @@ defer anyway keeps the comment read on its polled 30-second gate until the comme
 Merge-conflict signals wait `MERGE_CONFLICT_SETTLE` (60 s) first, because GitHub recomputes
 mergeability after a push and a REST read straight after the push returns `null`. A read that still
 gets `null` is stamped so the next one comes on the polled two-minute cadence. A repository-wide
-`ci` signal counts only for a PR whose recorded CI is `pending` or not recorded yet.
+`ci` signal counts only for a PR whose recorded CI is `pending` or not recorded.
 
 A session tracking a PR with no recorded status yet keeps the polled cadence until one is recorded.
 The merge announcement needs the PR seen `open` first, and a PR tracked after its `opened` delivery

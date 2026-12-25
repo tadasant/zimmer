@@ -185,6 +185,13 @@ class Github::PrStatusEvaluatorTest < ActiveSupport::TestCase
                  Github::PrStatusEvaluator.new.send(:fetch_ci_status, ref)
   end
 
+  test "fetch_ci_status reads gh's no-checks failure as an absence of checks" do
+    # gh prints no JSON for a PR whose head has no checks: it exits 1 with this message.
+    BoundedSubprocess.stubs(:run).returns(no_checks_answer)
+
+    assert_nil Github::PrStatusEvaluator.new.send(:fetch_ci_status, ref)
+  end
+
   test "fetch_ci_status handles skipping status" do
     evaluator = Github::PrStatusEvaluator.new
 
@@ -660,7 +667,25 @@ class Github::PrStatusEvaluatorTest < ActiveSupport::TestCase
     assert_equal({}, @session_with_pr.custom_metadata["github_pull_request_ci_statuses"])
   end
 
+  test "evaluate clears a green CI status when the PR's new head has no checks" do
+    @session_with_pr.update!(custom_metadata: {
+      "github_pull_request_urls" => [ MERGED_PR_URL ],
+      "github_pull_request_statuses" => { MERGED_PR_URL => "open" },
+      "github_pull_request_ci_statuses" => { MERGED_PR_URL => "pass" }
+    })
+    BoundedSubprocess.stubs(:run).returns(no_checks_answer)
+
+    evaluate(@session_with_pr, "open")
+
+    @session_with_pr.reload
+    assert_equal({}, @session_with_pr.custom_metadata["github_pull_request_ci_statuses"])
+  end
+
   private
+
+  def no_checks_answer
+    [ "", "no checks reported on the 'my-branch' branch\n", fake_process_status(exitstatus: 1) ]
+  end
 
   def ref
     Github::PrRef.parse("https://github.com/owner/repo/pull/42")

@@ -25,7 +25,7 @@ module Github
   # - "pending" - CI checks still running
   # - "skipping" - CI checks skipped
   # - "cancel" - CI checks cancelled
-  # - the key is absent - GitHub answered and the PR has no checks configured
+  # - the key is absent - GitHub answered and the PR's head commit has no checks
   #
   # A CI reading that could not be taken at all is CI_STATUS_UNKNOWN, and leaves the
   # recorded value alone rather than clearing it -- see that constant.
@@ -103,6 +103,12 @@ module Github
     # leaves the recorded status alone.
     CI_STATUS_UNKNOWN = :unknown
 
+    # What `gh pr checks` prints when the PR's head commit has no checks: "no checks
+    # reported on the '<branch>' branch", on stderr, with exit code 1 rather than an empty
+    # array. GitHub answered, so it is a reading, not a failed call. A head has none
+    # just after a push, when the PR conflicts with its base, or when no workflow ran for it.
+    NO_CHECKS_MESSAGE = /\Ano checks reported on the /
+
     # @param session [Session]
     # @param refs [Array<Github::PrRef>] the session's tracked PRs, already resolved
     # @param snapshots [Hash{String => Github::PrSnapshot, nil}] this pass's reading of
@@ -145,7 +151,7 @@ module Github
             if ci_status.present?
               updated_ci_statuses[pr_url] = ci_status
             else
-              # GitHub answered and the PR has no checks (none configured).
+              # GitHub answered and the PR's head commit has no checks.
               updated_ci_statuses.delete(pr_url)
             end
           end
@@ -320,6 +326,8 @@ module Github
       command = [ "gh", "pr", "checks", ref.number.to_s, "--repo", ref.slug, "--json", "bucket,state" ]
 
       result = GithubCli.run(command, timeout: CI_STATUS_TIMEOUT)
+
+      return nil if result.exit_code == 1 && result.stderr.to_s.match?(NO_CHECKS_MESSAGE)
 
       # Exit code 8 means checks are pending (not an error). Neither a lost exit code nor
       # a timeout has an exit code to compare, so both correctly fall through to the

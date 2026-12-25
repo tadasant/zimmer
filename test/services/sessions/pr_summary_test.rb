@@ -50,8 +50,8 @@ class Sessions::PrSummaryTest < ActiveSupport::TestCase
 
   # Every one of these has been mistaken for "green" at some point. None of them
   # is: pending is a run still going, skipping/cancel are checks that never
-  # reported, and an absent key means GitHub answered and the PR has no checks at
-  # all. Offering a merge on any of them offers to merge something unverified.
+  # reported, and an absent key means GitHub answered and the PR's head commit has
+  # no checks. Offering a merge on any of them offers to merge something unverified.
   test "pending, failing, skipped, cancelled and unchecked PRs are all un-mergeable" do
     { "pending" => "CI is pending.",
       "fail" => "CI is fail.",
