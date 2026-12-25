@@ -726,7 +726,7 @@ message and delivering would make things worse:
 | --- | --- |
 | Blocked on an MCP elicitation | The agent process is still alive. Resuming spawns a second process against one clone and orphans the round-trip. |
 | Parked by `AuthOutageParkService` (`auth_outage_reason`) | A fresh turn hits the same quota or auth wall, burns the message, and parks again. `AgentSessionJob`'s own drain reads the same marker. |
-| `paused_by: "mcp_retry"` | A retry carrying the original prompt is already scheduled; delivering now races it into the same failing MCP server. |
+| `paused_by: "mcp_retry"` | A retry carrying the prompt of the turn that failed is already scheduled; delivering now races it into the same failing MCP server. |
 | `waiting` with a `running_job_id` | `waiting` is not only a resting state — it is also where a session sits for the whole of its **first start**, from the moment `AgentSessionJob` claims `running_job_id` through the clone, the session-id write and the spawn. Delivering there buys nothing and costs a round trip: the processor takes its `resume!` branch, destroys the row, and the replacement job is refused by the concurrency guard as a duplicate of the live first-start job — which now [parks the prompt straight back in the queue](/sessions/spawning/#standing-down-does-not-throw-the-prompt-away) rather than losing it, but only after churning its position and origin. A session genuinely at rest carries no job id — `pause` clears it, and so do `SpotSessionHold#return_to_queue!` and `AuthOutageParkService.resume_parked!`. |
 | `waiting` with no runtime session id (`session_id.blank?`) | A follow-up prompt into a session with none is reclassified by `AgentSessionJob` as a **fresh start**, which runs `session.prompt` — and the way a message reaches that turn is by being [merged into the prompt column](/sessions/spawning/#a-turn-into-a-session-that-never-started), permanently. A queued message is a turn with an origin and a position, and spending it there loses both. It goes out on that first turn's end-of-turn drain instead, where it runs as itself. This asks about the session id **alone**, not `never_ran?`: the two differ by `transcript.blank?`, and the population that matters most is a session that *has* run and whose stale runtime id was later released. |
 | `waiting` and held at the spot gate (`SpotSessionHold.held?`) | `SpotSessionHold` refuses the turn at the door and re-queues it as a fresh row, so a drain would churn the message's position and origin on every pass. The gate's own re-check is already the thing that will run it. |
@@ -861,7 +861,7 @@ than from a raw transcript read.
 Two properties keep it exactly-once in both directions:
 
 - **The marker is not cleared by the read.** The follow-up arm of `AgentSessionJob#perform`
-  consumes it — moving it to `active_follow_up_prompt` just before it spawns — so the prompt
+  consumes it — moving it to `active_follow_up_prompt` before it sets the turn up — so the prompt
   survives an enqueue that then fails. `STALE_RETRY_METADATA_KEYS`, which every recovery claim
   clears, deliberately does not list it: an undelivered prompt is not retry state.
 - **Whoever takes custody drops it.** [`Sessions::RequeueSkippedPrompt`](/sessions/spawning/#standing-down-does-not-throw-the-prompt-away)
@@ -889,10 +889,17 @@ The interrupt path is the same loss reached from the other side, and `AgentSessi
 `#preserve_interrupted_prompt` closes it: when `handle_interrupt_error` throws a job away and
 recovery-pauses the session, the prompt that job was carrying is handed back to the row first, so
 the resume that follows delivers it. It refuses in five cases — no prompt, a nudge, a prompt already
-handed to the runtime (`active_follow_up_prompt` contains it, so re-stamping would *replay* a
-message the agent already acted on), an earlier undelivered prompt already in the slot, and a copy
+handed to the runtime (`active_follow_up_prompt` starts with it *and* an agent was started since that
+slot was written, so re-stamping would *replay* a message the agent already acted on), an earlier undelivered prompt already in the slot, and a copy
 already in the queue — and every refusal is written to the session's timeline with the prompt text,
 because a drop that is written down is not this bug.
+
+The spawn half of that test matters. The prompt moves to `active_follow_up_prompt` before the clone
+check, the AIR prepare and the boot-task wait, so a worker killed in between leaves it there with no
+agent ever started. `turn_spawned_at` being no older than `active_follow_up_prompt_set_at` is what says
+one was. The same evidence decides whether a `waiting` session with a wake armed is asleep. If the row
+still shows the interrupted job's message taken with no agent started, its turn was cut off, and
+recovery delivers it. A turn that finished has cleared the slot, so that session is left to its wake.
 
 ### `resume` — `waiting | needs_input | failed → waiting`
 
@@ -2719,6 +2726,14 @@ real work still travels in the bundle and the filtered patch, and the deleted fi
 defused. `DeferredCloneCleanupJob` stamps the drop on the session as
 `mangled_clone_dropped_deletions`, and `MangledCloneReportJob` sums a day of them into one line, so
 the frequency stays [countable without paging](/operate/background-jobs/).
+
+Unarchive puts the preserved work back by fast-forwarding the fresh clone to the bundled commits. When
+the branch has gained commits since the archive there is nothing to fast-forward to, so it checks the
+session's own branch out at the commit it was archived on and applies the uncommitted changes there: the
+state the session left, ready to rebase. The preserved copy is deleted only when all of it went back.
+Otherwise it is set aside on disk, where no later unarchive replays it, and a `warning` on the session's
+timeline says what is missing. The old commit is not checked out when it lacks the directory the session
+runs in, because a session could not start there.
 
 Unarchive applies the same test before it replays a patch, because patches captured before the guard
 existed are still on disk. There it refuses the patch **whole** rather than filtering it: git can

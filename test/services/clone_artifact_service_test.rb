@@ -749,6 +749,79 @@ class CloneArtifactServiceTest < ActiveSupport::TestCase
     FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
   end
 
+  # The branch the clone tracks gained a commit while the session was archived, so there is
+  # nothing to fast-forward. The session's branch comes back at the commit it was on.
+  test "apply_artifacts restores commits and edits when the upstream branch has moved on" do
+    create_test_repo(unpushed_commits: true)
+    File.write(File.join(@repo_path, "dirty_file.rb"), "# dirty content\n")
+    branch, = Open3.capture2("git", "rev-parse", "--abbrev-ref", "HEAD", chdir: @repo_path)
+    archived_head, = Open3.capture2("git", "rev-parse", "HEAD", chdir: @repo_path)
+    @service.create_artifacts(session_id: @session_id, clone_path: @repo_path)
+
+    push_from_another_clone("someone_else.rb")
+    fresh_clone = create_fresh_clone
+
+    result = @service.apply_artifacts(session_id: @session_id, clone_path: fresh_clone)
+
+    assert result.applied_bundle?
+    assert result.applied_working_tree?
+    assert_empty result.unrestored
+    head, = Open3.capture2("git", "rev-parse", "HEAD", chdir: fresh_clone)
+    current_branch, = Open3.capture2("git", "rev-parse", "--abbrev-ref", "HEAD", chdir: fresh_clone)
+    assert_equal archived_head, head
+    assert_equal branch, current_branch
+    assert_equal "# dirty content\n", File.read(File.join(fresh_clone, "dirty_file.rb"))
+  ensure
+    FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
+  end
+
+  # A bundle that was killed mid-write leaves a lock that fails every later one. Reporting
+  # success over that authorizes deleting the clone, with the commits in it.
+  test "create_artifacts fails rather than lose commits it could not bundle, and clears the lock" do
+    create_test_repo(unpushed_commits: true)
+    artifacts_dir = @service.artifacts_path_for(@session_id)
+    FileUtils.mkdir_p(artifacts_dir)
+    File.write(File.join(artifacts_dir, "bundle.pack.lock"), "")
+
+    assert_not @service.create_artifacts(session_id: @session_id, clone_path: @repo_path).success?
+
+    result = @service.create_artifacts(session_id: @session_id, clone_path: @repo_path)
+    assert result.success?, result.error
+    assert read_artifact_metadata(result.artifacts_path)["has_bundle"]
+  end
+
+  test "apply_artifacts stays off a commit that lacks the session's subdirectory" do
+    create_test_repo(unpushed_commits: true)
+    @service.create_artifacts(session_id: @session_id, clone_path: @repo_path)
+    push_from_another_clone("new_root.rb")
+    fresh_clone = create_fresh_clone
+
+    result = @service.apply_artifacts(session_id: @session_id, clone_path: fresh_clone, subdirectory: "new_root.rb")
+
+    assert_equal [ "the unpushed commits could not be applied" ], result.unrestored
+    assert File.exist?(File.join(fresh_clone, "new_root.rb"))
+  ensure
+    FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
+  end
+
+  test "apply_artifacts names the work it could not restore" do
+    create_test_repo(unpushed_commits: true)
+    artifacts = @service.create_artifacts(session_id: @session_id, clone_path: @repo_path).artifacts_path
+    File.write(File.join(artifacts, "bundle.pack"), "not a bundle")
+    fresh_clone = create_fresh_clone
+
+    result = @service.apply_artifacts(session_id: @session_id, clone_path: fresh_clone)
+
+    assert_not result.applied_bundle?
+    assert_equal [ "the unpushed commits could not be applied" ], result.unrestored
+
+    File.write(File.join(artifacts, "metadata.json"), "{")
+    assert_equal [ "the preserved copy's metadata is missing or unreadable" ],
+      @service.apply_artifacts(session_id: @session_id, clone_path: fresh_clone).unrestored
+  ensure
+    FileUtils.rm_rf(fresh_clone) if fresh_clone && File.directory?(fresh_clone)
+  end
+
   test "apply_artifacts returns success with no-ops when no artifacts exist" do
     result = @service.apply_artifacts(session_id: @session_id, clone_path: "/tmp/whatever")
 
@@ -1038,6 +1111,18 @@ class CloneArtifactServiceTest < ActiveSupport::TestCase
       run_cmd("git", "checkout", "main")
     end
     fresh_path
+  end
+
+  def push_from_another_clone(file)
+    other = create_fresh_clone
+    File.write(File.join(other, file), "# theirs\n")
+    Dir.chdir(other) do
+      run_cmd("git", "add", ".")
+      run_cmd("git", "commit", "-m", "someone else's commit")
+      run_cmd("git", "push", "origin", "main")
+    end
+  ensure
+    FileUtils.rm_rf(other) if other
   end
 
   def run_cmd(*args)
