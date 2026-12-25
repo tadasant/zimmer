@@ -61,9 +61,11 @@ final class ScreenshotsUITests: XCTestCase {
         // A real failure, because XCTest does not throw after an `XCTFail`. Had it ended the test
         // here, `absorbingFailure`'s teardown block would fail it.
         let absent = XCUIApplication(bundleIdentifier: "com.tadasant.zimmer.absent")
+        var shot: XCUIScreenshot?
         XCTExpectFailure("an app that is not running has no picture, and that is not absorbed") {
-            XCTAssertNil(screenshotAskingTwice { ZimmerScreenshot(absent) })
+            shot = screenshotAskingTwice { ZimmerScreenshot(absent) }
         }
+        XCTAssertNil(shot)
     }
 
     func test_a_picture_that_timed_out_once_is_asked_for_again() {

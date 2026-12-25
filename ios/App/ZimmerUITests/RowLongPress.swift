@@ -113,8 +113,8 @@ extension XCTestCase {
     @MainActor
     func absorbingAXIPCTimeout(_ action: @MainActor () -> Void) -> Bool {
         absorbingFailure("XCUITest's accessibility IPC to the simulator timed out; the action is retried", where: { text in
-            text.contains("kAXErrorIPCTimeout")
-                || (text.contains("Failed to get list of active applications") && text.contains("Timed out while fetching attributes"))
+            text.contains("Failed to get list of active applications")
+                && (text.contains("kAXErrorIPCTimeout") || text.contains("Timed out while fetching attributes"))
         }, action)
     }
 
@@ -126,7 +126,8 @@ extension XCTestCase {
     /// call would end the test there with its failure absorbed, so that the test passed with the
     /// rest of it unrun: the teardown block fails a test that happens to. `continueAfterFailure`
     /// is held true for an issue recorded without a throw. An unmatched issue under it still fails
-    /// the test, and the test then stops at its next failure rather than at the action.
+    /// the test, but the test goes on until a failure outside this: a press that fails for real can be
+    /// made again by the helpers above, with the test already failed.
     @MainActor
     func absorbingFailure(_ explanation: String, where matches: @escaping @Sendable (String) -> Bool,
                           _ action: @MainActor () -> Void) -> Bool {
@@ -174,7 +175,7 @@ final class RowLongPressUITests: XCTestCase {
         // A press that really fails, because XCTest does not throw after an `XCTFail`. Had it
         // ended the test here, `absorbingFailure`'s teardown block would fail it.
         let absent = XCUIApplication(bundleIdentifier: "com.tadasant.zimmer.absent")
-        XCTAssertFalse(absorbingFailure("an app that is not running cannot be pressed", where: { _ in true }) {
+        XCTAssertFalse(absorbingFailure("an app that is not running cannot be pressed", where: { $0.contains("is not running") }) {
             ZimmerPress(absent, 0.1)
         })
     }
@@ -199,6 +200,9 @@ final class RowLongPressUITests: XCTestCase {
         // The app not answering may be the app's fault, so only the question to SpringBoard counts.
         XCTExpectFailure("a timeout that is not SpringBoard's is not absorbed") {
             _ = absorbingAXIPCTimeout { XCTFail("Failed to get matching snapshots: Timed out while fetching attributes 'XC_kAXXCAttributeLabel'") }
+        }
+        XCTExpectFailure("nor is one that comes back as an error code") {
+            _ = absorbingAXIPCTimeout { XCTFail("Failed to get matching snapshots: Accessibility error kAXErrorIPCTimeout from AXUIElementCopyMultipleAttributeValues") }
         }
     }
 
