@@ -1216,7 +1216,7 @@ route on this page answers it `401`, and these two answer every other key `401`:
   `{ "external_app": {id, name, description}, "triggers": [{id, name, runs, variables, required_variables, max_sessions_per_minute}] }`.
 - `POST /api/v1/external_app/triggers/:id/invoke` with `{ "variables": { "text": "…" } }` —
   `{ outcome, fired, message, trigger: {id, name}, session: {id, status, url} | null, script_run: {id, status} | null }`.
-  `201` when it fired; `202` when a [script trigger](/sessions/script-triggers/) queued its run; `429` for `burst_notice` / `burst_suppressed`, `409` for `pending_session`, `404` for a
+  `201` when it fired; `202` when a [script trigger](/sessions/script-triggers/) queued its run; `429` for `burst_notice` / `burst_suppressed`, `409` for `pending_session` / `dropped`, `404` for a
   trigger not on the allowlist, `422` for bad variables and the rest. A disabled plugin gets `403`.
   The session `url` is built on the configured base URL (`ZIMMER_PROD_BASE_URL`) when one is set,
   and on the host the request came in on otherwise. So is a work-backlog pull's session `url`.
@@ -1304,7 +1304,7 @@ curl -X POST https://zimmer.example.com/api/v1/triggers/12/invoke \
 
 `201 Created` returns `{trigger, session, burst_notice, message}` — `session` is the compact
 `{id, slug, title, status, created_at}` shape `recent_sessions` uses, and `trigger` is the full
-payload with its counters already updated. Two outcomes are not ordinary successes:
+payload with its counters already updated. Four outcomes are not ordinary successes:
 
 - **`burst_notice: true`** (still 201) — the trigger blew its [burst
   cap](/sessions/triggers/#burst-control), so `session` is the burst-notice session it spawned
@@ -1315,6 +1315,9 @@ payload with its counters already updated. Two outcomes are not ordinary success
   [`skip_if_pending_session`](/sessions/triggers/#skip-while-a-session-is-still-pending) on and a
   session it already spawned is still `waiting` or `running`. `session` carries that pending session,
   so you can go and look at it instead of firing again.
+- **409 Conflict** (`error: "Event dropped"`) — a reuse trigger's session [did not take the
+  prompt](/sessions/triggers/#coalescing-a-repeated-fire). `message` says why and `session` is that
+  session.
 
 A one-time reuse trigger whose target session is gone or is no longer reusable returns 422
 (`error: "No session created"`), with `session` carrying that target when the row still exists and
@@ -1374,9 +1377,13 @@ window is stored on a trigger with no Slack condition and no `mcp_event` conditi
 
 `missed_fire_count` (integer) and `first_missed_fire_at` (ISO 8601, nullable) report consecutive
 scheduled runs that did **not** happen because the reused session had not consumed the previous
-prompt — see [coalescing a repeated fire](/sessions/triggers/#coalescing-a-repeated-fire).
-`last_triggered_at` advances on a coalesced fire exactly as on a delivered one, so it cannot be used
-to tell the two apart; this pair can. Both reset when a fire lands.
+prompt — see [coalescing a repeated fire](/sessions/triggers/#coalescing-a-repeated-fire). Both reset
+when a fire lands.
+
+`last_dropped_at` (ISO 8601, nullable) and `last_drop_reason` (`duplicate`, `enqueue_messages_off`,
+`session_unavailable` or `null`) report the last event a reused session did not take. A dropped event
+does not move `last_triggered_at`, and a later delivery does not clear the pair. A `schedule` condition
+also reports `last_skipped_at`, the last slot it gave up that way.
 
 `scheduling_class` (`spot` / `priority` / `null`) sets the [spot or
 priority](/sessions/spot-and-priority/) class of the sessions this trigger spawns; `null` — the

@@ -29,6 +29,8 @@ module Mcp
         - `pending_session` — the trigger skips a fire while a session it spawned is still pending;
           `session` is that one.
         - `not_reusable` — a one-time reuse trigger whose target session is gone; nothing fired.
+        - `dropped` — a reuse trigger whose session did not take the prompt, because it was busy or
+          already has the same prompt queued. `message` says which; `session` is that session.
         - `not_found` — no trigger with that id is on this credential's allowlist.
         - `invalid_variables` — an unknown variable name, a value over 10,000 characters, or (for a
           script trigger) a missing required variable or a value that is not a string, number or boolean.

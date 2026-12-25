@@ -618,7 +618,7 @@ It is off by default and set per condition. When the condition fires, Zimmer que
 
 It works the same whether the poll, the Slack webhook or a [pushed event](#mcp_event) found the
 message. A message the trigger drops gets no reaction, because nothing is going to read it: that is one
-skipped by `skip_if_pending_session` outside a burst, or one a busy reused session did not take.
+skipped by `skip_if_pending_session` outside a burst, or one a reused session did not take.
 
 The job runs apart from the fire, so Slack cannot delay or break it. If Slack refuses the reaction or
 rate-limits it, the job logs a warning, does not try again, and the session starts anyway. The bot
@@ -2060,7 +2060,7 @@ The semantics that follow — all of them covered by tests:
 | PR is closed or merged while labelled | Drops out of the `is:open` search; after the grace window it leaves the seen-set. If it is reopened still labelled, it fires again. |
 | You add a repo or a label to the condition | Only the **addition** is baselined. Items already labelled in the newly-watched repo or under the newly-watched label are absorbed rather than stampeded into sessions; labels added in the repos it was already watching still fire as normal. |
 | You change the condition's `target` (PRs ↔ issues) | Full re-baseline, firing nothing. A repo numbers its issues and its PRs from one sequence, so the seen-set's keys stop denoting the same items. |
-| A `reuse_session` trigger *drops* the follow-up (target session busy) | Not counted as a fire. The item stays unseen and is retried next tick, rather than the event being silently consumed. |
+| A `reuse_session` trigger *drops* the follow-up (target session busy, or a duplicate) | Not counted as a fire. The item stays unseen and is retried next tick, rather than the event being silently consumed. |
 | Session creation fails **before** a session exists | The item is not recorded, so the next tick retries it. |
 | Session creation fails **after** the session row exists | Counted as a fire. A session exists for that label; re-firing would spawn a second one. See below. |
 
@@ -2920,14 +2920,52 @@ puts a bounded digest in `post_deploy_task_runs.stats` so the ledger on `/health
 
 ## Coalescing a repeated fire
 
-A recurring trigger that reuses a session is a drumbeat: one fire, one run. If the session it reuses
-is still holding the **previous** prompt undelivered, the next fire is coalesced into it rather than
-stacking a second copy — `Trigger#coalesce_recurring_fire?`. The queued prompt already carries
-exactly this intent and runs when the session next takes a turn.
+A trigger that reuses a session (`Trigger#follow_up_session!`) hands it each event as a prompt. When
+the session cannot take the prompt at once, because a turn is underway or messages are already waiting
+in its queue, one of three things happens:
 
-**Only a purely recurring trigger is coalesced** — one where no condition is a one-time schedule or a
-session-scoped ao_event. A wake is a one-shot signal that has to survive the race between "the watched
-session transitioned" and "the requester's turn ended". When it fires onto a requester with a turn
+| The fire | What happens |
+| --- | --- |
+| Its prompt is already waiting in the queue | **Dropped** as a duplicate, whether **Enqueue messages** is on or off |
+| Its prompt is new, **Enqueue messages** is on | **Queued** behind everything already waiting |
+| Its prompt is new, **Enqueue messages** is off | **Dropped** |
+
+[Wakes](#wake-up-semantics) have their own rule, below.
+
+**A duplicate is a prompt that reads the same as one still queued** (`Trigger#already_queued?`). That
+check stops a busy trigger from piling up copies of one instruction. It compares the text because a
+queued message does not record which trigger sent it. Two events whose prompts differ in anything are
+both queued. Two whose prompts are word for word the same tell the session one thing, so if every
+event matters, put something in the template that identifies it, such as `{{link}}`.
+
+Two differences are ignored, because Zimmer made them rather than the event: the random code in an
+`|untrusted` fence, and `{{time}}` / `{{date}}` on a trigger whose conditions are all recurring
+schedules. Tonight's run of a nightly prompt is a duplicate of last night's undelivered one. On any
+other trigger the clock counts.
+
+### A dropped event is not a fire
+
+A drop moves neither the trigger's `last_triggered_at` nor its condition's. The trigger records
+`last_dropped_at` and `last_drop_reason` (`duplicate`, `enqueue_messages_off` or
+`session_unavailable`), and the trigger page, the trigger list, `search_triggers` and the REST API show
+them. The record stays after a later event lands, because that does not bring the dropped one back.
+
+What happens to the event itself depends on whether its source still has it:
+
+- **GitHub items and MCP events** stay unhandled, and the poller tries them again until the session
+  takes them.
+- **A Slack message** holds no claim, so a poller that has not passed it yet tries it again. Once the
+  poller's cursor is past it, it is gone.
+- **A recurring schedule** gives up that slot and waits for the next one. The condition's
+  `last_skipped_at` records the slot, so the schedule neither retries every minute nor claims it ran.
+- **A one-time schedule** on a trigger that also has a recurring condition stays due.
+- **A session or fleet event** is not retried. A dropped `quota_available` that nothing else handled
+  re-arms, so it can fire again.
+
+### Wakes and mixed triggers
+
+A wake is a one-shot signal that has to survive the race between "the watched session transitioned" and
+"the requester's turn ended". When it fires onto a requester with a turn
 underway it is queued even if something else is already pending, so its prompt and its list of the
 wakes it retires reach the agent. The one pending message that does stand in for it is one its own
 wake group put there: a sibling that fired first has already queued or delivered a wake prompt and
@@ -2939,14 +2977,9 @@ retires the deadline backstop, and the agent never sees the notice saying so. Th
 session 29423 came to promise a check-in from a backstop that no longer existed, and sat in
 `needs_input` ([#1700](https://github.com/tadasant/zimmer/pull/1700)).
 
-The test is `Trigger#purely_recurring?` rather than the negation of `#one_time_reuse_trigger?`, and
-the difference matters for a trigger that *mixes* the two. `#one_time_reuse_trigger?` demands that
-**every** condition be one-shot, so a trigger carrying a recurring schedule alongside a one-time one
-fails it — while `ScheduleTriggerJob` keys its post-fire bookkeeping on
-`condition.one_time_schedule?` and checks only `#last_follow_up_dropped?` before handing the trigger
-to the requester. A coalesced fire is not `:dropped`, so coalescing that shape would consume the
-one-shot schedule and hand over a trigger that delivered nothing. Refusing to coalesce any trigger that carries a one-shot condition at all keeps the
-previous behaviour intact for those shapes.
+A trigger that mixes a one-shot condition with a recurring one follows the table, with one exception:
+with **Enqueue messages** off, an *idle* session holding a queue still has the prompt delivered
+(`Trigger#waits_behind_queue?`). The one-shot has no later occurrence to make up for a drop.
 
 ### Why a queue can grow when nothing looks wrong
 
@@ -2956,22 +2989,22 @@ The obvious reading — "an idle session gets the prompt delivered, so nothing q
 into a job, and `SpotSessionHold` then defers that job and files the prompt in `enqueued_messages`
 behind the turn already scheduled. The delivery becomes a queued row on the way through.
 
-Repeat that nightly and the queue grows by one a night while every other signal says the trigger is
-healthy — `last_triggered_at` advances on a coalesced fire exactly as on a delivered one. On
-2026-08-29 the nightly backlog groomer had not run for six days for precisely this reason, and the
-first anyone heard of it was an unrelated self-archive
-[stranding the backlog](/sessions/lifecycle/) on the way out.
+Repeat that nightly and the queue grows by one a night. On 2026-08-29 the nightly backlog groomer had
+not run for six days for precisely this reason, and the first anyone heard of it was an unrelated
+self-archive [stranding the backlog](/sessions/lifecycle/) on the way out. That is why the duplicate
+check covers an idle session as well as a busy one.
 
-### A coalesced fire is a miss, and says so
+### A run of drops is a missed fire, and says so
 
-Coalescing stops the pile-up but does not make the work happen, so the trigger counts consecutive
-coalesced fires in `missed_fire_count` (stamped from `first_missed_fire_at`). The count resets the
-moment a fire genuinely lands.
+`missed_fire_count` (stamped from `first_missed_fire_at`) counts consecutive fires dropped while the
+session sat on a queue it was not consuming: a duplicate, or any fire onto an idle session that still
+holds messages with **Enqueue messages** off. A fire dropped only because a turn was underway is not
+counted. For an event its poller retries, each try counts. The count resets the moment a fire lands.
 
 It is shown wherever a trigger is: a badge in the trigger list and on the trigger page, a
 `missed_fire_count` field on the REST API, and a warning line in `search_triggers`. **Zimmer alerts**
 once two conditions hold together — at least `MISSED_FIRE_ALERT_THRESHOLD` (2) consecutive fires
-coalesced, *and* the undelivered prompt has been sitting for at least `MISSED_FIRE_MIN_QUEUE_AGE`
+dropped, *and* the undelivered prompt has been sitting for at least `MISSED_FIRE_MIN_QUEUE_AGE`
 (1 hour). Either alone is noisy: one skip is an ordinary mid-turn session, and a fast-firing trigger
 can rack up skips inside a single long turn without anything being wrong. Together they mean two
 scheduled runs did not happen and the session genuinely is not consuming.
@@ -3002,7 +3035,9 @@ poller-driven fire uses. So a manual fire is a real fire: the session is linked 
 counts toward its fire counter, reconciles the catalog references (the [agent root only where it is
 actually used](#the-agent-root-is-resolved-only-where-it-is-used)), reuses the target session if the
 trigger is a reuse trigger, and is subject to the [burst cap](#burst-control) — over it, you get a
-burst-notice session or nothing at all, and each surface says which.
+burst-notice session or nothing at all, and each surface says which. If the reused session
+[takes nothing](#coalescing-a-repeated-fire), every surface says the fire was dropped and why, instead of
+reporting a session.
 
 A [script trigger](/sessions/script-triggers/#invoking-one) takes the same four routes, but none of
 the above applies to it: `ManualFire` hands it to `ScriptRuns::Start`, which queues a script run

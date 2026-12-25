@@ -97,6 +97,17 @@ class ScheduleTriggerJob < ApplicationJob
       return
     end
 
+    # The re-used session took nothing. A wake keeps its own rules below. A one-time schedule stays
+    # due, because it has no later occurrence. A recurring one gives up this slot and waits for the
+    # next: retrying every minute would run it late and, for a duplicate, twice. The slot is recorded
+    # as skipped, never as a fire.
+    if trigger.last_follow_up_turned_away? && !trigger.one_time_reuse_trigger?
+      condition.update!(last_skipped_at: Time.current) unless condition.one_time_schedule?
+      Rails.logger.warn "[ScheduleTriggerJob] Condition #{condition.id} on trigger #{trigger.id} was dropped: " \
+                        "#{trigger.last_fire_drop_explanation}; #{condition.one_time_schedule? ? 'leaving it due' : 'waiting for its next slot'}"
+      return
+    end
+
     # Update condition's last_triggered_at
     condition.update!(last_triggered_at: Time.current)
     coalesce_gated_siblings!(condition) if condition.reachability_gated?

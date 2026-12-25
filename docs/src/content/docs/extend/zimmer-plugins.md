@@ -177,6 +177,7 @@ A refusal also carries the API's usual `error` / `message` / `messages` keys.
 | `burst_suppressed` | `429` | The trigger is inside a burst, or a script trigger has had its cap of runs in the last minute. Nothing was created |
 | `pending_session` | `409` | The trigger has `skip_if_pending_session` on and a session it spawned is still pending. `session` is that one |
 | `not_reusable` | `422` | A one-time reuse trigger whose target session is gone. Nothing fired |
+| `dropped` | `409` | A reuse trigger whose session [did not take the prompt](/sessions/triggers/#coalescing-a-repeated-fire). `message` says why; `session` is that session |
 | `not_found` | `404` | No trigger with that id is on this plugin's allowlist |
 | `invalid_variables` | `422` | An unknown variable name, or a value that is too long. For a script trigger, also a missing required param, or a value that is not a string, number or boolean |
 | `not_invokable` | `422` | The trigger runs a workflow, so it takes no variables |

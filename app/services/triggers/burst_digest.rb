@@ -82,7 +82,7 @@ module Triggers
         fired = @trigger.create_session!(
           prompt: prompt_for(messages), session_metadata: metadata_for(messages), burst_digest: true
         )
-        raise ActiveRecord::Rollback if fired.nil? || %i[dropped skipped_pending_exists].include?(@trigger.last_follow_up_status)
+        raise ActiveRecord::Rollback if fired.nil? || @trigger.last_follow_up_turned_away?
 
         settle!(messages, fired)
         session = fired

@@ -863,6 +863,22 @@ class Api::V1::TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_not_nil json["trigger"]["last_triggered_at"]
   end
 
+  test "invoke on a re-used session that takes nothing is a 409 naming the drop, not a created session" do
+    @trigger.update!(reuse_session: true, enqueue_messages: false, last_session_id: sessions(:running).id)
+
+    assert_no_difference([ "Session.count", "EnqueuedMessage.count" ]) do
+      post invoke_api_v1_trigger_path(@trigger), headers: @headers
+    end
+
+    assert_response :conflict
+    json = JSON.parse(response.body)
+    assert_equal "Event dropped", json["error"]
+    assert_match(/Enqueue messages is off/, json["message"])
+    assert_equal sessions(:running).id, json["session"]["id"]
+    assert_equal "enqueue_messages_off", json["trigger"]["last_drop_reason"]
+    assert_not_nil json["trigger"]["last_dropped_at"]
+  end
+
   test "invoke interpolates the variables it is given and ignores the rest" do
     stub_session_creation
 

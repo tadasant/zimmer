@@ -288,6 +288,7 @@ module SlackTriggerFiring
     fast_route = prepare_fast_route(condition, message, channel_id, rendered, dm) if folded.empty?
     session = nil
     held = false
+    turned_away = false
     fired = candidates
 
     # The spawn and the record commit together.
@@ -350,8 +351,10 @@ module SlackTriggerFiring
         # against itself. Pointing the claims at the notice would make it the open group a later
         # message is folded into (TriggerEventClaim.open_group), and the notice answers no messages.
         burst_notice = session&.metadata.to_h["burst_notice"].present?
-        # A re-used session is returned even when it was too busy to take the message.
-        session = nil if turned_away_during_burst?(trigger)
+        # A re-used session is returned even when it did not take the message. It is not this
+        # message's session, so nothing is claimed for it or recorded on it.
+        turned_away = session.present? && trigger.last_follow_up_turned_away?
+        session = nil if turned_away
         held = burst_notice || (session.nil? && held_by_burst?(trigger) && !releases_unspawned_claims?(via))
         hold_for_burst_digest!(condition, rendered, channel_id: channel_id, dm: dm) if held
 
@@ -386,8 +389,10 @@ module SlackTriggerFiring
               via: "poll_record", group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts, session_id: session.id
             )
           end
-        elsif session.nil? && releases_unspawned_claims?(via)
-          # Nothing was spawned, so the push gives its claims back and the poller, which owns the
+        elsif session.nil? && (releases_unspawned_claims?(via) || (turned_away && !held))
+          # A message a re-used session did not take has not been handled, so no claim says it was:
+          # a poller that has not passed it yet tries it again. For the passive push,
+          # nothing was spawned, so the push gives its claims back and the poller, which owns the
           # cursors and has not passed these messages yet, decides on them at its next pass.
           TriggerEventClaim.where(
             trigger_condition_id: condition.id,
@@ -420,7 +425,10 @@ module SlackTriggerFiring
     # runs ahead of the poller, so it gives the message back rather than settling it, and the
     # poller's own fire, which asks burst control and the pending session again, decides.
     if session.nil?
-      reason = trigger.last_fire_skipped_for_pending_session? ? "session #{trigger.last_fire_pending_session.id} is still pending" : "burst-suppressed"
+      reason = if turned_away then trigger.last_fire_drop_explanation
+      elsif trigger.last_fire_skipped_for_pending_session? then "session #{trigger.last_fire_pending_session.id} is still pending"
+      else "burst-suppressed"
+      end
       outcome = if releases_unspawned_claims?(via) then "leaving it to the poller"
       elsif held then "holding it for the session that starts when the burst ends"
       else "dropping it"
@@ -433,10 +441,7 @@ module SlackTriggerFiring
     end
 
     condition.update!(last_triggered_at: Time.current)
-    # A busy re-used session is returned even when it did not take the message.
-    unless %i[dropped skipped_pending_exists].include?(trigger.last_follow_up_status)
-      acknowledge_slack_messages(condition, rendered.messages, channel_id: channel_id)
-    end
+    acknowledge_slack_messages(condition, rendered.messages, channel_id: channel_id)
 
     coalesced = folded_count.positive? ? " (coalescing #{folded_count} further message(s) that landed within #{trigger.effective_coalesce_window_seconds}s)" : ""
     Rails.logger.info "#{slack_log_tag} Created session #{session.id} for trigger #{trigger.id} from #{dm ? 'DM' : 'channel'} message #{head.ts}#{coalesced}"
@@ -469,7 +474,7 @@ module SlackTriggerFiring
   end
 
   def turned_away_during_burst?(trigger)
-    %i[dropped skipped_pending_exists].include?(trigger.last_follow_up_status) && burst_open?(trigger)
+    trigger.last_follow_up_turned_away? && burst_open?(trigger)
   end
 
   # Read fresh: another process may have opened the burst since this trigger was loaded.

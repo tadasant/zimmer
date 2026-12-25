@@ -168,7 +168,7 @@ class Trigger < ApplicationRecord
   # --- Missed fires ---------------------------------------------------------
   #
   # A recurring trigger that reuses a session coalesces its fire when that
-  # session is still holding the previous one (see #coalesce_recurring_fire?).
+  # session is still holding the previous one (see #waits_behind_queue?).
   # Coalescing is right, but a coalesced fire is a scheduled run that did not
   # happen, so a RUN of them is the signal that the schedule has quietly stopped
   # doing its job.
@@ -1020,6 +1020,7 @@ class Trigger < ApplicationRecord
     # a value left over from a previous fire on this instance would be read as
     # this fire's outcome.
     @last_follow_up_status = nil
+    @last_fire_drop_reason = nil
     @genesis_override = genesis
     @fire_workflow_run = nil
     @fire_session_metadata = session_metadata.to_h.stringify_keys
@@ -1262,7 +1263,7 @@ class Trigger < ApplicationRecord
   # Surfaced rather than validated away: existing triggers carry the combination
   # (trigger 4730, the Daily Backlog Groomer, is one), and a create/update
   # validation would start rejecting saves of rows that are already stored.
-  # #coalesce_recurring_fire? is the reuse-path control that actually bounds the
+  # #waits_behind_queue? is the reuse-path control that actually bounds the
   # backlog, and it needs no opt-in.
   def skip_if_pending_session_inert?
     skip_if_pending_session? && reuse_session?
@@ -1379,10 +1380,9 @@ class Trigger < ApplicationRecord
   # Not the negation of #one_time_reuse_trigger?, and the gap between them is the
   # point. That method demands that EVERY condition be one-shot, so a trigger
   # mixing a recurring schedule with a one-time one satisfies neither: it is not
-  # a wake, and it is not purely recurring either. #coalesce_recurring_fire?
-  # keys on this rather than on `!one_time_reuse_trigger?` so that mixed shape
-  # keeps its previous behaviour — ScheduleTriggerJob would otherwise consume its
-  # one-shot schedule, and destroy the trigger, on a fire that delivered nothing.
+  # a wake, and it is not purely recurring either. #waits_behind_queue?
+  # keys on this rather than on `!one_time_reuse_trigger?` so that mixed shape is
+  # still delivered to an idle session: its one-shot has no later occurrence.
   def purely_recurring?
     trigger_conditions.any? &&
       trigger_conditions.none? { |c| c.one_time_schedule? || c.session_scoped_ao_event? }
@@ -1392,9 +1392,11 @@ class Trigger < ApplicationRecord
   # trigger instance. One of:
   #   :delivered             — session was resumed and a job was enqueued
   #   :queued                — message was added to the session's enqueued_messages
-  #   :skipped_pending_exists — a pending enqueued message already existed; no-op
-  #   :dropped               — could not deliver (recurring trigger + busy session
-  #                            + enqueue_messages disabled)
+  #   :skipped_pending_exists — the session already holds this fire's prompt; no-op.
+  #                            For a wake, the prompt its own group queued
+  #   :dropped               — could not deliver (enqueue_messages disabled and the
+  #                            session busy or already holding a queue, or a session
+  #                            in a state nothing delivers to)
   #   nil                    — #follow_up_session! was not called on this instance
   #
   # Callers (AoEventTriggerJob, ScheduleTriggerJob) use this to decide whether
@@ -1407,7 +1409,35 @@ class Trigger < ApplicationRecord
   # deliver or queue the prompt — i.e., the wake-up was silently dropped.
   # Returns false (not nil) when follow_up_session! wasn't called.
   def last_follow_up_dropped?
-    @last_follow_up_status == :dropped
+    last_follow_up_status == :dropped
+  end
+
+  # True when the most recent fire reached a re-used session that took nothing from it: the prompt
+  # was dropped, or was a duplicate of one already queued. #create_session! returns the session
+  # either way, so a caller that records an event as handled has to ask this first.
+  def last_follow_up_turned_away?
+    last_follow_up_dropped? || last_follow_up_status == :skipped_pending_exists
+  end
+
+  # Why the re-used session took nothing, as `last_drop_reason` stores it and in the words every
+  # surface shows.
+  DROP_REASONS = {
+    "duplicate" => "the re-used session already has the same prompt queued",
+    "enqueue_messages_off" => "the re-used session was busy or had messages queued, and Enqueue messages is off",
+    "session_unavailable" => "the re-used session could not take a message"
+  }.freeze
+
+  # DROP_REASONS' wording for the most recent fire on this instance, or nil when it was not dropped.
+  def last_fire_drop_explanation
+    DROP_REASONS[@last_fire_drop_reason] if last_follow_up_turned_away?
+  end
+
+  # The last event this trigger dropped, as a sentence, or nil when it never dropped one. It stays
+  # after a later fire lands: a delivery does not bring a dropped event back.
+  def last_drop_summary
+    return nil if last_dropped_at.nil?
+
+    "Dropped an event at #{last_dropped_at.utc.iso8601}: #{DROP_REASONS.fetch(last_drop_reason, 'the re-used session did not take it')}"
   end
 
   # When a one-time wake fires, the wake group it belongs to — this trigger and
@@ -2115,6 +2145,8 @@ class Trigger < ApplicationRecord
     sync_goal!(session)
 
     @last_follow_up_status = :dropped
+    @last_fire_drop_reason = "session_unavailable"
+    missed = false
 
     # A wake tells the turn it wakes what it did to the requester's other wakes —
     # see #wake_group_notice. Which turn that is depends on the branch below, so
@@ -2132,31 +2164,23 @@ class Trigger < ApplicationRecord
     ActiveRecord::Base.transaction do
       session.lock!
 
-      if coalesce_recurring_fire?(session)
-        # The previous beat is still sitting in the queue undelivered, so this
-        # one would stack a second copy of the same drumbeat behind it. Skip.
+      if !one_time_reuse_trigger? && already_queued?(session, prompt)
+        # The session already holds this exact prompt undelivered, so a second copy would only cost
+        # it a repeat turn. This is what stops a busy trigger piling up copies: five nightly fires
+        # against one quota-held session once queued five byte-identical prompts, none delivered.
         #
-        # This case used to be reachable ONLY through the turn-underway branch
-        # below, which is why it went unnoticed for so long: an IDLE session
-        # (`waiting` / `needs_input`) took the delivery branch instead, and that
-        # branch had no duplicate guard at all. That is not a theoretical gap —
-        # a spot session held at the quota gate sits in `waiting`, and
-        # `deliver_follow_up!` on it resumes it into a job that SpotSessionHold
-        # promptly defers, converting the "delivery" into one more queued row
-        # via #queue_behind_scheduled_turn. Five nightly fires against one
-        # quota-held session produced five byte-identical copies, none of them
-        # ever delivered, and the schedule reported success every time.
+        # Asked before anything else, so it holds for an IDLE session too. A spot session held at the
+        # quota gate sits in `waiting`, and delivering to it only converts the prompt into one more
+        # queued row (SpotSessionHold#queue_behind_scheduled_turn).
         #
-        # Skipping is a coalesce, not a drop: the copy already queued carries
-        # exactly this intent and runs when the session next takes a turn. What
-        # must NOT happen is the fire passing silently — #record_missed_fire!
-        # counts it, and a run of them alerts.
+        # A prompt that differs is a different event and takes the branches below.
         Rails.logger.info(
-          "[Trigger#follow_up_session!] Coalescing fire for recurring trigger #{id} — session " \
-          "#{session.id} (#{session.status}) still holds #{session.enqueued_messages.pending.count} " \
-          "undelivered prompt(s); not stacking another copy"
+          "[Trigger#follow_up_session!] Dropping a duplicate fire of trigger #{id} — session #{session.id} " \
+          "(#{session.status}) already holds the same prompt undelivered"
         )
         @last_follow_up_status = :skipped_pending_exists
+        @last_fire_drop_reason = "duplicate"
+        missed = true
       elsif Sessions::LiveTurn.underway?(session)
         # A turn is already on a worker, or ready in the `agents` queue with a
         # worker coming for it. Delivering here would start a second turn against
@@ -2183,21 +2207,16 @@ class Trigger < ApplicationRecord
 
         if !should_enqueue
           Rails.logger.info "[Trigger#follow_up_session!] Skipping enqueue for trigger #{id} - enqueue_messages is disabled and session #{session.id} already has a turn underway"
-          # :dropped (set above)
-        elsif session.enqueued_messages.pending.exists? && !wake_owed_its_own_message?
+          @last_fire_drop_reason = "enqueue_messages_off" # and :dropped, set above
+        elsif one_time_reuse_trigger? && session.enqueued_messages.pending.exists? && !wake_owed_its_own_message?
           Rails.logger.info "[Trigger#follow_up_session!] Skipping enqueue for trigger #{id} - session #{session.id} already has pending enqueued messages"
-          # A pending message already carries this intent: the previous fire of
-          # an enqueue_messages trigger, or — for a wake — the prompt an earlier
-          # wake of this same group queued or delivered (#wake_owed_its_own_message?).
+          # The prompt an earlier wake of this same group queued or delivered
+          # already carries this intent (#wake_owed_its_own_message?).
           # Treat as a successful no-op so the caller can safely hold siblings.
           @last_follow_up_status = :skipped_pending_exists
+          @last_fire_drop_reason = "duplicate"
         else
-          session.enqueued_messages.create!(
-            content: with_notice.call(queued: true),
-            position: Sessions::QueueTail.next_position!(session),
-            status: "pending",
-            source_context: fire_turn_source&.to_h
-          )
+          queue_follow_up!(session, with_notice.call(queued: true))
           # Hold the group here, under the requester's lock, rather than leaving
           # it to the firing job: the job holds only after this transaction
           # commits, and a sibling firing in between would read an unheld group
@@ -2205,6 +2224,18 @@ class Trigger < ApplicationRecord
           # job's own call afterwards re-stamps the same rows.
           hold_wake_group! if one_time_reuse_trigger?
           @last_follow_up_status = :queued
+        end
+      elsif session.idle? && waits_behind_queue?(session)
+        # Idle, but holding messages it has not taken yet: a spot session waiting for quota, or one
+        # whose drain is seconds away. Delivering here would jump this event ahead of them.
+        # EnqueuedMessage schedules the drain for an idle session itself.
+        if enqueue_messages
+          queue_follow_up!(session, prompt)
+          @last_follow_up_status = :queued
+        else
+          Rails.logger.info "[Trigger#follow_up_session!] Dropping fire of trigger #{id} - enqueue_messages is disabled and session #{session.id} already has pending enqueued messages"
+          @last_fire_drop_reason = "enqueue_messages_off"
+          missed = true
         end
       elsif session.idle?
         # Tell the resume WHICH wake woke this session, so its
@@ -2223,6 +2254,9 @@ class Trigger < ApplicationRecord
         @last_follow_up_status = :delivered
       end
 
+      # A fire the session took nothing from is not a fire, so it does not move the time. A wake is
+      # the exception: its group's prompt is already on its way, which is the wake having happened.
+      #
       # Bookkeeping-only write: skip validations/callbacks. This advances
       # last_triggered_at without re-running create-time/presence validations
       # (e.g. `validates :trigger_conditions, presence:`). Those validations are
@@ -2235,85 +2269,109 @@ class Trigger < ApplicationRecord
       # then see zero conditions and raise. update_columns issues a direct
       # UPDATE (a no-op if the row is already gone), matching the heal_* methods
       # which deliberately use update_column for the same reason.
-      update_columns(last_triggered_at: Time.current)
+      update_columns(last_triggered_at: Time.current) if one_time_reuse_trigger? || !last_follow_up_turned_away?
     end
 
     # Outside the transaction that locked the session: this only writes the
     # trigger's own bookkeeping and may raise an alert, and neither belongs
     # inside a lock held on somebody else's row.
-    record_fire_outcome!(session)
+    record_fire_outcome!(session, missed: missed)
 
     session
   end
 
-  # Whether this fire should be coalesced into a prompt the target session is
-  # already holding rather than adding another copy.
+  # Queue this fire's prompt at the tail of the re-used session's queue. Under the session's lock.
+  def queue_follow_up!(session, content)
+    session.enqueued_messages.create!(
+      content: content,
+      position: Sessions::QueueTail.next_position!(session),
+      status: "pending",
+      source_context: fire_turn_source&.to_h
+    )
+  end
+
+  # Whether a fire onto this IDLE session has to go behind messages it already holds, rather than
+  # being delivered at once.
   #
-  # Scoped to PURELY RECURRING triggers on purpose. A recurring trigger is a
-  # drumbeat: if the session has not consumed the last beat, a second one is
-  # duplication, and the queue is the wrong place to accumulate a backlog of
-  # them. A one-shot signal is the opposite — it must deliver durably across the
-  # race window #follow_up_session! documents — so it is exempt here and keeps
-  # the narrower guard on the turn-underway branch, which treats an existing
-  # pending message as already representing the watched event.
-  #
-  # The test is #purely_recurring?, NOT `!one_time_reuse_trigger?`, and the
-  # difference is load-bearing. `one_time_reuse_trigger?` requires *every*
-  # condition to be one-shot, so a trigger mixing a recurring schedule with a
-  # one-time one would fail it and be coalesced here — and ScheduleTriggerJob
-  # keys its auto-delete on `condition.one_time_schedule?`, checking only
-  # #last_follow_up_dropped? before destroying the trigger. A coalesced fire is
-  # not `:dropped`, so that trigger would be destroyed and its one-shot schedule
-  # consumed having delivered nothing. Refusing to coalesce any trigger that
-  # carries a one-shot condition at all keeps the pre-existing behaviour intact
-  # for those shapes and confines this to the daily-cron shape the incident had.
-  #
-  # Deliberately NOT gated behind `skip_if_pending_session`. That setting is a
-  # SPAWN-path control (see #spawn_unless_pending_session!) and is unreachable
-  # from here — a reuse trigger returns from #follow_up_session! long before
-  # #create_session! would consult it. Gating this on an opt-in that defaults
-  # off would reproduce exactly the silence being fixed.
-  #
-  # The predicate is ANY pending message, not just one this trigger queued, and
-  # that is a deliberate over-reach with a known cost: a message a human queued
-  # onto the reused session also coalesces tonight's fire. Two reasons to accept
-  # it. It is the predicate the `running?` branch below has always used, so this
-  # makes the two branches agree rather than inventing a third rule. And
-  # per-trigger provenance would not actually catch the incident this fixes:
-  # those rows were written by SpotSessionHold#queue_behind_scheduled_turn, which
-  # holds only a session and a prompt and has no idea which trigger sent it — so
-  # a `trigger_id` column would have missed all five. The cost is bounded at one
-  # occurrence (the session consumes the queue, and the next fire lands) and it
-  # is now counted rather than silent.
-  def coalesce_recurring_fire?(session)
-    return false unless purely_recurring?
+  # A wake never does: it resumes the session that asked for it. Nor does a trigger that mixes a
+  # one-shot condition with a recurring one, unless `enqueue_messages` lets it queue — without that
+  # it could only be dropped, and its one-shot has no later occurrence.
+  def waits_behind_queue?(session)
+    return false if one_time_reuse_trigger?
+    return false unless enqueue_messages || purely_recurring?
 
     session.enqueued_messages.pending.exists?
+  end
+
+  # Whether the session already holds this fire's prompt, undelivered: the test for a true duplicate.
+  #
+  # It compares what the session would be TOLD, because that is all a queued row reliably carries.
+  # The rows SpotSessionHold and Sessions::RequeueSkippedPrompt write hold a session and a prompt and
+  # do not know which trigger sent it. Two events whose prompts read the same are one instruction to
+  # the session, and two whose prompts differ in anything are both queued.
+  #
+  # Two differences are Zimmer's and not the event's, so they do not count: the random code in an
+  # `|untrusted` fence, and, for a trigger that only runs on a schedule, the clock (#beat_pattern).
+  def already_queued?(session, prompt)
+    fired = comparable_prompt(prompt)
+    queued = session.enqueued_messages.pending.pluck(:content).map { |content| comparable_prompt(content) }
+    return true if queued.include?(fired)
+
+    beat = beat_pattern
+    beat.present? && fired.match?(beat) && queued.any? { |content| content.match?(beat) }
+  end
+
+  FENCE_CODE_PATTERN = /(\[(?:begin|end) untrusted [\w.]+) \h{16}(?=[:\]])/
+
+  def comparable_prompt(prompt)
+    prompt.to_s.gsub(FENCE_CODE_PATTERN, '\1').strip
+  end
+
+  # Matches any run of this trigger's template, whatever `{{time}}` and `{{date}}` said. nil unless
+  # every condition is a recurring schedule and the template names one of the two: tonight's run and
+  # last night's are the same drumbeat, while two Slack messages a minute apart are two events.
+  def beat_pattern
+    return nil unless purely_recurring? && trigger_conditions.all? { |condition| condition.condition_type == "schedule" }
+
+    template = prompt_template.to_s.strip
+    return nil unless template.match?(/\{\{(?:time|date)\}\}/)
+
+    clock = { "{{time}}" => '\d{2}:\d{2}', "{{date}}" => '\d{4}-\d{2}-\d{2}' }
+    # Any other placeholder renders empty on a scheduled run.
+    source = template.split(/(\{\{(?:time|date)\}\})/).map do |part|
+      clock[part] || Regexp.escape(part.gsub(TEMPLATE_PATTERN, ""))
+    end
+    /\A\s*#{source.join}\s*\z/
   end
 
   # Record whether this fire actually reached the session, and page when a run
   # of them has not.
   #
   # The invariant: a scheduled fire either runs, or somebody learns it did not.
-  # A coalesced fire is a scheduled run that did NOT happen, and before this it
-  # was indistinguishable from a successful one — `last_triggered_at` advanced
-  # either way, so the trigger page, the MCP surface and the operator all read
-  # "fired daily, last night included" while six nights in a row had gone
-  # nowhere. The counter is what makes the miss countable; the alert is what
+  # A coalesced fire is a scheduled run that did NOT happen, and six nights in a
+  # row once went nowhere with every surface reading "fired daily, last night
+  # included". The counter is what makes the miss countable; the alert is what
   # makes it reach a human without waiting for an unrelated archive to notice.
-  def record_fire_outcome!(session)
-    case @last_follow_up_status
-    when :skipped_pending_exists
-      record_missed_fire!(session) unless @fire_is_burst_digest
-    when :delivered, :queued
+  #
+  # Every drop is written down (`last_dropped_at`, `last_drop_reason`), except a
+  # wake's, which is its group's prompt standing in for it, and a burst digest's,
+  # which is retried every minute and must leave no trace.
+  #
+  # `missed` is narrower: the session is sitting on a queue it is not consuming.
+  # A fire turned away by a turn underway with `enqueue_messages` off is
+  # deliberately not one. It is common and benign — but it is not progress
+  # either, so clearing a run of real misses on one would hide them.
+  def record_fire_outcome!(session, missed: false)
+    if last_follow_up_turned_away?
+      return if one_time_reuse_trigger? || @fire_is_burst_digest
+
+      update_columns(last_dropped_at: Time.current, last_drop_reason: @last_fire_drop_reason)
+      record_missed_fire!(session) if missed
+    else
       # The trigger is reaching its session again; whatever run it was carrying
       # is over.
       clear_missed_fires!
     end
-    # `:dropped` is deliberately neither. It is the pre-existing "don't barge a
-    # busy session" behaviour of a recurring trigger with `enqueue_messages`
-    # off, and it is common and benign — but it is not progress either, so
-    # clearing a run of real misses on one would hide them.
   rescue StandardError => e
     # Never let bookkeeping fail a fire that otherwise landed.
     Rails.logger.error("[Trigger#record_fire_outcome!] Trigger #{id}: #{e.class}: #{e.message}")
@@ -2338,12 +2396,11 @@ class Trigger < ApplicationRecord
     stalled_since = session.enqueued_messages.pending.minimum(:created_at)
     return if stalled_since.blank? || stalled_since > MISSED_FIRE_MIN_QUEUE_AGE.ago
 
-    details = "Trigger '#{name}' (ID: #{id}) has had #{count} consecutive fires coalesced away since " \
+    details = "Trigger '#{name}' (ID: #{id}) has had #{count} consecutive fires dropped since " \
               "#{first_at.iso8601}. It reuses session #{session.id}, which has been holding an " \
               "undelivered prompt since #{stalled_since.iso8601}.\n\n" \
-              "The scheduled work has not run for #{count} occurrence(s). Nothing is queued up behind " \
-              "this — the duplicate copies are deliberately not stacked — so the schedule resumes as " \
-              "soon as session #{session.id} takes a turn and drains its queue.\n\n" \
+              "Last reason: #{last_fire_drop_explanation}. The trigger gets through again as soon as " \
+              "session #{session.id} takes a turn and drains its queue.\n\n" \
               "Check that something WILL make it take one. A spot session held for quota headroom " \
               "re-checks on its own; a session sitting in `waiting` for any other reason may need to " \
               "be started by hand, because nothing sweeps a waiting session's queue.\n\n" \

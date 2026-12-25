@@ -393,11 +393,24 @@
               <dt class="text-sm font-medium text-gray-500">Missed Fires</dt>
               <dd class="mt-1 flex flex-wrap items-center gap-2">
                 <span class="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
-                  <%= pluralize(@trigger.missed_fire_count, "consecutive fire") %> coalesced<%= " since #{l(@trigger.first_missed_fire_at, format: :long)}" if @trigger.first_missed_fire_at %>
+                  <%= pluralize(@trigger.missed_fire_count, "consecutive fire") %> dropped<%= " since #{l(@trigger.first_missed_fire_at, format: :long)}" if @trigger.first_missed_fire_at %>
                 </span>
                 <span class="text-xs text-gray-500">
                   The re-used session is still holding an undelivered prompt, so the scheduled work has not
                   run. It resumes on its own once that session takes a turn.
+                </span>
+              </dd>
+            </div>
+          <% end %>
+          <% if @trigger.last_dropped_at %>
+            <div>
+              <dt class="text-sm font-medium text-gray-500">Last Dropped Event</dt>
+              <dd class="mt-1 flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">
+                  <%= time_ago_in_words(@trigger.last_dropped_at) %> ago
+                </span>
+                <span class="text-xs text-gray-500">
+                  Not delivered: <%= Trigger::DROP_REASONS.fetch(@trigger.last_drop_reason, "the re-used session did not take it") %>.
                 </span>
               </dd>
             </div>

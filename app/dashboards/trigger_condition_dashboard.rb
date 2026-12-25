@@ -9,6 +9,7 @@ class TriggerConditionDashboard < Administrate::BaseDashboard
     armed_at: Field::DateTime,
     last_polled_at: Field::DateTime,
     last_triggered_at: Field::DateTime,
+    last_skipped_at: Field::DateTime,
     last_message_ts: Field::String,
     created_at: Field::DateTime,
     updated_at: Field::DateTime
@@ -29,6 +30,7 @@ class TriggerConditionDashboard < Administrate::BaseDashboard
     armed_at
     last_polled_at
     last_triggered_at
+    last_skipped_at
     last_message_ts
     created_at
     updated_at

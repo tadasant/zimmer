@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_131800) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1874,6 +1874,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_131800) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.datetime "armed_at"
+    t.datetime "last_skipped_at"
     t.index ["condition_type"], name: "index_trigger_conditions_on_condition_type"
     t.index ["trigger_id"], name: "index_trigger_conditions_on_trigger_id"
   end
@@ -1928,6 +1929,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_131800) do
     t.string "workflow_id"
     t.jsonb "script"
     t.boolean "archive_when_done", default: false, null: false
+    t.datetime "last_dropped_at"
+    t.string "last_drop_reason"
     t.index ["last_session_id"], name: "index_triggers_on_last_session_id"
     t.index ["status"], name: "index_triggers_on_status"
     t.check_constraint "num_nonnulls(prompt_template, workflow_id, script) = 1", name: "triggers_exactly_one_of_template_workflow_script"

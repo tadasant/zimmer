@@ -99,6 +99,13 @@ class SystemEventTriggerJob < ApplicationJob
       return true
     end
 
+    # A re-used session took nothing. The same prompt already queued covers the event, as a pending
+    # session does above; anything else leaves it unhandled, so the pass may re-arm the edge.
+    if trigger.last_follow_up_turned_away?
+      Rails.logger.warn "[SystemEventTriggerJob] Trigger #{trigger.id} dropped #{event_name} — #{trigger.last_fire_drop_explanation}"
+      return !trigger.last_follow_up_dropped?
+    end
+
     condition.update!(last_triggered_at: Time.current)
     Rails.logger.info(
       "[SystemEventTriggerJob] Fired trigger #{trigger.id} for #{event_name}, " \

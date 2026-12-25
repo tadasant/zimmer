@@ -753,7 +753,8 @@ half of `POST /api/v1/triggers/:id/invoke`, and the same fire the **Run Now** bu
 page performs. Pass `variables` to fill in the template's placeholders. The session is linked to the
 trigger and counts toward its fire counter, a `disabled` trigger can still be invoked (and is not
 re-armed by it), and the trigger's [burst cap](/sessions/triggers/#burst-control) still applies — over
-it the tool returns the burst-notice session, or reports that nothing was created. See [firing a
+it the tool returns the burst-notice session, or reports that nothing was created. A fire the reused
+session did not take comes back as **Trigger Not Fired**, with the reason. See [firing a
 trigger by hand](/sessions/triggers/#firing-a-trigger-by-hand).
 
 `action_session`'s `pause_into_spot_queue` is the counterpart of `wake_me_up_later` for a session

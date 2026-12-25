@@ -16,7 +16,7 @@ module Triggers
   #
   # What this class adds is the part all three surfaces were about to duplicate:
   # restricting the variables to the ones the template can name, and turning the
-  # five possible outcomes of a fire into something each surface can render.
+  # six possible outcomes of a fire into something each surface can render.
   # #create_session! reports them as a session-or-nil plus a flag on the trigger,
   # which reads as "nothing came back, ask the trigger why"; `outcome` names them.
   #
@@ -24,7 +24,7 @@ module Triggers
   # from, and only the caller knows: `web_ui` for the button a human clicked,
   # `api` for the REST and MCP paths, where the fire is an agent's.
   class ManualFire
-    # The five ways a manual fire can land:
+    # The six ways a manual fire can land:
     #
     #   :fired            — a session was created (or an existing one followed up)
     #   :burst_notice     — the trigger blew its cap; `session` is the burst-notice
@@ -38,6 +38,9 @@ module Triggers
     #                       or is no longer reusable. `session` is that target
     #                       when the row still exists, and nil when it does not;
     #                       either way nothing was fired
+    #   :dropped          — a reuse trigger whose session took nothing: Enqueue
+    #                       messages is off and it was busy, or it already has the
+    #                       same prompt queued. `session` is that session
     #
     # A script trigger (Trigger#script_backed?) never spawns, so it lands one of two
     # other ways, through ScriptRuns::Start:
@@ -97,6 +100,8 @@ module Triggers
 
       return result(session, :burst_notice) if session.metadata["burst_notice"]
 
+      return result(session, :dropped) if @trigger.last_follow_up_turned_away?
+
       # A one-time reuse trigger whose target session still exists but is no
       # longer reusable gets that stale session handed straight back, unfired
       # (Trigger#create_session!). A session came back, so nil is not the tell —
@@ -133,7 +138,10 @@ module Triggers
     def message_for(outcome)
       case outcome
       when :fired
-        "Trigger \"#{@trigger.name}\" fired manually. Session created."
+        "Trigger \"#{@trigger.name}\" fired manually. #{fired_sentence}"
+      when :dropped
+        "Trigger \"#{@trigger.name}\" dropped this fire: #{@trigger.last_fire_drop_explanation}. " \
+        "Nothing was created or queued."
       when :burst_notice
         "Trigger \"#{@trigger.name}\" exceeded its cap of #{@trigger.max_sessions_per_minute} " \
         "session(s) per minute. This is the burst-notice session it spawned instead — the " \
@@ -148,6 +156,14 @@ module Triggers
         "spawned is still pending, and session ##{pending&.id} (#{pending&.status}) already carries this intent."
       when :not_reusable
         "Trigger \"#{@trigger.name}\" fired but created no session — its target session is no longer reusable."
+      end
+    end
+
+    def fired_sentence
+      case @trigger.last_follow_up_status
+      when :queued then "Prompt queued in the re-used session."
+      when :delivered then "Prompt delivered to the re-used session."
+      else "Session created."
       end
     end
   end

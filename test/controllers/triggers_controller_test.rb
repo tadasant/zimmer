@@ -1565,6 +1565,21 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to session_path(Session.last)
   end
 
+  test "invoke alerts when the re-used session took nothing, and the trigger's pages show the drop" do
+    @trigger.update!(reuse_session: true, enqueue_messages: false, last_session_id: sessions(:running).id)
+
+    post invoke_trigger_path(@trigger)
+
+    assert_nil flash[:notice]
+    assert_match(/dropped this fire/, flash[:alert])
+
+    get trigger_path(@trigger)
+    assert_select "dt", text: "Last Dropped Event"
+    assert_match(/Enqueue messages is off/, response.body)
+    get triggers_path
+    assert_match(/Dropped an event/, response.body)
+  end
+
   test "invoke redirects back to trigger on failure" do
     AgentRootsConfig.stubs(:find!).raises(AgentRootsConfig::AgentRootNotFoundError.new("Not found"))
 

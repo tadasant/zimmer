@@ -851,11 +851,10 @@ class TriggerTest < ActiveSupport::TestCase
       assert_equal session.id, reused.id
     end
 
-    # last_triggered_at should still be updated
-    assert_not_nil @trigger.reload.last_triggered_at
+    assert_not_nil @trigger.reload.last_dropped_at
   end
 
-  test "create_session! skips enqueue when running session already has pending messages" do
+  test "create_session! skips enqueue when the running session already holds the same prompt" do
     mock_agent_root = OpenStruct.new(
       url: "https://github.com/test/repo",
       default_branch: "main",
@@ -871,17 +870,15 @@ class TriggerTest < ActiveSupport::TestCase
     # Simulate session being in running state
     session.update_column(:status, Session.statuses[:running])
 
-    # Add an existing pending enqueued message
-    session.enqueued_messages.create!(content: "Already queued", position: 1, status: "pending")
+    session.enqueued_messages.create!(content: "Should be skipped", position: 1, status: "pending")
 
-    # Should NOT create another enqueued message since one is already pending
+    # Should NOT create another enqueued message since the same one is already pending
     assert_no_difference("session.enqueued_messages.count") do
       reused = @trigger.create_session!(prompt: "Should be skipped")
       assert_equal session.id, reused.id
     end
 
-    # last_triggered_at should still be updated
-    assert_not_nil @trigger.reload.last_triggered_at
+    assert_not_nil @trigger.reload.last_dropped_at
   end
 
   # Goal re-stamping on the reuse path (tadasant-internal#2527).
@@ -3759,7 +3756,7 @@ class TriggerTest < ActiveSupport::TestCase
     assert_equal false, @trigger.last_follow_up_dropped?
   end
 
-  test "follow_up_session! sets :skipped_pending_exists when a pending message already exists" do
+  test "follow_up_session! sets :skipped_pending_exists when the same prompt is already pending" do
     mock_agent_root = OpenStruct.new(url: "https://github.com/test/repo", default_branch: "main", subdirectory: nil)
     AgentRootsConfig.stubs(:find!).returns(mock_agent_root)
     AgentSessionJob.stubs(:enqueue_new_session)
@@ -3767,7 +3764,7 @@ class TriggerTest < ActiveSupport::TestCase
     session = @trigger.create_session!(prompt: "Initial")
     @trigger.update!(reuse_session: true, enqueue_messages: true, last_session_id: session.id)
     session.update_column(:status, Session.statuses[:running])
-    session.enqueued_messages.create!(content: "Already queued", position: 1, status: "pending")
+    session.enqueued_messages.create!(content: "Should be skipped", position: 1, status: "pending")
 
     @trigger.create_session!(prompt: "Should be skipped")
 
@@ -4583,10 +4580,10 @@ class TriggerTest < ActiveSupport::TestCase
 
   test "recurring reuse trigger does not stack a second prompt onto a waiting session that already holds one" do
     session = quota_held_session_for(@trigger)
-    session.enqueued_messages.create!(content: "Last night's prompt", position: 1, status: "pending")
+    session.enqueued_messages.create!(content: "Nightly prompt", position: 1, status: "pending")
 
     assert_no_difference("session.enqueued_messages.count") do
-      reused = @trigger.create_session!(prompt: "Tonight's prompt")
+      reused = @trigger.create_session!(prompt: "Nightly prompt")
       assert_equal session.id, reused.id
     end
 
