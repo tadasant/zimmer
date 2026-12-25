@@ -2,6 +2,9 @@
 
 require "test_helper"
 require "tmpdir"
+require "mocha/minitest"
+require_relative "../support/mock_process_manager"
+require_relative "../support/mock_claude_cli_adapter"
 
 # An accepted follow-up survives the resume that races it (tadasant/zimmer#1023).
 #
@@ -112,16 +115,20 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
       "the refused prompt has to be recoverable from the log line"
   end
 
-  # THE OPPOSITE FAILURE (#1009's direction). `active_follow_up_prompt` is where
-  # the follow-up arm puts this turn's prompt just before it spawns, so a prompt
-  # found there has reached the agent. Re-stamping it would replay a message the
-  # session already acted on — just as silent, and worse.
+  # THE OPPOSITE FAILURE (#1009's direction). The follow-up arm put this prompt in
+  # `active_follow_up_prompt` and an agent was started after the job began, so the
+  # agent has it. Re-stamping it would replay a message the session already acted
+  # on — just as silent, and worse.
   test "a prompt already handed to the runtime is not replayed" do
     @session.update!(
       status: :running,
       metadata: @session.metadata.merge(
         # What build_prompt_with_goal stores: the raw prompt with the goal block appended.
-        "active_follow_up_prompt" => "#{PROMPT}\n\nThe user has indicated the goal for this task is: Ship it."
+        "active_follow_up_prompt" => "#{PROMPT}\n\nThe user has indicated the goal for this task is: Ship it.",
+        AgentSessionJob::ACTIVE_PROMPT_SET_AT => 2.minutes.ago.iso8601(6),
+        # A monitoring job adopting the process writes this without starting an agent.
+        "job_started_at" => Time.current.iso8601,
+        Sessions::LiveTurn::SPAWNED_AT => 1.minute.ago.iso8601(6)
       )
     )
 
@@ -130,6 +137,50 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
     assert_nil @session.metadata["pending_follow_up_prompt"],
       "a prompt the agent already has must not be stamped for redelivery"
     assert_equal [], @session.enqueued_messages.pending.to_a
+  end
+
+  # The slot is written before setup, so it proves nothing on its own: a worker
+  # killed in the clone check, the AIR prepare or the boot-task wait leaves the
+  # prompt there with no agent ever started on it.
+  #
+  # Drives the real delivery and the real #perform up to the AIR prepare, so the
+  # row is in the state a killed worker leaves rather than one written by hand.
+  test "a follow-up whose worker died during setup is delivered by the recovery turn" do
+    job = killed_during_setup
+
+    interrupt!(job)
+
+    assert_equal PROMPT, @session.metadata["pending_follow_up_prompt"]
+    assert_equal [ PROMPT ], enqueued_prompts, "no agent has seen the message, so recovery must carry it"
+  end
+
+  # A follow-up keeps the session's own wakes armed, so mid-setup the row is
+  # `waiting` with a wake armed: the same shape as a session that is asleep.
+  test "a follow-up killed during setup is delivered even when the session has a wake armed" do
+    arm_wake
+    job = killed_during_setup
+    assert @session.reload.awaiting_scheduled_wake?, "precondition: the wake is still armed"
+
+    interrupt!(job)
+
+    assert_equal [ PROMPT ], enqueued_prompts
+    assert @session.awaiting_scheduled_wake?, "recovering the message must not cost the session its wake"
+  end
+
+  # The same `waiting`-with-a-wake shape, with the turn answered: a normal end clears
+  # the slot. Waking it would replay a message the agent has already dealt with.
+  test "a finished turn asleep on its wake is left asleep when its job is re-picked" do
+    arm_wake
+    @session.update!(
+      status: :waiting,
+      metadata: @session.metadata.merge(Sessions::LiveTurn::SPAWNED_AT => 1.minute.ago.iso8601(6))
+    )
+
+    interrupt!(AgentSessionJob.new(@session.id, PROMPT))
+
+    assert_empty enqueued_prompts
+    assert_equal "waiting", @session.status
+    assert_nil @session.metadata["pending_follow_up_prompt"]
   end
 
   # A leftover from an earlier turn names some other prompt, and must not be read
@@ -378,6 +429,44 @@ class FollowUpSurvivesRecoveryResumeTest < ActiveJob::TestCase
   end
 
   private
+
+  def arm_wake
+    Trigger.create!(
+      name: "Wake", agent_root_name: "zimmer", prompt_template: "Wake up", status: "enabled",
+      reuse_session: true, last_session_id: @session.id,
+      trigger_conditions_attributes: [ {
+        condition_type: "schedule",
+        configuration: { "one_time" => true, "scheduled_at" => 2.hours.from_now.utc.iso8601, "timezone" => "UTC" }
+      } ]
+    )
+  end
+
+  # Not a StandardError: nothing in #perform gets to rescue a dead worker.
+  class WorkerKilled < Exception; end # rubocop:disable Lint/InheritException
+
+  # Accept the follow-up, then run its job until the worker dies in the AIR prepare.
+  # Returns the job GoodJob would re-pick: the same id, the same arguments.
+  def killed_during_setup
+    # An earlier turn ran and spawned its own agent, as on any session that takes a follow-up.
+    @session.merge_metadata!(
+      "clone_path" => @working_directory, "runtime_started" => true,
+      "job_started_at" => 10.minutes.ago.iso8601,
+      Sessions::LiveTurn::SPAWNED_AT => 9.minutes.ago.iso8601(6)
+    )
+    job = @session.deliver_follow_up!(PROMPT)
+    clear_enqueued_jobs
+
+    AgentSessionJob.any_instance.stubs(:restore_regressed_transcript_if_needed).returns(true)
+    AirPrepareService.any_instance.stubs(:ensure_baseline_mcp_config!).raises(WorkerKilled)
+    AirPrepareService.any_instance.stubs(:prepare!).raises(WorkerKilled)
+    job.cli_adapter = cli = MockClaudeCliAdapter.new
+    job.process_manager = MockProcessManager.new
+    assert_raises(WorkerKilled) { job.perform(*job.arguments) }
+
+    assert_empty cli.executed_commands, "precondition: no agent was started"
+    assert_nil @session.reload.metadata["pending_follow_up_prompt"], "precondition: the job had taken the prompt"
+    AgentSessionJob.new(*job.arguments).tap { |repicked| repicked.job_id = job.job_id }
+  end
 
   # Put the session where both sweeps look: recovery-paused, optionally holding an
   # undelivered prompt.
