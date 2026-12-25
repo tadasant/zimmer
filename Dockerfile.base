@@ -118,7 +118,9 @@ RUN apt-get update -qq && \
     esac && \
     curl -fsSL --retry 3 --retry-delay 5 "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv_arch}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz && \
     echo "${uv_sha}  /tmp/uv.tar.gz" | sha256sum --check && \
-    tar xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 && rm /tmp/uv.tar.gz && \
+    # Root unpacks an archive with the owner recorded in it. That uid is somebody else's here,
+    # and the app image refuses a program on PATH that another uid owns.
+    tar xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner && rm /tmp/uv.tar.gz && \
     # Install Playwright with Chromium browser and system dependencies
     # Install to /opt/playwright as a shared location accessible by all users
     # Pin to playwright@^1: unpinned `npx playwright` resolves @latest at build time,
