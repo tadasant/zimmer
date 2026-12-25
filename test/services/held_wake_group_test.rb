@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 # A fired one-time wake used to void the rest of its group at fire time — before
 # the woken turn had run, let alone re-armed anything. Re-arming is the woken
