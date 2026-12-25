@@ -99,6 +99,8 @@ module Sessions
     # @param holder_job_id [String, nil] the `running_job_id` the guard deferred to
     # @param images [Array, nil] attachments the skipped job was carrying
     # @param files [Array, nil] attachments the skipped job was carrying
+    # @param carrier [String, nil] what was holding the prompt, when it was not a
+    #   skipped job. Changes only what the timeline says.
     # @param log_buffer [LogBuffer, nil] the caller's buffer, so the disposition
     #   lands on the session's timeline next to the "Skipping job" line it explains
     # @return [Symbol] what happened — :queued, :no_prompt, :nudge, :archived,
@@ -107,13 +109,14 @@ module Sessions
       new(session, **kwargs).call
     end
 
-    def initialize(session, prompt:, holder_job_id: nil, images: nil, files: nil, log_buffer: nil)
+    def initialize(session, prompt:, holder_job_id: nil, images: nil, files: nil, log_buffer: nil, carrier: nil)
       @session = session
       @prompt = prompt
       @holder_job_id = holder_job_id
       @images = images
       @files = files
       @log_buffer = log_buffer
+      @carrier = carrier
     end
 
     def call
@@ -124,12 +127,7 @@ module Sessions
 
       position = queue!
       release_pending_marker
-      add_log(
-        "The prompt this job was carrying was NOT lost: it is queued at position #{position} and is " \
-        "delivered when job #{@holder_job_id || "the one holding this session"} ends its turn. " \
-        "#{quoted_prompt(PROMPT_LOG_MAX_CHARS)}",
-        level: "warning"
-      )
+      add_log("#{queued_sentence(position)} #{quoted_prompt(PROMPT_LOG_MAX_CHARS)}", level: "warning")
       Rails.logger.warn(
         "[Sessions::RequeueSkippedPrompt] Session #{@session.id} queued a prompt at position #{position} " \
         "after its job was skipped by the concurrency guard (holder=#{@holder_job_id.inspect})"
@@ -153,6 +151,16 @@ module Sessions
     end
 
     private
+
+    def queued_sentence(position)
+      if @carrier
+        return "The prompt held by #{@carrier} was NOT lost: it is queued at position #{position} and is " \
+          "delivered at the next turn boundary."
+      end
+
+      "The prompt this job was carrying was NOT lost: it is queued at position #{position} and is " \
+        "delivered when job #{@holder_job_id || "the one holding this session"} ends its turn."
+    end
 
     # Which of the four carve-outs applies, or nil to queue. Ordered cheapest and
     # most decisive first: a nudge is refused whatever state the session is in.

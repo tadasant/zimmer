@@ -224,8 +224,8 @@ class AuthOutageParkService
   #     transitioning (SessionsController), so the monitoring loop can reach these exits
   #     with a dead process and a session the human has already stopped. Putting it back
   #     to sleep would undo their decision.
-  #   * It is not already parked. `auth_outage_reason` is cleared by every resume, so its
-  #     presence means "parked right now" — and two of the three call sites can be reached
+  #   * It is not already parked. `auth_outage_reason` is gone once a resumed turn has
+  #     started, so its presence means "parked right now" — and two of the three call sites can be reached
   #     in the same pass through the monitoring loop, which would otherwise send two push
   #     notifications for one stop.
   #   * The turn is provably undelivered — see #turn_undelivered?. Not merely "the marker
@@ -380,7 +380,11 @@ class AuthOutageParkService
 
       held = session.metadata[UNDELIVERED_PROMPT_KEY]
       if held.present? && !already_given?(session, held, delivered)
-        Sessions::RequeueSkippedPrompt.call(session, prompt: held, log_buffer: log_buffer)
+        outcome = Sessions::RequeueSkippedPrompt.call(
+          session, prompt: held, log_buffer: log_buffer, carrier: "an account-outage park"
+        )
+        # Rolls back, so the record keeps the only copy of the prompt.
+        raise "the prompt the park was holding could not be queued" if outcome == :failed
       end
       session.remove_metadata!(OUTAGE_METADATA_KEYS)
       true
@@ -392,14 +396,24 @@ class AuthOutageParkService
   end
   private_class_method :end_park!
 
-  # Whether the agent has the prompt a park was holding: in the turn just started, or
-  # already in its conversation. Compared without the turn-source note, which a first
-  # turn that joins two prompts does not repeat.
+  # Whether the agent has the prompt a park was holding: in the turn just started, or,
+  # when the caller does not know that turn, in what the conversation gained since the
+  # park. Older turns do not count: a recurring prompt reads the same every time.
+  #
+  # Matched as whole lines, so a held "yes" is not found inside "yesterday", and
+  # without the turn-source note, which a first turn that joins two prompts drops.
+  # A doubt queues the prompt: a repeat is recoverable, a lost one is not.
   def self.already_given?(session, held, delivered)
     words = TurnSource.extract(held).first.to_s.strip
-    return true if delivered.to_s.include?(words)
+    pattern = /(?:\A|\n)[ \t]*#{Regexp.escape(words)}[ \t]*(?:\r?\n|\z)/
+    return delivered.match?(pattern) if delivered
 
-    session.parsed_transcript.any? { |event| user_message_text(event).include?(words) }
+    parked_at = session.metadata["auth_outage_parked_at"]
+    session.parsed_transcript.any? do |event|
+      user_message_text(event).match?(pattern) && Time.iso8601(event["timestamp"].to_s) >= Time.iso8601(parked_at)
+    rescue ArgumentError
+      false
+    end
   end
   private_class_method :already_given?
 

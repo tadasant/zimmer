@@ -34,6 +34,16 @@ class EndAuthOutageParksALaterTurnOutlivedTest < ActiveJob::TestCase
     assert_equal 0, run_task.stats["cleared"], "a second run finds nothing"
   end
 
+  test "a running session is cleared too, and a prompt its park was holding is queued" do
+    session = parked(:running, spawned_at: 10.minutes.ago)
+    session.merge_metadata!(AuthOutageParkService::UNDELIVERED_PROMPT_KEY => "The refused message")
+
+    assert_equal [ session.id ], run_task.stats["cleared_ids"]
+
+    assert_nil session.reload.metadata["auth_outage_reason"]
+    assert_equal [ "held", "The refused message" ], session.enqueued_messages.pending.ordered.pluck(:content)
+  end
+
   private
 
   def run_task

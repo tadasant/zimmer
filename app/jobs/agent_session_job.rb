@@ -2196,6 +2196,11 @@ class AgentSessionJob < ApplicationJob
 
           session.start! if session.may_start?
 
+          # Whichever path resumed the session, a turn is running, so a park it was
+          # resumed from is over and must not hold its queue when this turn ends.
+          # Before the hand-over below, whose fallback is a drain the record would refuse.
+          AuthOutageParkService.end_park_after_spawn!(session, delivered: prompt_with_goal, log_buffer: log_buffer)
+
           # A message marked between the look above and `start!`. `start!` waits for the
           # row lock the mark is written under, so from here on an interrupt finds the
           # session `running` and takes the ordinary path.
@@ -2224,10 +2229,6 @@ class AgentSessionJob < ApplicationJob
               return
             end
           end
-
-          # Whichever path resumed the session, a turn is running, so a park it was
-          # resumed from is over and must not hold its queue when this turn ends.
-          AuthOutageParkService.end_park_after_spawn!(session, delivered: prompt_with_goal, log_buffer: log_buffer)
         end
 
         log_buffer.add(

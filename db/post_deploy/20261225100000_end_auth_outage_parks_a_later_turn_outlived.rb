@@ -17,6 +17,7 @@
 # /supervisor/post_deploy_task_runs).
 class EndAuthOutageParksALaterTurnOutlived < PostDeployTask
   ID_SAMPLE = 500
+  DRAIN_DELAY = 1.minute
 
   def self.candidates
     Session.where(status: %i[waiting needs_input running])
@@ -24,19 +25,20 @@ class EndAuthOutageParksALaterTurnOutlived < PostDeployTask
   end
 
   def up
-    cleared = []
+    checkpoint!(cleared: 0, cleared_ids: []) unless stats.key?("cleared")
+
     self.class.candidates.find_each do |session|
+      next unless AuthOutageParkService.park_outlived?(session)
+
+      # Asked for before the clear: a worker that dies between the two leaves a drain
+      # that finds nothing to do, rather than a cleared session nothing comes back to.
+      # The job re-checks everything that keeps a session from taking a message, and
+      # does nothing for a running session, which drains its own queue at turn end.
+      EnqueuedMessageDrainJob.set(wait: DRAIN_DELAY).perform_later(session.id)
       next unless AuthOutageParkService.end_outlived_park!(session)
 
-      cleared << session.id
-      # The job re-checks everything else that keeps a session from taking a message.
-      # A running session drains its own queue when its turn ends.
-      if session.idle? && session.enqueued_messages.pending.exists?
-        EnqueuedMessageDrainJob.perform_later(session.id)
-      end
+      checkpoint!(cleared: stats["cleared"] + 1, cleared_ids: (stats["cleared_ids"] + [ session.id ]).first(ID_SAMPLE))
     end
-
-    checkpoint!(cleared: cleared.size, cleared_ids: cleared.first(ID_SAMPLE))
     nil
   end
 end

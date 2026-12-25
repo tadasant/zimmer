@@ -1600,8 +1600,8 @@ session's queued messages are held although it is running normally.
 
 - **A turn that meets the wall itself parks again.** `#park!` writes the whole record afresh, later in
   the same turn, and the queue is held as before.
-- **A prompt the park was holding is not dropped.** If `auth_outage_undelivered_prompt` is neither in
-  the turn that just started nor already in the conversation, it goes to the back of the queue. A
+- **A prompt the park was holding is not dropped.** If the turn that just started does not include
+  `auth_outage_undelivered_prompt`, that prompt goes to the back of the queue. A
   hand-sent follow-up clears the record before this runs, so there it is still
   [dropped](/limitations/#a-hand-sent-follow-up-drops-a-parked-prompt).
 - **A job that dies between the spawn and the clear is covered.** The job that takes over the process
