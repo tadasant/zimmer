@@ -1776,7 +1776,7 @@ column against the reading on file, as opening the page does.
   `max_concurrent_sessions`, `preemption_enabled`, `starvation_age_ceiling_hours`), `worker_slots`
   and whether the ceiling is out of its reach, the live `decision` (`allowed`, `reason`, `ceiling`,
   `detail`, sessions on a worker and awaiting one, and burn rates, both windows and `pool_capacity`,
-  which are `null` with gating off, when `pool` still carries the windows),
+  which are `null` with gating off; on `runtime=claude_code`, `pool` still carries both windows),
   `hold` (why it is held and until when, when it is), the four dormant counts (`paused_count`,
   `preempted_count`, `held_count`, `overdue_hold_count`) with their sentences, and `starvation`.
 - `fleet_top_up` — the four knobs (`max_running_sessions`, `idle_minutes`,

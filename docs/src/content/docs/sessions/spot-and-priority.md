@@ -610,7 +610,8 @@ capacity without touching the verdict. Each window's **Has room for a spot sessi
 that it is not enforced. "No reading available" means the pool has no reading for that window, or,
 when the **Detail** line says so, that the read failed. The spot gate card on `/inference` and
 `spot_policy.decision` in the REST report leave their windows blank with gating off, because the
-Account Pool section and the `pool` object beside them already carry the figures.
+Account Pool section and the `pool` object on the Claude Code tab already carry those figures. The
+fleet burn rate has no such second home: with gating off, only `get_spot_policy` reports it.
 
 That answer is deliberately separate from the ceilings below. **Account pool capacity** is Claude's
 quota — when an account can serve a request at all. The ceilings are Zimmer's own gate. They come

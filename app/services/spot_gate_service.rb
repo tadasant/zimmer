@@ -143,8 +143,8 @@ class SpotGateService
   # branch on it, and a bare string in three files drifts.
   FLEET_CAP_REASON = "fleet_at_cap"
 
-  # The operator has switched the gate off. The one reason whose decision skipped
-  # the pool rather than finding nothing in it, which is what .with_readings keys on.
+  # The operator has switched the gate off. The one answer #evaluate gives by
+  # design without reading the pool, which is what .with_readings keys on.
   GATING_DISABLED_REASON = "gating_disabled"
 
   # THREE things hold spot work, and they behave differently enough that a

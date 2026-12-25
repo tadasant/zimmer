@@ -233,7 +233,9 @@ module Mcp
 
         lines.concat(pool_capacity_lines(pool_capacity))
 
-        enforced = setting.spot_gating_enabled
+        # Off the decision, not the setting: they are separate reads, and this note
+        # has to agree with the reason printed above it.
+        enforced = decision.reason != SpotGateService::GATING_DISABLED_REASON
         lines.concat(window_lines("5-hour", decision.five_hour, enforced: enforced))
         # The 7-day rollover rides along with the window it describes, rather than
         # being appended after it — a window with no reading renders a sentence,
@@ -528,11 +530,12 @@ module Mcp
       # The window's reset, as a countdown and a wall clock. "About", because the
       # seconds are averaged over accounts that each reset at their own moment
       # (ClaudeAccountPool), so on a pool of several no single account need roll
-      # over then.
+      # over then. Floored to the minute, for the reason `reset_phrase` gives.
       def rollover_phrase(seconds)
         return "unknown" if seconds.nil?
 
-        "#{duration(seconds)}, at about #{wall_clock(seconds.seconds.from_now)}, averaged across accounts"
+        countdown = seconds < 60 ? "under a minute" : duration(seconds - (seconds % 60))
+        "#{countdown}, at about #{wall_clock(seconds.seconds.from_now)}, averaged across accounts"
       end
 
       # The reserve as the operator set it AND as the model derives it. Both, in
