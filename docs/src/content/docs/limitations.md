@@ -2498,9 +2498,10 @@ It is off by default. Here is what it does not do.
   commands in a session's clone also use `/tmp` when the session has no private directory yet, or no
   longer has one.
 - **The Playwright browser update runs `npx` with `/tmp` as its prefix.** `bin/ensure-playwright-browsers`
-  runs as the app each time a container starts, and `npx` can use a matching package it finds in
-  `/tmp/node_modules`. A new container's `/tmp` is empty. After a restart of the same container it is not,
-  so a session could have put one there.
+  runs as the app each time a container starts, and `npx` trusts what it finds under its prefix. In a new
+  container no session has written to `/tmp` yet, unless the boot tasks outlast
+  [the wait for them](/sessions/spawning/#the-boot-tasks-readiness-gate). After a restart of the same
+  container, one may have.
 - **Each isolated session keeps its own caches** (npm, pip, Claude's) in its HOME on the durable
   volume, which costs disk that a shared HOME did not.
 - **Both roles start as container-root** under the flag, including web under plain `runc`. The

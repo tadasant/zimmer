@@ -1639,7 +1639,7 @@ Three properties are deliberate, because each of their opposites is worse than a
   the entrypoint, so the variable is unset and `await` returns immediately without touching the
   filesystem.
 
-The marker is per container, in `/tmp`, which is what you want: `web` and `worker` are separate
+The marker is per container, in the app's own `/rails/tmp`, which is what you want: `web` and `worker` are separate
 containers running the same entrypoint, and each one gates on its own boot tasks. Sessions spawn
 in `worker`.
 
