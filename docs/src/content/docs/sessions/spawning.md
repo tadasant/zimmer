@@ -1336,7 +1336,8 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   Code and Pi pass their environment on, and Codex forwards `TMPDIR` without being told to (checked on
   0.178.0). A session that is not isolated has no `TMPDIR` set and uses `/tmp`. Tools that hard-code
   `/tmp` [are not covered](/limitations/#per-session-uids-are-opt-in-and-claude-code-only).
-- **The app's own temporary names** are not in `/tmp`, where another uid could take them first. The
+- **The app's own temporary names** are not in `/tmp`, where another uid could take them first
+  ([one exception](/limitations/#per-session-uids-are-opt-in-and-claude-code-only)). The
   boot-tasks marker is in `/rails/tmp`, the AIR install lock in `~/.cache/zimmer`, and the nested
   `dockerd` log in `/var/log/zimmer`, which only root can write.
 - **Transcripts and MCP logs.** The shared `~/.claude/projects` would be a directory every session

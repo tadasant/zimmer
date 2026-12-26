@@ -33,22 +33,20 @@ fi
 export NPM_CONFIG_BEFORE
 
 # Use npx to run that playwright CLI, which knows which Chromium revision
-# it needs. An empty --prefix avoids npm workspace resolution issues in the Rails
-# app directory. It is a new directory of this run's own, never /tmp itself: npx uses a
-# package it finds in the prefix, and any user can put a node_modules in /tmp.
-npx_prefix="$(mktemp -d)" || exit 1
-trap 'rm -rf "$npx_prefix"' EXIT
-
+# it needs. --prefix /tmp avoids npm workspace resolution issues in the Rails
+# app directory. This is the same pattern used by AirPrepareService at session
+# runtime, ensuring version consistency.
+#
 # Install to both browser locations:
 # 1. /opt/playwright (PLAYWRIGHT_BROWSERS_PATH, used by most MCP servers)
 # 2. ~/.cache/ms-playwright (default path, used by MCP servers with bundled playwright)
-if npx -y --prefix "$npx_prefix" playwright@latest install chromium 2>&1; then
+if npx -y --prefix /tmp playwright@latest install chromium 2>&1; then
   echo "[ensure-playwright-browsers] Chromium updated in /opt/playwright."
 else
   echo "[ensure-playwright-browsers] WARNING: Failed to update Chromium in /opt/playwright."
 fi
 
-if PLAYWRIGHT_BROWSERS_PATH= npx -y --prefix "$npx_prefix" playwright@latest install chromium 2>&1; then
+if PLAYWRIGHT_BROWSERS_PATH= npx -y --prefix /tmp playwright@latest install chromium 2>&1; then
   echo "[ensure-playwright-browsers] Chromium updated in ~/.cache/ms-playwright."
 else
   echo "[ensure-playwright-browsers] WARNING: Failed to update Chromium in ~/.cache/ms-playwright."

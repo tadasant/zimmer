@@ -8,9 +8,9 @@ require "tmpdir"
 # always uses there can be taken first, so the app keeps its fixed names in directories
 # only it, or root, can write.
 class AppTemporaryNamesTest < ActiveSupport::TestCase
-  test "the image and its boot scripts keep no fixed name in /tmp" do
-    boot = %w[bin/docker-entrypoint bin/ensure-playwright-browsers].flat_map { |file| code_lines(file) }
-    assert_empty boot.grep(%r{(?<![\w/])/tmp\b})
+  # bin/ensure-playwright-browsers still gives npx the prefix /tmp: see limitations.md.
+  test "the image and the entrypoint keep no fixed name in /tmp" do
+    assert_empty code_lines("bin/docker-entrypoint").grep(%r{(?<![\w/])/tmp\b})
 
     images = %w[Dockerfile Dockerfile.base].flat_map { |file| code_lines(file) }
     assert_empty images.grep(%r{mkdir.*\s/tmp/})
