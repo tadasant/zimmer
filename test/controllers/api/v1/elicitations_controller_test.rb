@@ -738,6 +738,15 @@ class Api::V1::ElicitationsControllerTest < ActionDispatch::IntegrationTest
     assert_nil listed["expires_at"]
   end
 
+  test "an accept that leaves a required field of a request for help empty is a 422" do
+    help = create_help_request
+
+    patch respond_api_v1_elicitation_path(help.request_id), params: { action_type: "accept" }, headers: @headers, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal "pending", help.reload.status
+  end
+
   test "an API key's answer is recorded as an agent's" do
     help = create_help_request
 

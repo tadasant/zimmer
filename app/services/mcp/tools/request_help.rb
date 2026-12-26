@@ -39,7 +39,7 @@ module Mcp
         description: "Optional. The form the answer should fill in, as a flat JSON Schema object: " \
                      '`{"type":"object","properties":{...},"required":[...]}`. Each property is a `string` ' \
                      "(add `enum` for a fixed set of choices), a `number`, an `integer` or a `boolean`, with an " \
-                     "optional `title` and `description`. At most #{MAX_FIELDS} fields, no nesting. Leave it out " \
+                     "optional `title` and `description`. A boolean cannot be listed in `required`. At most #{MAX_FIELDS} fields, no nesting. Leave it out " \
                      "for a question whose answer is one line of text. Never ask for a password, a token or any " \
                      "other secret here: the answer is stored and shown."
       }.freeze
@@ -63,7 +63,7 @@ module Mcp
         properties: {
           session_id: {
             oneOf: [ { type: "string" }, { type: "number" } ],
-            description: "The session that needs help: ID (numeric) or slug. Defaults to the calling session."
+            description: "The calling session: ID (numeric) or slug. Defaults to it, and no other session may be named."
           },
           message: MESSAGE_SCHEMA,
           requested_schema: REQUESTED_SCHEMA_SCHEMA
@@ -73,6 +73,7 @@ module Mcp
 
       def call(args)
         session = requester_session(args)
+        refuse_another_session!(session)
         message = require_arg(args, :message).to_s.strip
         raise ToolError, "Missing required parameter: message" if message.empty?
         raise ToolError, "The message is too long (maximum #{MESSAGE_LIMIT} characters). Nothing was raised." if message.length > MESSAGE_LIMIT
@@ -82,6 +83,7 @@ module Mcp
 
         open_requests = session.elicitations.open_requests
         if (existing = open_requests.find_by(message: message))
+          rest_in_needs_input(session)
           return answer(existing, session, repeated: true)
         end
         if open_requests.count >= Elicitation::MAX_OPEN_PER_SESSION
@@ -107,6 +109,17 @@ module Mcp
       end
 
       private
+
+      # A request for help is the calling session's own. Raised on another session it
+      # would tell that session it had asked something it never asked, and let the
+      # caller answer it.
+      def refuse_another_session!(session)
+        return if context.self_session_id == session.id
+
+        raise ToolError, "request_help raises a request on the calling session only. " \
+                         "This connection #{context.self_session_id ? "is session #{context.self_session_id}'s" : 'names no calling session'}, " \
+                         "so it cannot raise one on session #{session.id}. Nothing was raised."
+      end
 
       def answer(elicitation, session, repeated:)
         [
@@ -145,6 +158,12 @@ module Mcp
         required = schema["required"]
         unless required.nil? || (required.is_a?(Array) && (required - properties.keys).empty?)
           raise ToolError, "requested_schema.required must list only fields named in properties"
+        end
+        # The form cannot send a required yes/no as "no": it holds the answer back
+        # until the box is ticked. Left optional, an unticked box is a plain false.
+        if (boolean = Array(required).find { |name| properties[name]["type"] == "boolean" })
+          raise ToolError, "requested_schema field #{boolean.inspect} is a boolean and cannot be required: " \
+                           "leave it optional, or ask with a string field that has an enum of the choices"
         end
 
         schema.slice("type", "properties", "required")

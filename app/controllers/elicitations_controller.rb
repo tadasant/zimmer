@@ -48,7 +48,7 @@ class ElicitationsController < ApplicationController
       action: action_type, content: content,
       answerer: Elicitation::PERSON, answered_via: "web_ui", answered_by: current_web_identity&.email.presence || User.admin&.key
     )
-    record_answer_as_human_message(action_type, content)
+    record_answer_as_human_message(action_type, @elicitation.response_content)
 
     # Broadcast removal of the elicitation banner
     broadcast_elicitation_resolved(@session, @elicitation)
@@ -61,6 +61,11 @@ class ElicitationsController < ApplicationController
         redirect_to @session, notice: RESOLUTION_NOTICES.fetch(action_type) { "Elicitation resolved: #{action_type}." }
       end
     end
+  end
+
+  # A refusal the banner shows as a toast before putting itself back.
+  rescue_from Elicitation::IncompleteAnswer do |error|
+    respond_with_flash(alert: error.message, location: @session, status: :unprocessable_entity)
   end
 
   private

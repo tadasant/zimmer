@@ -161,6 +161,17 @@ class Mcp::Tools::RespondToElicitationTest < ActiveSupport::TestCase
     assert_equal "pending", elicitation.reload.status
   end
 
+  test "an accept that leaves a required field of a request for help empty is refused" do
+    elicitation = create_help_request
+
+    error = assert_raises(Mcp::ToolError) do
+      @tool.call("request_id" => elicitation.request_id, "action_type" => "accept", "content" => { "answer" => " " })
+    end
+
+    assert_includes error.message, "Fill in Your answer"
+    assert_equal "pending", elicitation.reload.status
+  end
+
   test "a session may still answer an MCP server's request on itself" do
     elicitation = create_elicitation
     tool = Mcp::Tools::RespondToElicitation.new(context: Mcp::Context.new(tool_groups: "sessions", session_id: @session.id.to_s))

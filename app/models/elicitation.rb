@@ -95,6 +95,9 @@ class Elicitation < ApplicationRecord
   AGENT = "agent"
   ANSWERERS = [ PERSON, AGENT ].freeze
 
+  # An accept of a session's own request that leaves a required field empty.
+  class IncompleteAnswer < StandardError; end
+
   # `answered_via` when Zimmer itself closed a request nobody answered.
   WITHDRAWN_VIA = "zimmer"
 
@@ -127,6 +130,11 @@ class Elicitation < ApplicationRecord
   # Everything a reader can still answer: an MCP server's live request, or a
   # session's own open one. What the session page, the board and the app list.
   scope :awaiting_answer, -> { active.or(open_requests) }
+  # A session's own request that was answered and whose answer has not reached it.
+  scope :answer_undelivered, lambda {
+    raised_by_session.where.not(status: "pending").where(answer_delivered_at: nil)
+      .where("answered_via IS NULL OR answered_via <> ?", WITHDRAWN_VIA)
+  }
 
   # Keep the owning session's status in sync with its active elicitations.
   #
@@ -225,6 +233,8 @@ class Elicitation < ApplicationRecord
   def resolve!(action:, content: nil, answerer: nil, answered_via: nil, answered_by: nil)
     raise "Cannot resolve a non-pending elicitation" unless pending?
     raise ArgumentError, "Invalid action: #{action}. Must be one of: #{RESOLVE_ACTIONS.join(', ')}" unless RESOLVE_ACTIONS.include?(action)
+
+    content = answer_to_own_request(content) if raised_by_session? && action == "accept"
 
     update!(
       status: action,
@@ -339,6 +349,21 @@ class Elicitation < ApplicationRecord
       !session.elicitations.active.exists? &&
       !session.archived? &&
       !session.failed?
+  end
+
+  # The answer to a session's own request, with the fields left empty dropped. The
+  # session is resumed on it, so an accept that answers nothing the form required
+  # is refused rather than delivered as an empty answer. An MCP server's request is
+  # not held to this: its server reads the content and decides for itself.
+  #
+  # @raise [IncompleteAnswer]
+  def answer_to_own_request(content)
+    given = content.is_a?(Hash) ? content.reject { |_, value| value.nil? || (value.is_a?(String) && value.strip.empty?) } : {}
+    missing = Array(requested_schema["required"]) - given.keys.map(&:to_s)
+    return given if missing.empty?
+
+    titles = missing.map { |field| requested_schema.dig("properties", field, "title").presence || field.humanize }
+    raise IncompleteAnswer, "Fill in #{titles.to_sentence} to answer, or press Decline."
   end
 
   # Default the deadline when the creator named none. Uses the same resolution

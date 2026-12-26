@@ -144,6 +144,8 @@ class Api::V1::ElicitationsController < Api::BaseController
     render json: elicitation.to_poll_response
   rescue ActiveRecord::RecordNotFound
     render_api_error("Not Found", "Elicitation not found for: #{params[:id]}", status: :not_found)
+  rescue Elicitation::IncompleteAnswer => e
+    render_api_error("Unprocessable Entity", e.message, status: :unprocessable_entity)
   end
 
   private

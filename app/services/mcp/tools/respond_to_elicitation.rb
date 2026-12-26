@@ -97,10 +97,14 @@ module Mcp
                            "The answer has to come from someone else."
         end
 
-        elicitation.resolve!(
-          action: action_type, content: response_content(args["content"]),
-          answerer: Elicitation::AGENT, answered_via: "mcp", answered_by: answered_by
-        )
+        begin
+          elicitation.resolve!(
+            action: action_type, content: response_content(args["content"]),
+            answerer: Elicitation::AGENT, answered_via: "mcp", answered_by: answered_by
+          )
+        rescue Elicitation::IncompleteAnswer => e
+          raise ToolError, e.message
+        end
         remove_banner(elicitation)
 
         poll_response = elicitation.to_poll_response

@@ -58,6 +58,41 @@ class ElicitationAnswerDeliveryJobTest < ActiveJob::TestCase
     end
   end
 
+  test "a session blocked on an MCP server's request has the answer queued, not a second process started" do
+    session = sessions(:running)
+    help = create_help_request(session)
+    Elicitation.create!(session: session, request_id: "req-#{SecureRandom.hex(4)}", mode: "form", message: "Send?", requested_schema: {})
+    assert_predicate session.reload, :blocked_on_elicitation?
+    assert_equal "needs_input", session.status
+    help.resolve!(action: "accept", content: { "answer" => "yes" }, answerer: "person", answered_via: "web_ui")
+
+    assert_difference -> { session.enqueued_messages.pending.count }, 1 do
+      ElicitationAnswerDeliveryJob.perform_now(help.id)
+    end
+
+    session.reload
+    assert_equal "needs_input", session.status
+    assert_predicate session, :blocked_on_elicitation?
+    assert_not_nil help.reload.answer_delivered_at
+  end
+
+  test "the sweep enqueues the delivery again for an answer that never reached its session" do
+    help = create_help_request
+    help.resolve!(action: "accept", content: { "answer" => "staging" })
+    fresh = create_help_request(message: "Other?")
+    fresh.resolve!(action: "accept", content: { "answer" => "x" })
+    help.update_columns(responded_at: 10.minutes.ago)
+    delivered = create_help_request(message: "Third?")
+    delivered.resolve!(action: "decline")
+    delivered.update_columns(responded_at: 10.minutes.ago, answer_delivered_at: 9.minutes.ago)
+    clear_enqueued_jobs
+
+    CleanupExpiredElicitationsJob.perform_now
+
+    assert_enqueued_jobs 1, only: ElicitationAnswerDeliveryJob
+    assert_enqueued_with(job: ElicitationAnswerDeliveryJob, args: [ help.id ])
+  end
+
   test "nothing is delivered for a pending request, a withdrawn one, or an archived session" do
     session = sessions(:running)
     pending = create_help_request(session)

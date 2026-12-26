@@ -106,9 +106,38 @@ class Mcp::Tools::RequestHelpTest < ActiveSupport::TestCase
     assert_raises(Mcp::ToolError) { @tool.call("message" => "  ") }
     assert_raises(Mcp::ToolError) { @tool.call("message" => "x" * (Mcp::Tools::RequestHelp::MESSAGE_LIMIT + 1)) }
 
-    archived = sessions(:archived)
-    error = assert_raises(Mcp::ToolError) { @tool.call("message" => "Q?", "session_id" => archived.id) }
+    @session.update_columns(status: Session.statuses[:archived])
+    error = assert_raises(Mcp::ToolError) { @tool.call("message" => "Q?") }
     assert_includes error.message, "archived"
+  end
+
+  test "a request is raised on the calling session only" do
+    other = sessions(:needs_input)
+
+    error = assert_raises(Mcp::ToolError) { @tool.call("message" => "Q?", "session_id" => other.id) }
+    assert_includes error.message, "calling session only"
+    assert_empty other.elicitations
+
+    unnamed = Mcp::Tools::RequestHelp.new(context: Mcp::Context.new(tool_groups: "sessions"))
+    error = assert_raises(Mcp::ToolError) { unnamed.call("message" => "Q?", "session_id" => other.id) }
+    assert_includes error.message, "names no calling session"
+    assert_empty other.elicitations
+  end
+
+  test "a boolean cannot be required, because the form could not answer it no" do
+    schema = { "type" => "object", "properties" => { "delete_branch" => { "type" => "boolean" } }, "required" => [ "delete_branch" ] }
+
+    error = assert_raises(Mcp::ToolError) { @tool.call("message" => "Q?", "requested_schema" => schema) }
+    assert_includes error.message, "cannot be required"
+  end
+
+  test "asking again while open stamps the hand-back again" do
+    @tool.call("message" => "Proceed?")
+    @session.reload.remove_metadata!([ SessionStateMachine::HANDED_BACK_TO_HUMAN ])
+
+    @tool.call("message" => "Proceed?")
+
+    assert @session.reload.metadata[SessionStateMachine::HANDED_BACK_TO_HUMAN].present?
   end
 
   test "the confined form takes the same message and form" do

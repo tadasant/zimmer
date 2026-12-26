@@ -145,6 +145,17 @@ class ElicitationsControllerTest < ActionDispatch::IntegrationTest
     assert_includes message.content, "answer: staging"
   end
 
+  test "an answer that leaves a required field empty is refused, and the request stays open" do
+    help = create_help_request
+
+    patch respond_elicitation_path(help), params: { action_type: "accept", content: { answer: nil }.to_json }, as: :turbo_stream
+
+    assert_response :unprocessable_entity
+    assert_includes response.body, "Fill in Your answer"
+    assert_equal "pending", help.reload.status
+    assert_nil help.answerer
+  end
+
   test "dismissing a request for help records no human message" do
     help = create_help_request
 

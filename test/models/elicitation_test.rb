@@ -697,6 +697,26 @@ class ElicitationTest < ActiveSupport::TestCase
     assert_equal "pending", server.reload.status
   end
 
+  test "an answer to a session's own request drops empty fields, and must fill the required ones" do
+    help = create_help_request
+    assert_raises(Elicitation::IncompleteAnswer) { help.resolve!(action: "accept", content: { "answer" => "" }) }
+    assert_predicate help.reload, :pending?
+
+    help.resolve!(action: "accept", content: { "answer" => "staging", "note" => nil })
+    assert_equal({ "answer" => "staging" }, help.reload.response_content)
+  end
+
+  test "a decline of a session's own request needs no fields, and an MCP server's accept is not held to its form" do
+    create_help_request.resolve!(action: "decline")
+
+    server = Elicitation.create!(
+      session: @session, request_id: "req-#{SecureRandom.hex(4)}", mode: "form", message: "Send?",
+      requested_schema: { "type" => "object", "properties" => { "confirm" => { "type" => "boolean" } }, "required" => [ "confirm" ] }
+    )
+    server.resolve!(action: "accept", content: { "confirm" => nil })
+    assert_equal({ "confirm" => nil }, server.reload.response_content)
+  end
+
   test "asking_line names who asked and the request" do
     help = create_help_request
     assert_includes help.asking_line, "the session asked for help, request `#{help.request_id}`: Which database?"

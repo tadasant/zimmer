@@ -369,17 +369,29 @@ sequenceDiagram
 **The form.** `message` is required. `requested_schema` is optional: a flat object of up to eight
 `string`, `number`, `integer` or `boolean` fields, where a string may carry an `enum` of choices.
 Left out, the form is one line of text. The fields are drawn in the order the session wrote them.
-A form is not for secrets: the answer is stored and shown.
+A form is not for secrets: the answer is stored and shown. A boolean cannot be required, because
+the banner [holds a required yes/no back](#accept-and-a-required-yesno) until it is ticked and
+so could never send "no".
+
+**Its own session only.** The connection has to name the calling session, and the request is
+raised on that session and no other.
 
 **Coming to rest.** Raising a request stamps the same hand-back
 [`rest_in_needs_input`](/sessions/lifecycle/) does, so a session holding an armed wake still ends
 its turn in `needs_input` with the question visible. Its wakes stay armed.
 
-**The answer.** It reaches the session as a message that starts `[ANSWER TO YOUR REQUEST FOR
-HELP]` and says what was asked, what was answered, and who answered. A session at rest is resumed
-with it; a session mid-turn gets it at the turn boundary. It is delivered once.
+**The answer.** An accept has to fill in every required field; one that does not is refused and
+the banner comes back with the reason. Fields left empty are dropped. It reaches the session as
+a message that starts `[ANSWER TO YOUR REQUEST FOR HELP]` and says what was asked, what was
+answered, and who answered. A session at rest is resumed with it. A session mid-turn gets it at
+the turn boundary, and so does a session blocked on an MCP server's request, whose live process
+must not be joined by a second.
 
-**Who answered.** Every answer to any elicitation is now recorded with three facts, set by the
+It is delivered once: the send and the `answer_delivered_at` stamp are one transaction. If the
+job that carries it is lost, `CleanupExpiredElicitationsJob` enqueues it again within about five
+minutes.
+
+**Who answered.** Every answer to any elicitation is recorded with three facts, set by the
 surface that took it and never by the caller:
 
 | The answer came through | `answerer` | `answered_via` | `answered_by` |
