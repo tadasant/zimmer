@@ -725,7 +725,43 @@ class Api::V1::ElicitationsControllerTest < ActionDispatch::IntegrationTest
     refute entries.any? { |_severity, message| message.include?("[auth_failure]") }
   end
 
+  # === A session's own request for help ===
+
+  test "index lists a session's open request for help, with its kind" do
+    help = create_help_request
+
+    get api_v1_session_open_elicitations_path(@session), headers: @headers
+
+    assert_response :success
+    listed = response.parsed_body["elicitations"].find { |row| row["request_id"] == help.request_id }
+    assert_equal "help", listed["kind"]
+    assert_nil listed["expires_at"]
+  end
+
+  test "an API key's answer is recorded as an agent's" do
+    help = create_help_request
+
+    patch respond_api_v1_elicitation_path(help.request_id), params: { action_type: "accept", content: { answer: "prod" } }, headers: @headers, as: :json
+
+    assert_response :success
+    help.reload
+    assert_equal "accept", help.status
+    assert_equal "agent", help.answerer
+    assert_equal "api", help.answered_via
+  end
+
   private
+
+  def create_help_request(session = @session)
+    Elicitation.create!(
+      session: session,
+      request_id: "help-#{SecureRandom.uuid}",
+      kind: "help",
+      mode: "form",
+      message: "Which database?",
+      requested_schema: Mcp::Tools::RequestHelp::DEFAULT_SCHEMA
+    )
+  end
 
   def protocol_create_path(session = @session)
     api_v1_session_elicitations_path(ElicitationEndpoint.token_for(session.id))

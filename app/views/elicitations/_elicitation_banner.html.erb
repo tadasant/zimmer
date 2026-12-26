@@ -12,14 +12,14 @@
       </div>
       <div class="flex-1 min-w-0">
         <div class="flex items-center gap-2 mb-1">
-          <h3 class="text-sm font-semibold text-amber-900">Action Approval Required</h3>
-          <% if elicitation.tool_name.present? %>
+          <h3 class="text-sm font-semibold text-amber-900"><%= elicitation.raised_by_session? ? "This session is asking for help" : "Action Approval Required" %></h3>
+          <% if elicitation.tool_name.present? && !elicitation.raised_by_session? %>
             <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-200 text-amber-800">
               <%= elicitation.tool_name %>
             </span>
           <% end %>
         </div>
-        <p class="text-sm text-amber-800 mb-2"><%= elicitation.message %></p>
+        <p class="text-sm text-amber-800 mb-2 whitespace-pre-line break-words"><%= elicitation.message %></p>
 
         <% if elicitation.context.present? %>
           <p class="text-xs text-amber-700 mb-2 italic"><%= elicitation.context %></p>
@@ -29,7 +29,8 @@
         <% schema = elicitation.requested_schema %>
         <% if schema["properties"].present? %>
           <div class="space-y-2 mb-3" data-elicitation-form-target="fieldsContainer">
-            <% schema["properties"].each do |field_name, field_schema| %>
+            <% elicitation.field_order.each do |field_name| %>
+              <% field_schema = schema["properties"][field_name] %>
               <div class="flex flex-col">
                 <label class="text-xs font-medium text-amber-900 mb-1" for="elicitation_field_<%= elicitation.id %>_<%= field_name %>">
                   <%= field_schema["title"] || field_name.humanize %>
@@ -114,7 +115,7 @@
             <svg class="mr-1.5 h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
               <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd" />
             </svg>
-            Accept
+            <%= elicitation.raised_by_session? ? "Send answer" : "Accept" %>
           </button>
           <button type="button"
                   data-action="click->elicitation-form#decline"
@@ -131,7 +132,7 @@
           <button type="button"
                   data-action="click->elicitation-form#cancel"
                   data-elicitation-form-target="cancelButton"
-                  title="Dismiss without answering — the MCP server is told the request was cancelled"
+                  title="<%= elicitation.raised_by_session? ? "Dismiss without answering — the session is told nobody answered" : "Dismiss without answering — the MCP server is told the request was cancelled" %>"
                   class="inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-md text-amber-800 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-amber-500">
             Dismiss
           </button>

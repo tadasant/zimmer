@@ -27,6 +27,24 @@
 #   expires_at        - When this elicitation expires
 #   response_content  - User's form response content (filled-in fields)
 #   responded_at      - When the user responded
+#   kind              - nil for an MCP server's request; "help" for one a session
+#                       raised itself with the request_help tool
+#   answerer          - "person" or "agent": what kind of caller resolved it,
+#                       decided by the surface the answer arrived on
+#   answered_via      - That surface (web_ui, ios_app, api, mcp, zimmer)
+#   answered_by       - Who the surface's connection authenticated as
+#   answer_delivered_at - When a session's own request had its answer handed back
+#
+# == Two ways a request gets here
+#
+# An MCP server's request (`kind` nil) holds a tool call open: the server polls
+# for the answer, the session is blocked on it, and it has a deadline.
+#
+# A session's own request (`kind` set) holds nothing open. The tool call that
+# raised it returned at once and the turn ended; the answer comes back as a
+# message (ElicitationAnswerDeliveryJob), whenever it is given. It has no
+# deadline, so it is never `active` and never blocks its session: the scopes and
+# the state-machine sync below see only the first kind, unchanged.
 class Elicitation < ApplicationRecord
   # The built-in expiry window, used when the operator has set no default and the
   # MCP server named no deadline of its own. An hour, because the whole point of
@@ -67,12 +85,31 @@ class Elicitation < ApplicationRecord
 
   MODES = %w[form].freeze
 
+  # The kinds a session can raise for itself. An MCP server's request has none.
+  HELP = "help"
+  KINDS = [ HELP ].freeze
+
+  # What resolved a request: a person, or an agent. Stamped by the surface that
+  # took the answer and never accepted from the caller.
+  PERSON = "person"
+  AGENT = "agent"
+  ANSWERERS = [ PERSON, AGENT ].freeze
+
+  # `answered_via` when Zimmer itself closed a request nobody answered.
+  WITHDRAWN_VIA = "zimmer"
+
+  # How many of its own requests a session may have open at once. One stop needs
+  # one question; a session past this is looping.
+  MAX_OPEN_PER_SESSION = 5
+
   belongs_to :session
 
   validates :request_id, presence: true, uniqueness: true
   validates :mode, presence: true, inclusion: { in: MODES }
   validates :message, presence: true
   validates :status, inclusion: { in: STATUSES }
+  validates :kind, inclusion: { in: KINDS }, allow_nil: true
+  validates :answerer, inclusion: { in: ANSWERERS }, allow_nil: true
 
   # An elicitation with no expiry is invisible to both the `active` and the
   # `expired_pending` scope: it never blocks its session and nothing ever expires
@@ -84,6 +121,12 @@ class Elicitation < ApplicationRecord
   scope :active, -> { pending.where("expires_at > ?", Time.current) }
   scope :expired_pending, -> { pending.where("expires_at <= ?", Time.current) }
   scope :for_session, ->(session) { where(session: session) }
+  # A session's own requests. They carry no deadline, so `active` never includes one.
+  scope :raised_by_session, -> { where.not(kind: nil) }
+  scope :open_requests, -> { pending.raised_by_session }
+  # Everything a reader can still answer: an MCP server's live request, or a
+  # session's own open one. What the session page, the board and the app list.
+  scope :awaiting_answer, -> { active.or(open_requests) }
 
   # Keep the owning session's status in sync with its active elicitations.
   #
@@ -113,6 +156,10 @@ class Elicitation < ApplicationRecord
   # a decline, two gated tools in one turn) gets its own, rather than falling
   # inside the job's 15-minute dedup window for unmarked types and being dropped.
   after_create_commit :notify_human
+
+  # A session's own request has nothing polling for its answer, so the answer is
+  # carried to the session. Out of process: delivery resumes the session.
+  after_update_commit :deliver_answer_to_session, if: -> { raised_by_session? && saved_change_to_status? && resolved? }
 
   # The body of the push and the notification row: the MCP server's own words,
   # bounded for the push payload.
@@ -156,6 +203,11 @@ class Elicitation < ApplicationRecord
     status == "pending"
   end
 
+  # Whether a session raised this for itself, rather than an MCP server on its behalf.
+  def raised_by_session?
+    kind.present?
+  end
+
   def resolved?
     !pending?
   end
@@ -167,15 +219,33 @@ class Elicitation < ApplicationRecord
   # Resolve with user's response
   # @param action [String] "accept", "decline", or "cancel"
   # @param content [Hash, nil] Form field values (kept only for "accept")
-  def resolve!(action:, content: nil)
+  # @param answerer [String, nil] PERSON or AGENT, from the surface that took the answer
+  # @param answered_via [String, nil] that surface
+  # @param answered_by [String, nil] who its connection authenticated as
+  def resolve!(action:, content: nil, answerer: nil, answered_via: nil, answered_by: nil)
     raise "Cannot resolve a non-pending elicitation" unless pending?
     raise ArgumentError, "Invalid action: #{action}. Must be one of: #{RESOLVE_ACTIONS.join(', ')}" unless RESOLVE_ACTIONS.include?(action)
 
     update!(
       status: action,
       response_content: CONTENT_BEARING_ACTIONS.include?(action) ? content : nil,
-      responded_at: Time.current
+      responded_at: Time.current,
+      answerer: answerer,
+      answered_via: answered_via,
+      answered_by: answered_by
     )
+  end
+
+  # Close a session's own request that nobody will answer (its session was
+  # archived). Recorded as the protocol's cancel, by Zimmer, and not handed back.
+  def withdraw!
+    return unless pending? && raised_by_session?
+
+    update!(status: "cancel", responded_at: Time.current, answered_via: WITHDRAWN_VIA)
+  end
+
+  def withdrawn?
+    answered_via == WITHDRAWN_VIA
   end
 
   # Check and expire if past expiration time
@@ -196,6 +266,25 @@ class Elicitation < ApplicationRecord
   def summary
     text = tool_name.present? ? "#{tool_name}: #{message}" : message.to_s
     text.truncate(SUMMARY_LIMIT)
+  end
+
+  # The order to draw the form's fields in. `requested_schema` is jsonb, which
+  # does not keep the order its keys were written in, so a request that cares
+  # says so in `meta["field_order"]` (request_help does). Fields it does not name
+  # follow, in the order the column gives them back.
+  def field_order
+    properties = requested_schema.is_a?(Hash) ? requested_schema["properties"] : nil
+    return [] unless properties.is_a?(Hash)
+
+    named = Array(meta.is_a?(Hash) ? meta["field_order"] : nil).map(&:to_s) & properties.keys
+    named + (properties.keys - named)
+  end
+
+  # One line saying what is being asked and how to answer it, for the readers that
+  # list sessions as text (get_user_view, get_session).
+  def asking_line
+    asked = raised_by_session? ? "the session asked for help" : "an MCP server (#{tool_name.presence || 'unnamed tool'}) asked for approval"
+    "#{asked}, request `#{request_id}`: #{message.to_s.squish.truncate(SUMMARY_LIMIT)}"
   end
 
   # Build API response hash for the poll endpoint
@@ -229,6 +318,9 @@ class Elicitation < ApplicationRecord
   # unblock clears the lost-elicitation marker (a resolved round-trip is not a
   # lost one), so recording first would have that clear wipe it straight back off.
   def sync_session_elicitation_state
+    # A session's own request holds no tool call open, so it blocks nothing.
+    return if raised_by_session?
+
     session.sync_elicitation_blocking_state!
     session.record_lost_elicitation!(reason: "expired", elicitation: self) if surface_expiry?
   rescue => e
@@ -252,7 +344,19 @@ class Elicitation < ApplicationRecord
   # Default the deadline when the creator named none. Uses the same resolution
   # every other path uses, so the operator's window applies here too.
   def apply_default_expiration
+    # A session's own request stays open until it is answered or withdrawn.
+    return if raised_by_session?
+
     self.expires_at ||= self.class.default_expiration.from_now
+  end
+
+  # Never raises: the answer is committed, and the job can be enqueued again.
+  def deliver_answer_to_session
+    return if withdrawn?
+
+    ElicitationAnswerDeliveryJob.perform_later(id)
+  rescue => e
+    Rails.logger.error "[Elicitation] Failed to enqueue the answer delivery for elicitation #{id} on session #{session_id}: #{e.class}: #{e.message}"
   end
 
   def build_response_meta

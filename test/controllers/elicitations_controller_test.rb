@@ -127,7 +127,54 @@ class ElicitationsControllerTest < ActionDispatch::IntegrationTest
     assert elicitation.response_content.present?
   end
 
+  # === A session's own request for help ===
+
+  test "a web answer is recorded as a person's, and as something a human said to the session" do
+    help = create_help_request
+
+    assert_difference -> { HumanMessage.where(session: @session).count }, 1 do
+      patch respond_elicitation_path(help), params: { action_type: "accept", content: { answer: "staging" }.to_json }
+    end
+
+    help.reload
+    assert_equal "accept", help.status
+    assert_equal "person", help.answerer
+    assert_equal "web_ui", help.answered_via
+    message = HumanMessage.where(session: @session).last
+    assert_equal "web_ui.elicitation_answer", message.entry_point
+    assert_includes message.content, "answer: staging"
+  end
+
+  test "dismissing a request for help records no human message" do
+    help = create_help_request
+
+    assert_no_difference -> { HumanMessage.count } do
+      patch respond_elicitation_path(help), params: { action_type: "cancel" }
+    end
+    assert_equal "cancel", help.reload.status
+  end
+
+  test "an MCP server's request answered on the web is a person's answer and records no human message" do
+    elicitation = create_pending_elicitation
+
+    assert_no_difference -> { HumanMessage.count } do
+      patch respond_elicitation_path(elicitation), params: { action_type: "accept" }
+    end
+    assert_equal "person", elicitation.reload.answerer
+  end
+
   private
+
+  def create_help_request
+    Elicitation.create!(
+      session: @session,
+      request_id: "help-#{SecureRandom.uuid}",
+      kind: "help",
+      mode: "form",
+      message: "Which database?",
+      requested_schema: Mcp::Tools::RequestHelp::DEFAULT_SCHEMA
+    )
+  end
 
   def create_pending_elicitation
     Elicitation.create!(

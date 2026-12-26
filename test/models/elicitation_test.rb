@@ -647,7 +647,73 @@ class ElicitationTest < ActiveSupport::TestCase
     end
   end
 
+  # === A session's own request for help ===
+
+  test "a session's own request has no deadline, is never active, and is awaiting an answer" do
+    help = create_help_request
+
+    assert_nil help.expires_at
+    assert_predicate help, :raised_by_session?
+    assert_not_includes Elicitation.active, help
+    assert_not_includes Elicitation.expired_pending, help
+    assert_includes Elicitation.open_requests, help
+    assert_includes Elicitation.awaiting_answer, help
+    help.expire_if_needed!
+    assert_predicate help.reload, :pending?
+  end
+
+  test "awaiting_answer also holds an MCP server's live request, and drops answered ones" do
+    live = Elicitation.create!(session: @session, request_id: "req-#{SecureRandom.hex(4)}", mode: "form", message: "Send?", requested_schema: {})
+    help = create_help_request
+    assert_equal [ live.id, help.id ].sort, @session.elicitations.awaiting_answer.ids.sort
+
+    help.resolve!(action: "decline")
+    assert_equal [ live.id ], @session.elicitations.awaiting_answer.ids
+  end
+
+  test "a session's own request does not block its session" do
+    session = sessions(:running)
+    create_help_request(session)
+
+    assert_equal "running", session.reload.status
+    assert_not session.blocked_on_elicitation?
+  end
+
+  test "an unknown kind or answerer is refused" do
+    assert_not Elicitation.new(session: @session, request_id: "x", mode: "form", message: "m", kind: "merge").valid?
+    assert_not Elicitation.new(session: @session, request_id: "y", mode: "form", message: "m", answerer: "robot").valid?
+  end
+
+  test "archiving a session withdraws its open requests for help and leaves an MCP server's alone" do
+    session = sessions(:needs_input)
+    help = create_help_request(session)
+    server = Elicitation.create!(session: session, request_id: "req-#{SecureRandom.hex(4)}", mode: "form", message: "Send?", requested_schema: {})
+
+    session.archive!
+
+    help.reload
+    assert_equal "cancel", help.status
+    assert_predicate help, :withdrawn?
+    assert_equal "pending", server.reload.status
+  end
+
+  test "asking_line names who asked and the request" do
+    help = create_help_request
+    assert_includes help.asking_line, "the session asked for help, request `#{help.request_id}`: Which database?"
+  end
+
   private
+
+  def create_help_request(session = @session)
+    Elicitation.create!(
+      session: session,
+      request_id: "help-#{SecureRandom.uuid}",
+      kind: "help",
+      mode: "form",
+      message: "Which database?",
+      requested_schema: Mcp::Tools::RequestHelp::DEFAULT_SCHEMA
+    )
+  end
 
   def create_pending_elicitation
     Elicitation.create!(
