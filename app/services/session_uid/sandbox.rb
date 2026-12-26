@@ -44,6 +44,7 @@ module SessionUid
     # @raise [SessionUid::Unavailable] when a directory could not be handed over
     def prepare!
       home = ensure_home!
+      ensure_temp!
       relocate_claude_transcripts!
       link_mcp_logs!(home)
       Lockdown.expose_tools!
@@ -131,6 +132,29 @@ module SessionUid
         end
       end
       home
+    end
+
+    # The session's private TMPDIR (SessionTempDirectory), made again when it is missing.
+    #
+    # Handed over by itself, not with #roots: the app never writes into it, so there is
+    # nothing below it to take. It is also on the same file system as the app's own code,
+    # where a recursive chown would have to trust that the session planted no hard link.
+    def ensure_temp!
+      SessionTempDirectory.ensure_base!
+      path = SessionTempDirectory.path_for(@session.id)
+      # Left from when this session ran under another uid.
+      PathGuard.rm_rf(path) if File.exist?(path) && ![ APP_UID, @uid ].include?(PathGuard.owner(path))
+      begin
+        Dir.mkdir(path, ROOT_MODE)
+      rescue Errno::EEXIST
+        nil
+      end
+      raise Unavailable, "#{path} is not a directory" unless File.lstat(path).directory?
+
+      File.lchown(@uid, @uid, path) unless PathGuard.owner(path) == @uid
+      File.chmod(ROOT_MODE, path)
+    rescue SystemCallError => e
+      raise Unavailable, "could not give session #{@session.id} a temporary directory: #{e.message}"
     end
 
     # Under the flag a session keeps its transcripts in its own CLAUDE_CONFIG_DIR.

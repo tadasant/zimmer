@@ -3335,6 +3335,7 @@ class Session < ApplicationRecord
     FileStorageService.cleanup_for(id)
     ImageStorageService.cleanup_for(id)
     SessionHomeDirectory.cleanup_for(id)
+    SessionTempDirectory.cleanup_for(id)
     SessionSecretsDirectory.cleanup_for(id)
   rescue => e
     Rails.logger.warn "[Session] Failed to reclaim directories for deleted session #{id}: #{e.class} - #{e.message}"

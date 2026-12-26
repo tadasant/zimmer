@@ -509,11 +509,14 @@ class AirPrepareService
 
     # Acquire an exclusive flock on a sibling lockfile so concurrent callers
     # (parallel test workers, concurrent web requests) serialize on install.
-    # The lockfile lives in /tmp (universally writable) rather than inside
-    # AIR_INSTALL_DIR so it survives the tree being replaced under it.
+    # The lockfile lives in the user's own cache directory: outside AIR_INSTALL_DIR so it
+    # survives the tree being replaced under it, and not in /tmp, where another user's
+    # lockfile of the same name could not be opened. Every checkout of one user shares it.
     def with_install_lock(&block)
       lock_key = Digest::SHA1.hexdigest(AIR_INSTALL_DIR)[0, 12]
-      lock_path = File.join(Dir.tmpdir, "air-cli-#{lock_key}.install.lock")
+      lock_dir = File.join(Dir.home, ".cache", "zimmer")
+      FileUtils.mkdir_p(lock_dir)
+      lock_path = File.join(lock_dir, "air-cli-#{lock_key}.install.lock")
       File.open(lock_path, File::RDWR | File::CREAT, 0o644) do |f|
         f.flock(File::LOCK_EX)
         yield

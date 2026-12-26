@@ -1015,7 +1015,7 @@ jobs:
             "docker exec -u 1000:1000 $w docker version --format '{{.Server.Version}}'" 2>&1) || {
             echo "::error::the inner daemon is not usable as uid 1000, which is the uid agent sessions run as:"
             echo "::error::${v}"
-            ssh root@"${STAGING_HOST}" "docker exec $w tail -20 /tmp/dockerd.log" || true
+            ssh root@"${STAGING_HOST}" "docker exec $w tail -20 /var/log/zimmer/dockerd.log" || true
             exit 1
           }
           echo "✅ nested dockerd ${v} answering as uid 1000"

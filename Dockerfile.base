@@ -227,13 +227,6 @@ RUN chown -R rails:rails /opt/playwright
 RUN chown -R rails:rails /opt/air-cli
 RUN chown -R rails:rails /opt/pi-extensions
 
-# Create image storage directory with correct ownership before volume mount.
-# When Docker mounts an empty named volume over this directory, it copies the
-# ownership from the container's directory to the volume.
-RUN mkdir -p /tmp/agent-orchestrator-images && \
-    chown rails:rails /tmp/agent-orchestrator-images && \
-    chmod 755 /tmp/agent-orchestrator-images
-
 # Pre-create ~/.config with rails ownership so bind mounts for subdirectories
 # (e.g., .config/gh) don't cause Docker to create the parent as root.
 # Without this, tools like 1Password CLI fail when creating .config/op/.

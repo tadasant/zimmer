@@ -22,6 +22,7 @@ module SessionUid
   #   │   └── everything else        go-rwx
   #   ├── .local/bin, .local/share/claude/versions/<v>   traversable, to run `claude`
   #   └── everything else            go-rwx  (.ssh .claude .codex .config .cache .npm ...)
+  #   /tmp/zimmer-sessions           0711  "  (SessionTempDirectory)
   #   /rails/log /rails/tmp /rails/storage   go-rwx
   #
   # A per-session directory still owned by uid 1000 is one that predates the flag (or
@@ -64,6 +65,8 @@ module SessionUid
     # @return [Hash] counts, for the log line
     def apply!(home: Dir.home, rails_root: Rails.root.to_s)
       counts = { traversable: 0, locked: 0 }
+      # The one base in a directory others can write: checked before anything is done to it.
+      SessionTempDirectory.ensure_base!
       session_bases = per_session_bases.map { |path| File.expand_path(path) }
       exposed = exposed_paths(home, session_bases + tool_paths)
 
@@ -126,6 +129,7 @@ module SessionUid
         ClaudeSessionConfigDirectory.base,
         SessionScratchDirectory.base,
         SessionHomeDirectory.base,
+        SessionTempDirectory.base,
         FileStorageService.base_dir,
         ImageStorageService.base_dir,
         GithubAppSessionTokens.credential_base

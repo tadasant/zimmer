@@ -115,6 +115,10 @@ ENV["CLAUDE_SESSION_CONFIG_DIR"] ||= Dir.mktmpdir("zimmer-test-claude-config")
 # session's secrets on the durable volume.
 ENV["ZIMMER_SESSION_SECRETS_DIR"] ||= Dir.mktmpdir("zimmer-test-session-secrets")
 
+# And for SessionTempDirectory, whose default is a directory in /tmp that a worker's live
+# sessions are using.
+ENV["AGENT_SESSION_TMP_DIR"] ||= Dir.mktmpdir("zimmer-test-session-tmp")
+
 # Pre-install the AIR CLI and pre-warm the AirCatalogService cache once at test
 # boot, before parallelize() forks workers. Two reasons:
 #   1. 32 parallel workers would otherwise race to install on the same

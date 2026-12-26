@@ -11,9 +11,9 @@
 # SessionStateMachine::TRASH_RETENTION_PERIOD (4 days) so they can be restored on
 # unarchive. Clean clones are deleted immediately with no retention period.
 #
-# This job only reaps the clone. The session's scratch directory and prompt
-# attachments are held for the full reversible window and reaped by EmptyTrashJob
-# — see DurableSessionStorage for why.
+# This job only reaps the clone and the session's private TMPDIR. The session's
+# scratch directory and prompt attachments are held for the full reversible window
+# and reaped by EmptyTrashJob — see DurableSessionStorage for why.
 #
 # The job checks that:
 # 1. The session is still archived (not undone), and is not being unarchived
@@ -200,6 +200,8 @@ class DeferredCloneCleanupJob < ApplicationJob
     # Before anything below can hold the clone for the whole retention window, or find it
     # gone. CloneReaper asks again at the deletion, for every reaper.
     raise TranscriptNotStored, "the transcript could not be stored" unless FinalTranscriptCapture.capture(session)
+
+    delete_temp_directory(session)
 
     # The scratch directory and prompt attachments are deliberately NOT touched
     # here. Only the clone is reconstructable at the end of the undo window;
@@ -409,6 +411,15 @@ class DeferredCloneCleanupJob < ApplicationJob
     return if result.success?
 
     raise ProcessStillRunning, "the agent process of session #{session.id} is still running: #{result.message}"
+  end
+
+  # The session's private TMPDIR (SessionTempDirectory). Its agent has ended, and the next
+  # spawn makes a new one, so nothing has to be kept for an unarchive. Asked again here
+  # because storing the transcript took a while, and an unarchived session may be using it.
+  def delete_temp_directory(session)
+    return if unarchive_in_flight?(session)
+
+    SessionTempDirectory.cleanup_for(session.id)
   end
 
   # One CloneArtifactService per run. Memoized because two branches need it — the

@@ -523,7 +523,8 @@ once the row is gone there is no query left that can find the directories.
 Two things close that, at different speeds:
 
 - **`Session#reclaim_session_directories`** (`after_destroy_commit`) removes the session's scratch
-  directory and its two prompt-attachment directories as soon as the delete commits. After commit,
+  directory, its two prompt-attachment directories and its other per-session directories (the Claude
+  config, and the HOME and `TMPDIR` of an isolated session) as soon as the delete commits. After commit,
   not before: a destroy that rolls back must not take a live session's state with it. The clone is
   deliberately left to its own reapers — tearing one down means Docker Compose teardown, which does
   not belong in a `DELETE` request.
@@ -543,7 +544,7 @@ fenced:
 | `ORPHAN_AGE_THRESHOLD` (1 hour) | A directory younger than an hour survives regardless, so a scratch dir created before its row committed is safe |
 | Empty `sessions` table | Aborts the whole sweep. This catches only the *completely* empty case — a restore from a stale snapshot still has rows and passes it, and `ORPHAN_SWEEP_LIMIT` is the real backstop there |
 | `ORPHAN_SWEEP_LIMIT` (200 per root) | Caps one run's blast radius; the overflow is logged and picked up next hour |
-| Only the deployment that owns the volume | A root inside the durable volume (the parent of `ClonesDirectory.base`) is swept only in production and staging. Anywhere else it is swept only if it has been relocated clear of that volume — see below |
+| Only the deployment that owns the volume | A root inside the durable volume (the parent of `ClonesDirectory.base`) is swept only in production and staging. Anywhere else it is swept only if it has been relocated clear of that volume — see below. The default base of [private temporary directories](/sessions/spawning/#a-session-can-run-as-its-own-uid), in `/tmp`, is fenced the same way |
 
 Every removal is logged with its path and mtime before the bytes go.
 

@@ -482,7 +482,7 @@ no longer read the worker's environment (`/proc/<pid>/environ`), the app's crede
 session's clone. It is **off by default**, and with the variable unset the rendered deploy config,
 the entrypoint's commands and every spawn argv are exactly what they were before it existed. How it
 works is in [Spawning](/sessions/spawning/#a-session-can-run-as-its-own-uid). What it does not
-cover is in [Limitations](/limitations/#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+cover is in [Limitations](/limitations/#per-session-uids-are-opt-in-and-claude-code-only).
 
 ### The variables
 
@@ -538,6 +538,7 @@ empty, and `ZIMMER_SESSION_UID_DOCKER` at `0`:
 | Name one of the app's secrets in its own MCP config and have it filled in | `SessionUid::PrepareStage`: only catalog entries are resolved |
 | Have the app clone a local repository, or pass git an option, through `git_root` | `GitCloneSource`, at creation and again at clone |
 | Read another session's prompt or system prompt from its command line | Prompts travel on stdin and in files |
+| List another session's temporary files, where the tool that made them uses `TMPDIR` | A private `TMPDIR` for each session |
 | List another session's processes | `/proc` mounted `hidepid=2`, where the container can remount it |
 
 Not covered yet:
@@ -553,7 +554,7 @@ Not covered yet:
 - **The network.** Sessions share the worker's network, so anything listening there without a
   password answers them.
 - The rest, in
-  [Limitations](/limitations/#per-session-uids-are-opt-in-claude-code-only-and-unproven-in-production).
+  [Limitations](/limitations/#per-session-uids-are-opt-in-and-claude-code-only).
 
 ### Rolling it back
 

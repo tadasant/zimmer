@@ -79,6 +79,34 @@ class DeferredCloneCleanupJobTest < ActiveJob::TestCase
     assert_equal "cross-step state", File.read(handoff)
   end
 
+  test "deletes the session's private temporary directory, clone or no clone" do
+    Dir.mktmpdir do |base|
+      original = ENV["AGENT_SESSION_TMP_DIR"]
+      ENV["AGENT_SESSION_TMP_DIR"] = base
+      temp = SessionTempDirectory.path_for(@session.id)
+
+      2.times do
+        FileUtils.mkdir_p(File.join(temp, "left-behind"))
+        DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+        assert_not File.exist?(temp)
+        assert_not File.directory?(@clone_path)
+      end
+
+      FileUtils.mkdir_p(temp)
+      @session.update_columns(status: Session.statuses[:running])
+      DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+      assert File.exist?(temp), "a live session is using it"
+
+      # An unarchive that starts while the transcript is being stored.
+      @session.update_columns(status: Session.statuses[:archived])
+      Session.stubs(:reap_protected?).returns(false).then.returns(true)
+      DeferredCloneCleanupJob.perform_now(@session.id, @archived_at.iso8601)
+      assert File.exist?(temp), "an unarchived session may be using it"
+    ensure
+      ENV["AGENT_SESSION_TMP_DIR"] = original
+    end
+  end
+
   test "holds trash_after open for the retention period when scratch is retained" do
     SessionScratchDirectory.ensure_for(@session.id)
 
