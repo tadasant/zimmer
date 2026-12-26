@@ -60,7 +60,7 @@ class ScriptRun < ApplicationRecord
 
   scope :recent_first, -> { order(created_at: :desc, id: :desc) }
   scope :in_flight, -> {
-    where(status: "queued", created_at: LONGEST_QUEUED.ago..).or(where(status: "running", started_at: LONGEST_RUN.ago..))
+    where(status: "queued", updated_at: LONGEST_QUEUED.ago..).or(where(status: "running", started_at: LONGEST_RUN.ago..))
   }
 
   # A copy Postgres can store: it takes no NUL character in text or jsonb.
@@ -103,17 +103,25 @@ class ScriptRun < ApplicationRecord
     event ? event["type"].to_s.tr("_", " ") : genesis
   end
 
-  # Ends the run, logs it, and reports a failure.
+  # Ends the run, logs it, and reports a failure. Does nothing to a run that has ended
+  # already: the sweep and a slow job can both get to one, and the first to say how it
+  # ended is right.
   #
+  # @param unchanged [Boolean] only end it if nothing has touched it since it was loaded
   # @param error [String, nil] nil for a success
   # @param source [String] the class doing it, for the log line and the report
   # @param attributes [Hash] what else the run recorded: steps, logs, result
-  def finish!(source:, error: nil, title: "Script trigger run failed", **attributes)
+  def finish!(source:, error: nil, title: "Script trigger run failed", unchanged: false, **attributes)
     now = Time.current
-    update_columns(attributes.merge(
+    unfinished = self.class.where(id: id).where.not(status: FINISHED_STATUSES)
+    unfinished = unfinished.where(updated_at: updated_at) if unchanged
+    ended = unfinished.update_all(attributes.merge(
       status: error ? "failed" : "succeeded", error: self.class.storable(error)&.truncate(ERROR_LIMIT),
       finished_at: now, updated_at: now
     ))
+    return if ended.zero?
+
+    reload
     line = "[#{source}] script run #{id} of trigger #{trigger_id} (#{trigger_name.inspect}) #{status}" \
            "#{" via external app #{external_app_name.inspect}" if external_app_name}" \
            "#{": #{error.truncate(300)}" if error}"

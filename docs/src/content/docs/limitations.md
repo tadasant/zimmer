@@ -11254,8 +11254,8 @@ call to look the run up afterwards.
 - **Nothing is remembered between runs.** A script that must not act twice on the same thing has to
   ask a tool.
 - **Two run at once across the deployment**, because each may take half a gigabyte on the worker. A
-  third waits `queued`, so two scripts at the 300-second limit can hold a one-minute check back for
-  minutes.
+  third waits `queued`, for as long as it takes, so two scripts at the 300-second limit can hold a
+  one-minute check back for minutes, and a burst of events works through slowly.
 - **A tool that asks a human to approve a call cannot be used**, from either kind of script. There is
   no session to show the question on, and Zimmer's client tells the server it cannot answer one.
 - **Without `ZIMMER_SESSION_UID=1`, the process runs as the app's own user**, and only Deno's

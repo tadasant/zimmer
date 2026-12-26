@@ -28,7 +28,10 @@ class ScriptRunJob < ApplicationJob
     return if run.nil?
 
     case claim(run)
-    when :no_slot then return self.class.set(wait: CODE_SLOT_WAIT).perform_later(script_run_id)
+    when :no_slot
+      # Says its job is alive, for SweepStrandedScriptRunsJob.
+      run.touch
+      return self.class.set(wait: CODE_SLOT_WAIT).perform_later(script_run_id)
     when :taken then return
     end
 

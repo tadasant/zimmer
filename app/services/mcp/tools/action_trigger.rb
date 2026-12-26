@@ -592,7 +592,8 @@ module Mcp
       # credentials. The owning root decides nothing about that, so a connection
       # locked to some roots' default servers would otherwise reach every remote
       # server in the catalog. Refused outright, the way catalog_plugins is, and so is
-      # changing when one runs.
+      # changing when one runs or how often it may. Such a connection may still invoke or
+      # disable one.
       def reject_restricted_script!(argument = "script")
         return unless context.restricted?
 
@@ -716,7 +717,11 @@ module Mcp
         attributes.merge!(catalog_list_attributes(args))
 
         reject_conflicting_condition_args!(args)
-        reject_restricted_script!("conditions") if trigger.script_backed? && condition_args?(args)
+        if trigger.script_backed?
+          reject_restricted_script!("conditions") if condition_args?(args)
+          reject_restricted_script!("max_sessions_per_minute") if args.key?("max_sessions_per_minute")
+          reject_restricted_script!("status") if args["status"] == "enabled" && !trigger.enabled?
+        end
 
         if args["conditions"].present?
           attributes[:trigger_conditions_attributes] = upserted_condition_attributes(trigger, args["conditions"])
@@ -762,6 +767,7 @@ module Mcp
       def toggle(args)
         trigger = find_trigger(args["id"], "toggle")
         enforce_allowed_root!(trigger.agent_root_name)
+        reject_restricted_script!("status") if trigger.script_backed? && !trigger.enabled?
 
         trigger.toggle!
 

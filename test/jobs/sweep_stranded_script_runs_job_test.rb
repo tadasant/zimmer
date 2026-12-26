@@ -19,11 +19,9 @@ class SweepStrandedScriptRunsJobTest < ActiveJob::TestCase
 
     SweepStrandedScriptRunsJob.perform_now(now: now)
 
-    [ stranded_running, stranded_queued ].each do |run|
-      run.reload
-      assert_equal "failed", run.status
-      assert_match(/Outcome unknown/, run.error)
-    end
+    assert_equal %w[failed failed], [ stranded_running, stranded_queued ].map { |run| run.reload.status }
+    assert_match(/Outcome unknown/, stranded_running.error)
+    assert_match(/Never started/, stranded_queued.error)
     assert_equal [ { "server" => "s", "tool" => "t", "status" => "succeeded" } ], stranded_running.steps
     assert_equal "running", fresh.reload.status
     assert_equal "succeeded", done.reload.status

@@ -218,6 +218,7 @@ class TriggerCondition < ApplicationRecord
   # column means the same thing everywhere and no row is left with a null anchor;
   # refreshed thereafter only for a schedule whose slot actually moved.
   before_save :stamp_armed_at
+  before_save :rearm_rescheduled_script
   before_save :drop_blank_ack_reaction
 
   scope :slack, -> { where(condition_type: "slack") }
@@ -1667,6 +1668,16 @@ class TriggerCondition < ApplicationRecord
     return unless new_record? || schedule_arming_scope_changed?
 
     self.armed_at = Time.current
+  end
+
+  # A one-time schedule that has fired is spent, and a session trigger's is deleted with its
+  # trigger. A script trigger's is kept, disabled, so its time can be changed: a new one is a
+  # new schedule. Enabling the trigger is what arms it.
+  def rearm_rescheduled_script
+    return unless persisted? && one_time_schedule? && trigger&.script_backed? && will_save_change_to_configuration?
+
+    was = configuration_was.is_a?(Hash) ? configuration_was : {}
+    self.last_triggered_at = nil if was.values_at("scheduled_at", "timezone") != configuration.values_at("scheduled_at", "timezone")
   end
 
   # Whether this write moves the wall-clock slot a `days`/`weeks` schedule is

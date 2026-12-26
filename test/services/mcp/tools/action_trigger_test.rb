@@ -1867,6 +1867,16 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     end
     assert_match(/"conditions" cannot be set/, error.message)
     assert_empty trigger.reload.trigger_conditions
+
+    [ { "action" => "update", "max_sessions_per_minute" => 1000 } ].each do |args|
+      assert_raises(Mcp::ToolError) { restricted_tool("zimmer").call(args.merge("id" => trigger.id)) }
+    end
+    restricted_tool("zimmer").call("action" => "toggle", "id" => trigger.id)
+    assert_equal "disabled", trigger.reload.status
+    [ { "action" => "toggle" }, { "action" => "update", "status" => "enabled" } ].each do |args|
+      assert_raises(Mcp::ToolError) { restricted_tool("zimmer").call(args.merge("id" => trigger.id)) }
+    end
+    assert_equal "disabled", trigger.reload.status
   end
 
   test "create with an invalid script reports the script's own errors" do

@@ -11,8 +11,9 @@ module ScriptRuns
   # catalog can change in between.
   class ToolCall
     OPEN_TIMEOUT_SECONDS = 5
-    # Longer than the reachability probe's: this waits for a tool to do its work.
-    READ_TIMEOUT_SECONDS = 30
+    # For the whole call, connecting and a streamed answer included. Longer than the
+    # reachability probe's: this waits for a tool to do its work.
+    TIMEOUT_SECONDS = 30
 
     # What a script's code gets back is the whole answer; the record keeps a cut copy.
     #
@@ -27,14 +28,14 @@ module ScriptRuns
     # Never raises for anything the server did.
     #
     # @return [Outcome]
-    def self.perform(server:, tool:, arguments:, read_timeout: READ_TIMEOUT_SECONDS)
+    def self.perform(server:, tool:, arguments:, timeout: TIMEOUT_SECONDS)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      outcome = attempt(server, tool, arguments, read_timeout)
+      outcome = attempt(server, tool, arguments, timeout)
       elapsed = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
       outcome.with(record: outcome.record.merge("duration_ms" => elapsed))
     end
 
-    def self.attempt(server_name, tool, arguments, read_timeout)
+    def self.attempt(server_name, tool, arguments, timeout)
       record = { "server" => server_name, "tool" => tool, "arguments" => arguments }
 
       server = ServersConfig.find(server_name)
@@ -44,7 +45,7 @@ module ScriptRuns
       endpoint = McpServerEndpoint.new(server)
       client = McpApps::Client.new(
         url: endpoint.url, headers: endpoint.headers,
-        open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: read_timeout
+        open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: timeout, total_timeout: timeout
       )
       result = client.call_tool(tool, arguments)
       text = result_text(result)
@@ -54,6 +55,9 @@ module ScriptRuns
                   text: text, data: result_data(result, text))
     rescue McpApps::Client::Error, McpServerEndpoint::UnresolvableError, SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError => e
       failure(record, "#{e.class.name.demodulize}: #{e.message}")
+    rescue JSON::GeneratorError, JSON::NestingError => e
+      # A number JSON has no way to write, or nesting past its limit, in what the script sent.
+      failure(record, "the arguments cannot be sent as JSON: #{e.message}")
     end
     private_class_method :attempt
 

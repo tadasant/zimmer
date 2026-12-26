@@ -43,7 +43,7 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
 
   test "calls a tool, branches on the answer, and calls another" do
     calls = []
-    ScriptRuns::ToolCall.stubs(:perform).with { |server:, tool:, arguments:, read_timeout:| calls << [ server, tool, arguments ] }
+    ScriptRuns::ToolCall.stubs(:perform).with { |server:, tool:, arguments:, timeout:| calls << [ server, tool, arguments ] }
       .returns(answer(text: "2 issues", data: [ 1, 2 ]), answer(text: "started"))
 
     outcome = run_code(<<~TS, tools: %w[github/list_issues zimmer/start_session])
@@ -155,6 +155,29 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
     assert_equal({ "k" => "cd" }, outcome.result)
   end
 
+  test "a string cut through an emoji is still text" do
+    ScriptRuns::ToolCall.expects(:perform).with { |arguments:, **| arguments == { "text" => "a\u{FFFD}" } }.returns(answer)
+    outcome = run_code(<<~TS, tools: [ "slack/post" ])
+      export default async ({ callTool }) => {
+        const cut = "a😀".slice(0, 2);
+        console.log(cut);
+        await callTool("slack/post", { text: cut });
+        return cut;
+      };
+    TS
+    assert_nil outcome.error
+    assert_equal "a\u{FFFD}", outcome.result
+  end
+
+  test "values JSON cannot carry end the call or the run, not the job" do
+    ScriptRuns::ToolCall.stubs(:perform).returns(answer(text: "1e999", data: Float::INFINITY))
+    outcome = run_code('export default async ({ callTool }) => { const r = await callTool("s/a"); return [r.text, r.data] }', tools: [ "s/a" ])
+    assert_equal [ "1e999", nil ], outcome.result
+
+    raw = run_code(%q(export default async () => { Deno.stdout.writeSync(new TextEncoder().encode('{"type":"done","result":1e999}\n')); await new Promise(() => setTimeout(() => {}, 9e3)); }))
+    assert_match(/cannot be kept as JSON/, raw.error)
+  end
+
   test "each step is handed over as it happens" do
     ScriptRuns::ToolCall.stubs(:perform).returns(answer)
     seen = []
@@ -165,7 +188,9 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
   # The walls ZIMMER_SESSION_UID adds, for real. Switching user takes root, which a CI
   # runner has through sudo and an agent session does not.
   test "it runs as a user of its own, which cannot read what the app's user can" do
-    skip "needs passwordless sudo" unless system("sudo", "-n", "true", out: File::NULL, err: File::NULL)
+    unless system("sudo", "-n", "true", out: File::NULL, err: File::NULL)
+      ENV["CI"] ? flunk("needs passwordless sudo") : skip("needs passwordless sudo")
+    end
 
     limits = [ "prlimit", "--data=#{ScriptRuns::Sandbox::MEMORY_LIMIT_BYTES}", "--fsize=0", "--nofile=#{ScriptRuns::Sandbox::OPEN_FILES_LIMIT}", "--" ]
     environment = ScriptRuns::Sandbox.send(:environment).map { |pair| pair.join("=") }

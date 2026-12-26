@@ -118,15 +118,19 @@ module ScriptRuns
       when "log" then log(message)
       when "call" then answer(message)
       when "done"
-        @result = message["result"]
-        if JSON.generate(@result).bytesize > MAX_RESULT_BYTES
-          @result = nil
-          raise Stopped, "returned a result larger than #{MAX_RESULT_BYTES} bytes"
-        end
-        @finished = true
+        accept_result(message["result"])
       when "error" then raise Stopped, tidy(message["error"].to_s)
-      else raise Stopped, "wrote something other than its own messages to stdout: #{line.scrub.strip.truncate(200)}"
+      else raise Stopped, "sent a line Zimmer could not read as one of its messages: #{line.scrub.strip.truncate(200)}"
       end
+    end
+
+    def accept_result(value)
+      raise Stopped, "returned a result larger than #{MAX_RESULT_BYTES} bytes" if JSON.generate(value).bytesize > MAX_RESULT_BYTES
+
+      @result = value
+      @finished = true
+    rescue JSON::GeneratorError, JSON::NestingError
+      raise Stopped, "returned a result that cannot be kept as JSON"
     end
 
     def parse(line)
@@ -161,10 +165,19 @@ module ScriptRuns
       remaining = @deadline - now
       raise Stopped, "timed out after #{@script.timeout_seconds}s" unless remaining.positive?
 
-      read_timeout = [ remaining.ceil, ToolCall::READ_TIMEOUT_SECONDS ].min
-      result = ToolCall.perform(server: tool.server, tool: tool.tool, arguments: arguments, read_timeout: read_timeout)
+      result = ToolCall.perform(server: tool.server, tool: tool.tool, arguments: arguments,
+                                timeout: [ remaining.ceil, ToolCall::TIMEOUT_SECONDS ].min)
       record(ScriptRun.storable(result.record))
-      write(result.succeeded? ? { "id" => message["id"], "text" => result.text, "data" => result.data } : { "id" => message["id"], "error" => result.error })
+      reply(message["id"], result)
+    end
+
+    def reply(id, result)
+      write(result.succeeded? ? { "id" => id, "text" => result.text, "data" => result.data } : { "id" => id, "error" => result.error })
+      # Before the next call, so answers to many asked at once do not pile up here.
+      flush
+    rescue JSON::GeneratorError, JSON::NestingError
+      # The text parsed as JSON into something that cannot be written back as it.
+      write("id" => id, "text" => result.text, "data" => nil)
     end
 
     # A call Zimmer did not make. It is on the record, and the script gets it as an error.

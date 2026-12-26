@@ -86,6 +86,22 @@ class ScriptTriggerConditionsTest < ActiveJob::TestCase
     assert Trigger.exists?(trigger.id)
   end
 
+  test "a one-time schedule given a new time runs again once enabled" do
+    at = ->(time) { { "scheduled_at" => time.utc.strftime("%Y-%m-%dT%H:%M:%S"), "timezone" => "UTC" } }
+    trigger = script_trigger("schedule", at.(1.minute.ago))
+    ScheduleTriggerJob.perform_now
+    finish_all
+
+    trigger.reload.enable!
+    ScheduleTriggerJob.perform_now
+    assert_equal 1, runs(trigger).size, "enabling alone does not run a spent schedule again"
+
+    trigger.trigger_conditions.first.update!(configuration: at.(5.minutes.from_now))
+    travel 6.minutes
+    ScheduleTriggerJob.perform_now
+    assert_equal 2, runs(trigger).size
+  end
+
   test "a disabled script trigger does not fire" do
     trigger = script_trigger("schedule", EVERY_MINUTE, status: "disabled")
     ScheduleTriggerJob.perform_now
@@ -210,6 +226,12 @@ class ScriptTriggerConditionsTest < ActiveJob::TestCase
 
     assert_no_difference("Session.count") { SystemEventTriggerJob.perform_now("quota_available") }
     assert_equal "quota_available", runs(trigger).sole.event["event"]
+
+    # A script that cannot run is not tried again on every sweep.
+    ErrorReporter.stubs(:report_exception)
+    trigger.update_column(:script, { "code" => "nothing exported" })
+    SystemEventTriggerJob.perform_now("quota_available")
+    assert_equal %w[queued failed], runs(trigger).map(&:status)
   end
 end
 

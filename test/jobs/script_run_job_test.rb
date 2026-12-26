@@ -118,6 +118,13 @@ class ScriptRunJobTest < ActiveJob::TestCase
     assert_equal [ "succeeded", "hi\n", { "a" => 1 }, [ { "tool" => "first" } ] ], [ run.status, run.logs, run.result, run.steps ]
   end
 
+  test "a run the sweep has ended stays ended" do
+    run = queue_run
+    run.finish!(source: "sweep", error: "outcome unknown")
+    run.finish!(source: "late job", steps: [])
+    assert_equal [ "failed", "outcome unknown" ], [ run.reload.status, run.error ]
+  end
+
   test "a third script's code waits for one of the two slots" do
     @trigger = Trigger.create!(name: "Code", agent_root_name: "zimmer", script: CODE)
     busy = Array.new(ScriptRunJob::MAX_CODE_RUNS) { queue_run({}) }
@@ -125,7 +132,11 @@ class ScriptRunJobTest < ActiveJob::TestCase
     run = queue_run({})
     ScriptRuns::CodeRunner.any_instance.expects(:call).never
 
+    travel 40.minutes
+    ScriptRun.where(id: busy).update_all(started_at: Time.current)
     assert_enqueued_with(job: ScriptRunJob, args: [ run.id ]) { ScriptRunJob.perform_now(run.id) }
+    # Still waiting, not stranded.
+    SweepStrandedScriptRunsJob.perform_now
     assert_equal "queued", run.reload.status
   end
 end

@@ -22,15 +22,15 @@ class SweepStrandedScriptRunsJob < ApplicationJob
 
   ERROR = "Interrupted before it finished (a worker restart or a lost job), so it was never completed. " \
           "Outcome unknown: a step may or may not have landed. It is not re-run."
+  NEVER_STARTED = "Never started: its job was lost, so nothing was called. It is not re-run."
 
   def perform(now: Time.current)
+    # A run waiting for a slot is touched each time it asks (ScriptRunJob), so an untouched
+    # one has no job left.
     ScriptRun.where(status: %w[queued running]).where(updated_at: ...(now - STRANDED_AFTER)).find_each do |run|
-      claimed = ScriptRun.where(id: run.id, status: run.status, updated_at: run.updated_at)
-        .update_all(status: "failed", error: ERROR, finished_at: now, updated_at: now)
-      next if claimed.zero?
-
-      Rails.logger.warn("[SweepStrandedScriptRunsJob] script run #{run.id} was #{run.status} since #{run.updated_at.iso8601}")
-      run.reload.finish!(source: self.class.name, error: ERROR, title: "Script trigger run interrupted")
+      Rails.logger.warn("[SweepStrandedScriptRunsJob] script run #{run.id} has been #{run.status} since #{run.updated_at.iso8601}")
+      run.finish!(source: self.class.name, unchanged: true, title: "Script trigger run interrupted",
+                  error: run.status == "queued" ? NEVER_STARTED : ERROR)
     end
 
     expired = ScriptRun.where(status: ScriptRun::FINISHED_STATUSES, created_at: ...(now - ScriptRun::RETENTION)).delete_all

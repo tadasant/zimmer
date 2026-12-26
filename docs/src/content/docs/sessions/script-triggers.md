@@ -138,8 +138,9 @@ container's network. A script that needs an HTTP API needs an MCP server for it.
 
 **Who may write one** is unchanged by any of this, and it matters: a script calls tools on any remote
 server in the catalog with Zimmer's own credentials. A connection restricted with
-`allowed_agent_roots` cannot write a script, or change when one runs. Any other connection with the
-trigger tools can.
+`allowed_agent_roots` cannot write a script, change its conditions or its cap, or enable one. It can
+invoke and disable those of its own roots. Any other connection with the trigger tools can do all of
+it.
 
 ## Writing a list of tool calls
 
@@ -193,6 +194,8 @@ one-time wake-up.
 **A schedule never overlaps itself.** A slot that comes due while the last run is queued or running is
 skipped, and the next slot is measured from it. Slots missed while Zimmer was down are one run, not
 one each. A run left behind by a killed worker stops counting after seven minutes.
+
+**A one-time schedule that has run** can run again: change its time and enable the trigger.
 
 **Watch for loops.** A script on `session_needs_input` that starts sessions hears about the ones it
 started, because nothing marks them as its own. Have the script check, or give the trigger a low cap.
@@ -287,7 +290,7 @@ run that has not finished.
 ## A run
 
 `ScriptRunJob` claims the run with a conditional update, so a second perform of the same run does
-nothing. A tool call has a 5-second connect timeout and a 30-second read timeout. It succeeds when the
+nothing. A tool call has 30 seconds, however the server paces its answer. It succeeds when the
 tool answers without `isError`, and its text, or its `structuredContent` as JSON when there is no
 text, is recorded, cut to 4,000 characters.
 
@@ -296,7 +299,9 @@ is worse than reporting that it failed once. Invoke again if you want another at
 
 **A run a worker drops is ended, not re-run.** A deploy's SIGKILL can stop a run mid-step, and a
 lost job can leave one `queued`. Every hour, `SweepStrandedScriptRunsJob` marks a run that has sat
-`queued` or `running` for 30 minutes as `failed` with *outcome unknown*, and reports it. The steps it
+`queued` or `running` for 30 minutes with nothing happening as `failed`, and reports it: *outcome
+unknown* if it had started, *never started* if it had not. A run waiting for one of the two TypeScript
+slots is not one of these, however long it waits. The steps it
 recorded stay, so the page says how far it got. The script's process does not outlive its worker: it
 exits when the pipe closes, or at its CPU limit if it is stuck in a loop.
 

@@ -200,6 +200,29 @@ class McpApps::ClientTest < ActiveSupport::TestCase
     assert_match "exceeded", error.message
   end
 
+  test "a server that keeps a stream alive without answering runs into the total timeout" do
+    server = TCPServer.new("127.0.0.1", 0)
+    thread = Thread.new do
+      loop do
+        socket = server.accept
+        socket.readpartial(65_536)
+        socket.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+        20.times { socket.write(": still here\n\n"); sleep 0.2 }
+      rescue SystemCallError
+        next
+      end
+    end
+    client = McpApps::Client.new(url: "http://127.0.0.1:#{server.addr[1]}/", read_timeout: 1, total_timeout: 1)
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    error = assert_raises(McpApps::Client::Error) { client.call_tool("slow", {}) }
+    assert_match(/did not answer within 1s/, error.message)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2.5
+  ensure
+    thread&.kill
+    server&.close
+  end
+
   test "refuses a url that is not http(s)" do
     assert_raises(McpApps::Client::Error) { McpApps::Client.new(url: "file:///etc/passwd") }
   end
