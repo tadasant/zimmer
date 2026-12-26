@@ -251,6 +251,9 @@ class CleanupStaleTriggersJob < ApplicationJob
         next
       end
 
+      # A script trigger was never anybody's wake, and its page is where its run is.
+      next if trigger.script_backed?
+
       trigger.wake_removal_reason = "it was disabled, and its time passed over an hour ago"
       trigger.destroy!
       destroyed_ids << trigger_id

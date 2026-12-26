@@ -137,6 +137,11 @@ RUN apt-get update -qq && \
 # Set Playwright browsers path for runtime
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 
+# Deno runs the TypeScript of script triggers (ScriptRuns::Sandbox). The script pins the
+# version and checksums. Root-owned on PATH, and executable by the uid each run is given.
+COPY bin/install-deno ./bin/
+RUN ./bin/install-deno /usr/local/bin
+
 # Pre-install Python MCP server packages to avoid cold-start delays
 # This must be done after uv is installed and before switching to rails user
 RUN ./bin/preinstall-mcp-packages --python-only

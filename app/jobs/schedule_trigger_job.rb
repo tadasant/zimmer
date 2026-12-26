@@ -69,6 +69,8 @@ class ScheduleTriggerJob < ApplicationJob
       end
     end
 
+    return run_script(condition) if trigger.script_backed?
+
     Rails.logger.info "[ScheduleTriggerJob] Schedule condition #{condition.id} on trigger #{trigger.id} (#{trigger.name}) is due, creating session"
 
     # Interpolate the prompt template with time/date variables
@@ -242,6 +244,31 @@ class ScheduleTriggerJob < ApplicationJob
         trigger_id: trigger_id
       }
     )
+  end
+
+  # A script trigger's slot. A run that has not finished is never joined by a second: a
+  # recurring schedule gives the slot up and waits for its next, as it does when a re-used
+  # session turns a fire away, and a one-time one stays due.
+  #
+  # A one-time schedule's trigger is disabled rather than deleted, because its page is
+  # where the run is.
+  def run_script(condition)
+    trigger = condition.trigger
+    fired = ScriptRuns::Fire.call(condition: condition, overlap: false,
+                                  event: { "type" => "schedule", "fired_at" => Time.current.iso8601 })
+    Rails.logger.info "[ScheduleTriggerJob] Condition #{condition.id} on script trigger #{trigger.id} (#{trigger.name}): " \
+                      "#{fired.outcome}#{" run #{fired.script_run.id}" if fired.script_run}"
+
+    unless fired.settled?
+      condition.update!(last_skipped_at: Time.current) unless condition.one_time_schedule?
+      return
+    end
+
+    condition.update!(last_triggered_at: Time.current)
+    coalesce_gated_siblings!(condition) if condition.reachability_gated?
+    return unless condition.one_time_schedule? && trigger.trigger_conditions.all? { |other| other.one_time_schedule? && other.last_triggered_at }
+
+    trigger.disable!
   end
 
   # Two gated slots on one trigger — 03:30 and 15:30, say — that both came due while the machine

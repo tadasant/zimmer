@@ -85,6 +85,8 @@ module McpEvents
 
       keyed = occurrences.index_by { |occurrence| TriggerEventClaim.mcp_event_key(condition.mcp_event_server, occurrence.event_id) }
       trigger = condition.trigger
+      return settle_scripts(condition, subscription, keyed, via: via, cursor: cursor, log_tag: log_tag) if trigger.script_backed?
+
       window = trigger.effective_coalesce_window_seconds
       group_key = coalescing_group_key(condition, occurrences.first) if window.positive?
       won = []
@@ -167,6 +169,47 @@ module McpEvents
       # One event's failure — a spawn that raised — is that event's, and the poll retries it.
       report(condition, e, source: log_tag)
       :failed
+    end
+
+    # #settle for a script trigger: one run per event, each claimed in the transaction that
+    # queues its run. A coalesce key groups nothing here, because what grouping saves is
+    # sessions. Returns :script_queued, :duplicate, :held (over the cap: the claims go back
+    # and the poll tries those events again), :rolled_back or :failed.
+    #
+    # An operator's reply to a session's DM is not looked for: that belongs to whichever
+    # trigger routes Slack to sessions, and a script hearing the same channel is not it.
+    def settle_scripts(condition, subscription, keyed, via:, cursor:, log_tag:)
+      outcome = :rolled_back
+      ActiveRecord::Base.transaction do
+        condition.lock!
+        raise ActiveRecord::Rollback if condition.mcp_event_subscription != subscription
+        raise ActiveRecord::Rollback if !cursor.equal?(ANY_CURSOR) && condition.mcp_event_cursor != cursor
+
+        Trigger.lock_spawn_for_transaction!(condition.trigger_id)
+        won = TriggerEventClaim.claim!(condition, keyed.keys, via: via)
+        next outcome = :duplicate if won.empty?
+
+        # In the order the server sent them. The first over the cap holds the rest behind it.
+        waiting = keyed.keys.select { |key| won.include?(key) }
+        while waiting.any? && ScriptRuns::Fire.call(condition: condition, event: script_event(condition, keyed.fetch(waiting.first))).settled?
+          waiting.shift
+        end
+        TriggerEventClaim.where(trigger_condition_id: condition.id, event_key: waiting).delete_all if waiting.any?
+        condition.update!(last_triggered_at: Time.current) if waiting.size < won.size
+        outcome = waiting.any? ? :held : :script_queued
+      end
+      Rails.logger.info "[#{log_tag}] Condition #{condition.id}: event #{keyed.keys.first}#{" (+#{keyed.size - 1})" if keyed.size > 1} #{outcome}"
+      outcome
+    rescue => e
+      report(condition, e, source: log_tag)
+      :failed
+    end
+
+    def script_event(condition, occurrence)
+      {
+        "type" => "mcp_event", "server" => condition.mcp_event_server, "name" => condition.mcp_event_name,
+        "event_id" => occurrence.event_id, "timestamp" => occurrence.timestamp&.iso8601, "data" => occurrence.data
+      }
     end
 
     # Deliver each claimed event that answers a session's DM to that session, and point its claim

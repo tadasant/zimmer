@@ -74,9 +74,13 @@ module Mcp
 
         **Actions:**
         - **create**: Create a new trigger (requires name, trigger_type, agent_root_name, prompt_template).
-          Or a **script trigger**: send `script` instead of prompt_template and conditions (requires name,
-          agent_root_name, script). It runs fixed MCP tool calls from Zimmer's backend when invoked, with no
-          session and no model, and never fires on its own.
+          Or a **script trigger**: send `script` instead of prompt_template (requires name, agent_root_name,
+          script). Zimmer runs the script itself, TypeScript or a fixed list of MCP tool calls, with no session
+          and no model. Conditions are optional and sent as for any trigger; with none it runs only when
+          invoked. On a schedule, a slot that comes due while the last run is still going is skipped. Not
+          accepted: Slack's passive_listen types, an mcp_event with `serves`, and an ao_event with
+          watched_session_id. Each event gets its own run: nothing is coalesced. To start a session only when a
+          check in code says so, declare and call a Zimmer server's `start_session`.
         - **update**: Update an existing trigger (requires "id")
         - **delete**: Delete a trigger (requires "id")
         - **toggle**: Enable/disable a trigger (requires "id"). A trigger in the `failed` status —
@@ -312,14 +316,23 @@ module Mcp
           },
           script: {
             type: "object",
-            description: "Makes this a script trigger: {\"params\": [{\"name\": \"guest_name\", \"required\": true}], " \
+            description: "Makes this a script trigger, in one of two forms. TypeScript: {\"tools\": [\"server/tool\"], " \
+                         "\"code\": \"export default async ({ params, event, callTool }) => { const r = await " \
+                         "callTool(\\\"server/tool\\\", {...}); if (!r.data.length) return \\\"nothing to do\\\"; ... }\", " \
+                         "\"params\": [...], \"timeout_seconds\": 60}. `callTool` answers {text, data} (data is the tool's structured " \
+                         "or JSON answer) and throws when the tool fails. `event` is what the condition fired on, null for an " \
+                         "invoke. `tools` lists every tool the code may call, by exact name; Zimmer refuses any other. The code " \
+                         "has no network, files, environment or npm packages. What it returns and prints is kept on the run. " \
+                         "Limits: #{TriggerScript::MAX_TIMEOUT_SECONDS}s, #{ScriptRuns::CodeRunner::MAX_TOOL_CALLS} tool calls. " \
+                         "Or a fixed list of calls: {\"params\": [{\"name\": \"guest_name\", \"required\": true}], " \
                          "\"steps\": [{\"server\": \"slack-zimmer\", \"tool\": \"slack-zimmer__slack_post_message\", " \
                          "\"arguments\": {\"channel_id\": \"C0123ABCD\", \"text\": \"RSVP: {{guest_name|slack}}\"}}]}. " \
                          "Each step calls one tool on a remote catalog MCP server, in order, stopping at the first " \
                          "failure. {{param}} placeholders may appear only inside argument string values; servers, " \
                          "tools and argument keys are literal. {{param|slack}} escapes & < > for Slack. A script " \
-                         "trigger takes no prompt_template, conditions, reuse_session, mcp_servers, catalog lists " \
-                         "or goal. On update, `script` replaces a script trigger's script; a trigger stays the kind it was " \
+                         "trigger takes no prompt_template, reuse_session, mcp_servers, catalog lists or goal. Conditions are " \
+                         "optional: with none it runs only when invoked. A condition fills a param from the event field of " \
+                         "the same name. On update, `script` replaces a script trigger's script; a trigger stays the kind it was " \
                          "created as, so it cannot be added to or removed from an existing trigger. " \
                          "See https://docs.zimmer.tadasant.com/sessions/script-triggers/",
             additionalProperties: true
@@ -534,28 +547,30 @@ module Mcp
         TEXT
       end
 
-      # A script trigger: name, root, script and the cap. Everything that shapes a
-      # session or a condition is refused by name rather than dropped, so a caller
-      # who sent a template too learns it was not used.
+      # A script trigger: name, root, script, the cap and any conditions. Everything that
+      # shapes a session is refused by name rather than dropped, so a caller who sent a
+      # template too learns it was not used.
       def create_script_trigger(args)
         if args["name"].blank? || args["agent_root_name"].blank?
           raise ToolError, '"name" and "agent_root_name" are required to create a script trigger.'
         end
         sent = SCRIPT_TRIGGER_REFUSED_ARGS.select { |key| args.key?(key) && !args[key].nil? && args[key] != [] && args[key] != false }
         if sent.any?
-          raise ToolError, "A script trigger takes no #{sent.join(', ')} — it runs its script when invoked, " \
-                           "with no session and no conditions. Drop #{sent.size == 1 ? 'it' : 'them'}, or drop \"script\"."
+          raise ToolError, "A script trigger takes no #{sent.join(', ')} — it runs its script, " \
+                           "with no session. Drop #{sent.size == 1 ? 'it' : 'them'}, or drop \"script\"."
         end
 
         enforce_allowed_root!(args["agent_root_name"])
         reject_restricted_script!
+        reject_conflicting_condition_args!(args)
 
         trigger = Trigger.new(
           name: args["name"],
           agent_root_name: args["agent_root_name"],
           script: args["script"],
           status: args["status"].presence || "enabled",
-          max_sessions_per_minute: args["max_sessions_per_minute"].presence
+          max_sessions_per_minute: args["max_sessions_per_minute"].presence,
+          trigger_conditions_attributes: condition_args?(args) ? created_condition_attributes(args) : []
         )
         trigger.save!
 
@@ -567,6 +582,8 @@ module Mcp
           - **Agent Root:** #{trigger.agent_root_name}
           - **Max Runs/Minute:** #{ScriptRuns::Start.effective_cap(trigger)}#{' (the default)' unless trigger.max_sessions_per_minute}
           #{agent_root_warning_line(trigger)}
+          #{condition_detail(trigger).presence || '**Conditions:** none, so it runs only when invoked'}
+
           #{script_detail(trigger)}
         TEXT
       end
@@ -574,24 +591,34 @@ module Mcp
       # A script names the MCP servers it calls, and runs them with Zimmer's own
       # credentials. The owning root decides nothing about that, so a connection
       # locked to some roots' default servers would otherwise reach every remote
-      # server in the catalog. Refused outright, the way catalog_plugins is.
-      def reject_restricted_script!
+      # server in the catalog. Refused outright, the way catalog_plugins is, and so is
+      # changing when one runs.
+      def reject_restricted_script!(argument = "script")
         return unless context.restricted?
 
-        raise ToolError, "\"script\" cannot be set when this connection is restricted to specific agent roots. " \
+        raise ToolError, "A script trigger's \"#{argument}\" cannot be set when this connection is restricted to specific agent roots. " \
                          "A script calls MCP servers with Zimmer's credentials, and this connection's servers are " \
                          "locked to the defaults configured for each allowed agent root."
       end
 
       SCRIPT_TRIGGER_REFUSED_ARGS = %w[
-        prompt_template trigger_type configuration conditions goal reuse_session enqueue_messages
+        prompt_template goal reuse_session enqueue_messages
         resuscitate_archived last_session_id skip_if_pending_session archive_when_done coalesce_window_seconds
         scheduling_class precedence mcp_servers catalog_skills catalog_hooks catalog_plugins
       ].freeze
 
+      def condition_args?(args)
+        %w[conditions trigger_type configuration].any? { |key| args[key].present? }
+      end
+
       def script_detail(trigger)
         script = trigger.trigger_script
         params = script.params.map { |p| p.required ? "#{p.name} (required)" : p.name }
+        if script.code?
+          return "**Params:** #{params.presence&.join(', ') || '(none)'}\n\n**TypeScript**, #{script.timeout_seconds}s limit. " \
+                 "**May call:** #{script.tools.map(&:ref).join(', ').presence || '(no tools)'}"
+        end
+
         steps = script.steps.each_with_index.map { |step, i| "#{i + 1}. #{step.server} → #{step.tool}" }
         "**Params:** #{params.presence&.join(', ') || '(none)'}\n\n**Steps:**\n#{steps.join("\n")}"
       end
@@ -689,6 +716,7 @@ module Mcp
         attributes.merge!(catalog_list_attributes(args))
 
         reject_conflicting_condition_args!(args)
+        reject_restricted_script!("conditions") if trigger.script_backed? && condition_args?(args)
 
         if args["conditions"].present?
           attributes[:trigger_conditions_attributes] = upserted_condition_attributes(trigger, args["conditions"])

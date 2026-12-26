@@ -39,4 +39,15 @@ class SweepStrandedScriptRunsJobTest < ActiveJob::TestCase
 
     assert_equal "succeeded", run.reload.status
   end
+
+  test "runs past retention are deleted, finished ones only" do
+    now = Time.current
+    old = run_row("succeeded", now - 31.days)
+    kept = run_row("failed", now - 29.days)
+
+    SweepStrandedScriptRunsJob.perform_now(now: now)
+
+    assert_not ScriptRun.exists?(old.id)
+    assert ScriptRun.exists?(kept.id)
+  end
 end

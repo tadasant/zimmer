@@ -1236,9 +1236,10 @@ events and their event types, as of the last six-hourly sweep; with `?server=<na
 asked now, 503 when it cannot be asked. For an [`mcp_event` condition](/sessions/triggers/#mcp_event)).
 
 A trigger payload carries **`runs`** (`session` or `script`) and **`script`**. Send `script` (an
-object, `{"params": [...], "steps": [...]}`) to create a [script trigger](/sessions/script-triggers/),
-which takes no `prompt_template`, no conditions, no `reuse_session` and no equipment: each of those
-beside it is a 422. On `PATCH`, `script` replaces a script trigger's script.
+object: `{"params": [...], "steps": [...]}`, or `{"params": [...], "tools": ["server/tool"],
+"timeout_seconds": 60, "code": "..."}` for TypeScript) to create a [script trigger](/sessions/script-triggers/).
+Its conditions are optional. It takes no `prompt_template`, no `reuse_session` and no equipment: each of
+those beside it is a 422. On `PATCH`, `script` replaces a script trigger's script.
 
 Conditions are nested via `trigger_conditions_attributes`. A trigger's `conditions[]` in a response
 carries `id`, `condition_type`, `configuration`, `description`, `last_triggered_at` and
@@ -1328,7 +1329,7 @@ A [script trigger](/sessions/script-triggers/) answers differently. Its `variabl
 script's declared params, passed through whole: an unknown name or a missing required one is a 422
 (`error: "Invalid variables"`). A run that was queued is **202 Accepted** with
 `{trigger, session: null, script_run, message}`. `script_run` is the full run: `id`, `status`,
-`variables`, `steps`, `error`, its timestamps and a `url` to it on the trigger page. Over the cap is
+`trigger_condition_id`, `event`, `variables`, `steps`, `logs`, `result`, `error`, its timestamps and a `url` to it on the trigger page. Over the cap is
 the same 429. `GET /api/v1/triggers/:id` adds `recent_script_runs`, newest first, for a script
 trigger.
 

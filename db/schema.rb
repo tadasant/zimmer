@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_201048) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_210000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1462,6 +1462,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_201048) do
     t.datetime "finished_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "trigger_condition_id"
+    t.jsonb "event"
+    t.jsonb "result"
+    t.text "logs"
+    t.datetime "reported_at"
     t.index ["external_app_id"], name: "index_script_runs_on_external_app_id"
     t.index ["status"], name: "index_script_runs_on_status"
     t.index ["trigger_id", "created_at"], name: "index_script_runs_on_trigger_id_and_created_at"
@@ -2161,6 +2166,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_201048) do
   add_foreign_key "outcome_analysis_batches", "sessions", column: "started_by_session_id", on_delete: :nullify
   add_foreign_key "runtime_login_attempts", "claude_accounts", on_delete: :nullify
   add_foreign_key "script_runs", "external_apps", on_delete: :nullify
+  add_foreign_key "script_runs", "trigger_conditions", on_delete: :nullify
   add_foreign_key "script_runs", "triggers", on_delete: :nullify
   add_foreign_key "session_conversation_texts", "sessions", on_delete: :cascade
   add_foreign_key "session_event_subscriptions", "sessions", on_delete: :cascade

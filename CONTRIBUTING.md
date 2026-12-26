@@ -26,7 +26,8 @@ rest of this guide helps you get it running and find your way around the code.
 ## Development setup
 
 See the [README](README.md#try-it-locally). In short: Ruby 3.4.13,
-PostgreSQL, Redis, then `bundle install && bin/rails db:setup && bin/dev`.
+PostgreSQL, Redis, then `bundle install && bin/rails db:setup && bin/dev`. Script triggers written in TypeScript also need
+Deno: `bin/install-deno`. Their sandbox tests are skipped without it, except in CI.
 
 ## Tests, lint, and security
 

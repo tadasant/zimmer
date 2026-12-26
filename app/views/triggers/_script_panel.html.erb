@@ -5,13 +5,47 @@
   <div class="px-4 sm:px-6 py-4 border-b border-gray-200">
     <h2 class="text-lg font-medium text-gray-900">Script</h2>
     <p class="mt-1 text-sm text-gray-500">
-      Runs only when invoked, with no agent: <%= pluralize(script.steps.size, "tool call") %>, made by Zimmer itself.
+      Runs with no agent. <%= script.summary.upcase_first %><%= ", within #{script.timeout_seconds} seconds" if script.code? %>.
       <% if script.params.any? %>
         Takes <%= safe_join(script.params.map { |p| content_tag(:code, p.required ? "#{p.name} *" : p.name, class: "bg-gray-100 px-1 rounded") }, ", ") %>.
       <% end %>
     </p>
   </div>
-  <div class="px-4 sm:px-6 py-4">
+  <div class="px-4 sm:px-6 py-4 space-y-4">
+    <div>
+      <h3 class="text-sm font-medium text-gray-500 mb-2">Runs when</h3>
+      <% if trigger.trigger_conditions.any? %>
+        <ul class="space-y-2">
+          <% trigger.trigger_conditions.each do |condition| %>
+            <% badge = trigger_condition_badge(condition.condition_type) %>
+            <li class="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-gray-50 p-3 text-sm text-gray-900">
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium <%= badge[:css] %>"><%= badge[:label] %></span>
+              <span class="min-w-0 break-words"><%= trigger_condition_detail(condition) %></span>
+              <% if condition.last_triggered_at %><span class="text-xs text-gray-500">last fired <%= time_ago_in_words(condition.last_triggered_at) %> ago</span><% end %>
+              <% if condition.last_skipped_at %><span class="text-xs text-amber-700">last skipped a slot <%= time_ago_in_words(condition.last_skipped_at) %> ago</span><% end %>
+            </li>
+          <% end %>
+        </ul>
+        <p class="mt-2 text-xs text-gray-500">Or when it is invoked.</p>
+      <% else %>
+        <p class="text-sm text-gray-900">It is invoked. It has no conditions.</p>
+      <% end %>
+      <% if trigger.last_dropped_at %><p class="mt-2 text-sm text-amber-700 break-words"><%= trigger.last_drop_summary %></p><% end %>
+    </div>
+
+    <% if script.code? %>
+      <div>
+        <h3 class="text-sm font-medium text-gray-500 mb-2">May call</h3>
+        <% if script.tools.any? %>
+          <ul class="space-y-1 text-sm text-gray-900">
+            <% script.tools.each do |tool| %><li><code class="font-mono break-all"><%= tool.ref %></code></li><% end %>
+          </ul>
+        <% else %>
+          <p class="text-sm text-gray-900">No tools.</p>
+        <% end %>
+      </div>
+      <pre class="overflow-x-auto rounded-lg bg-gray-50 p-3 text-xs text-gray-800"><%= script.code %></pre>
+    <% end %>
     <ol class="space-y-2">
       <% script.steps.each_with_index do |step, index| %>
         <li class="rounded-lg bg-gray-50 p-3 min-w-0">
@@ -44,7 +78,7 @@
                 <span class="font-medium text-gray-900">#<%= run.id %></span>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium <%= badge %>"><%= run.status %></span>
                 <span class="text-gray-500"><%= time_ago_in_words(run.created_at) %> ago</span>
-                <span class="text-gray-500">&middot; <%= run.external_app_name ? "plugin #{run.external_app_name}" : run.genesis %></span>
+                <span class="text-gray-500">&middot; <%= run.fired_by %></span>
                 <% if run.duration %>
                   <span class="text-gray-400">&middot; <%= (run.duration * 1000).round %> ms</span>
                 <% end %>
@@ -58,12 +92,26 @@
                 <h3 class="text-xs font-medium uppercase tracking-wide text-gray-500">Variables</h3>
                 <pre class="mt-1 overflow-x-auto rounded bg-gray-50 p-2 text-xs text-gray-800 whitespace-pre-wrap break-words"><%= JSON.pretty_generate(run.variables) %></pre>
               </div>
+              <% if run.event %>
+                <div>
+                  <h3 class="text-xs font-medium uppercase tracking-wide text-gray-500">Event</h3>
+                  <pre class="mt-1 max-h-60 overflow-auto rounded bg-gray-50 p-2 text-xs text-gray-800 whitespace-pre-wrap break-words"><%= JSON.pretty_generate(run.event).truncate(10_000) %></pre>
+                </div>
+              <% end %>
+              <% returned = run.result.is_a?(String) ? run.result : (JSON.pretty_generate(run.result) unless run.result.nil?) %>
+              <% { "Error" => (run.error if run.code), "Returned" => returned, "Log" => run.logs }.each do |heading, text| %>
+                <% next if text.blank? %>
+                <div>
+                  <h3 class="text-xs font-medium uppercase tracking-wide text-gray-500"><%= heading %></h3>
+                  <pre class="mt-1 max-h-96 overflow-auto rounded p-2 text-xs whitespace-pre-wrap break-words <%= heading == "Error" ? "bg-red-50 text-red-900" : "bg-gray-50 text-gray-800" %>"><%= text %></pre>
+                </div>
+              <% end %>
               <% run.steps.each_with_index do |step, index| %>
                 <div class="rounded-lg border border-gray-200 p-3">
                   <div class="flex flex-wrap items-center gap-x-2 text-sm">
                     <span class="text-gray-500"><%= index + 1 %>.</span>
                     <code class="font-mono break-all"><%= step["server"] %> &rarr; <%= step["tool"] %></code>
-                    <span class="text-xs <%= step["status"] == "succeeded" ? "text-green-700" : (step["status"] == "failed" ? "text-red-700" : "text-gray-500") %>"><%= step["status"] %></span>
+                    <span class="text-xs <%= step["status"] == "succeeded" ? "text-green-700" : (%w[failed refused].include?(step["status"]) ? "text-red-700" : "text-gray-500") %>"><%= step["status"] %></span>
                     <% if step["duration_ms"] %><span class="text-xs text-gray-400"><%= step["duration_ms"] %> ms</span><% end %>
                   </div>
                   <% if step["arguments"] %>

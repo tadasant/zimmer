@@ -492,7 +492,7 @@ cover is in [Limitations](/limitations/#per-session-uids-are-opt-in-and-claude-c
 | `ZIMMER_SESSION_UID_ROOTS` | empty | Comma-separated agent roots to isolate. Empty means every root. Use one throwaway root for a canary. |
 | `ZIMMER_SESSION_UID_DOCKER` | `0` | `1` gives isolated sessions the nested Docker socket. That voids the boundary, because the inner daemon will bind-mount any path in the container. |
 | `ZIMMER_SESSION_UID_UNISOLATED_RUNTIMES` | empty | Comma-separated runtimes (`codex`, `pi`) to run as the app's user even though every root is isolated. Empty refuses them. It only matters when `ZIMMER_SESSION_UID_ROOTS` is empty. Each one listed gives up the boundary for the whole worker, because any session can start one. |
-| `ZIMMER_SESSION_UID_MIN` / `_MAX` | `20000` / `49999` | The uid range. It has to fit inside the container's user namespace, which is ids 0–65535 under sysbox and Incus by default. The entrypoint warns if it does not. |
+| `ZIMMER_SESSION_UID_MIN` / `_MAX` | `20000` / `49999` | The uid range. It has to fit inside the container's user namespace, which is ids 0–65535 under sysbox and Incus by default. The entrypoint warns if it does not. Keep the top below 50000: [script triggers](/sessions/script-triggers/#what-the-code-can-reach) run as 50000–65000, and refuse to run TypeScript if the ranges meet. |
 
 All of them are read at deploy time by `config/deploy.production.yml` and `config/deploy.staging.yml`
 and only rendered into the containers when `ZIMMER_SESSION_UID` is `0` or `1`. Either value also
@@ -1487,6 +1487,8 @@ bakes in:
 - Gems, pre-bundled to `/usr/local/bundle` with bootsnap precompiled
 - Node.js 22, the Docker CLI, `gh`, the 1Password CLI
 - `uv`/`uvx` and `flyctl`, by version and SHA-256
+- Deno, by version and SHA-256 (`bin/install-deno`), which runs the TypeScript of
+  [script triggers](/sessions/script-triggers/#what-the-code-can-reach)
 - Playwright + Chromium and Puppeteer + Chrome (for browser-automation MCP servers)
 - The npm and Python MCP packages listed in `mcp.json` (`bin/preinstall-mcp-packages`)
 - The AIR CLI `@pulsemcp/air-cli@0.13.0` + adapters → `/opt/air-cli`

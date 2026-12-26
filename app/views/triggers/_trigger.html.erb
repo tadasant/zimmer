@@ -96,7 +96,7 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
                 </svg>
                 <% if trigger.script_backed? %>
-                  Script &middot; runs when invoked
+                  Script &middot; <%= trigger.trigger_conditions.any? ? pluralize(trigger.trigger_conditions.size, "condition") : "runs when invoked" %>
                 <% else %>
                   <%= trigger.trigger_conditions.size %> condition<%= trigger.trigger_conditions.size == 1 ? "" : "s" %>
                 <% end %>

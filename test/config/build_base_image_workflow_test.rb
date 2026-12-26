@@ -18,7 +18,7 @@ class BuildBaseImageWorkflowTest < ActiveSupport::TestCase
   BASE_WORKFLOW = Rails.root.join(".github/workflows/build-base-image.yml")
   RELEASE_WORKFLOW = Rails.root.join(".github/workflows/release-image.yml")
   DOCKERFILE_BASE = Rails.root.join("Dockerfile.base")
-  BASE_INPUTS = "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions bin/release-cutoff bin/install-claude-code config/claude_code"
+  BASE_INPUTS = "git ls-tree HEAD -- Dockerfile.base Gemfile Gemfile.lock mcp.json bin/preinstall-mcp-packages config/pi-extensions bin/release-cutoff bin/install-claude-code config/claude_code bin/install-deno"
 
   def base_steps
     YAML.load_file(BASE_WORKFLOW, aliases: true).dig("jobs", "build-base", "steps")

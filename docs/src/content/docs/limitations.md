@@ -11236,12 +11236,36 @@ run sits `running` until `SweepStrandedScriptRunsJob` (hourly, after 30 minutes)
 *outcome unknown*. Whether the in-flight call landed cannot be known from Zimmer's side, so the run
 is not re-run; its last recorded step says how far it got.
 
-## A script trigger sends only strings, and keeps every run
+## A script trigger's list of steps sends only strings, and its runs are kept for 30 days
 
-A script's `{{param}}` placeholders fill string values only. A tool that wants a number or a boolean
-from the invoker cannot get one, so the number has to be written into the script itself. `script_runs`
-rows are never pruned, and each keeps the rendered arguments, invoker's values included. A plugin
-learns only its run's id and status when it invokes, and has no call to look the run up afterwards.
+A list of steps fills `{{param}}` placeholders inside string values only. A tool that wants a number or
+a boolean from the invoker needs a script in TypeScript, which can convert one. `script_runs` rows keep
+each call's arguments, the invoker's values and the event included, until `SweepStrandedScriptRunsJob`
+deletes them after 30 days. A plugin learns only its run's id and status when it invokes, and has no
+call to look the run up afterwards.
+
+## What a script trigger's TypeScript cannot do
+
+- **No npm packages and no direct network access.** A script reaches the outside through the MCP tools
+  it declares and nothing else ([why](/sessions/script-triggers/#what-the-code-can-reach)).
+- **Nothing is checked when it is saved except its shape.** Types are stripped, not checked, and a
+  syntax error shows up on the first run. A declared tool's name is not looked up either: a wrong one
+  fails when it is called.
+- **Nothing is remembered between runs.** A script that must not act twice on the same thing has to
+  ask a tool.
+- **Two run at once across the deployment**, because each may take half a gigabyte on the worker. A
+  third waits `queued`, so two scripts at the 300-second limit can hold a one-minute check back for
+  minutes.
+- **A tool that asks a human to approve a call cannot be used**, from either kind of script. There is
+  no session to show the question on, and Zimmer's client tells the server it cannot answer one.
+- **Without `ZIMMER_SESSION_UID=1`, the process runs as the app's own user**, and only Deno's
+  permissions keep it from the app's files. A hole in Deno would be a hole into the worker there.
+
+## A script trigger over its cap loses some events
+
+GitHub items and MCP events wait for the next poll. A Slack message, a Zimmer event or a system event
+that finds the trigger over `max_sessions_per_minute` does not come again, so it is lost, and the
+trigger's page says when. A script gets no equivalent of the burst digest a session trigger has.
 
 ## Open questions
 

@@ -3,8 +3,8 @@
 require "test_helper"
 require "mocha/minitest"
 
-# A script trigger: a trigger whose `script` replaces both the prompt template
-# and the conditions. It runs only when invoked, and never spawns a session.
+# A script trigger: a trigger whose `script` replaces the prompt template. It never
+# spawns a session. What its conditions do is script_trigger_conditions_test.rb's.
 class TriggerScriptTriggerTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
@@ -44,17 +44,15 @@ class TriggerScriptTriggerTest < ActiveSupport::TestCase
     assert_match(/not valid JSON/, broken.errors[:script].first)
   end
 
-  test "a script trigger gives up the template, conditions, reuse, equipment and goal" do
+  test "a script trigger gives up the template, reuse, equipment and goal" do
     trigger = script_trigger(
-      prompt_template: "Hi", reuse_session: true, mcp_servers: [ "zimmer" ], goal: "pr-ready",
-      trigger_conditions_attributes: [ { condition_type: "schedule", configuration: { "interval" => 1, "unit" => "days", "time" => "09:00", "timezone" => "UTC" } } ]
+      prompt_template: "Hi", reuse_session: true, mcp_servers: [ "zimmer" ], goal: "pr-ready"
     )
 
     assert_not trigger.valid?
     assert_includes trigger.errors[:prompt_template], "must be blank when the trigger runs a script"
-    assert_match(/runs only when invoked/, trigger.errors[:trigger_conditions].join)
     assert_match(/no session/, trigger.errors[:reuse_session].join)
-    assert_match(/each step names the server/, trigger.errors[:mcp_servers].join)
+    assert_match(/the script names the servers/, trigger.errors[:mcp_servers].join)
     assert_includes trigger.errors[:goal], "must be blank when the trigger runs a script"
   end
 

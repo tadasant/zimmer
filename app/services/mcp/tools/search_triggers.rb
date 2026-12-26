@@ -171,7 +171,7 @@ module Mcp
         lines << "- **Sessions Created:** #{trigger.sessions_created_count}"
         lines << "- **Last Triggered:** #{trigger.last_triggered_at.iso8601}" if trigger.last_triggered_at
         if trigger.script_backed?
-          lines.push("", "### Script (runs only when invoked — no session)", "```json", JSON.pretty_generate(trigger.script), "```")
+          lines.concat(script_lines(trigger))
           lines.concat(script_run_lines(trigger))
         else
           lines.push("", "### Prompt Template", "```", trigger.prompt_template, "```")
@@ -271,18 +271,27 @@ module Mcp
         GithubRateLimitReport.spent.map { |reading| "- ⚠️ **GitHub rate limit:** #{reading.message}" }
       end
 
+      # Code on lines of its own, not as one escaped JSON string.
+      def script_lines(trigger)
+        lines = [ "", "### Script (no session)", "```json", JSON.pretty_generate(trigger.script.except("code")), "```" ]
+        lines.push("```ts", trigger.script["code"].strip, "```") if trigger.trigger_script.code?
+        lines
+      end
+
       # The run history a script trigger keeps in place of sessions: each run's
-      # status, its variables, and each step's result or error.
+      # status, its variables, event, output, and each tool call's result or error.
       def script_run_lines(trigger)
         runs = trigger.script_runs.limit(10).to_a
         return [ "", "### Recent Script Runs", "(none yet)" ] if runs.empty?
 
         lines = [ "", "### Recent Script Runs" ]
         runs.each do |run|
-          who = run.external_app_name ? "plugin #{run.external_app_name}" : run.genesis
-          lines << "- **##{run.id}** #{run.status} — #{run.created_at.iso8601} via #{who}" \
+          lines << "- **##{run.id}** #{run.status} — #{run.created_at.iso8601} via #{run.fired_by}" \
                    "#{" — #{run.error.truncate(300)}" if run.error.present?}"
           lines << "  - variables: `#{run.variables.to_json.truncate(500)}`" if run.variables.present?
+          lines << "  - event: `#{run.event.to_json.truncate(500)}`" if run.event
+          lines << "  - returned: `#{run.result.to_json.truncate(1_000)}`" unless run.result.nil?
+          lines << "  - log: `#{run.logs.strip.truncate(2_000).to_json}`" if run.logs.present?
           run.steps.each_with_index do |step, index|
             outcome = step["error"].presence || step["result"].presence
             lines << "  - step #{index + 1} #{step['server']} → #{step['tool']}: #{step['status']}" \
@@ -411,9 +420,9 @@ module Mcp
       end
 
       def condition_types_summary(trigger)
-        return "script (runs only when invoked)" if trigger.script_backed?
-
         types = trigger.trigger_conditions.map(&:condition_type).uniq
+        return "script, on #{types.any? ? "#{types.join(', ')} or " : ''}invoke" if trigger.script_backed?
+
         types.any? ? types.join(", ") : "(none)"
       end
 
@@ -495,6 +504,7 @@ module Mcp
       # burst — that's the state in which it is spawning nothing at all, so a
       # caller wondering why the trigger looks dead needs to see it here.
       def burst_limit_summary(trigger)
+        return "#{ScriptRuns::Start.effective_cap(trigger)} script runs" if trigger.script_backed?
         return "(no limit)" if trigger.max_sessions_per_minute.blank?
 
         summary = trigger.max_sessions_per_minute.to_s

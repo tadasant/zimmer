@@ -69,11 +69,12 @@ class Api::V1::TriggersController < Api::BaseController
   #   - agent_root_name: Agent root to use (required)
   #   - prompt_template: Template with variable interpolation (required, unless
   #     `script` is sent)
-  #   - script: Optional object, {"params": [...], "steps": [...]} (TriggerScript).
-  #     Makes this a script trigger: invoking it runs those MCP tool calls from
-  #     Zimmer's backend instead of starting a session. A script trigger takes no
-  #     prompt_template, no trigger_conditions_attributes, no reuse_session and no
-  #     mcp_servers / catalog lists / goal — each of those is a 422 beside it.
+  #   - script: Optional object (TriggerScript): {"params": [...], "steps": [...]}, or
+  #     {"params": [...], "tools": ["server/tool"], "timeout_seconds": 60, "code": "..."}
+  #     for TypeScript. Makes this a script trigger: a fire or an invoke runs the script
+  #     from Zimmer's backend instead of starting a session. trigger_conditions_attributes
+  #     are optional beside it; prompt_template, reuse_session, mcp_servers, the catalog
+  #     lists and goal are each a 422.
   #   - status: "enabled" or "disabled" (default: "enabled")
   #   - goal: Optional goal
   #   - reuse_session: Boolean (default: false)

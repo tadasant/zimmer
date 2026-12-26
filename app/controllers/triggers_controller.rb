@@ -10,6 +10,12 @@ class TriggersController < ApplicationController
   # How many held Slack messages the trigger page lists.
   HELD_MESSAGES_SHOWN = 500
 
+  # What either trigger form submits for one condition.
+  CONDITION_PARAMS = [
+    :id, :condition_type, :_destroy,
+    configuration: [ :channel_id, :channel_name, :event_type, :thread_ts, :ack_reaction, :interval, :unit, :time, :day_of_week, :timezone, :event_name, :scheduled_at, :watched_session_id, :target, :server, :arguments, :payload_filters, :coalesce_key, :serves, :require_reachable, :reachable_dwell_minutes, :reachable_tools_include, :reachable_tools_include_mode, :reachable_tools_exclude, require_reachable: [], reachable_tools_include: [], reachable_tools_exclude: [], allowed_user_ids: [], repos: [], labels: [], exclude_labels: [], arguments: {}, payload_filters: {} ]
+  ].freeze
+
   before_action :set_trigger, only: %i[show edit update destroy toggle toggle_enqueue_messages toggle_resuscitate_archived invoke]
   before_action :load_form_data, only: %i[new create edit update]
 
@@ -38,9 +44,9 @@ class TriggersController < ApplicationController
   def new
     @trigger = Trigger.new(status: "enabled")
     if params[:type] == "script"
-      # A script trigger has no conditions, so none is built.
+      # A script trigger's conditions are optional, so none is built.
       @script_mode = true
-      @script_text = TriggerScript.example_json
+      @script_form = TriggerScript::Form.blank
       return
     end
 
@@ -66,7 +72,7 @@ class TriggersController < ApplicationController
 
   def edit
     @script_mode = @trigger.script_backed?
-    @script_text = JSON.pretty_generate(@trigger.script) if @script_mode
+    @script_form = TriggerScript::Form.from_script(@trigger.script) if @script_mode
   end
 
   def update
@@ -213,10 +219,14 @@ class TriggersController < ApplicationController
     params.dig(:trigger, :runs) == "script"
   end
 
-  # What a script trigger's form edits: no conditions, no template, no equipment.
+  # What a script trigger's form edits: no template, no equipment.
   def script_trigger_params
-    @script_text = params.dig(:trigger, :script).to_s
-    params.require(:trigger).permit(:name, :agent_root_name, :max_sessions_per_minute, :script).tap do |p|
+    submitted = params.require(:trigger)
+    @script_form = TriggerScript::Form.from_submission(
+      submitted.permit(:script, :script_kind, :script_params, :script_tools, :script_timeout_seconds, :script_code)
+    )
+    submitted.permit(:name, :agent_root_name, :max_sessions_per_minute, trigger_conditions_attributes: CONDITION_PARAMS).tap do |p|
+      p[:script] = @script_form.script
       p[:max_sessions_per_minute] = nil if p.key?(:max_sessions_per_minute) && p[:max_sessions_per_minute].blank?
     end
   end
@@ -225,7 +235,7 @@ class TriggersController < ApplicationController
   # turn the trigger into a session trigger with no template and no conditions,
   # and the errors for THAT would describe a form the operator is not looking at.
   def save_trigger(trigger)
-    if @script_mode && @script_text.to_s.strip.empty?
+    if @script_mode && @script_form.empty?
       trigger.errors.add(:script, "can't be blank")
       return false
     end
@@ -379,10 +389,7 @@ class TriggersController < ApplicationController
       catalog_skills: [],
       catalog_hooks: [],
       catalog_plugins: [],
-      trigger_conditions_attributes: [
-        :id, :condition_type, :_destroy,
-        configuration: [ :channel_id, :channel_name, :event_type, :thread_ts, :ack_reaction, :interval, :unit, :time, :day_of_week, :timezone, :event_name, :scheduled_at, :watched_session_id, :target, :server, :arguments, :payload_filters, :coalesce_key, :serves, :require_reachable, :reachable_dwell_minutes, :reachable_tools_include, :reachable_tools_include_mode, :reachable_tools_exclude, require_reachable: [], reachable_tools_include: [], reachable_tools_exclude: [], allowed_user_ids: [], repos: [], labels: [], exclude_labels: [], arguments: {}, payload_filters: {} ]
-      ]
+      trigger_conditions_attributes: CONDITION_PARAMS
     ).tap do |p|
       # An empty number field means "no cap" (unbounded), not 0. Only rewrite the
       # key when the client actually sent it — assigning it unconditionally would

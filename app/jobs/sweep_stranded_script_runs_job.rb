@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
-# Ends the script runs an interrupted worker left behind (ScriptRunJob).
+# Ends the script runs an interrupted worker left behind (ScriptRunJob), and deletes
+# the ones past ScriptRun::RETENTION.
 #
 # A deploy's SIGKILL or an OOM can stop a run mid-step, leaving its row `running`;
 # a job lost before it started (say, picked up during a deploy's overlap window by
@@ -16,8 +17,7 @@ class SweepStrandedScriptRunsJob < ApplicationJob
 
   include SingletonSweep
 
-  # Longer than the longest run can take: ScriptRunJob's 35 s per step times
-  # TriggerScript::MAX_STEPS is about six minutes.
+  # Longer than the longest run can take (ScriptRun::LONGEST_RUN).
   STRANDED_AFTER = 30.minutes
 
   ERROR = "Interrupted before it finished (a worker restart or a lost job), so it was never completed. " \
@@ -29,15 +29,11 @@ class SweepStrandedScriptRunsJob < ApplicationJob
         .update_all(status: "failed", error: ERROR, finished_at: now, updated_at: now)
       next if claimed.zero?
 
-      Rails.logger.warn("[SweepStrandedScriptRunsJob] script run #{run.id} of trigger #{run.trigger_id} " \
-                        "(#{run.trigger_name.inspect}) was #{run.status} since #{run.updated_at.iso8601}; marked failed")
-      ErrorReporter.report_exception(
-        ScriptRunJob::StepFailed.new("script run #{run.id} stranded #{run.status}"),
-        context: { title: "Script trigger run interrupted", source: "SweepStrandedScriptRunsJob",
-                   details: "Script run #{run.id} of trigger '#{run.trigger_name}' (ID: #{run.trigger_id}) was left " \
-                            "#{run.status}. #{ERROR}",
-                   script_run_id: run.id, trigger_id: run.trigger_id }
-      )
+      Rails.logger.warn("[SweepStrandedScriptRunsJob] script run #{run.id} was #{run.status} since #{run.updated_at.iso8601}")
+      run.reload.finish!(source: self.class.name, error: ERROR, title: "Script trigger run interrupted")
     end
+
+    expired = ScriptRun.where(status: ScriptRun::FINISHED_STATUSES, created_at: ...(now - ScriptRun::RETENTION)).delete_all
+    Rails.logger.info("[SweepStrandedScriptRunsJob] deleted #{expired} script run(s) older than #{ScriptRun::RETENTION.inspect}") if expired.positive?
   end
 end

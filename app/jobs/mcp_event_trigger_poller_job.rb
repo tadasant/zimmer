@@ -149,7 +149,7 @@ class McpEventTriggerPollerJob < ApplicationJob
 
         outcome = McpEvents::Firing.settle(condition, subscription, group,
           via: "mcp_event", cursor: cursor, log_tag: "McpEventTriggerPollerJob")
-        fires += 1 if outcome.is_a?(Session)
+        fires += 1 if outcome.is_a?(Session) || outcome == :script_queued
         next unless %i[held rolled_back failed].include?(outcome)
 
         # Stop at the first event that did not settle: the ones after it would fire ahead of it,

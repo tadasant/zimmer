@@ -1,13 +1,8 @@
 # frozen_string_literal: true
 
-# Runs one queued ScriptRun: each step's MCP tool call, in order, from Zimmer's
-# backend. Stops at the first step that fails, and records every step it got to.
-#
-# A step goes out the way every other backend call to a catalog server does
-# (ScheduleReachabilityGate, MCP Apps): McpServerEndpoint for the URL and
-# credentials, McpApps::Client for the transport. Remote servers only — the
-# catalog's own `type` decides, re-checked here because the catalog can change
-# between the save and the run.
+# Runs one queued ScriptRun: a list of steps, each an MCP tool call this job makes
+# itself, or TypeScript, which ScriptRuns::CodeRunner runs in a sandbox. Every call
+# goes out through ScriptRuns::ToolCall, from Zimmer's backend.
 #
 # Never retried. A tool call is a side effect — a Slack post, say — and running
 # it twice is worse than running it once and reporting the failure. So the job
@@ -16,131 +11,91 @@
 #
 # A failure surfaces the way a recurring trigger's failed fire does: an ERROR to
 # the error reporter (and so to `#alerts`), plus the run's own `failed` row on
-# the trigger's page.
+# the trigger's page (ScriptRun#finish!).
 class ScriptRunJob < ApplicationJob
   queue_as :default
 
-  # Raised (and caught) only to hand the error reporter something with a class.
-  class StepFailed < StandardError; end
-
-  # Timeouts per step. Longer than the reachability probe's, because this one
-  # waits for a tool to do its work, not just to list itself.
-  OPEN_TIMEOUT_SECONDS = 5
-  READ_TIMEOUT_SECONDS = 30
+  # How many scripts' TypeScript may run at once, across the deployment. Each is a
+  # process of up to half a gigabyte (ScriptRuns::Sandbox) and holds one of the
+  # `default` lane's few threads for as long as it runs. A run past the limit stays
+  # `queued` and asks again.
+  MAX_CODE_RUNS = 2
+  CODE_SLOT_WAIT = 5.seconds
+  CODE_SLOT_LOCK = Zlib.crc32("ScriptRunJob:code_slots")
 
   def perform(script_run_id)
-    claimed = ScriptRun.where(id: script_run_id, status: "queued")
-      .update_all(status: "running", started_at: Time.current, updated_at: Time.current)
-    return if claimed.zero?
+    run = ScriptRun.find_by(id: script_run_id, status: "queued")
+    return if run.nil?
 
-    run = ScriptRun.find(script_run_id)
-    execute(run)
-  rescue StandardError => e
-    # Anything the step loop did not expect — a catalog that will not resolve, a
-    # database hiccup — still ends the run, so nothing is left `running`.
-    raise unless run
+    case claim(run)
+    when :no_slot then return self.class.set(wait: CODE_SLOT_WAIT).perform_later(script_run_id)
+    when :taken then return
+    end
 
-    finish!(run, run.steps, "#{e.class}: #{e.message}")
+    begin
+      execute(run.reload)
+    rescue StandardError => e
+      # Anything the runner did not expect — a catalog that will not resolve, a
+      # database hiccup — still ends the run, so nothing is left `running`.
+      run.finish!(source: self.class.name, error: "#{e.class}: #{e.message}")
+    end
   end
 
   private
 
+  # @return [Symbol] :claimed, :taken (another perform has it) or :no_slot
+  def claim(run)
+    return mark_running(run) if run.code.nil?
+
+    ScriptRun.transaction do
+      ScriptRun.connection.execute("SELECT pg_advisory_xact_lock(#{CODE_SLOT_LOCK})::text")
+      # A run a killed worker left behind stops counting once it is older than a run can be.
+      running = ScriptRun.in_flight.where(status: "running").where("script ? 'code'").count
+      running >= MAX_CODE_RUNS ? :no_slot : mark_running(run)
+    end
+  end
+
+  def mark_running(run)
+    claimed = ScriptRun.where(id: run.id, status: "queued")
+      .update_all(status: "running", started_at: Time.current, updated_at: Time.current)
+    claimed.zero? ? :taken : :claimed
+  end
+
   def execute(run)
     script = TriggerScript.parse(run.script)
     unless script.valid?
-      return finish!(run, [], "the stored script is invalid: #{script.errors.join('; ')}")
+      return run.finish!(source: self.class.name, error: "the stored script is invalid: #{script.errors.join('; ')}")
     end
 
+    script.code? ? execute_code(run, script) : execute_steps(run, script)
+  end
+
+  def execute_code(run, script)
+    outcome = ScriptRuns::CodeRunner.new(
+      script: script, variables: run.variables, event: run.event, run_id: run.id,
+      on_step: ->(steps) { save_steps(run, steps) }
+    ).call
+    run.finish!(source: self.class.name, error: outcome.error, steps: outcome.steps, logs: outcome.logs, result: outcome.result)
+  end
+
+  # In order, stopping at the first that fails and recording every one it got to.
+  def execute_steps(run, script)
     steps = []
     script.steps.each_with_index do |step, index|
-      arguments = script.render_arguments(step, run.variables)
-      record = call_step(step, arguments)
-      steps << record
-      run.update_columns(steps: steps, updated_at: Time.current)
+      call = ScriptRuns::ToolCall.perform(server: step.server, tool: step.tool, arguments: script.render_arguments(step, run.variables))
+      steps << ScriptRun.storable(call.record)
+      save_steps(run, steps)
+      next if call.succeeded?
 
-      next if record["status"] == "succeeded"
-
-      skipped = script.steps.drop(index + 1).map do |rest|
-        { "server" => rest.server, "tool" => rest.tool, "status" => "skipped" }
-      end
-      return finish!(run, steps + skipped, "step #{index + 1} (#{step.server} #{step.tool}) failed: #{record['error']}")
+      skipped = script.steps.drop(index + 1).map { |rest| { "server" => rest.server, "tool" => rest.tool, "status" => "skipped" } }
+      return run.finish!(source: self.class.name, steps: steps + skipped,
+                         error: "step #{index + 1} (#{step.server} #{step.tool}) failed: #{call.error}")
     end
 
-    finish!(run, steps, nil)
+    run.finish!(source: self.class.name, steps: steps)
   end
 
-  # @return [Hash] the step's record, never raising for anything the server did
-  def call_step(step, arguments)
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    record = attempt_step(step, arguments)
-    record.merge("duration_ms" => ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round)
-  end
-
-  def attempt_step(step, arguments)
-    record = { "server" => step.server, "tool" => step.tool, "arguments" => arguments }
-
-    server = ServersConfig.find(step.server)
-    problem = unusable_reason(server)
-    return record.merge("status" => "failed", "error" => problem) if problem
-
-    endpoint = McpServerEndpoint.new(server)
-    client = McpApps::Client.new(
-      url: endpoint.url, headers: endpoint.headers,
-      open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS
-    )
-    result = client.call_tool(step.tool, arguments)
-    text = result_text(result)
-
-    if result["isError"] == true
-      record.merge("status" => "failed", "error" => (text.presence || "the tool reported an error").truncate(ScriptRun::ERROR_LIMIT))
-    else
-      record.merge("status" => "succeeded", "result" => text.truncate(ScriptRun::RESULT_LIMIT))
-    end
-  rescue McpApps::Client::Error, McpServerEndpoint::UnresolvableError, SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError => e
-    record.merge("status" => "failed", "error" => "#{e.class.name.demodulize}: #{e.message}".truncate(ScriptRun::ERROR_LIMIT))
-  end
-
-  def unusable_reason(server)
-    return "not in the MCP server catalog" if server.nil?
-    return "a #{server.type} server cannot be called by a script — only remote servers can" unless server.remote?
-    return "the catalog marks it unavailable: #{server.unavailable_reason}" if server.declared_unavailable?
-
-    nil
-  end
-
-  # A tool result's text content, joined; its structured content as JSON when it
-  # has no text.
-  def result_text(result)
-    content = Array(result["content"])
-    text = content.filter_map { |item| item["text"].to_s if item.is_a?(Hash) && item["type"] == "text" }.join("\n")
-    return text if text.present?
-    return result["structuredContent"].to_json if result["structuredContent"].present?
-
-    ""
-  end
-
-  def finish!(run, steps, error)
-    status = error ? "failed" : "succeeded"
-    run.update_columns(status: status, steps: steps, error: error&.truncate(ScriptRun::ERROR_LIMIT),
-                       finished_at: Time.current, updated_at: Time.current)
-    line = "[ScriptRunJob] script run #{run.id} of trigger #{run.trigger_id} (#{run.trigger_name.inspect}) #{status}" \
-           "#{" via external app #{run.external_app_name.inspect}" if run.external_app_name}" \
-           "#{": #{error.truncate(300)}" if error}"
-    error ? Rails.logger.warn(line) : Rails.logger.info(line)
-    report_failure(run, error) if error
-  end
-
-  def report_failure(run, error)
-    ErrorReporter.report_exception(
-      StepFailed.new(error.truncate(500)),
-      context: {
-        title: "Script trigger run failed",
-        source: "ScriptRunJob",
-        details: "Script run #{run.id} of trigger '#{run.trigger_name}' (ID: #{run.trigger_id}) failed: " \
-                 "#{error.truncate(500)}\n#{trigger_url(run.trigger_id) if run.trigger_id}",
-        script_run_id: run.id,
-        trigger_id: run.trigger_id
-      }
-    )
+  def save_steps(run, steps)
+    run.update_columns(steps: steps, updated_at: Time.current)
   end
 end

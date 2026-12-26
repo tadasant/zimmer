@@ -675,6 +675,32 @@ class TriggerCondition < ApplicationRecord
     session_ao_event? && watched_session_id.present?
   end
 
+  # The event fields each condition type hands a script (ScriptRuns::Fire), beyond "type".
+  # The firing jobs build the events; an mcp_event's payload arrives under "data".
+  SCRIPT_EVENT_FIELDS = {
+    "schedule" => %w[fired_at],
+    "slack" => %w[event_type channel_id channel message_ts thread_ts author_id author text link],
+    "github_label" => %w[event repo number title link author labels text label],
+    "github_issue" => %w[event repo number title link author labels text],
+    "ao_event" => %w[event subject_id description],
+    "system_event" => %w[event description],
+    "mcp_event" => %w[server name event_id data]
+  }.freeze
+
+  def script_event_fields = SCRIPT_EVENT_FIELDS.fetch(condition_type, [])
+
+  # Why a script trigger cannot carry this condition, or nil when it can. Each of these
+  # is defined by the session it is for.
+  def script_unsupported_reason
+    if passive_listen?
+      "cannot include #{event_type} on a trigger that runs a script — it continues a conversation a session is having"
+    elsif serves_slack_passive?
+      "cannot include an mcp_event that serves slack_passive on a trigger that runs a script — it feeds passive listening"
+    elsif session_scoped_ao_event?
+      "cannot watch one session on a trigger that runs a script — that is a one-time wake for another session. Drop watched_session_id"
+    end
+  end
+
   # GitHub configuration accessors
   def github_condition?
     GITHUB_CONDITION_TYPES.include?(condition_type)

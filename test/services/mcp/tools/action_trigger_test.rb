@@ -1831,12 +1831,42 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     assert_includes output, "guest_name (required)"
   end
 
-  test "create refuses a script beside a template or a condition, by name" do
+  test "create refuses a script beside a template or equipment, by name" do
     error = assert_raises(Mcp::ToolError) do
       @tool.call("action" => "create", "name" => "x", "agent_root_name" => "zimmer", "script" => SCRIPT,
-                 "prompt_template" => "Hi", "trigger_type" => "schedule")
+                 "prompt_template" => "Hi", "mcp_servers" => [ "zimmer" ])
     end
-    assert_match(/takes no prompt_template, trigger_type/, error.message)
+    assert_match(/takes no prompt_template, mcp_servers/, error.message)
+  end
+
+  TYPESCRIPT = { "tools" => [ "zimmer/get_session" ], "code" => "export default async ({ callTool }) => {\n  return 1;\n}" }.freeze
+  EVERY_MINUTE = { "interval" => 1, "unit" => "minutes", "timezone" => "UTC" }.freeze
+
+  test "create makes a TypeScript trigger on a schedule, and update changes its condition and code" do
+    output = @tool.call("action" => "create", "name" => "Check", "agent_root_name" => "zimmer", "script" => TYPESCRIPT,
+                        "trigger_type" => "schedule", "configuration" => EVERY_MINUTE)
+    trigger = Trigger.order(:id).last
+
+    assert_equal %w[schedule], trigger.condition_types
+    assert_includes output, "**May call:** zimmer/get_session"
+    assert_match(/\[id \d+\] schedule/, output)
+
+    @tool.call("action" => "update", "id" => trigger.id, "conditions" => [ { "trigger_type" => "ao_event", "configuration" => { "event_name" => "session_failed" } } ],
+               "script" => TYPESCRIPT.merge("timeout_seconds" => 5))
+    assert_equal %w[ao_event schedule], trigger.reload.condition_types.sort
+    assert_equal 5, trigger.script["timeout_seconds"]
+
+    shown = Mcp::Tools::SearchTriggers.new(context: Mcp::Context.new(tool_groups: "triggers")).call("id" => trigger.id)
+    assert_includes shown, "```ts\nexport default async ({ callTool }) => {\n  return 1;\n}\n```"
+  end
+
+  test "a restricted connection cannot change when a script runs" do
+    trigger = Trigger.create!(name: "Check", agent_root_name: "zimmer", script: TYPESCRIPT)
+    error = assert_raises(Mcp::ToolError) do
+      restricted_tool("zimmer").call("action" => "update", "id" => trigger.id, "trigger_type" => "schedule", "configuration" => EVERY_MINUTE)
+    end
+    assert_match(/"conditions" cannot be set/, error.message)
+    assert_empty trigger.reload.trigger_conditions
   end
 
   test "create with an invalid script reports the script's own errors" do
@@ -1892,7 +1922,7 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
 
     output = Mcp::Tools::SearchTriggers.new(context: Mcp::Context.new(tool_groups: "triggers")).call("id" => trigger.id)
 
-    assert_includes output, "### Script (runs only when invoked — no session)"
+    assert_includes output, "### Script (no session)"
     assert_includes output, "\"tool\": \"post\""
     assert_includes output, "### Recent Script Runs"
     assert_includes output, "step 1 zimmer → post: failed: channel_not_found"

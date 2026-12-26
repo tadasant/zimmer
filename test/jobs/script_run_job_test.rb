@@ -49,7 +49,7 @@ class ScriptRunJobTest < ActiveJob::TestCase
   test "a tool error fails the run, skips the rest, and is reported" do
     run = queue_run
     McpApps::Client.any_instance.expects(:call_tool).once.returns({ "isError" => true, "content" => [ { "type" => "text", "text" => "channel_not_found" } ] })
-    ErrorReporter.expects(:report_exception).with { |error, context:| error.is_a?(ScriptRunJob::StepFailed) && context[:script_run_id] == run.id }
+    ErrorReporter.expects(:report_exception).with { |error, context:| error.is_a?(ScriptRun::Failed) && context[:script_run_id] == run.id }
 
     ScriptRunJob.perform_now(run.id)
 
@@ -102,5 +102,30 @@ class ScriptRunJobTest < ActiveJob::TestCase
     run.reload
     assert_equal "failed", run.status
     assert_match(/RuntimeError: boom/, run.error)
+  end
+
+  CODE = { "tools" => [ "zimmer/first" ], "code" => "export default () => 1" }.freeze
+
+  test "TypeScript goes to the code runner, and its outcome is the run's" do
+    @trigger = Trigger.create!(name: "Code", agent_root_name: "zimmer", script: CODE)
+    run = queue_run({})
+    ScriptRuns::CodeRunner.any_instance.expects(:call).returns(
+      ScriptRuns::CodeRunner::Outcome.new(steps: [ { "tool" => "first" } ], logs: "hi\n", result: { "a" => 1 }, error: nil)
+    )
+    ScriptRunJob.perform_now(run.id)
+
+    run.reload
+    assert_equal [ "succeeded", "hi\n", { "a" => 1 }, [ { "tool" => "first" } ] ], [ run.status, run.logs, run.result, run.steps ]
+  end
+
+  test "a third script's code waits for one of the two slots" do
+    @trigger = Trigger.create!(name: "Code", agent_root_name: "zimmer", script: CODE)
+    busy = Array.new(ScriptRunJob::MAX_CODE_RUNS) { queue_run({}) }
+    busy.each { |run| run.update_columns(status: "running", started_at: Time.current) }
+    run = queue_run({})
+    ScriptRuns::CodeRunner.any_instance.expects(:call).never
+
+    assert_enqueued_with(job: ScriptRunJob, args: [ run.id ]) { ScriptRunJob.perform_now(run.id) }
+    assert_equal "queued", run.reload.status
   end
 end

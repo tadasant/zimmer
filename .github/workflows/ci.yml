@@ -176,6 +176,9 @@ jobs:
         with:
           ruby-version: "3.4.13"
           bundler-cache: true
+      # The script-trigger sandbox tests run real TypeScript in it.
+      - name: Install Deno
+        run: sudo bin/install-deno /usr/local/bin
       - name: Prepare test database
         run: bin/rails db:test:prepare
       # With no paths, `bin/rails test` runs `test:prepare` itself, which builds the Tailwind

@@ -42,28 +42,8 @@
   </div>
 
   <!-- Trigger Conditions Section -->
-  <div>
-    <div class="flex justify-between items-center mb-3">
-      <label class="block text-sm font-medium text-gray-700">Trigger Conditions <span class="text-red-500">*</span></label>
-      <button type="button"
-              data-action="click->trigger-form#addCondition"
-              class="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50">
-        <svg class="-ml-0.5 mr-1.5 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
-        </svg>
-        Add Condition
-      </button>
-    </div>
-    <p class="text-sm text-gray-500 mb-4">The trigger fires when <strong>any</strong> condition matches (OR logic). Add multiple conditions to respond to different events.</p>
-
-    <div data-trigger-form-target="conditionsContainer" class="space-y-4">
-      <% trigger.trigger_conditions.each_with_index do |condition, index| %>
-        <%= f.fields_for :trigger_conditions, condition, child_index: index do |cf| %>
-          <%= render partial: "triggers/condition_fields", locals: { cf: cf, condition: condition, index: index } %>
-        <% end %>
-      <% end %>
-    </div>
-  </div>
+  <%= render "triggers/conditions_section", f: f, trigger: trigger, required: true,
+        help: "The trigger fires when any condition matches (OR logic). Add multiple conditions to respond to different events." %>
 
   <!-- Session Template Section -->
   <div class="border-t border-gray-200 pt-6">
