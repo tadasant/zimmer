@@ -4,7 +4,7 @@
   "dependencies": {
     "@tadasant/pi-hooks": "0.2.0",
     "@tadasant/pi-plugins": "0.2.0",
-    "pi-mcp-adapter": "2.32.1"
+    "pi-mcp-adapter": "7.0.1"
   },
   "overrides": {
     "@modelcontextprotocol/client": "2.3.1",
