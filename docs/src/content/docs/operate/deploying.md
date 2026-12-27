@@ -1873,7 +1873,7 @@ means for a job.
 | `build-base-image.yml` | manual + monthly cron | refreshes the base image for changes that move no repo input — base-OS/apt patches, Claude Code, npm packages under a pinned one. Builds uncached to a scratch tag, verifies the published image against `Dockerfile.base`'s declarations, then (from main only) promotes it onto `zimmer-base:{content-…, latest}`. See [Two paths rebuild the base image](#two-paths-rebuild-the-base-image) |
 | `deploy-staging.yml` | manual only | see below |
 | `teardown-staging.yml` | nightly cron + manual | `terraform destroy` of the staging droplet. The nightly run is **conditional** — it tears staging down only on the days nobody deployed to it (see [Staging is torn down on the days it is not used](#staging-is-torn-down-on-the-days-it-is-not-used)). A manual dispatch destroys unconditionally; a powered-off droplet still bills, so destroying is the only way to stop the charge. |
-| `ghcr-retention.yml` | weekly cron | prunes GHCR to ≤50 versions |
+| `ghcr-retention.yml` | weekly cron + manual | prunes GHCR to ≤50 versions, plus those in `scripts/ghcr_protected_versions.txt` (see [Keeping an older image](#keeping-an-older-image)) |
 | `open-transcripts-drift.yml` | daily cron + manual + PR/push touching the vendored files | re-fetches the upstream OpenTranscripts files pinned in `vendor/open_transcripts/UPSTREAM.json` and fails when the bytes have moved (see [Transcripts](/sessions/transcripts/)). Deliberately not on every PR — an upstream commit must not turn unrelated pull requests red. A scheduled failure reaches Slack through `alert-ci-failure.yml`. |
 | `domain-cert-staging.yml` | weekly cron + manual + `workflow_call` | issues/renews the Let's Encrypt cert for `var.domain` via ACME DNS-01 and pushes it to the droplet (see [Custom-domain HTTPS](#custom-domain-https-over-the-tailnet)). The **scheduled** run is guarded by the same droplet check as the teardown: with staging down there is no box to push a cert to, so it skips the week rather than failing. |
 
@@ -2319,6 +2319,18 @@ cannot be asked for a TLS timeout on demand. `image_build_workflows_test.rb` hol
 the login runs the script rather than the single-shot action, that its backoff list is non-empty and
 numeric, that it runs after the `DOCKER_CONFIG` isolation and before the first build attempt, and that
 the base resolve's read sits inside a loop with a backoff.
+
+### Keeping an older image
+
+Retention goes by version number alone and cannot see what is running, so an installation that pins an
+older image can lose it. List the image's digest (or a tag) in `scripts/ghcr_protected_versions.txt`.
+Retention then keeps it, with its child manifests, on top of its normal selection of at most 50. If a listed image is not in the
+registry, the run fails before deleting anything.
+
+If an image you still need was already deleted, GitHub can undelete it for 30 days, with the same tags
+and digest. Find its version id in the log of the retention run that deleted it, then run the
+`GHCR retention` workflow by hand with `restore` set to that id. List the image as above before the next
+scheduled run, or that run can delete it again. Do not rebuild it: a rebuild has a different digest.
 
 ### Staging deploys are Kamal container swaps onto a persistent droplet
 

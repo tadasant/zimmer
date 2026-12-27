@@ -1,0 +1,11 @@
+# Image versions of ghcr.io/tadasant/zimmer that retention must never delete,
+# whatever their age. Add one when an installation pins an older image; remove it
+# once nothing runs that image any more.
+#
+# One tag or digest per line; `#` starts a comment. Prefer the digest: it cannot
+# move. The child manifests of an index (platforms, attestations) are protected
+# with it and need no line of their own. Every entry must exist in the registry:
+# retention refuses to delete anything while one does not.
+
+# 0.1.1254, sha-a3cb8c00d6c818f9ccfa406b7d779f83649db20e
+sha256:4c9004e7b8b36ae862b6cc73580ca1b2db3ecaaf6f1657c80f588331a55bcfd3
