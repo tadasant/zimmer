@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_210000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_003000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -427,6 +427,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_210000) do
     t.datetime "responded_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "kind"
+    t.string "answerer"
+    t.string "answered_via"
+    t.string "answered_by"
+    t.datetime "answer_delivered_at"
     t.index ["expires_at"], name: "index_elicitations_on_expires_at"
     t.index ["request_id"], name: "index_elicitations_on_request_id", unique: true
     t.index ["session_id", "status"], name: "index_elicitations_on_session_id_and_status"

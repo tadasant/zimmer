@@ -16,6 +16,7 @@ class CleanupExpiredElicitationsJob < ApplicationJob
   def perform
     expire_pending_elicitations
     reconcile_stranded_elicitation_blocks
+    redeliver_undelivered_answers
   end
 
   private
@@ -46,6 +47,23 @@ class CleanupExpiredElicitationsJob < ApplicationJob
   # Runs after the expiry pass above so that sessions blocked by a just-expired
   # elicitation are already unblocked (via that expiry's after_commit) and skipped
   # here — this sweep only catches genuinely stranded markers.
+  # A session's own request for help has its answer carried to it by
+  # ElicitationAnswerDeliveryJob, enqueued when the answer commits. If that enqueue
+  # failed, or the job was dropped, nothing else would deliver it and the session
+  # would rest with no question on its page. The job delivers once, so asking again
+  # is safe. The grace period keeps this off an answer whose job is still on its way.
+  UNDELIVERED_ANSWER_GRACE = 2.minutes
+
+  def redeliver_undelivered_answers
+    Elicitation.answer_undelivered.where(responded_at: ...UNDELIVERED_ANSWER_GRACE.ago)
+      .joins(:session).merge(Session.where.not(status: :archived)).find_each do |elicitation|
+      ElicitationAnswerDeliveryJob.perform_later(elicitation.id)
+      Rails.logger.warn "[CleanupExpiredElicitationsJob] Re-enqueued the answer to request for help #{elicitation.id} on session #{elicitation.session_id}"
+    rescue => e
+      Rails.logger.error "[CleanupExpiredElicitationsJob] Error re-enqueuing the answer to elicitation #{elicitation.id}: #{e.message}"
+    end
+  end
+
   def reconcile_stranded_elicitation_blocks
     reconciled_count = 0
 

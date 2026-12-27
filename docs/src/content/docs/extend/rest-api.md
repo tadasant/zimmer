@@ -1938,10 +1938,14 @@ With an API key:
   optional `content` (kept only for `accept`; `cancel` is the protocol's "dismissed without
   answering"). `:id` is either the `request_id` or the numeric primary key, so the identifier you
   already hold — from a poll response or from the web UI's own `/elicitations/:id/respond` route —
-  works here too. A session token does not reach it.
+  works here too. A session token does not reach it. The answer is recorded with who gave it: an
+  API key's is an agent's, the iOS app's is a person's
+  ([who answered](/sessions/elicitation/#a-session-asking-for-help)).
 - `GET /sessions/:session_id/elicitations` — the session's elicitations still waiting on an answer,
-  oldest first, as `{elicitations: [{id, request_id, mode, message, requested_schema, field_order,
-  tool_name, context, created_at, expires_at}]}`: what the web UI draws a banner for. `field_order`
+  oldest first, as `{elicitations: [{id, request_id, kind, mode, message, requested_schema, field_order,
+  tool_name, context, created_at, expires_at}]}`: what the web UI draws a banner for. `kind` is
+  `help` for a request the session raised itself, which has no `expires_at`, and null for an MCP
+  server's. `field_order`
   lists `requested_schema`'s properties in the order the banner draws them, because a JSON object's
   key order does not survive most decoders. One past its deadline is left out; the read does not
   expire it, the five-minute sweep does.

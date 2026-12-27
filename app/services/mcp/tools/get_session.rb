@@ -637,6 +637,10 @@ module Mcp
         if (source = session.last_turn_source)
           lines << "- **Latest follow-up source:** #{source.surface} · #{source.modality} (#{source.label})"
         end
+        session.elicitations.awaiting_answer.order(:created_at).each do |elicitation|
+          lines << "- **Waiting on an answer:** #{elicitation.asking_line}. Answer it with `respond_to_elicitation`, " \
+                   "unless you are the session that raised it."
+        end
         lines << "- **Scheduling class:** #{session.priority_class} (#{session.scheduling_class_source})"
         lines << "- **Precedence:** #{session.precedence}#{' — spot sessions start highest first' if session.spot?}"
         # The same sentence the session page renders (SessionMemoryBoost.describe).

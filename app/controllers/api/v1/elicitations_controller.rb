@@ -102,12 +102,13 @@ class Api::V1::ElicitationsController < Api::BaseController
 
   # GET /api/v1/sessions/:session_id/elicitations
   #
-  # The elicitations still open on a session, oldest first: the `active` scope
-  # the web UI draws its banners from. A read only — one past its deadline is
+  # The elicitations still open on a session, oldest first: the `awaiting_answer`
+  # scope the web UI draws its banners from, so an MCP server's live request and a
+  # session's own open request for help. A read only — one past its deadline is
   # left out, and left for CleanupExpiredElicitationsJob to expire.
   def index
     session = Session.locate!(params[:session_id])
-    elicitations = session.elicitations.active.order(:created_at)
+    elicitations = session.elicitations.awaiting_answer.order(:created_at)
 
     render json: { elicitations: elicitations.map { |elicitation| elicitation_json(elicitation) } }
   end
@@ -136,13 +137,15 @@ class Api::V1::ElicitationsController < Api::BaseController
       return
     end
 
-    elicitation.resolve!(action: action_type, content: response_content)
+    elicitation.resolve!(action: action_type, content: response_content, **answer_provenance)
 
     broadcast_elicitation_resolved(elicitation.session, elicitation)
 
     render json: elicitation.to_poll_response
   rescue ActiveRecord::RecordNotFound
     render_api_error("Not Found", "Elicitation not found for: #{params[:id]}", status: :not_found)
+  rescue Elicitation::IncompleteAnswer => e
+    render_api_error("Unprocessable Entity", e.message, status: :unprocessable_entity)
   end
 
   private
@@ -153,19 +156,29 @@ class Api::V1::ElicitationsController < Api::BaseController
   # order does not survive most clients' decoders.
   def elicitation_json(elicitation)
     schema = elicitation.requested_schema
-    properties = schema.is_a?(Hash) ? schema["properties"] : nil
     {
       id: elicitation.id,
       request_id: elicitation.request_id,
+      kind: elicitation.kind,
       mode: elicitation.mode,
       message: elicitation.message,
       requested_schema: schema,
-      field_order: properties.is_a?(Hash) ? properties.keys : [],
+      field_order: elicitation.field_order,
       tool_name: elicitation.tool_name,
       context: elicitation.context,
       created_at: elicitation.created_at.iso8601,
       expires_at: elicitation.expires_at&.iso8601
     }
+  end
+
+  # Who answered, from the credential and never from the request. The iOS app on a
+  # grant that acts as its approver is a person; an API key names a key.
+  def answer_provenance
+    if native_app_request?
+      { answerer: Elicitation::PERSON, answered_via: "ios_app", answered_by: native_app_grant.user_email }
+    else
+      { answerer: Elicitation::AGENT, answered_via: "api", answered_by: "api key" }
+    end
   end
 
   # Who may create or poll: the session a path token names, or an API-key holder.

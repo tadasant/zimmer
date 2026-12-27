@@ -7,6 +7,7 @@
 # elicitation banner via Turbo Streams.
 class ElicitationsController < ApplicationController
   include TurboFlash
+  include WebUiHumanMessageCapture
 
   # What the flash says for each resolution. "cancel" is the banner's Dismiss
   # button: the request is answered with the protocol's cancel action rather than
@@ -43,7 +44,11 @@ class ElicitationsController < ApplicationController
 
     content = parse_response_content
 
-    @elicitation.resolve!(action: action_type, content: content)
+    @elicitation.resolve!(
+      action: action_type, content: content,
+      answerer: Elicitation::PERSON, answered_via: "web_ui", answered_by: current_web_identity&.email.presence || User.admin&.key
+    )
+    record_answer_as_human_message(action_type, @elicitation.response_content)
 
     # Broadcast removal of the elicitation banner
     broadcast_elicitation_resolved(@session, @elicitation)
@@ -58,7 +63,31 @@ class ElicitationsController < ApplicationController
     end
   end
 
+  # A refusal the banner shows as a toast before putting itself back.
+  rescue_from Elicitation::IncompleteAnswer do |error|
+    respond_with_flash(alert: error.message, location: @session, status: :unprocessable_entity)
+  end
+
   private
+
+  # The answer to a session's own request for help is a person speaking to that
+  # session, so it joins the record of what a human said there. Never raises: the
+  # answer is already recorded.
+  def record_answer_as_human_message(action_type, content)
+    return unless @elicitation.raised_by_session? && action_type != "cancel"
+
+    words = if action_type == "accept" && content.is_a?(Hash) && content.any?
+      content.map { |field, value| "#{field}: #{value}" }.join("\n")
+    else
+      action_type == "accept" ? "Accepted." : "Declined."
+    end
+    capture_web_ui_human_message(
+      @session, "Answer to the request for help #{@elicitation.request_id} (#{@elicitation.message.truncate(200)}):\n#{words}",
+      "web_ui.elicitation_answer"
+    )
+  rescue => e
+    Rails.logger.error "[ElicitationsController] Failed to record the answer to elicitation #{@elicitation.id} as a human message: #{e.message}"
+  end
 
   def parse_response_content
     content = params[:content]

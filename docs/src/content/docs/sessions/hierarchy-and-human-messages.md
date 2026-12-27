@@ -473,6 +473,7 @@ be able to close the block, or open a bullet, and forge a `here` message.
 | A chat-bubble prompt | ✅ `web_ui.chat_bubble` | his words only — the page-context wrapper is machine-written |
 | A follow-up typed in the browser | ✅ `web_ui.follow_up` | same |
 | A message enqueued in the browser | ✅ `web_ui.enqueued_message` | recorded when typed, not when delivered |
+| An answer in the browser to a [request for help](/sessions/elicitation/#a-session-asking-for-help) the session raised | ✅ `web_ui.elicitation_answer` | the answer's fields, or "Accepted." / "Declined.". A dismissal records nothing. An answer in the iOS app or by another session records nothing here; the elicitation row says who answered |
 | A Slack message from a mapped human | ✅ `slack.channel_message` / `slack.dm` | resolved from the Slack user ID. Not one posted by a bot or an app, or edited since, which marks the session's capture as incomplete instead |
 | A Slack message an MCP event announced, from a server named in `MCP_EVENT_SLACK_SERVERS` | ✅ `mcp_event.slack_channel_message` / `mcp_event.slack_dm` | read back from Slack, then resolved from the Slack user ID |
 | The operator's reply in the thread of a DM a session sent with `send_operator_dm` | ✅ `slack.operator_dm_reply`, on the session that asked | read back from Slack; the author must be the operator. See [Answering a DM in Slack](/operate/reaching-the-operator/#answering-a-dm-in-slack) |

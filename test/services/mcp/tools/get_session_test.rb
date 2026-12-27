@@ -20,6 +20,18 @@ class Mcp::Tools::GetSessionTest < ActiveSupport::TestCase
     assert_includes @tool.call("id" => session.id), "- **Effort:** medium (model default)"
   end
 
+  test "names an open request for help and how to answer it" do
+    session = sessions(:needs_input)
+    help = Elicitation.create!(
+      session: session, request_id: "help-#{SecureRandom.uuid}", kind: "help", mode: "form",
+      message: "Skip the rows with no email?", requested_schema: {}
+    )
+
+    output = @tool.call("id" => session.id)
+
+    assert_includes output, "- **Waiting on an answer:** the session asked for help, request `#{help.request_id}`: Skip the rows with no email?. Answer it with `respond_to_elicitation`"
+  end
+
   test "states the session's cost, its token breakdown and what the figure means" do
     session = sessions(:needs_input)
     session.update!(agent_runtime: "pi")

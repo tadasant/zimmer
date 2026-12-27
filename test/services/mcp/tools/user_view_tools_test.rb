@@ -28,6 +28,18 @@ class Mcp::Tools::UserViewToolsTest < ActiveSupport::TestCase
 
   # ---- The read --------------------------------------------------------------
 
+  test "a row says what its session is waiting on an answer to" do
+    session = make_session(title: "Import")
+    help = Elicitation.create!(
+      session: session, request_id: "help-#{SecureRandom.uuid}", kind: "help", mode: "form",
+      message: "Skip the rows with no email?", requested_schema: {}
+    )
+
+    output = @read.call({})
+
+    assert_includes output, "- **Waiting on an answer:** the session asked for help, request `#{help.request_id}`: Skip the rows with no email?"
+  end
+
   test "an empty board says so rather than returning an empty list" do
     assert_includes @read.call({}), "the board is empty"
   end

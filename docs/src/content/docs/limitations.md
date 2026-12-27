@@ -5503,6 +5503,37 @@ a follow-up you send.
 
 Fixed in [#75](https://github.com/tadasant/zimmer/issues/75).
 
+### A request for help is new and runs beside the old way of asking
+
+[`request_help`](/sessions/elicitation/#a-session-asking-for-help) is the first step of a larger
+plan, and it is deliberately partial:
+
+- **Nothing tells sessions to use it.** The system prompt, the goals and the skills still tell a
+  session to end its turn and ask in prose. A session uses the tool when its prompt or a person
+  says to.
+- **It always goes to the board.** A session with a parent does not raise to that parent. Any
+  other session holding `respond_to_elicitation` may answer, and there is no way yet to require
+  a person.
+- **"A session cannot answer its own request" rests on a name.** Agent connections share an API
+  key and say which session they are. A connection that names no session, or another one, is
+  not refused when it answers. The same name is what decides whose request `request_help` raises.
+- **The message that carries the answer can be imitated.** Its marker is text, and
+  `action_session`'s `follow_up` delivers any text. The record is the elicitation row, which
+  `get_session` shows while it is open, and the human-message record for a web answer.
+- **Only a web answer joins the human-message record.** An answer in the iOS app is recorded on
+  the elicitation as a person's, and not as a human message.
+- **The iOS app and the push show it as an approval.** The app's card is titled "Approval
+  Needed" and its button says Accept. The push and the notification row read "Waiting for your
+  approval".
+- **The apps do not check required fields before sending.** The server refuses an answer that
+  leaves one empty, and the banner comes back with the reason.
+- **Two calls at the same instant can slip past the limits.** The five-request cap and the
+  repeated-question check are not locked.
+- **An ordinary reply does not close it.** If you answer by sending the session a message
+  instead of using the form, the request stays open until it is answered, dismissed, or the
+  session is archived.
+- **Live Mode cannot answer one.**
+
 ### An app cannot accept with a required yes/no left off
 
 A required boolean in an elicitation form is almost always the question Accept answers ("Create this

@@ -16,6 +16,11 @@ class ElicitationDashboard < Administrate::BaseDashboard
     expires_at: Field::DateTime,
     response_content: Field::String.with_options(searchable: false),
     responded_at: Field::DateTime,
+    kind: Field::String,
+    answerer: Field::String,
+    answered_via: Field::String,
+    answered_by: Field::String,
+    answer_delivered_at: Field::DateTime,
     created_at: Field::DateTime,
     updated_at: Field::DateTime
   }.freeze
@@ -24,7 +29,9 @@ class ElicitationDashboard < Administrate::BaseDashboard
     id
     session
     request_id
+    kind
     status
+    answerer
     tool_name
     expires_at
   ].freeze
@@ -44,6 +51,11 @@ class ElicitationDashboard < Administrate::BaseDashboard
     expires_at
     response_content
     responded_at
+    kind
+    answerer
+    answered_via
+    answered_by
+    answer_delivered_at
     created_at
     updated_at
   ].freeze
