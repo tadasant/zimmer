@@ -19,11 +19,9 @@ class SweepStrandedScriptRunsJobTest < ActiveJob::TestCase
 
     SweepStrandedScriptRunsJob.perform_now(now: now)
 
-    [ stranded_running, stranded_queued ].each do |run|
-      run.reload
-      assert_equal "failed", run.status
-      assert_match(/Outcome unknown/, run.error)
-    end
+    assert_equal %w[failed failed], [ stranded_running, stranded_queued ].map { |run| run.reload.status }
+    assert_match(/Outcome unknown/, stranded_running.error)
+    assert_match(/Never started/, stranded_queued.error)
     assert_equal [ { "server" => "s", "tool" => "t", "status" => "succeeded" } ], stranded_running.steps
     assert_equal "running", fresh.reload.status
     assert_equal "succeeded", done.reload.status
@@ -38,5 +36,16 @@ class SweepStrandedScriptRunsJobTest < ActiveJob::TestCase
     SweepStrandedScriptRunsJob.perform_now(now: now)
 
     assert_equal "succeeded", run.reload.status
+  end
+
+  test "runs past retention are deleted, finished ones only" do
+    now = Time.current
+    old = run_row("succeeded", now - 31.days)
+    kept = run_row("failed", now - 29.days)
+
+    SweepStrandedScriptRunsJob.perform_now(now: now)
+
+    assert_not ScriptRun.exists?(old.id)
+    assert ScriptRun.exists?(kept.id)
   end
 end

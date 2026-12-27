@@ -61,7 +61,33 @@ class TriggerScriptTest < ActiveSupport::TestCase
     deep = { "a" => { "b" => { "c" => { "d" => { "e" => { "f" => { "g" => "x" } } } } } } }
     assert_match(/nest deeper/, script(steps: [ { "server" => "zimmer", "tool" => "t", "arguments" => deep } ]).errors.to_sentence)
     assert_match(/unknown key/, TriggerScript.parse("steps" => [ { "server" => "zimmer", "tool" => "t", "shell" => "rm" } ]).errors.to_sentence)
-    assert_match(/unknown key/, TriggerScript.parse("steps" => [ { "server" => "zimmer", "tool" => "t" } ], "code" => "x").errors.to_sentence)
+    assert_match(/unknown key/, TriggerScript.parse("steps" => [ { "server" => "zimmer", "tool" => "t" } ], "tools" => []).errors.to_sentence)
+    assert_match(/one or the other/, TriggerScript.parse("steps" => [ { "server" => "zimmer", "tool" => "t" } ], "code" => "x").errors.to_sentence)
+  end
+
+  test "a TypeScript script is normalised, and says what it may call" do
+    parsed = TriggerScript.parse("code" => "export default () => 1", "tools" => %w[zimmer/a zimmer/a slack/b], "params" => [ "note" ])
+
+    assert parsed.valid?, parsed.errors.to_sentence
+    assert parsed.code?
+    assert_equal %w[zimmer slack], parsed.server_names
+    assert_equal "b", parsed.declared_tool("slack/b").tool
+    assert_nil parsed.declared_tool("slack/c")
+    assert_equal({ "params" => [ { "name" => "note", "required" => false } ], "tools" => %w[zimmer/a slack/b],
+                   "timeout_seconds" => TriggerScript::DEFAULT_TIMEOUT_SECONDS, "code" => "export default () => 1" }, parsed.to_h)
+    assert TriggerScript.example_code.valid?
+  end
+
+  test "a TypeScript script's limits and shape are checked at save" do
+    errors = ->(raw) { TriggerScript.parse({ "code" => "export default () => 1" }.merge(raw)).errors.to_sentence }
+
+    assert_match(/export default/, errors.("code" => "const x = 1"))
+    assert_match(/export default/, errors.("code" => 5))
+    assert_match(/larger than/, errors.("code" => "export default 1 //#{'x' * TriggerScript::MAX_CODE_SCRIPT_BYTES}"))
+    [ "zimmer", "zimmer/*", "/tool", 5, "a b/c" ].each { |ref| assert_match(/"server\/tool"/, errors.("tools" => [ ref ]), ref.to_s) }
+    assert_match(/more than 20 tools/, errors.("tools" => Array.new(21) { |i| "zimmer/t#{i}" }))
+    [ 0, 301, "60", 1.5 ].each { |value| assert_match(/timeout_seconds/, errors.("timeout_seconds" => value), value.to_s) }
+    assert_match(/unknown key/, errors.("npm" => []))
   end
 
   test "check_variables refuses unknown names, missing required ones, oversized and non-scalar values" do

@@ -12,13 +12,21 @@ class ScriptRunDashboard < Administrate::BaseDashboard
     external_app: Field::BelongsTo,
     external_app_name: Field::String,
     genesis: Field::String,
+    # The condition that fired it, blank once that is deleted, and the event it fired on.
+    trigger_condition: Field::BelongsTo,
+    event: Field::String.with_options(searchable: false),
     status: Field::String,
     # The script as it stood when the run was queued, the invoker's variables,
     # and what each step sent and got back.
     script: Field::String.with_options(searchable: false),
     variables: Field::String.with_options(searchable: false),
     steps: Field::String.with_options(searchable: false),
+    # What a TypeScript script printed and returned.
+    logs: Field::Text,
+    result: Field::String.with_options(searchable: false),
     error: Field::Text,
+    # When the failure was sent to the error reporter; blank when an earlier one had said it.
+    reported_at: Field::DateTime,
     started_at: Field::DateTime,
     finished_at: Field::DateTime,
     created_at: Field::DateTime,

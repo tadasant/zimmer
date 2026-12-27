@@ -1774,13 +1774,45 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
   SCRIPT = { "params" => [ { "name" => "guest_name", "required" => true } ],
       "steps" => [ { "server" => "zimmer", "tool" => "post", "arguments" => { "text" => "Hi {{guest_name|slack}}" } } ] }.freeze
 
-  test "the new script trigger form has no conditions and starts from the example" do
+  test "the new script trigger form starts from the TypeScript example, with no condition yet" do
     get new_trigger_path(type: "script")
 
     assert_response :success
     assert_select "input[name='trigger[runs]'][value='script']"
     assert_select "textarea[name='trigger[script]']", text: /slack-zimmer__slack_post_message/
-    assert_select "[data-trigger-form-target='conditionsContainer']", count: 0
+    assert_select "textarea[name='trigger[script_code]']", text: /export default/
+    assert_select "input[name='trigger[script_kind]'][value='code'][checked]"
+    assert_select "[data-trigger-form-target='conditionsContainer']", count: 1
+    assert_select "[data-trigger-form-target='conditionCard']", count: 0
+  end
+
+  test "the script form saves TypeScript and a schedule, and fills both back in to edit" do
+    fields = { runs: "script", name: "Check", agent_root_name: "zimmer", script_kind: "code",
+               script_code: "export default async () => {\r\n  return 1;\r\n}", script_tools: "zimmer/get_session\r\n\r\n",
+               script_params: "note*: what to say\r\nextra", script_timeout_seconds: "30", script: "{ ignored",
+               trigger_conditions_attributes: { "0" => { condition_type: "schedule", configuration: { interval: "5", unit: "minutes", timezone: "UTC" } } } }
+    post triggers_path, params: { trigger: fields.merge(script_params: "note: what to say\r\nextra") }
+    trigger = Trigger.order(:id).last
+    assert_redirected_to trigger_path(trigger)
+
+    assert_equal "export default async () => {\n  return 1;\n}", trigger.script["code"]
+    assert_equal %w[zimmer/get_session], trigger.script["tools"]
+    assert_equal 30, trigger.script["timeout_seconds"]
+    assert_equal [ { "name" => "note", "required" => false, "description" => "what to say" }, { "name" => "extra", "required" => false } ], trigger.script["params"]
+    assert_equal %w[schedule], trigger.condition_types
+
+    get trigger_path(trigger)
+    assert_response :success
+    assert_select "pre", text: /return 1/
+    get edit_trigger_path(trigger)
+    assert_select "textarea[name='trigger[script_params]']", text: /note: what to say/
+    assert_select "[data-trigger-form-target='conditionCard']", count: 1
+
+    # A schedule supplies no variables, so a required one could never be filled.
+    post triggers_path, params: { trigger: fields }
+    assert_response :unprocessable_entity
+    assert_includes response.body, "requires note"
+    assert_select "textarea[name='trigger[script_code]']", text: /return 1/
   end
 
   test "creating a script trigger from the form, and a blank script re-renders the script form" do

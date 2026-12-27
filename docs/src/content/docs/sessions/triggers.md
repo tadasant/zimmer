@@ -16,9 +16,10 @@ Every trigger on this page renders a **prompt template**. A trigger can instead 
 yet, and no surface can create one.
 
 A [script trigger](/sessions/script-triggers/) is the third kind. It has a `script` instead of a
-template, and no conditions at all. When it is invoked, Zimmer makes a fixed list of MCP tool calls
-itself, and no session starts. Everything else on this page describes triggers that start or resume
-sessions.
+template: TypeScript, or a fixed list of MCP tool calls. When a condition fires or it is invoked,
+Zimmer runs the script itself, and no session starts. It takes the condition types below, bar
+[three shapes that need a session](/sessions/script-triggers/#conditions), and none of what this page
+says about prompts, reuse, bursts and coalescing applies to it.
 
 ## The seven condition types
 

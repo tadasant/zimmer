@@ -72,6 +72,7 @@ class SystemEventTriggerJob < ApplicationJob
 
   def fire(condition, event_name)
     trigger = condition.trigger
+    return run_script(condition, event_name) if trigger.script_backed?
 
     session = trigger.create_session!(prompt: trigger.interpolate_prompt(event: event_label(event_name)))
 
@@ -138,6 +139,17 @@ class SystemEventTriggerJob < ApplicationJob
       "#{handler_error.class}: #{handler_error.message}"
     )
     false
+  end
+
+  # A script trigger's fire. A queued run has the event, as a session would. So does one
+  # recorded as failed: what stopped it is in the trigger, and firing again would not help.
+  def run_script(condition, event_name)
+    fired = ScriptRuns::Fire.call(condition: condition, event: {
+      "type" => "system_event", "event" => event_name, "description" => event_label(event_name)
+    })
+    Rails.logger.info "[SystemEventTriggerJob] Script trigger #{condition.trigger_id} for #{event_name}: #{fired.outcome}"
+    fired.settled? ? condition.update!(last_triggered_at: Time.current) : condition.trigger.record_script_drop!
+    fired.settled?
   end
 
   # Only `quota_available` gets its edge put back, and the asymmetry is

@@ -36,6 +36,7 @@ module GithubTriggerFiring
   # +label+ is the label that was added, and is required for a `github_label` condition: it is half
   # of the event's identity, so it is half of the claim key.
   def fire(condition, item, event:, via: "poll", label: nil)
+    return fire_script(condition, item, event: event, via: via, label: label) if condition.trigger.script_backed?
     return fire_claimed(condition, item, event: event, via: via, label: label) if claims_github_event?(via)
 
     trigger = condition.trigger
@@ -129,6 +130,42 @@ module GithubTriggerFiring
     Rails.logger.error "#{github_log_tag} Failed to create session for " \
                        "#{item_key(item)} (#{event}): #{e.message}"
     false
+  end
+
+  # A script trigger's fire: one run per item, with the item as its event. The claim is
+  # taken whichever path found the item, in the transaction that queues the run, so the
+  # item runs the script once. Returns true when the item is dealt with, as #fire does.
+  def fire_script(condition, item, event:, via:, label:)
+    trigger = condition.trigger
+    key = github_claim_key(condition, item, label)
+    outcome = nil
+
+    ActiveRecord::Base.transaction do
+      Trigger.lock_spawn_for_transaction!(trigger.id)
+      # As in #fire_claimed: a label the webhook has just seen removed is the webhook's.
+      next outcome = :removal_held if via == "poll" && removal_held?(condition, item, label)
+      next outcome = :claimed_elsewhere if TriggerEventClaim.claim!(condition, [ key ], via: claims_github_event?(via) ? via : "poll_record").empty?
+
+      fired = ScriptRuns::Fire.call(condition: condition, event: github_script_event(condition, item, event: event, label: label))
+      outcome = fired.outcome
+      # The label or the issue is still there, so the poller comes back to it.
+      TriggerEventClaim.where(trigger_condition_id: condition.id, event_key: key).delete_all unless fired.settled?
+    end
+
+    Rails.logger.info "#{github_log_tag} Script trigger #{trigger.id} for #{item_key(item)} (#{event}) via #{via}: #{outcome}"
+    %i[queued failed claimed_elsewhere].include?(outcome)
+  rescue => e
+    Rails.logger.error "#{github_log_tag} Failed to queue a script run for #{item_key(item)} (#{event}) via #{via}: #{e.message}"
+    report_webhook_fire_failure(condition, item, e) if via == "webhook"
+    false
+  end
+
+  def github_script_event(condition, item, event:, label:)
+    {
+      "type" => condition.condition_type, "event" => event, "label" => label,
+      "repo" => repo_of(item), "number" => item["number"], "title" => item["title"], "link" => item["html_url"],
+      "author" => item.dig("user", "login"), "labels" => labels_for(item), "text" => body_of(item)
+    }
   end
 
   def github_log_tag

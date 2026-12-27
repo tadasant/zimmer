@@ -64,7 +64,7 @@
           </div>
           <p class="mt-2 text-sm text-gray-600">
             <% if @trigger.script_backed? %>
-              Script trigger &middot; runs only when invoked &middot; owned by <%= @trigger.agent_root_name %>
+              Script trigger &middot; <%= @trigger.trigger_conditions.any? ? @trigger.conditions_summary : "runs only when invoked" %> &middot; owned by <%= @trigger.agent_root_name %>
               &middot; at most <%= ScriptRuns::Start.effective_cap(@trigger) %> runs a minute<%= " (the default)" unless @trigger.max_sessions_per_minute %>
             <% else %>
               <%= @trigger.trigger_conditions.size %> condition<%= @trigger.trigger_conditions.size == 1 ? "" : "s" %>:
@@ -153,7 +153,7 @@
             </button>
           </div>
           <p class="mt-1 text-sm text-indigo-700">
-            <%= @trigger.script_backed? ? "Run this script now. Zimmer makes its tool calls itself; no session is created." : "Fire this trigger immediately, creating a new session with the prompt template." %>
+            <%= @trigger.script_backed? ? "Run this script now. Zimmer runs it itself, and the run is recorded below." : "Fire this trigger immediately, creating a new session with the prompt template." %>
           </p>
         </div>
         <div class="px-6 py-4">
@@ -215,8 +215,8 @@
       </div>
     </div>
 
-    <%# A script trigger has no conditions, template, equipment or sessions, so
-        everything below the panel is a session trigger's. %>
+    <%# A script trigger has no template, equipment or sessions, so everything below
+        the panel is a session trigger's. %>
     <% if @trigger.script_backed? %>
       <%= render "triggers/script_panel", trigger: @trigger, script_runs: @script_runs %>
     <% else %>

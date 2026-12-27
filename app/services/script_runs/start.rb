@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ScriptRuns
-  # Accepting one invoke of a script trigger: check the variables, apply the
+  # Accepting one run of a script trigger: check the variables, apply the
   # trigger's per-minute cap, write the `queued` ScriptRun and enqueue the job
   # that runs it. Nothing is called here — an invoker gets its answer before any
   # MCP server is contacted, and a slow server never holds a web request.
@@ -9,6 +9,7 @@ module ScriptRuns
   # Every invoke surface reaches this through Triggers::ManualFire, so the
   # Invoke button, `POST /api/v1/triggers/:id/invoke`, `action_trigger invoke`
   # and a Zimmer plugin's `invoke_trigger` all accept a script run the same way.
+  # A condition's fire reaches it through ScriptRuns::Fire.
   class Start
     # Outcomes:
     #
@@ -17,6 +18,8 @@ module ScriptRuns
     #                      required one, or a value that is too long
     #   :burst_suppressed  the trigger has had its cap of runs in the last minute;
     #                      nothing was written
+    #   :still_running     an earlier run has not finished, and the caller asked not
+    #                      to overlap it; nothing was written
     #   :error             the stored script does not parse — written past the
     #                      model. Nothing runs; the detail goes to the log
     Result = Data.define(:outcome, :message, :script_run)
@@ -32,15 +35,22 @@ module ScriptRuns
       trigger.max_sessions_per_minute || DEFAULT_RUNS_PER_MINUTE
     end
 
-    def self.call(trigger:, genesis:, variables: {}, external_app: nil)
-      new(trigger: trigger, genesis: genesis, variables: variables, external_app: external_app).call
+    # @param event [Hash, nil] what the condition fired on, for the script to read
+    # @param condition [TriggerCondition, nil] the condition that fired
+    # @param overlap [Boolean] whether to start beside a run that has not finished
+    def self.call(trigger:, genesis:, variables: {}, external_app: nil, event: nil, condition: nil, overlap: true)
+      new(trigger: trigger, genesis: genesis, variables: variables, external_app: external_app,
+          event: event, condition: condition, overlap: overlap).call
     end
 
-    def initialize(trigger:, genesis:, variables:, external_app:)
+    def initialize(trigger:, genesis:, variables:, external_app:, event:, condition:, overlap:)
       @trigger = trigger
       @genesis = genesis
       @variables = variables
       @external_app = external_app
+      @event = event
+      @condition = condition
+      @overlap = overlap
     end
 
     def call
@@ -63,36 +73,45 @@ module ScriptRuns
       # trigger's spawn lock (same key as every session fire's), which blocks
       # until granted and works whether or not a caller already holds a
       # transaction. Two racing invokes count each other.
-      suppressed = Trigger.transaction do
+      refusal = Trigger.transaction do
         Trigger.lock_spawn_for_transaction!(@trigger.id)
-        next true if over_cap?
+        next :still_running if !@overlap && ScriptRun.in_flight.exists?(trigger_id: @trigger.id)
+        next :burst_suppressed if over_cap?
 
         run = ScriptRun.create!(
           trigger: @trigger,
           trigger_name: @trigger.name,
+          trigger_condition: @condition,
           external_app: @external_app,
           external_app_name: @external_app&.name,
           genesis: @genesis,
           status: "queued",
           script: script.to_h,
-          variables: variables
+          variables: ScriptRun.storable(variables),
+          event: ScriptRun.storable(@event)
         )
         @trigger.update_columns(last_triggered_at: Time.current)
-        false
+        # In the transaction, so a run and its job commit together: a fire that rolls
+        # back leaves neither.
+        ScriptRunJob.perform_later(run.id)
+        nil
       end
-      if suppressed
-        return Result.new(outcome: :burst_suppressed, script_run: nil,
-                          message: "Trigger \"#{@trigger.name}\" has run its cap of #{self.class.effective_cap(@trigger)} " \
-                                   "script run(s) in the last minute, so this one was not queued.")
-      end
+      return Result.new(outcome: refusal, script_run: nil, message: refusal_message(refusal)) if refusal
 
-      ScriptRunJob.perform_later(run.id)
       Result.new(outcome: :script_queued, script_run: run,
-                 message: "Trigger \"#{@trigger.name}\" queued script run ##{run.id} " \
-                          "(#{script.steps.size} step#{'s' unless script.steps.size == 1}).")
+                 message: "Trigger \"#{@trigger.name}\" queued script run ##{run.id} (#{script.summary}).")
     end
 
     private
+
+    def refusal_message(refusal)
+      if refusal == :still_running
+        return "Trigger \"#{@trigger.name}\" is still running its script from an earlier fire, so this one was not queued."
+      end
+
+      "Trigger \"#{@trigger.name}\" has run its cap of #{self.class.effective_cap(@trigger)} " \
+        "script run(s) in the last minute, so this one was not queued."
+    end
 
     def over_cap?
       cap = self.class.effective_cap(@trigger)

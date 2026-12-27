@@ -72,11 +72,16 @@ module McpApps
     # @param url [String] the server's Streamable HTTP endpoint
     # @param headers [Hash] fully resolved request headers (auth included)
     # @param open_timeout [Numeric] seconds to wait for the connection
-    # @param read_timeout [Numeric] seconds to wait for each answer
-    def initialize(url:, headers: {}, open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS)
+    # @param read_timeout [Numeric] seconds to wait for each answer. Each read of a streamed
+    #   one starts it again, so a server that keeps sending something never reaches it
+    # @param total_timeout [Numeric, nil] seconds this client may take over everything it is
+    #   asked, however the server paces its answers
+    def initialize(url:, headers: {}, open_timeout: OPEN_TIMEOUT_SECONDS, read_timeout: READ_TIMEOUT_SECONDS, total_timeout: nil)
       @uri = URI.parse(url.to_s)
       @open_timeout = open_timeout
       @read_timeout = read_timeout
+      @total_timeout = total_timeout
+      @deadline = monotonic_now + total_timeout if total_timeout
       raise Error, "MCP server url must be http(s): #{url}" unless @uri.is_a?(URI::HTTP)
 
       @headers = headers.to_h { |key, value| [ key.to_s, value.to_s ] }
@@ -186,8 +191,11 @@ module McpApps
     def post(body, headers: {})
       http = Net::HTTP.new(@uri.host, @uri.port)
       http.use_ssl = @uri.scheme == "https"
-      http.open_timeout = @open_timeout
-      http.read_timeout = @read_timeout
+      remaining = @deadline ? @deadline - monotonic_now : nil
+      raise Error, out_of_time if remaining && !remaining.positive?
+
+      http.open_timeout = [ @open_timeout, remaining ].compact.min
+      http.read_timeout = [ @read_timeout, remaining ].compact.min
 
       post = Net::HTTP::Post.new(@uri.request_uri)
       @headers.merge(headers).each { |key, value| post[key] = value }
@@ -213,6 +221,7 @@ module McpApps
           response.read_body do |chunk|
             body << chunk
             raise ResponseTooLarge if body.bytesize > MAX_RESPONSE_BYTES
+            raise Error, out_of_time if @deadline && monotonic_now > @deadline
           end
         end
       rescue ResponseTooLarge
@@ -225,10 +234,14 @@ module McpApps
 
       Response.new(body: body, content_type: result["Content-Type"].to_s)
     rescue Net::OpenTimeout, Net::ReadTimeout
-      raise Error, "MCP server did not answer within #{@read_timeout}s"
+      raise Error, @deadline ? out_of_time : "MCP server did not answer within #{@read_timeout}s"
     rescue SystemCallError, SocketError, OpenSSL::SSL::SSLError, IOError => e
       raise Error, "could not reach MCP server: #{e.class}"
     end
+
+    def out_of_time = "MCP server did not answer within #{@total_timeout}s"
+
+    def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     # Pull the JSON-RPC message out of whichever body shape the server chose.
     # Streamable HTTP lets a server answer one POST with either a JSON object or

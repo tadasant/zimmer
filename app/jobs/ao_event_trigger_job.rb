@@ -130,6 +130,11 @@ class AoEventTriggerJob < ApplicationJob
         next
       end
 
+      if trigger.script_backed?
+        run_script(condition, event_name, subject)
+        next
+      end
+
       # Flipped once the fire has actually delivered. Everything past that
       # point is cleanup, and a failure there must not be advertised as
       # re-armable — re-firing would duplicate the session that already exists.
@@ -218,6 +223,24 @@ class AoEventTriggerJob < ApplicationJob
         )
       end
     end
+  end
+
+  # A script trigger's fire. The event will not come again, so one over the trigger's cap
+  # is lost, and written down as that.
+  def run_script(condition, event_name, subject)
+    trigger = condition.trigger
+    fired = ScriptRuns::Fire.call(condition: condition, event: {
+      "type" => "ao_event", "event" => event_name, "subject_id" => subject.id, "description" => subject.label(event_name)
+    })
+    if fired.settled?
+      condition.update!(last_triggered_at: Time.current)
+    else
+      trigger.record_script_drop!
+    end
+    Rails.logger.info "[AoEventTriggerJob] Script trigger #{trigger.id} for #{subject} #{event_name}: #{fired.outcome}"
+  rescue => e
+    handle_fire_failure(condition: condition, trigger: trigger, scoped: false, subject: subject,
+                        event_name: event_name, delivered: false, error: e)
   end
 
   # Records a fire that raised: it alerts, and for a one-shot wake it parks.

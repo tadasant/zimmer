@@ -218,6 +218,7 @@ class TriggerCondition < ApplicationRecord
   # column means the same thing everywhere and no row is left with a null anchor;
   # refreshed thereafter only for a schedule whose slot actually moved.
   before_save :stamp_armed_at
+  before_save :rearm_rescheduled_script
   before_save :drop_blank_ack_reaction
 
   scope :slack, -> { where(condition_type: "slack") }
@@ -673,6 +674,32 @@ class TriggerCondition < ApplicationRecord
   # Returns true if this ao_event condition is scoped to a specific session.
   def session_scoped_ao_event?
     session_ao_event? && watched_session_id.present?
+  end
+
+  # The event fields each condition type hands a script (ScriptRuns::Fire), beyond "type".
+  # The firing jobs build the events; an mcp_event's payload arrives under "data".
+  SCRIPT_EVENT_FIELDS = {
+    "schedule" => %w[fired_at],
+    "slack" => %w[event_type channel_id channel message_ts thread_ts author_id author text link],
+    "github_label" => %w[event repo number title link author labels text label],
+    "github_issue" => %w[event repo number title link author labels text],
+    "ao_event" => %w[event subject_id description],
+    "system_event" => %w[event description],
+    "mcp_event" => %w[server name event_id data]
+  }.freeze
+
+  def script_event_fields = SCRIPT_EVENT_FIELDS.fetch(condition_type, [])
+
+  # Why a script trigger cannot carry this condition, or nil when it can. Each of these
+  # is defined by the session it is for.
+  def script_unsupported_reason
+    if passive_listen?
+      "cannot include #{event_type} on a trigger that runs a script — it continues a conversation a session is having"
+    elsif serves_slack_passive?
+      "cannot include an mcp_event that serves slack_passive on a trigger that runs a script — it feeds passive listening"
+    elsif session_scoped_ao_event?
+      "cannot watch one session on a trigger that runs a script — that is a one-time wake for another session. Drop watched_session_id"
+    end
   end
 
   # GitHub configuration accessors
@@ -1641,6 +1668,16 @@ class TriggerCondition < ApplicationRecord
     return unless new_record? || schedule_arming_scope_changed?
 
     self.armed_at = Time.current
+  end
+
+  # A one-time schedule that has fired is spent, and a session trigger's is deleted with its
+  # trigger. A script trigger's is kept, disabled, so its time can be changed: a new one is a
+  # new schedule. Enabling the trigger is what arms it.
+  def rearm_rescheduled_script
+    return unless persisted? && one_time_schedule? && trigger&.script_backed? && will_save_change_to_configuration?
+
+    was = configuration_was.is_a?(Hash) ? configuration_was : {}
+    self.last_triggered_at = nil if was.values_at("scheduled_at", "timezone") != configuration.values_at("scheduled_at", "timezone")
   end
 
   # Whether this write moves the wall-clock slot a `days`/`weeks` schedule is

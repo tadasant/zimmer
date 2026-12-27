@@ -12,8 +12,8 @@ module Mcp
       description <<~DESC
         Invoke one of this credential's allowlisted Zimmer triggers now, with variables. A session
         trigger (`runs: "session"` in list_triggers) starts, or follows up, one Zimmer session. A script
-        trigger (`runs: "script"`) queues one script run: fixed MCP tool calls Zimmer makes itself, with
-        your variables filled into their arguments, and no session. To act on several items, call this
+        trigger (`runs: "script"`) queues one script run, which Zimmer runs itself with
+        the variables you send, and no session. To act on several items, call this
         once per item.
 
         Returns JSON: `outcome`, `fired`, `message`, `trigger` ({id, name}), `session` ({id, status, url},

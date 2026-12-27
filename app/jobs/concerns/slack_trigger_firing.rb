@@ -276,6 +276,8 @@ module SlackTriggerFiring
   def fire_slack_event(condition, message, channel_id:, dm:, via:, folded: [], rendered: nil, extra_metadata: {})
     trigger = condition.trigger
     candidates = [ message ] + folded
+    return fire_slack_script(condition, candidates, channel_id: channel_id, dm: dm, via: via) if trigger.script_backed?
+
     webhook_on = Webhooks::Source.slack.webhook_enabled?
     claiming = via != "poll" || webhook_on || condition.passive_listen?
     # A trigger that has dropped something since this message was posted may have dropped this very one
@@ -448,6 +450,44 @@ module SlackTriggerFiring
     coalesced = folded_count.positive? ? " (coalescing #{folded_count} further message(s) that landed within #{trigger.effective_coalesce_window_seconds}s)" : ""
     Rails.logger.info "#{slack_log_tag} Created session #{session.id} for trigger #{trigger.id} from #{dm ? 'DM' : 'channel'} message #{head.ts}#{coalesced}"
     session
+  end
+
+  # A script trigger's fire: one run per message. A burst is not folded into one, because
+  # what folding saves is sessions. Each message is claimed whichever path found it, in the
+  # transaction that queues its run, so it runs the script once.
+  #
+  # The poller's cursor moves past a message whatever came of it, so one over the trigger's
+  # cap is lost, and written down as that. Returns nil: there is no session.
+  def fire_slack_script(condition, messages, channel_id:, dm:, via:)
+    trigger = condition.trigger
+    # See TriggerEventClaim::VIA: with no webhook running, a `poll` claim would read as one it missed.
+    claim_via = via == "poll" && !Webhooks::Source.slack.webhook_enabled? ? "poll_record" : via
+    messages.sort_by { |message| message.ts.to_s }.each do |message|
+      # Before the transaction: it makes Slack API calls.
+      event = slack_script_event(condition, message, channel_id: channel_id, dm: dm)
+      outcome = ActiveRecord::Base.transaction do
+        Trigger.lock_spawn_for_transaction!(trigger.id)
+        key = TriggerEventClaim.slack_event_key(channel_id, message.ts)
+        next :claimed_elsewhere if TriggerEventClaim.claim!(condition, [ key ], via: claim_via).empty?
+
+        fired = ScriptRuns::Fire.call(condition: condition, event: event)
+        fired.settled? ? condition.update!(last_triggered_at: Time.current) : trigger.record_script_drop!
+        fired.outcome
+      end
+      acknowledge_slack_messages(condition, [ message ], channel_id: channel_id) if outcome == :queued
+      Rails.logger.info "#{slack_log_tag} Script trigger #{trigger.id} for message #{message.ts} via #{via}: #{outcome}"
+    end
+    nil
+  end
+
+  def slack_script_event(condition, message, channel_id:, dm:)
+    {
+      "type" => "slack", "event_type" => condition.event_type, "channel_id" => channel_id,
+      "channel" => dm ? "DM" : (condition.channel_name.presence || resolve_channel_name(channel_id)),
+      "message_ts" => message.ts, "thread_ts" => message.thread_ts.presence || message.ts,
+      "author_id" => message.user, "author" => get_author_name(message),
+      "text" => message.text.to_s, "link" => get_message_permalink(channel_id, message.ts)
+    }
   end
 
   # The condition's opt-in reaction on messages a session has, or will have
@@ -760,6 +800,8 @@ module SlackTriggerFiring
     return :answered if answers_operator_dm?(condition, message, channel_id: channel_id, dm: dm, via: via)
 
     trigger = condition.trigger
+    return fire_slack_script(condition, [ message ], channel_id: channel_id, dm: dm, via: via) if trigger.script_backed?
+
     window = trigger.effective_coalesce_window_seconds
     group_key = coalescing_group_key(message, channel_id) if window.positive?
 

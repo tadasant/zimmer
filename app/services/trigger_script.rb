@@ -1,8 +1,27 @@
 # frozen_string_literal: true
 
-# What a script trigger runs instead of an agent session: a fixed list of MCP
-# tool calls that Zimmer's backend makes itself, with arguments filled in from
-# the variables the invoker sent. No model, no transcript, no tokens.
+# What a script trigger runs instead of an agent session. No model, no transcript,
+# no tokens. A script takes one of two forms, and both start with `params`, the
+# variables an invoker may send:
+#
+# - `steps`: a fixed list of MCP tool calls, with arguments filled in from the
+#   variables. ScriptRunJob makes them itself.
+# - `code`: TypeScript, with the `tools` it may call declared beside it.
+#   ScriptRuns::CodeRunner runs it in a sandbox and makes the tool calls it asks for.
+#
+#   {
+#     "params": [ { "name": "repo", "required": true } ],
+#     "tools": [ "github/list_issues", "zimmer-sessions/start_session" ],
+#     "timeout_seconds": 60,
+#     "code": "export default async ({ params, event, callTool }) => { … }"
+#   }
+#
+# `tools` is the whole of what the code can reach. The sandbox has no network, disk
+# or environment, and Zimmer refuses a call to a tool that is not on the list, so a
+# reader can tell what a script may do without reading its code. Names are exact;
+# there is no wildcard.
+#
+# The `steps` form:
 #
 #   {
 #     "params": [
@@ -16,9 +35,9 @@
 #     ]
 #   }
 #
-# It is declarative on purpose. The invoker is often outside the circle of trust
-# (a Zimmer plugin's key), so what a script can do is fixed when the trigger is
-# written and the invoker can only supply data:
+# The invoker is often outside the circle of trust (a Zimmer plugin's key), so what a
+# script can do is fixed when the trigger is written and the invoker can only supply
+# data. Code gets it as values, never as source. In a list of steps:
 #
 # - **`server` and `tool` are literals.** A placeholder anywhere in them, or in
 #   an argument's key, is refused when the trigger is saved. The invoker can
@@ -60,6 +79,12 @@ class TriggerScript
   TOOL_NAME_FORMAT = %r{\A[A-Za-z0-9_][A-Za-z0-9_.\-/]{0,127}\z}
   FILTERS = %w[slack].freeze
 
+  # Code gets more room than a list of steps.
+  MAX_CODE_SCRIPT_BYTES = 64_000
+  MAX_TOOLS = 20
+  DEFAULT_TIMEOUT_SECONDS = 60
+  MAX_TIMEOUT_SECONDS = 300
+
   # Anything that opens like a placeholder. Every match must be a well-formed
   # PLACEHOLDER naming a declared param, so a stray `{{` is reported rather than
   # sent to the tool as literal text the author did not mean.
@@ -68,8 +93,13 @@ class TriggerScript
 
   Param = Data.define(:name, :required, :description)
   Step = Data.define(:server, :tool, :arguments)
+  # A tool the code may call. `ref` is how the script writes it, in `tools` and in
+  # `callTool`: the server's catalog name, a slash, the tool's name.
+  Tool = Data.define(:server, :tool) do
+    def ref = "#{server}/#{tool}"
+  end
 
-  attr_reader :params, :steps, :errors
+  attr_reader :params, :steps, :tools, :code, :timeout_seconds, :errors
 
   # What a new script trigger's form starts from: the shape, with a param, a
   # filter and a placeholder in use.
@@ -81,8 +111,31 @@ class TriggerScript
     ]
   }.freeze
 
+  EXAMPLE_TOOLS = %w[github/list_issues zimmer-sessions/start_session].freeze
+  EXAMPLE_CODE = <<~TS
+    // Start an agent session only when there is something for it to do.
+    export default async ({ params, event, callTool }: ScriptContext) => {
+      const issues = await callTool("github/list_issues", { repo: "owner/name", labels: ["triage"] });
+      if (issues.data.length === 0) {
+        return "Nothing to triage";
+      }
+
+      console.log(`${issues.data.length} issue(s) to triage`);
+      await callTool("zimmer-sessions/start_session", {
+        agent_root: "my-root",
+        prompt: `Triage the ${issues.data.length} issue(s) labelled "triage".`,
+      });
+      return { started: true, issues: issues.data.length };
+    };
+  TS
+
   def self.example_json
     JSON.pretty_generate(EXAMPLE)
+  end
+
+  # The script the web form starts from.
+  def self.example_code
+    new({ "tools" => EXAMPLE_TOOLS, "code" => EXAMPLE_CODE })
   end
 
   # @param raw [Hash, String, nil] the stored `triggers.script`, or JSON text from a form
@@ -94,6 +147,7 @@ class TriggerScript
     @errors = []
     @params = []
     @steps = []
+    @tools = []
     @raw = coerce(raw)
     build if @errors.empty?
   end
@@ -110,16 +164,37 @@ class TriggerScript
     params.select(&:required).map(&:name)
   end
 
-  # The catalog servers the steps name, in order, once each.
+  # Whether this script is TypeScript rather than a list of steps.
+  def code?
+    !code.nil?
+  end
+
+  # The catalog servers the script names, in order, once each.
   def server_names
-    steps.map(&:server).uniq
+    (steps + tools).map(&:server).uniq
+  end
+
+  # What this script is, in a few words.
+  def summary
+    return "TypeScript, may call #{tools.size} tool#{'s' unless tools.size == 1}" if code?
+
+    "#{steps.size} step#{'s' unless steps.size == 1}"
+  end
+
+  # @param ref [String] "server/tool", as the running code asked for it
+  # @return [Tool, nil] nil when the script does not declare it
+  def declared_tool(ref)
+    tools.find { |tool| tool.ref == ref }
   end
 
   # The normalised script, as it is stored. Param shorthand ("note") is written
   # out in full, so what is read back is what runs.
   def to_h
+    listed = params.map { |p| { "name" => p.name, "required" => p.required, "description" => p.description }.compact }
+    return { "params" => listed, "tools" => tools.map(&:ref), "timeout_seconds" => timeout_seconds, "code" => code } if code?
+
     {
-      "params" => params.map { |p| { "name" => p.name, "required" => p.required, "description" => p.description }.compact },
+      "params" => listed,
       "steps" => steps.map { |s| { "server" => s.server, "tool" => s.tool, "arguments" => s.arguments } }
     }
   end
@@ -186,22 +261,59 @@ class TriggerScript
     when Hash
       raw.deep_stringify_keys
     else
-      @errors << "must be a JSON object with \"params\" and \"steps\""
+      @errors << "must be a JSON object with \"steps\", or \"code\" and \"tools\""
       {}
     end
   end
 
   def build
-    if @raw.to_json.bytesize > MAX_SCRIPT_BYTES
-      @errors << "is larger than #{MAX_SCRIPT_BYTES} bytes"
+    is_code = @raw.key?("code")
+    limit = is_code ? MAX_CODE_SCRIPT_BYTES : MAX_SCRIPT_BYTES
+    if @raw.to_json.bytesize > limit
+      @errors << "is larger than #{limit} bytes"
       return
     end
+    return @errors << "has both \"code\" and \"steps\" — a script is one or the other" if is_code && @raw.key?("steps")
 
-    unknown_keys = @raw.keys - %w[params steps]
-    @errors << "has unknown key(s): #{unknown_keys.join(', ')} (a script has \"params\" and \"steps\")" if unknown_keys.any?
+    known_keys = is_code ? %w[params tools timeout_seconds code] : %w[params steps]
+    unknown_keys = @raw.keys - known_keys
+    if unknown_keys.any?
+      @errors << "has unknown key(s): #{unknown_keys.join(', ')} (this kind of script has #{known_keys.map(&:inspect).to_sentence})"
+    end
 
     build_params(@raw["params"])
-    build_steps(@raw["steps"])
+    is_code ? build_code : build_steps(@raw["steps"])
+  end
+
+  def build_code
+    build_tools(@raw["tools"])
+
+    @timeout_seconds = @raw["timeout_seconds"].nil? ? DEFAULT_TIMEOUT_SECONDS : @raw["timeout_seconds"]
+    unless @timeout_seconds.is_a?(Integer) && @timeout_seconds.between?(1, MAX_TIMEOUT_SECONDS)
+      @errors << "timeout_seconds must be a whole number from 1 to #{MAX_TIMEOUT_SECONDS}"
+    end
+
+    # A form's textarea submits CRLF line ends.
+    @code = @raw["code"].to_s.gsub("\r\n", "\n")
+    unless @raw["code"].is_a?(String) && @code.match?(/\bexport\s+default\b/)
+      @errors << "code must be TypeScript with an \"export default\" function"
+    end
+  end
+
+  def build_tools(raw)
+    return if raw.nil?
+    return @errors << "tools must be a list" unless raw.is_a?(Array)
+    return @errors << "declares more than #{MAX_TOOLS} tools" if raw.size > MAX_TOOLS
+
+    raw.each do |ref|
+      server, tool = ref.to_s.split("/", 2)
+      if ref.is_a?(String) && server.to_s.match?(SERVER_NAME_FORMAT) && tool.to_s.match?(TOOL_NAME_FORMAT)
+        @tools << Tool.new(server: server, tool: tool)
+      else
+        @errors << "tool #{ref.to_s.truncate(80).inspect} must be written \"server/tool\", naming one tool exactly"
+      end
+    end
+    @tools.uniq!
   end
 
   def build_params(raw)

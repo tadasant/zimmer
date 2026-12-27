@@ -228,7 +228,7 @@ class Trigger < ApplicationRecord
   # did. #validate_workflow says what else a workflow trigger gives up.
   #
   # A third kind, the script trigger, carries neither: it runs a TriggerScript —
-  # MCP tool calls Zimmer makes itself, no session — and only when it is invoked.
+  # MCP tool calls or TypeScript, no session — when a condition fires or it is invoked.
   # The check constraint is `num_nonnulls(prompt_template, workflow_id, script) = 1`.
   # #validate_script says what a script trigger gives up.
   validates :prompt_template, presence: true, unless: -> { workflow_backed? || script_backed? }
@@ -649,9 +649,10 @@ class Trigger < ApplicationRecord
   end
 
   # Whether this trigger runs a script (TriggerScript) instead of starting a
-  # session. A script trigger has no conditions and fires only when invoked —
-  # Triggers::ManualFire hands it to ScriptRuns::Start — so no poller ever reaches
-  # it; #interpolate_prompt and #create_session! refuse it anyway.
+  # session. An invoke goes through Triggers::ManualFire to ScriptRuns::Start, and a
+  # condition's fire through ScriptRuns::Fire. Every firing job branches on this
+  # before it renders a prompt; #interpolate_prompt and #create_session! raise if one
+  # does not.
   def script_backed?
     !script.nil?
   end
@@ -1431,7 +1432,8 @@ class Trigger < ApplicationRecord
   DROP_REASONS = {
     "duplicate" => "the re-used session already has the same prompt queued",
     "enqueue_messages_off" => "the re-used session was busy or had messages queued, and Enqueue messages is off",
-    "session_unavailable" => "the re-used session could not take a message"
+    "session_unavailable" => "the re-used session could not take a message",
+    "script_cap" => "the script had already run its cap for that minute"
   }.freeze
 
   # DROP_REASONS' wording for the most recent fire on this instance, or nil when it was not dropped.
@@ -1445,6 +1447,11 @@ class Trigger < ApplicationRecord
     return nil if last_dropped_at.nil?
 
     "Dropped an event at #{last_dropped_at.utc.iso8601}: #{DROP_REASONS.fetch(last_drop_reason, 'the re-used session did not take it')}"
+  end
+
+  # Records an event a script trigger lost to its cap, where the event will not come again.
+  def record_script_drop!
+    update_columns(last_dropped_at: Time.current, last_drop_reason: "script_cap")
   end
 
   # When a one-time wake fires, the wake group it belongs to — this trigger and
@@ -3140,13 +3147,11 @@ class Trigger < ApplicationRecord
 
     errors.add(:workflow_id, "must be blank when the trigger runs a script") if workflow_id.present?
     errors.add(:reuse_session, "cannot be used by a trigger that runs a script — there is no session") if reuse_session
-    if trigger_conditions.reject(&:marked_for_destruction?).any?
-      errors.add(:trigger_conditions, "must be empty when the trigger runs a script — a script trigger runs only when invoked")
-    end
+    validate_script_conditions(parsed)
     %i[mcp_servers catalog_skills catalog_hooks catalog_plugins].each do |attribute|
       next if Array(public_send(attribute)).compact_blank.empty?
 
-      errors.add(attribute, "must be empty when the trigger runs a script — each step names the server it calls")
+      errors.add(attribute, "must be empty when the trigger runs a script — the script names the servers it calls")
     end
     errors.add(:goal, "must be blank when the trigger runs a script") if goal.present?
     return unless parsed.valid? && will_save_change_to_script?
@@ -3161,9 +3166,28 @@ class Trigger < ApplicationRecord
     end
   end
 
+  # Conditions are optional on a script trigger: with none it runs only when invoked.
+  def validate_script_conditions(parsed)
+    trigger_conditions.reject(&:marked_for_destruction?).each do |condition|
+      if (reason = condition.script_unsupported_reason)
+        errors.add(:trigger_conditions, reason)
+        next
+      end
+
+      # An MCP event's payload is the server's to define, so nothing is known of it here.
+      next if condition.condition_type == "mcp_event" || !parsed.valid?
+
+      missing = parsed.required_param_names - condition.script_event_fields
+      next if missing.empty?
+
+      errors.add(:script, "requires #{missing.to_sentence}, which a #{condition.condition_type} condition never supplies — " \
+                          "make #{missing.one? ? 'it' : 'them'} optional, or remove the condition")
+    end
+  end
+
   def script_fire_mismatch_message
     "Trigger '#{name}' (ID: #{id}) runs a script and has no prompt template — " \
-    "it runs only when invoked, through ScriptRuns::Start, never by spawning a session"
+    "it fires through ScriptRuns::Fire or ScriptRuns::Start, never by spawning a session"
   end
 
   def workflow_fire_mismatch_message
