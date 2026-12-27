@@ -4,6 +4,10 @@ name: GHCR retention
 # tiered keep-priority implemented and unit-tested in scripts/ghcr_retention.rb.
 # Runs weekly and on demand. Dry-run by default on manual runs so you can see
 # what it would delete before letting it prune.
+#
+# Versions listed in scripts/ghcr_protected_versions.txt are never deleted. If one
+# was deleted that is still needed, a manual run with `restore` set to its version
+# id (from the log of the run that deleted it) undeletes it, within 30 days.
 on:
   schedule:
     - cron: "0 5 * * 0" # 05:00 UTC every Sunday
@@ -13,6 +17,10 @@ on:
         description: "Actually delete (otherwise dry-run)"
         type: boolean
         default: false
+      restore:
+        description: "Undelete these package version ids (space-separated) and do nothing else"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -29,7 +37,7 @@ jobs:
           ruby-version: "3.4.13"
       - name: Prune old image versions
         env:
-          # Default GITHUB_TOKEN can delete versions of packages owned by the
+          # Default GITHUB_TOKEN can delete and restore versions of packages owned by the
           # same account/repo. If retention ever needs to span repos, replace
           # with a PAT that has delete:packages and store it as a secret.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -37,8 +45,12 @@ jobs:
           GHCR_PACKAGE: zimmer
           GHCR_OWNER_TYPE: users
           RETENTION_LIMIT: "50"
+          RESTORE_IDS: ${{ inputs.restore }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.prune }}" = "true" ]; then
+          if [ -n "$RESTORE_IDS" ]; then
+            read -ra ids <<< "$RESTORE_IDS"
+            ruby scripts/ghcr_retention.rb --restore "${ids[@]}"
+          elif [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.prune }}" = "true" ]; then
             ruby scripts/ghcr_retention.rb --prune
           else
             ruby scripts/ghcr_retention.rb --dry-run

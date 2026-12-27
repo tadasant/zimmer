@@ -107,4 +107,58 @@ class GhcrRetentionTest < Minitest::Test
     # 1.2.3 and v1.2.3 are the same version; dedup to 2 distinct versions.
     assert_equal 2, (kept + prune(v)).size
   end
+
+  def package_version(id, digest, *tags)
+    { "id" => id, "name" => digest, "metadata" => { "container" => { "tags" => tags } } }
+  end
+
+  def test_protected_id_is_never_pruned_and_does_not_use_up_the_cap
+    v = (0..200).map { |i| GhcrRetention.parse("1.0.#{i}", id: i) }
+    assert_includes prune(v), "1.0.5"
+    pruned = GhcrRetention.select_to_prune(v, protected_ids: [ 5 ]).map(&:raw)
+    assert_equal prune(v) - [ "1.0.5" ], pruned
+  end
+
+  def test_version_sharing_an_id_with_a_kept_tag_is_not_pruned
+    v = (0..200).map { |i| GhcrRetention.parse("1.0.#{i}", id: i == 5 ? 200 : i) }
+    refute_includes prune(v), "1.0.5"
+  end
+
+  def test_parse_protected_list_drops_comments_and_blanks
+    text = "# why\n\nsha256:aaa # 1.0.0\n  sha-abc  \n"
+    assert_equal %w[sha256:aaa sha-abc], GhcrRetention.parse_protected_list(text)
+  end
+
+  def test_resolve_protected_by_tag_or_digest_includes_children
+    versions = [
+      package_version(1, "sha256:index", "1.0.0", "sha-abc"),
+      package_version(2, "sha256:amd64"),
+      package_version(3, "sha256:attestation"),
+      package_version(4, "sha256:other", "1.0.1")
+    ]
+    manifests = {
+      "sha256:index" => { "manifests" => [ { "digest" => "sha256:amd64" }, { "digest" => "sha256:attestation" } ] },
+      "sha256:other" => { "layers" => [] }
+    }
+    resolve = ->(*refs) { GhcrRetention.resolve_protected(versions, refs, fetch_manifest: manifests.method(:fetch)) }
+
+    %w[sha256:index sha-abc 1.0.0].each do |ref|
+      found, missing = resolve.call(ref)
+      assert_equal [ 1, 2, 3 ], found.map { |v| v["id"] }
+      assert_empty missing
+    end
+    assert_equal [ 4 ], resolve.call("sha256:other").first.map { |v| v["id"] }
+  end
+
+  def test_resolve_protected_reports_missing_refs_and_children
+    versions = [ package_version(1, "sha256:index", "1.0.0") ]
+    fetch = ->(_) { { "manifests" => [ { "digest" => "sha256:gone" } ] } }
+    _, missing = GhcrRetention.resolve_protected(versions, %w[1.0.0 sha-nope], fetch_manifest: fetch)
+    assert_equal [ "sha256:gone (child of 1.0.0)", "sha-nope" ], missing
+  end
+
+  def test_shipped_protected_list_holds_only_tags_and_digests
+    refs = GhcrRetention.parse_protected_list(File.read(File.join(__dir__, "ghcr_protected_versions.txt")))
+    refs.each { |ref| assert_match(/\A(sha256:\h{64}|[\w][\w.-]{0,127})\z/, ref) }
+  end
 end
