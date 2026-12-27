@@ -8,6 +8,7 @@ name: GHCR retention
 # Versions listed in scripts/ghcr_protected_versions.txt are never deleted. If one
 # was deleted that is still needed, a manual run with `restore` set to its version
 # id (from the log of the run that deleted it) undeletes it, within 30 days.
+# List it as well, or the next scheduled run can delete it again.
 on:
   schedule:
     - cron: "0 5 * * 0" # 05:00 UTC every Sunday

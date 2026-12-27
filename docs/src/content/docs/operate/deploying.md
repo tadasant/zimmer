@@ -2324,13 +2324,13 @@ the base resolve's read sits inside a loop with a backoff.
 
 Retention goes by version number alone and cannot see what is running, so an installation that pins an
 older image can lose it. List the image's digest (or a tag) in `scripts/ghcr_protected_versions.txt`.
-Retention then keeps it on top of the 50, with its child manifests. If a listed image is not in the
+Retention then keeps it, with its child manifests, on top of its normal selection of at most 50. If a listed image is not in the
 registry, the run fails before deleting anything.
 
 If an image you still need was already deleted, GitHub can undelete it for 30 days, with the same tags
 and digest. Find its version id in the log of the retention run that deleted it, then run the
-`GHCR retention` workflow by hand with `restore` set to that id. Do not rebuild it: a rebuild has a
-different digest.
+`GHCR retention` workflow by hand with `restore` set to that id. List the image as above before the next
+scheduled run, or that run can delete it again. Do not rebuild it: a rebuild has a different digest.
 
 ### Staging deploys are Kamal container swaps onto a persistent droplet
 
