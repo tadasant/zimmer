@@ -49,6 +49,9 @@ module Mcp
         **Errors:**
         - An identifier matching neither a `request_id` nor a primary key → 404 (elicitation not found).
         - Elicitation already resolved / not pending, or an invalid `action_type` → 422.
+        - A session answering a request for help it raised itself (`request_help`) → refused. Someone else has to answer it.
+
+        **What is recorded:** every answer given through this tool is recorded as an agent's, not a person's. A session that raised a request with `request_help` is told so when the answer is delivered.
       DESC
 
       input_schema({
@@ -89,7 +92,19 @@ module Mcp
           raise ToolError, "action_type must be one of: #{Elicitation::RESOLVE_ACTIONS.join(', ')}"
         end
 
-        elicitation.resolve!(action: action_type, content: response_content(args["content"]))
+        if elicitation.raised_by_session? && context.self_session_id == elicitation.session_id
+          raise ToolError, "Session #{elicitation.session_id} raised this request for help, so it cannot answer it. " \
+                           "The answer has to come from someone else."
+        end
+
+        begin
+          elicitation.resolve!(
+            action: action_type, content: response_content(args["content"]),
+            answerer: Elicitation::AGENT, answered_via: "mcp", answered_by: answered_by
+          )
+        rescue Elicitation::IncompleteAnswer => e
+          raise ToolError, e.message
+        end
         remove_banner(elicitation)
 
         poll_response = elicitation.to_poll_response
@@ -107,6 +122,14 @@ module Mcp
       end
 
       private
+
+      # Who this connection authenticated as, or the session it names. A session is
+      # named by its connection, not authenticated: agent connections share a key.
+      def answered_by
+        return context.oauth_grant&.user_email if context.oauth?
+
+        context.self_session_id ? "session #{context.self_session_id}" : "api key"
+      end
 
       # The wire form is a JSON object; a scalar or array would be stored as-is and
       # then confuse the MCP server polling for its form fields, so reject it here.

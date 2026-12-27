@@ -538,6 +538,7 @@ module SessionStateMachine
           self.archive_forced = nil
           cleanup_running_job
           dismiss_notifications
+          withdraw_open_help_requests
           end_memory_boost
           fire_ao_event_triggers("session_archived")
           cleanup_watched_session_ao_event_triggers
@@ -2932,6 +2933,15 @@ module SessionStateMachine
   end
 
   # Dismiss (destroy) all notifications for this session and broadcast badge update.
+  # A request for help the session raised itself (Mcp::Tools::RequestHelp) has no
+  # deadline, so nothing else would ever close it. An archived session cannot take
+  # an answer, so its open requests are withdrawn with it.
+  def withdraw_open_help_requests
+    elicitations.open_requests.find_each(&:withdraw!)
+  rescue => e
+    Rails.logger.error "[SessionStateMachine] Failed to withdraw open requests for help on session #{id}: #{e.message}"
+  end
+
   # Called when the session is archived to completely remove notifications from the
   # user's queue since the session is in a terminal state.
   def dismiss_notifications

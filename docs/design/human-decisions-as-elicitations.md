@@ -1,7 +1,7 @@
 # Design: every "a human has to decide" moment as an elicitation
 
-Status: **proposal, revised after review. Nothing here is built.** No code, schema or behavior
-moves with this file. Line numbers are from `main` at `ed8fd133` (2026-12-16). Several of the
+Status: **proposal, revised after review. The first step is built**: see
+[What is built](#what-is-built). Nothing else here is. Line numbers are from `main` at `ed8fd133` (2026-12-16). Several of the
 cited files have changed since, so read them at that commit. Two citations added in this revision,
 `app/models/session.rb:83` and `app/services/orchestrator_system_prompt_builder.rb:252-264`, are
 from `main` at `7e367c47` (2026-12-25).
@@ -193,6 +193,35 @@ something different, this version replaces it.
 | `needs_input` | Keep the state; a pending elicitation is its top lane. | Keep the status for now and run both forms side by side. The target is an invariant: a session is in `needs_input` only while it has an elicitation pending. A session that ends without one is complete. |
 | Merging | Open question: should Zimmer perform the merge? | The merge gate stays its own session. It merges, or it raises a held-review elicitation. On an accept, Zimmer performs the merge. |
 | "Canvas" | Unknown name; assumed Your board. | It is Your board, Zimmer's main view. |
+
+## Decisions after the revision
+
+The open questions the revision ended with were answered. These replace what the sections below
+say where they differ.
+
+| Question | Decided |
+| --- | --- |
+| Board order | Unchanged: categories, as today. |
+| Answering from the card, by voice, and default variants | No special cases by type. Every elicitation is modelled and answerable the same way on every surface, and none is person-required unless configured. |
+| Who merges on an accept | The merge gate. It raises the held-review elicitation and carries out the merge when it is answered. Zimmer does not merge. The session that created the pull request ends when its work is done. |
+| Reviving a completed session | Messaging it is enough. |
+| How to build it | Beside the existing model, which stays until the new one has been refined in use. |
+
+## What is built
+
+The first step, running beside the existing model and changing none of it:
+
+- `request_help` on Zimmer's MCP server raises an elicitation of kind `help` on the calling
+  session, with no deadline, and returns at once.
+- The question is on the session's page and on its board card, and in `get_user_view` and
+  `get_session`.
+- The answer is delivered to the session as a message, once.
+- Every answer to any elicitation records a person or an agent, the surface, and the principal.
+- A session cannot answer its own request. Archiving a session withdraws its open requests.
+
+Not built: routing to a parent, the person requirement and its configuration, the typed
+elicitations, any change to prompting, and the `needs_input` invariant. The user-facing
+description is [Sessions → Elicitation](../src/content/docs/sessions/elicitation.md).
 
 ## The design
 

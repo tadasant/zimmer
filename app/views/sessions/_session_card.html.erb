@@ -86,6 +86,16 @@
           <%= agent_session.prompt.truncate(80) %>
         </h3>
       <% end %>
+      <%# What the session is waiting on, said on the card: an open request for help
+          it raised, or an MCP server's approval request. The answer form is on the
+          session's page. Read only for a session at rest in needs_input. %>
+      <% if agent_session.needs_input? && (asking = agent_session.elicitations.awaiting_answer.order(:created_at).first) %>
+        <p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-2 break-words line-clamp-3"
+           data-session-asking title="<%= asking.message %>">
+          <span class="font-medium"><%= asking.raised_by_session? ? "Asks:" : "Needs approval:" %></span>
+          <%= asking.message.squish.truncate(200) %>
+        </p>
+      <% end %>
       <% if (agent_root_key = session_agent_root_key(agent_session)).present? %>
         <div class="text-xs text-gray-500 mb-2 font-mono break-words">
           <%= agent_root_key %>

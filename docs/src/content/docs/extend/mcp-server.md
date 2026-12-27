@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 69 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 70 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -86,7 +86,7 @@ session gets exactly the surface it should have and no more.
 
 | URL | Tools |
 | --- | --- |
-| `/mcp` | The default surface — 34 tools; the opt-in groups are not among them |
+| `/mcp` | The default surface — 35 tools; the opt-in groups are not among them |
 | `/mcp?tool_groups=sessions` | Session orchestration: spawn, search, inspect, act on other sessions |
 | `/mcp?tool_groups=self_session` | Self-management: the 8 tools a session needs to run itself |
 | `/mcp?tool_groups=gate_decisions` | The [gate decision ledger](/operate/gate-decisions/): search past ratings, read the human corrections, record one |
@@ -113,7 +113,7 @@ not carry `record_gate_decision`. An unknown group is dropped with a warning rat
 the connection.
 
 `self_session` is the important one. It is **auto-injected into every session** (see below) and
-carries `get_session`, `get_session_provenance`, `get_configs`, `send_operator_dm`, `send_push_notification` (while
+carries `get_session`, `get_session_provenance`, `get_configs`, `send_operator_dm`, `request_help`, `send_push_notification` (while
 [push is on](/operate/reaching-the-operator/)),
 `wake_me_up_later`, `wake_me_up_when_session_changes_state`, a **restricted `action_session`** —
 the same tool name, but its `action` enum is narrowed to `update_notes`, `update_title`, `set_heartbeat`,
@@ -210,7 +210,7 @@ With `allowed_agent_roots` set, the connection is locked to those [agent roots](
 A session whose root is named in
 [`ZIMMER_NO_BUILTIN_TOOLS_ROOTS`](/operate/deploying/#agent-roots-without-built-in-tools) gets a
 **self-only** version of this group: `get_session`, `get_session_provenance`, `action_session`,
-`send_operator_dm`, `send_push_notification`, `wake_me_up_later` and `get_costs`, under the same names. Each acts on the
+`send_operator_dm`, `request_help`, `send_push_notification`, `wake_me_up_later` and `get_costs`, under the same names. Each acts on the
 session in the connection's `session_id`. Naming another session is refused, and so is an argument the
 tool does not declare.
 
@@ -254,11 +254,11 @@ production.
 
 ## The tool surface
 
-69 tools, sixteen domains — 34 of them on the unscoped surface.
+70 tools, sixteen domains — 35 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
-| `sessions` | `quick_search_sessions`, `get_session`, `get_session_provenance`, `get_configs`, `get_transcript_archive`, `get_user_view`, `quick_router`, `start_session`, `action_session`, `manage_enqueued_messages`, `manage_models`, `manage_board_categories`, `respond_to_elicitation`, `get_outcome_analysis`, `get_cycle_time`, `save_outcome_analysis` |
+| `sessions` | `quick_search_sessions`, `get_session`, `get_session_provenance`, `get_configs`, `get_transcript_archive`, `get_user_view`, `quick_router`, `start_session`, `action_session`, `manage_enqueued_messages`, `manage_models`, `manage_board_categories`, `respond_to_elicitation`, `request_help` ([a session asking for help](/sessions/elicitation/#a-session-asking-for-help)), `get_outcome_analysis`, `get_cycle_time`, `save_outcome_analysis` |
 | `notifications` | `get_notifications`, `send_operator_dm` ([a Slack DM to the operator](/operate/reaching-the-operator/#send_operator_dm)), `send_push_notification` (listed while push is on), `action_notification` |
 | `triggers` | `search_triggers`, `action_trigger`, `list_mcp_event_sources`, `compare_trigger_fires`, `wake_me_up_later`, `wake_me_up_when_session_changes_state` |
 | `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`) |

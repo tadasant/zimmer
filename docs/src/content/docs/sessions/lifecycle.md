@@ -2264,6 +2264,7 @@ different evidence, so they do not share a counter.
 ### `archive` — any state → `archived`
 
 Sets `archived_at`, retires any messages still queued for the session, dismisses notifications,
+withdraws any [request for help](/sessions/elicitation/#a-session-asking-for-help) the session raised and nobody answered,
 fires `session_archived` triggers, cleans up triggers watching this session, sets a trash expiry,
 and — last, for the same reason as on `fail` — runs `warn_if_pr_goal_captured_no_url`. A session trashed straight from `needs_input`
 is one nobody is coming back to, so this is where a PR opened and never recorded gets said out

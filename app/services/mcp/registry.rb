@@ -180,6 +180,10 @@ module Mcp
       # self_session, because it changes what every session may run.
       Definition.new(klass: "Mcp::Tools::ManageModels", group: "sessions", write: true),
       Definition.new(klass: "Mcp::Tools::RespondToElicitation", group: "sessions", write: true),
+      # A session asking for help as a question with a form (an Elicitation of kind
+      # `help`), beside the older way of asking in prose at the end of a turn. In
+      # self_session because any session can need someone.
+      Definition.new(klass: "Mcp::Tools::RequestHelp", group: "sessions", write: true, composite_groups: %w[self_session], self_only: "Mcp::Tools::SelfOnlyRequestHelp"),
       # How an analysis session hands its result back. In `sessions` rather than
       # with action_outcome_analysis so the already-registered `zimmer` and
       # `zimmer-sessions` catalog servers carry it unchanged — `zimmer-sessions`

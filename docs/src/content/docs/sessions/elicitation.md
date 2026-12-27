@@ -329,6 +329,88 @@ Also: the API uses `action_type`, not `action`, because `action` collides with a
 param. Clients have to know that.
 :::
 
+## A session asking for help
+
+A session can raise a question of its own, with the `request_help` tool on Zimmer's
+[MCP server](/extend/mcp-server/). It is the same record and the same banner as an MCP server's
+request, with one difference that matters: nothing is held open while it waits.
+
+It runs beside the older way of asking, where a session ends its turn and asks in its final
+message. That way is unchanged. Nothing tells sessions to prefer the tool yet; a session uses it
+when its prompt or a person says to. The plan this is the first step of is
+[the design document](https://github.com/tadasant/zimmer/blob/main/docs/design/human-decisions-as-elicitations.md).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Agent
+    participant Z as Zimmer
+    participant U as You
+
+    A->>Z: request_help(message, optional form)
+    Z->>Z: Elicitation, kind "help", no deadline
+    Z-->>A: request id, "end your turn"
+    Note over A: turn ends. Session rests in needs_input. No process.
+    Z->>U: banner on the session page, the question on its board card, a push
+    U->>Z: Send answer / Decline / Dismiss
+    Z->>Z: records who answered and through what
+    Z->>A: the answer, as the session's next message
+```
+
+| | An MCP server's request | A session's own request |
+| --- | --- | --- |
+| `kind` | none | `help` |
+| Raised by | the server, over the token URL | the session, with `request_help` |
+| While it waits | the tool call is held open and the session is blocked on it | nothing is held open; the turn ends |
+| Deadline | 60 minutes by default, 7 days at most | none |
+| How the answer arrives | the server's next poll | a message to the session (`ElicitationAnswerDeliveryJob`) |
+| Ends unanswered when | it expires | its session is archived, which withdraws it |
+
+**The form.** `message` is required. `requested_schema` is optional: a flat object of up to eight
+`string`, `number`, `integer` or `boolean` fields, where a string may carry an `enum` of choices.
+Left out, the form is one line of text. The fields are drawn in the order the session wrote them.
+A form is not for secrets: the answer is stored and shown. A boolean cannot be required, because
+the banner [holds a required yes/no back](#accept-and-a-required-yesno) until it is ticked and
+so could never send "no".
+
+**Its own session only.** The connection has to name the calling session, and the request is
+raised on that session and no other.
+
+**Coming to rest.** Raising a request stamps the same hand-back
+[`rest_in_needs_input`](/sessions/lifecycle/) does, so a session holding an armed wake still ends
+its turn in `needs_input` with the question visible. Its wakes stay armed.
+
+**The answer.** An accept has to fill in every required field; one that does not is refused and
+the banner comes back with the reason. Fields left empty are dropped. It reaches the session as
+a message that starts `[ANSWER TO YOUR REQUEST FOR HELP]` and says what was asked, what was
+answered, and who answered. A session at rest is resumed with it. A session mid-turn gets it at
+the turn boundary, and so does a session blocked on an MCP server's request, whose live process
+must not be joined by a second.
+
+It is delivered once: the send and the `answer_delivered_at` stamp are one transaction. If the
+job that carries it is lost, `CleanupExpiredElicitationsJob` enqueues it again within about five
+minutes.
+
+**Who answered.** Every answer to any elicitation is recorded with three facts, set by the
+surface that took it and never by the caller:
+
+| The answer came through | `answerer` | `answered_via` | `answered_by` |
+| --- | --- | --- | --- |
+| The web banner | `person` | `web_ui` | the signed-in account when [web sign-in](/auth/web-sign-in/) is on, otherwise the operator |
+| The iOS app, on a grant that acts as you | `person` | `ios_app` | the grant's approver |
+| `PATCH /api/v1/elicitations/:id/respond` on an API key | `agent` | `api` | `api key` |
+| The `respond_to_elicitation` MCP tool | `agent` | `mcp` | the grant's approver, or the session the connection names |
+
+A person's answer on the web to a session's own request is also written to the
+[human-message record](/sessions/hierarchy-and-human-messages/), with entry point
+`web_ui.elicitation_answer`, so a session checking what a human told it finds the answer there.
+
+**A session cannot answer its own request.** `respond_to_elicitation` refuses when the connection
+names the session that raised it. Another session may answer, and the session is told an agent did.
+
+**Limits.** Five open requests per session. The same question asked again while open returns the
+open request. See [limitations](/limitations/#a-request-for-help-is-new-and-runs-beside-the-old-way-of-asking).
+
 ## A remote server: strad's `X-Elicitation-Url` header
 
 A remote (HTTP) MCP server has no environment Zimmer can write, so the variables above never reach

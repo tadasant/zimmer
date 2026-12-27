@@ -401,6 +401,12 @@ module Mcp
           lines << "- **Visibility:** #{tucked} — presentation only; it does not affect scheduling."
         end
 
+        if session.needs_input?
+          session.elicitations.awaiting_answer.order(:created_at).each do |elicitation|
+            lines << "- **Waiting on an answer:** #{elicitation.asking_line}"
+          end
+        end
+
         lines << "- **CarPlay fit:** #{session.carplay_fit_summary || 'untagged'}"
         if nothing_needed?(session)
           lines << "- **Needs from the person:** nothing — Zimmer's own current read of this session. " \

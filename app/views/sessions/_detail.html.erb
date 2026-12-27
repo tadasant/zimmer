@@ -379,7 +379,7 @@
             answered, so a reopen has to drop the ones resolved while the app was away
             rather than leave a dead approval prompt on screen. %>
         <div id="session_<%= @session.id %>_elicitations" class="space-y-2" data-live-region="sync">
-          <% @session.elicitations.active.each do |elicitation| %>
+          <% @session.elicitations.awaiting_answer.order(:created_at).each do |elicitation| %>
             <%= render "elicitations/elicitation_banner", elicitation: elicitation, session: @session %>
           <% end %>
         </div>
