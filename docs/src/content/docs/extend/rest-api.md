@@ -49,7 +49,7 @@ when it names none), and only when the token's grant belongs to the built-in cli
 | `DELETE /api/v1/sessions/:id/uncle_links/:uncle_id` | detach an "also senior" link |
 | `/api/v1/notifications` | list, show, badge, mark read, dismiss — not `push` |
 | `/api/v1/triggers` | everything the triggers pages offer: list, show, create, edit, delete, toggle, the two re-use switches, invoke, and the Slack channel picker the form fetches — except the two re-use switches, which have no API route until #1318 |
-| `GET /api/v1/costs`, `GET /api/v1/costs/records` | read — not `backfill`, the one action there that costs the box a sweep of every transcript; the cron runs it on its own |
+| `GET /api/v1/costs`, `GET /api/v1/costs/records`, `GET /api/v1/costs/totals` | read — not `backfill`, the one action there that costs the box a sweep of every transcript; the cron runs it on its own |
 | `/api/v1/health` and its actions | the read and every operator action the web health page offers: cleanup, retries, archiving, queue recovery, the queued-job levers, re-arming the post-deploy tasks |
 | `/api/v1/work_backlog_items` | list, show, hold; `start_now`, `pin`, `unpin` and `remove` — the human-only levers — only on a grant that acts as you (403 otherwise) — not `create` or `pull`, which are the gate's and the groomer's |
 | `GET /api/v1/gate_decisions`, `GET /api/v1/gate_decisions/:id` | read the ledger — not `create`, a gate's write |
@@ -1910,6 +1910,9 @@ carries tokens with no dollars, because `TokenPricing` has no OpenAI rates yet. 
 any one provider's bill means subtracting the others' rows. See
 [Token spend](/operate/costs/#how-usage-gets-in).
 
+`GET /api/v1/costs/totals` → totals per UTC day, source, runtime and model. See
+[Daily token totals](#daily-token-totals).
+
 `POST /api/v1/costs/backfill` → queue a sweep of the ledger's whole history — every Claude Code
 transcript on disk, and every other runtime's corpus in whatever form it takes (for Pi, the stored
 transcripts of every Pi session; for Codex, every rollout under `~/.codex/sessions`). This is an **ops action with an endpoint rather than a shell**:
@@ -1928,6 +1931,46 @@ without its rate table is not reproducible — see [Token spend](/operate/costs/
 Dollar amounts are **list price, not a bill**. These accounts are subscription-billed; the figures
 are a comparable unit across models. A model with no configured rate contributes zero and is named
 in `unpriced_models` rather than being silently folded into the total.
+
+### Daily token totals
+
+`GET /api/v1/costs/totals` → `{from, to, rows, pagination, ledger_coverage}`: the ledger added up per UTC
+day, source, runtime and model. It is for a script or a spreadsheet that wants the numbers and nothing
+else. No session id, title, agent root or prompt is in it. `get_cost_totals` is the same query over MCP.
+
+| Parameter | Meaning |
+| --- | --- |
+| `from` | first UTC day, included, as `YYYY-MM-DD`. Default: 7 days ending on `to` |
+| `to` | last UTC day, included. Default: the current UTC day |
+| `page`, `per_page` | default 1 and 100, `per_page` at most 500 |
+
+A bound that is not a date, a `from` later than `to`, or a range over 366 days is a 422. The response
+echoes the range it used: when you leave a bound out, pass the echoed ones back for the next page.
+Rows are ordered by day, source, runtime and model. A sweep that lands while you page through a range that
+includes the current day can add a row and shift the later pages; a range of past days is normally stable.
+
+Each row has:
+
+- `day` — the UTC day.
+- `source` — `session` for calls an agent session made, `adhoc` for calls Zimmer's own code made.
+- `runtime` — `claude_code`, `codex` or `pi`. `null` on an `adhoc` row.
+- `model` — every model has its own rows; none are folded into "other".
+- `api_calls`, `total_tokens` — the tokens are fresh input, output, cache reads and cache writes together.
+- `cost_usd` — list price at today's rates, unrounded. `null` when the model has no price.
+- `priced` — `false` when the model has no price, so its cost is unknown rather than zero.
+
+A combination with no calls has no row.
+
+`ledger_coverage` holds `complete`, `status`, `progress_pct`, `covers_since` (the UTC day of the oldest call
+stored) and `covers_until` (the time of the newest). `complete` true means the one-time sweep of old
+transcripts has finished, so the ledger covers `covers_since` onward. It does not promise every call: a
+transcript that could not be read is [not in the ledger](/limitations/#the-historical-backfill-sweeps-forward-only-and-complete-means-one-pass). `complete` false means the
+sweep has not finished, and any past day can still grow.
+
+**These days can differ from the ones `get_costs` uses.** `get_costs` starts and ends its range on days in
+the deployment's time zone, so where that is not UTC, the same `from` and `to` cover slightly different
+calls. `GET /api/v1/costs` takes instants rather than days, so a bare date as its `to` stops at the start of
+that day.
 
 ## Operating costs
 

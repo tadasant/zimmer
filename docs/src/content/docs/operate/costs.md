@@ -340,7 +340,9 @@ rather than rejected, a half-filled one still resolves, and a span longer than a
 clamped to the most recent 365 days rather than handed to Postgres as a full-table scan.
 
 The same window is expressible over MCP and REST: `get_costs` takes `days`, or `from`/`to`
-as `YYYY-MM-DD`; `GET /api/v1/costs` takes `days`, or `from`/`to` as ISO-8601 instants.
+as `YYYY-MM-DD`; `GET /api/v1/costs` takes `days`, or `from`/`to` as ISO-8601 instants. Those dates are days in the
+deployment's time zone. `get_cost_totals` and `GET /api/v1/costs/totals` count in UTC days instead, so
+where the deployment is not on UTC, the same two dates cover slightly different calls.
 
 ## Drilling in
 
@@ -383,6 +385,10 @@ rollups it takes 3.5s. `test/services/cost_analytics_test.rb` fails if the query
 depending on the window's length, or if a section starts pricing rows in SQL again. The one
 exception is the experiment labels: they are read for the window's sessions in slices of 5,000,
 so a window with tens of thousands of sessions takes a few extra small reads.
+
+The [daily totals](/extend/rest-api/#daily-token-totals) are two more rollups of the same kind, one per
+ledger table, run only when asked for. Every page of a range is cut from one cached result. On a seeded
+year of 1.6M calls the first page took 0.7s to 2.5s and later pages 0.1s.
 
 The cache does not hide the five scans for long. The snapshot's key includes the ledger's
 highest row id, and ingestion writes every ten minutes, so the first request for a window after
@@ -757,6 +763,9 @@ flagged experimental needs nothing at all — it is picked up from
 - **REST:** `GET /api/v1/costs` for rollups, `GET /api/v1/costs/records` for the rows
   themselves, paginated and filterable by session, agent root, model, or source. See
   [the REST API](/extend/rest-api/).
+- **Daily totals for a script:** `GET /api/v1/costs/totals`, or the `get_cost_totals` MCP tool in the
+  `health` group: calls, tokens and list price per UTC day, source, runtime and model, with nothing that
+  names a session. See [Daily token totals](/extend/rest-api/#daily-token-totals).
 - **MCP:** the `get_costs` tool, in the `health` group. Fleet-wide by default; scopeable to
   one agent root or one session, and windowed by `days` or by an explicit `from`/`to`. Every
   report carries the context-feature split, always labelled as an estimate, and the

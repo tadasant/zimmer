@@ -261,7 +261,7 @@ production.
 | `sessions` | `quick_search_sessions`, `get_session`, `get_session_provenance`, `get_configs`, `get_transcript_archive`, `get_user_view`, `quick_router`, `start_session`, `action_session`, `manage_enqueued_messages`, `manage_models`, `manage_board_categories`, `respond_to_elicitation`, `request_help` ([a session asking for help](/sessions/elicitation/#a-session-asking-for-help)), `get_outcome_analysis`, `get_cycle_time`, `save_outcome_analysis` |
 | `notifications` | `get_notifications`, `send_operator_dm` ([a Slack DM to the operator](/operate/reaching-the-operator/#send_operator_dm)), `send_push_notification` (listed while push is on), `action_notification` |
 | `triggers` | `search_triggers`, `action_trigger`, `list_mcp_event_sources`, `compare_trigger_fires`, `wake_me_up_later`, `wake_me_up_when_session_changes_state` |
-| `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `get_quota_history`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`) |
+| `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `get_quota_history`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`), `get_cost_totals` |
 | `gate_decisions` (opt-in) | `search_gate_decisions`, `get_gate_decision_feedback`, `record_gate_decision` |
 | `work_backlog` (opt-in) | `get_work_backlog`, `append_work_backlog_item`, `pull_work_backlog_items`, `hold_work_backlog_item_for_decision` |
 | `outcome_analyses` (opt-in) | `action_outcome_analysis` (its read, `get_outcome_analysis`, is in `sessions`) |
@@ -1260,6 +1260,18 @@ The usual caution applies to anything it returns: the dollar figures are list pr
 subscription-billed accounts, so they are a comparable unit across models rather than money owed,
 and a model with no configured rate contributes zero and is named explicitly rather than being
 folded silently into a total. See [Token spend](/operate/costs/).
+
+### `get_cost_totals`
+
+The same ledger as plain totals: one row per UTC day, source (`session` or `adhoc`), runtime and model,
+with the calls, the tokens, the unrounded list price and whether the model has a price. It takes `from`
+and `to` as `YYYY-MM-DD`, both included (default the last 7 UTC days), `page` and `per_page` (default 100,
+at most 500). It is the same query as [`GET /api/v1/costs/totals`](/extend/rest-api/#daily-token-totals),
+which describes the rows.
+
+It answers in JSON, so a [trigger's script](/sessions/triggers/) gets it parsed. There is no session id,
+title, agent root or prompt in it. It is a read in `health`, so `health_readonly` (and `zimmer-fleet`)
+carries it too. `self_session` does not: it is the whole fleet's spend.
 
 ### `get_operating_costs`, `search_operating_cost_records`, `action_operating_costs`
 
