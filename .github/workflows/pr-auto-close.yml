@@ -3,10 +3,11 @@ name: Close outside pull requests
 # Zimmer does not accept pull requests. This closes the open ones that outsiders sent,
 # with a comment pointing them at the issue tracker.
 #
-# It runs on a schedule, not when a PR opens. A plain `pull_request` run from a fork gets
-# a read-only token, and GitHub blocks `pull_request_target` by default in public
-# repositories. The schedule needs no exception to that: it runs this file from `main`,
-# checks nothing out, and runs no code from a PR.
+# It runs on every push to `main` and on a schedule, not when a PR opens. A plain
+# `pull_request` run from a fork gets a read-only token, and GitHub blocks
+# `pull_request_target` by default in public repositories. These two need no exception to
+# that: both run this file from `main`, check nothing out, and run no code from a PR. The
+# schedule is for days without a push. GitHub starts few of its slots, hours apart.
 #
 # Closing one of our own PRs is worse than missing an outsider's, so a PR is closed only
 # when every one of these says its author is an outsider, and is left open when one of
@@ -23,6 +24,8 @@ name: Close outside pull requests
 # test/config/pr_auto_close_workflow_test.rb runs the script below against a stand-in for
 # GitHub.
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "11,41 * * * *"
   workflow_dispatch:
@@ -35,6 +38,8 @@ on:
 permissions:
   pull-requests: write
 
+# One group for every trigger, so that two runs never handle the same PR at once. A waiting
+# run lists the PRs only when it starts, so it does not see one the run before it closed.
 concurrency:
   group: pr-auto-close
   cancel-in-progress: false
@@ -47,7 +52,7 @@ jobs:
       - name: Comment on and close outside pull requests
         uses: actions/github-script@v9
         env:
-          CLOSE: ${{ github.event_name == 'schedule' || inputs.close }}
+          CLOSE: ${{ github.event_name != 'workflow_dispatch' || inputs.close }}
           AGENT_APP_BOT_LOGINS: ${{ vars.AGENT_APP_BOT_LOGINS }}
         with:
           retries: 3
