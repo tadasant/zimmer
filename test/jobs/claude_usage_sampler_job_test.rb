@@ -3,11 +3,10 @@
 require "test_helper"
 require "mocha/minitest"
 
-# The sampler feeds `ClaudeAccountPool`, which is the number the spot gate
-# decides on — so what it does and does not probe each tick IS the freshness
-# guarantee. These tests pin down the three things #501 asked for: spares get
-# sampled, the serving account is never starved to make room for them, and one
-# account's probe failing costs only that account its reading.
+# The sampler is what makes quota history an even time series: every tick leaves one
+# row per Claude account, a reading or the reason there is none. It also feeds
+# `ClaudeAccountPool`, the number the spot gate decides on, so a failure must
+# leave that number where the last real reading put it.
 class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
   setup do
     ClaudeAccountQuotaSnapshot.delete_all
@@ -15,288 +14,127 @@ class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
     @probed_tokens = []
   end
 
-  # --- The serving account ---------------------------------------------------
+  # --- Even sampling ---------------------------------------------------------
 
-  test "samples the serving account every tick, however fresh its reading" do
-    serving = account("serving@example.com", current: true)
-    seed(serving, read_at: 1.minute.ago)
+  test "every account gets one reading a tick, however fresh its last one and whatever its status" do
+    accounts = [
+      account("serving@example.com", current: true),
+      account("spare@example.com"),
+      account("exceeded@example.com", status: :quota_exceeded),
+      *4.times.map { |i| account("pool#{i}@example.com") }
+    ]
+    accounts.each { |a| seed(a, read_at: 1.minute.ago) }
+    stub_probe
+
+    2.times { ClaudeUsageSamplerJob.perform_now }
+
+    assert_equal [ 2 ] * accounts.size, accounts.map { |a| sampled(a) }
+    assert_equal 0, ClaudeAccountQuotaMiss.count
+  end
+
+  test "the serving account is read first" do
+    account("first@example.com", priority: 0)
+    serving = account("serving@example.com", current: true, priority: 5)
     stub_probe
 
     ClaudeUsageSamplerJob.perform_now
 
-    assert_equal 1, sampled(serving), "the serving account is the hot path — it is probed unconditionally"
-    assert_includes @probed_tokens, token_for(serving)
+    assert_equal token_for(serving), @probed_tokens.first
   end
 
-  test "falls back to the highest-priority available account when none is current" do
-    first = account("first@example.com", priority: 0)
-    second = account("second@example.com", priority: 1)
-    seed(first, read_at: 1.minute.ago)
-    seed(second, read_at: 1.minute.ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 1, sampled(first)
-    assert_equal 0, sampled(second), "a fresh spare is not worth a probe"
-  end
-
-  test "the serving account is never probed twice in one tick" do
-    serving = account("serving@example.com", current: true)
-    seed(serving, read_at: 3.hours.ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 1, sampled(serving), "a stale serving account is still only one probe"
-  end
-
-  test "a pool with nothing serving still refreshes its stale spares" do
-    spare = account("spare@example.com", status: :quota_exceeded)
-    seed(spare, read_at: 3.hours.ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 1, sampled(spare)
-  end
-
-  # --- Spares ----------------------------------------------------------------
-
-  test "samples a spare whose reading has aged past the staleness bound" do
-    serving = account("serving@example.com", current: true)
-    spare = account("spare@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(spare, read_at: (ClaudeUsageSamplerJob::SPARE_MAX_STALENESS + 5.minutes).ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 1, sampled(spare), "a stale spare is a load-bearing term in the pool average"
-  end
-
-  test "leaves a spare whose reading is still inside the bound alone" do
-    serving = account("serving@example.com", current: true)
-    spare = account("spare@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(spare, read_at: (ClaudeUsageSamplerJob::SPARE_MAX_STALENESS - 5.minutes).ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 0, sampled(spare), "the whole point of sampling on staleness is not re-probing fresh accounts"
-    assert_equal [ token_for(serving) ], @probed_tokens
-  end
-
-  test "a spare that has never been sampled is the stalest thing there is" do
-    serving = account("serving@example.com", current: true)
-    never_read = account("never@example.com")
-    old = account("old@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(old, read_at: 3.hours.ago)
-    stub_probe
-
-    with_spare_cap(1) { ClaudeUsageSamplerJob.perform_now }
-
-    assert_equal 1, sampled(never_read), "an account with no reading contributes nothing to the average"
-    assert_equal 0, sampled(old)
-  end
-
-  test "stale spares are probed oldest reading first" do
-    serving = account("serving@example.com", current: true)
-    oldest = account("oldest@example.com")
-    middle = account("middle@example.com")
-    newest = account("newest@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(oldest, read_at: 6.hours.ago)
-    seed(middle, read_at: 4.hours.ago)
-    seed(newest, read_at: 2.hours.ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 1, sampled(oldest)
-    assert_equal 1, sampled(middle)
-    assert_equal 0, sampled(newest), "the per-tick cap defers the least stale spare to the next tick"
-  end
-
-  test "the per-tick cap bounds how many probes one tick can fire" do
-    serving = account("serving@example.com", current: true)
-    seed(serving, read_at: 1.minute.ago)
-    spares = 4.times.map { |i| account("spare#{i}@example.com").tap { |a| seed(a, read_at: (3 + i).hours.ago) } }
-    stub_probe
-
-    with_spare_cap(2) { ClaudeUsageSamplerJob.perform_now }
-
-    assert_equal 3, @probed_tokens.size, "one serving probe plus the cap"
-    assert_equal 2, spares.count { |spare| sampled(spare) == 1 }
-  end
-
-  # --- Accounts that cannot be probed ----------------------------------------
-
-  test "an account awaiting re-authentication is skipped without a probe" do
-    serving = account("serving@example.com", current: true)
-    reauth = account("reauth@example.com", status: :needs_reauth)
-    seed(serving, read_at: 1.minute.ago)
-    seed(reauth, read_at: 3.hours.ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 0, sampled(reauth)
-    assert_equal [ token_for(serving) ], @probed_tokens
-  end
-
-  # The starvation this guards: an account Zimmer cannot authenticate as never
-  # gets a fresh reading, so it is permanently the stalest thing in the pool. If
-  # it were allowed into the ordering it would take a slot under the cap every
-  # single tick, and the spares that CAN be read would never be reached.
-  test "an unprobeable account does not hold a slot the readable spares need" do
-    serving = account("serving@example.com", current: true)
-    account("reauth@example.com", status: :needs_reauth) # never read, permanently stale
-    readable = account("readable@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(readable, read_at: 3.hours.ago)
-    stub_probe
-
-    with_spare_cap(1) { ClaudeUsageSamplerJob.perform_now }
-
-    assert_equal 1, sampled(readable)
-  end
-
-  test "an account with an expired token and nothing to refresh with is skipped" do
-    serving = account("serving@example.com", current: true)
-    dead = account("dead@example.com", expires_at: 1.hour.ago, refresh_token: nil)
-    seed(serving, read_at: 1.minute.ago)
-    seed(dead, read_at: 3.hours.ago)
-    stub_probe
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 0, sampled(dead)
-    assert_equal [ token_for(serving) ], @probed_tokens
-  end
-
-  test "another runtime's accounts are not probed for Anthropic quota" do
-    serving = account("serving@example.com", current: true)
+  test "another runtime's accounts are neither probed nor recorded as missed" do
     codex = ClaudeAccount.create!(email: "codex@example.com", runtime: "codex", priority: 9,
       oauth_config: { "auth_json" => { "tokens" => { "access_token" => "codex-token" } } })
-    seed(serving, read_at: 1.minute.ago)
-    seed(codex, read_at: 3.hours.ago)
     stub_probe
 
     ClaudeUsageSamplerJob.perform_now
 
-    assert_equal 0, sampled(codex)
+    assert_empty @probed_tokens
+    assert_equal 0, codex.quota_snapshots.count + codex.quota_misses.count
   end
 
-  # --- Failure isolation -----------------------------------------------------
+  # --- Recorded failures -----------------------------------------------------
 
-  test "a refused probe on one account does not cost the others their reading" do
-    serving = account("serving@example.com", current: true)
-    broken = account("broken@example.com")
-    healthy = account("healthy@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(broken, read_at: 6.hours.ago)
-    seed(healthy, read_at: 3.hours.ago)
+  test "an account awaiting re-authentication is recorded as needing a login, without a probe" do
+    reauth = account("reauth@example.com", status: :needs_reauth)
     stub_probe
-    QuotaCheckService.stubs(:check_with_token).with(token_for(broken)).returns(
-      QuotaCheckService::Result.new(success: false, error_message: "401 Unauthorized")
-    )
 
     ClaudeUsageSamplerJob.perform_now
 
-    assert_equal 0, sampled(broken)
-    assert_equal 1, sampled(serving)
-    assert_equal 1, sampled(healthy), "the account probed after the failure still got its reading"
+    assert_missed reauth, "needs_login"
+    assert_empty @probed_tokens
   end
 
-  test "a probe that raises on one account does not stop the sweep" do
-    serving = account("serving@example.com", current: true)
-    exploding = account("exploding@example.com")
-    healthy = account("healthy@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(exploding, read_at: 6.hours.ago)
-    seed(healthy, read_at: 3.hours.ago)
+  test "an account with no token it can present is recorded as having no usable token" do
+    expired = account("dead@example.com", expires_at: 1.hour.ago, refresh_token: nil)
+    empty = ClaudeAccount.create!(email: "empty@example.com", runtime: "claude_code", oauth_config: {})
     stub_probe
-    QuotaCheckService.stubs(:check_with_token).with(token_for(exploding)).raises(Errno::ECONNREFUSED)
+
+    ClaudeUsageSamplerJob.perform_now
+
+    assert_missed expired, "no_usable_token"
+    assert_missed empty, "no_usable_token"
+    assert_empty @probed_tokens
+  end
+
+  test "a refused token, an unreachable provider and an unreadable answer are told apart" do
+    refused = account("refused@example.com", refresh_token: nil)
+    unreachable = account("unreachable@example.com")
+    unreadable = account("unreadable@example.com")
+    stub_probe
+    fail_probe(refused, status_code: 401)
+    fail_probe(unreachable, unreachable: true)
+    fail_probe(unreadable, status_code: 400)
+
+    ClaudeUsageSamplerJob.perform_now
+
+    assert_missed refused, "token_refused"
+    assert_missed unreachable, "provider_error"
+    assert_missed unreadable, "provider_error"
+  end
+
+  test "one account raising is recorded and does not cost the others their reading" do
+    exploding = account("exploding@example.com", current: true)
+    healthy = account("healthy@example.com")
+    stub_probe
+    QuotaCheckService.stubs(:check_with_token).with(token_for(exploding)).raises(ArgumentError)
 
     assert_nothing_raised { ClaudeUsageSamplerJob.perform_now }
 
-    assert_equal 0, sampled(exploding)
+    assert_missed exploding, "internal_error"
     assert_equal 1, sampled(healthy)
   end
 
-  test "the serving account failing does not stop the spares being sampled" do
-    serving = account("serving@example.com", current: true)
-    spare = account("spare@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(spare, read_at: 3.hours.ago)
+  # --- A failure is never the latest reading ---------------------------------
+
+  test "every reader of the latest reading still sees the last real one after a miss" do
+    freeze_time
+    # Capped on its 5-hour window: a blank row read as its latest would look clear.
+    capped = account("capped@example.com", current: true, status: :quota_exceeded)
+    other = account("other@example.com", status: :needs_reauth)
+    real = seed(capped, read_at: 1.hour.ago, utilization_5h: 1.0, status_5h: "rejected")
+    other_real = seed(other, read_at: 2.hours.ago)
     stub_probe
-    QuotaCheckService.stubs(:check_with_token).with(token_for(serving)).raises(Errno::ETIMEDOUT)
+    fail_probe(capped, unreachable: true)
+    before = readers(capped)
 
     ClaudeUsageSamplerJob.perform_now
 
-    assert_equal 0, sampled(serving)
-    assert_equal 1, sampled(spare)
-  end
+    assert_missed capped, "provider_error"
+    assert_missed other, "needs_login"
+    assert_equal real, capped.latest_snapshot
+    assert_equal({ capped.id => real, other.id => other_real }, ClaudeAccountPool.latest_snapshots([ capped, other ]))
+    assert_equal before, readers(capped)
 
-  # --- The attempt budget ----------------------------------------------------
-
-  # The starvation a success-only budget would restore: a probe that fails writes
-  # no snapshot, so the account stays exactly as stale and is back at the head of
-  # the ordering next tick, and every tick after that.
-  test "a spare that refuses does not hold a slot the readable spares need" do
-    serving = account("serving@example.com", current: true)
-    refusing = account("refusing@example.com")
-    first = account("first@example.com")
-    second = account("second@example.com")
-    third = account("third@example.com")
-    seed(serving, read_at: 1.minute.ago)
-    seed(refusing, read_at: 6.hours.ago)
-    seed(first, read_at: 5.hours.ago)
-    seed(second, read_at: 4.hours.ago)
-    seed(third, read_at: 3.hours.ago)
-    stub_probe
-    QuotaCheckService.stubs(:check_with_token).with(token_for(refusing)).returns(
-      QuotaCheckService::Result.new(success: false, error_message: "401 Unauthorized")
-    )
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 0, sampled(refusing)
-    assert_equal 1, sampled(first), "the sweep walked past the refusal in the same tick"
-    assert_equal 1, sampled(second), "and still landed a full success budget"
-    assert_equal 0, sampled(third), "the success budget, not the attempt budget, is what stops it"
-  end
-
-  test "the attempt budget stops a tick that is only finding refusals" do
-    serving = account("serving@example.com", current: true)
-    seed(serving, read_at: 1.minute.ago)
-    refusing = 5.times.map { |i| account("refusing#{i}@example.com").tap { |a| seed(a, read_at: (10 - i).hours.ago) } }
-    healthy = account("healthy@example.com")
-    seed(healthy, read_at: 2.hours.ago)
-    stub_probe
-    refusing.each do |a|
-      QuotaCheckService.stubs(:check_with_token).with(token_for(a)).returns(
-        QuotaCheckService::Result.new(success: false, error_message: "401 Unauthorized")
-      )
-    end
-
-    ClaudeUsageSamplerJob.perform_now
-
-    assert_equal 5, @probed_tokens.size, "one serving probe plus the attempt budget of four"
-    assert_equal 0, sampled(healthy), "a tick spending its whole budget on refusals reaches no further"
-    assert_equal 0, refusing.sum { |a| sampled(a) }
+    # The reset checker falls back to the latest reading when its own probe fails.
+    QuotaResetCheckerJob.perform_now
+    assert capped.reload.quota_exceeded?, "a miss must not read as a window that has cleared"
   end
 
   # --- Token refresh ---------------------------------------------------------
 
-  test "a spare whose token is expiring soon is refreshed before it is probed" do
-    serving = account("serving@example.com", current: true)
+  test "an account whose token is expiring soon is refreshed before it is probed" do
     spare = account("spare@example.com", expires_at: 5.minutes.from_now)
-    seed(serving, read_at: 1.minute.ago)
-    seed(spare, read_at: 3.hours.ago)
     stub_probe
     ClaudeAccount.any_instance.expects(:refresh_token!).once.returns(true)
 
@@ -305,18 +143,48 @@ class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
     assert_equal 1, sampled(spare)
   end
 
-  test "a spare whose token refresh fails is skipped without a probe" do
-    serving = account("serving@example.com", current: true)
+  test "an account whose refresh fails is still read on a token that has not expired" do
     spare = account("spare@example.com", expires_at: 5.minutes.from_now)
-    seed(serving, read_at: 1.minute.ago)
-    seed(spare, read_at: 3.hours.ago)
     stub_probe
     ClaudeAccount.any_instance.stubs(:refresh_token!).returns(false)
 
     ClaudeUsageSamplerJob.perform_now
 
-    assert_equal 0, sampled(spare)
-    assert_equal [ token_for(serving) ], @probed_tokens, "a failed refresh costs no Anthropic probe"
+    assert_equal 1, sampled(spare)
+    assert_equal 0, spare.quota_misses.count
+  end
+
+  test "an expired token that cannot be refreshed is told apart by why" do
+    { transient: "provider_error", stale: "no_usable_token", needs_reauth: "needs_login" }.each do |failure, reason|
+      expired = account("#{failure}@example.com", expires_at: 1.hour.ago)
+      stub_probe
+      ClaudeAccount.any_instance.stubs(:refresh_token!).returns(false)
+      ClaudeAccount.any_instance.stubs(:last_refresh_failure_reason).returns(failure)
+
+      ClaudeUsageSamplerJob.perform_now
+
+      assert_missed expired, reason
+      assert_empty @probed_tokens, "an expired token costs no probe"
+      expired.destroy!
+    end
+  end
+
+  test "an account is judged as it stands when its turn comes, and one deleted by then is skipped" do
+    first = account("first@example.com", current: true)
+    logged_in = account("logged-in@example.com", status: :needs_reauth)
+    deleted = account("deleted@example.com", priority: 1)
+    QuotaCheckService.stubs(:check_with_token).with do |token|
+      if token == token_for(first)
+        logged_in.update!(status: :active)
+        deleted.destroy!
+      end
+      true
+    end.returns(QuotaCheckService::Result.new(success: true, utilization_5h: 0.5, utilization_7d: 0.2))
+
+    ClaudeUsageSamplerJob.perform_now
+
+    assert_equal [ 1, 1 ], [ sampled(first), sampled(logged_in) ]
+    assert_equal 0, ClaudeAccountQuotaMiss.count
   end
 
   # --- Helpers ---------------------------------------------------------------
@@ -342,24 +210,41 @@ class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
 
   def token_for(account) = "token-#{account.email}"
 
-  # A prior reading on file, aged so the job's staleness test has something to
-  # decide on. Written with a trigger other than the job's own, so `sampled`
-  # counts only what this tick wrote.
-  def seed(account, read_at:)
+  # A prior reading on file, under a trigger other than the job's own, so
+  # `sampled` counts only what the job wrote.
+  def seed(account, read_at:, **attributes)
     ClaudeAccountQuotaSnapshot.create!(
       claude_account: account, utilization_5h: 0.4, utilization_7d: 0.3,
-      reset_5h: 2.hours.from_now, reset_7d: 2.days.from_now, trigger: "page_view"
-    ).tap { |snapshot| snapshot.update_columns(created_at: read_at, updated_at: read_at) }
+      reset_5h: 2.hours.from_now, reset_7d: 2.days.from_now, trigger: "page_view", created_at: read_at, **attributes
+    )
+  end
+
+  # What each surface that shows or decides on the latest reading answers.
+  def readers(account)
+    context = Mcp::Context.new(base_url: "http://test.host")
+    {
+      pool: ClaudeAccountPool.measure.to_h,
+      gate: SpotGateService.evaluate.then { |decision| [ decision.allowed?, decision.reason ] },
+      report: InferenceReport.new(runtime: "claude_code").account_json(account).fetch(:quota),
+      accounts_tool: Mcp::Tools::GetInferenceAccounts.new(context: context).call("runtime" => "claude_code"),
+      score: ClaudeAccountScore.new(account, ClaudeAccountPool.latest_snapshots([ account ])[account.id]).value
+    }
   end
 
   # Readings this tick wrote, per account.
   def sampled(account) = account.quota_snapshots.where(trigger: "usage_sample").count
 
-  # The generic probe stub, doubling as a spy. Mocha collects matching
-  # expectations rather than short-circuiting, so this block runs on EVERY call —
-  # including calls a more specific `.with(token)` stub defined afterwards goes
-  # on to answer. `@probed_tokens` is therefore every probe attempted, failures
-  # included, which is what the attempt-budget assertions want.
+  def assert_missed(account, reason)
+    assert_equal 0, sampled(account)
+    assert_equal [ [ reason, "usage_sample" ] ], account.quota_misses.pluck(:reason, :trigger)
+  end
+
+  def fail_probe(account, **result)
+    QuotaCheckService.stubs(:check_with_token).with(token_for(account)).returns(
+      QuotaCheckService::Result.new(success: false, error_message: "probe failed", **result)
+    )
+  end
+
   # --- The credential verdict (#239) -----------------------------------------
   #
   # This sweep is the pool's most regular probe, so it is the most regular source
@@ -443,6 +328,9 @@ class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
     ClaudeUsageSamplerJob.perform_now
   end
 
+  # The generic probe stub, doubling as a spy. Mocha collects matching
+  # expectations rather than short-circuiting, so this block runs on EVERY call,
+  # including calls a more specific `.with(token)` stub goes on to answer.
   def stub_probe
     QuotaCheckService.stubs(:check_with_token).with do |token|
       @probed_tokens << token
@@ -454,21 +342,5 @@ class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
         reset_5h: 2.hours.from_now, reset_7d: 2.days.from_now
       )
     )
-  end
-
-  # Both budgets move together, the way the job derives them, so a test that
-  # narrows the success budget does not silently leave a wide attempt budget.
-  def with_spare_cap(cap, attempts: cap * 2)
-    originals = { MAX_SPARE_PROBES_PER_TICK: cap, MAX_SPARE_ATTEMPTS_PER_TICK: attempts }
-      .to_h { |name, value| [ name, [ ClaudeUsageSamplerJob.const_get(name), value ] ] }
-    originals.each { |name, (_was, now)| reset_const(name, now) }
-    yield
-  ensure
-    originals.each { |name, (was, _now)| reset_const(name, was) }
-  end
-
-  def reset_const(name, value)
-    ClaudeUsageSamplerJob.send(:remove_const, name)
-    ClaudeUsageSamplerJob.const_set(name, value)
   end
 end

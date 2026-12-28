@@ -4,6 +4,7 @@
 # shows and does, with the same rules (ClaudeAccountActions, AppSetting).
 #
 #   GET    /api/v1/inference                         the page: roster, pool, rotation log, policy (?runtime=)
+#   GET    /api/v1/inference/quota_history           stored quota readings over a range (from, to, page, per_page)
 #   POST   /api/v1/inference/accounts                add an account (runtime, email, priority, api_key)
 #   POST   /api/v1/inference/accounts/:id/refresh    re-probe one account's quota
 #   POST   /api/v1/inference/accounts/:id/activate   make it the current account
@@ -17,7 +18,7 @@
 #   PATCH  /api/v1/inference/genesis/:genesis        reclassify a genesis kind (priority_class)
 #   DELETE /api/v1/inference/genesis                 reset every kind to its default
 #
-# The read takes an API key. Every write takes only the iOS app's sign-in, on a
+# The two reads take an API key. Every write takes only the iOS app's sign-in, on a
 # grant that acts as its person — these are the operator's levers over which
 # account the fleet runs on and how much work it does, and on this API an agent
 # must not reach them through the fleet's key. Two have an MCP tool an agent may
@@ -59,6 +60,14 @@ class Api::V1::InferenceController < Api::BaseController
     ClaudeAccountActions.heal(report.runtime, report.snapshots, log_tag: "Api::V1::InferenceController") unless report.pi?
 
     render json: report.as_json
+  end
+
+  # GET /api/v1/inference/quota_history
+  # The `get_quota_history` tool's rows. Accounts are numbers here, never emails.
+  def quota_history
+    render json: ClaudeQuotaHistory.new(**params.permit(:from, :to, :page, :per_page).to_h.symbolize_keys).as_json
+  rescue ClaudeQuotaHistory::InvalidRange => e
+    render_api_error("Invalid range", e.message, status: :unprocessable_entity)
   end
 
   # POST /api/v1/inference/accounts

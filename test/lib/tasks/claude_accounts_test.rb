@@ -151,4 +151,20 @@ class ClaudeAccountsTasksTest < ActiveSupport::TestCase
       ClaudeAccount.create!(attrs.except("id", "created_at", "updated_at"))
     end
   end
+
+  # claude_accounts:clear_all
+
+  test "clear_all removes missed readings, attached and detached, with the rest of the history" do
+    2.times { |i| ClaudeAccountQuotaMiss.create!(claude_account: claude_accounts(%i[primary secondary][i]), reason: "provider_error", trigger: "usage_sample") }
+    claude_accounts(:primary).destroy!
+    assert_equal 1, ClaudeAccountQuotaMiss.where(claude_account_id: nil).count
+
+    capture_io do
+      Rake::Task["claude_accounts:clear_all"].reenable
+      Rake::Task["claude_accounts:clear_all"].invoke
+    end
+
+    assert_equal 0, ClaudeAccountQuotaMiss.count
+    assert_equal 0, ClaudeAccount.for_runtime("claude_code").count
+  end
 end

@@ -590,7 +590,7 @@ module CronSchedule
     claude_usage_sampler: {
       cron: "30 12-59/15 * * * *", # Every 15 minutes
       class: "ClaudeUsageSamplerJob",
-      description: "Sample the serving Claude account's quota, plus any spare whose reading has gone stale, so the pool average the spot gate decides on is fresh",
+      description: "Store one quota reading per Claude account, or the reason there is none, for the pool average the spot gate decides on and the quota history",
       environments: %i[production staging]
     },
     refresh_runtime_auth_tokens: {

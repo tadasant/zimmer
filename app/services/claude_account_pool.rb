@@ -133,13 +133,19 @@ class ClaudeAccountPool
     end
 
     # Each account's most recent reading, keyed by account id, in one query.
-    # DISTINCT ON is Postgres doing the per-account "latest" that a Ruby-side
-    # group_by would do a query at a time.
+    # One index probe per account (idx_quota_snapshots_account_time) rather than a
+    # DISTINCT ON over all of their rows: the history is kept for good and the
+    # spot gate runs this on every decision, so its cost must not grow with it.
     def latest_snapshots(accounts)
       ClaudeAccountQuotaSnapshot
-        .where(claude_account_id: accounts.map(&:id))
-        .select("DISTINCT ON (claude_account_id) *")
-        .order(:claude_account_id, created_at: :desc, id: :desc)
+        .from(<<~SQL.squish)
+          claude_accounts CROSS JOIN LATERAL (
+            SELECT * FROM claude_account_quota_snapshots
+            WHERE claude_account_id = claude_accounts.id
+            ORDER BY created_at DESC, id DESC LIMIT 1
+          ) AS claude_account_quota_snapshots
+        SQL
+        .where(claude_accounts: { id: accounts.map(&:id) })
         .index_by(&:claude_account_id)
     end
   end

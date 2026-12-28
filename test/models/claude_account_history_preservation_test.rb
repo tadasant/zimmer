@@ -29,6 +29,16 @@ class ClaudeAccountHistoryPreservationTest < ActiveSupport::TestCase
     assert_equal "claude_code", snapshot.account_runtime
   end
 
+  test "deleting an account preserves its missed readings" do
+    miss = ClaudeAccountQuotaMiss.create!(claude_account: @account, reason: "provider_error", trigger: "usage_sample")
+
+    assert_no_difference("ClaudeAccountQuotaMiss.count") { @account.destroy! }
+
+    miss.reload
+    assert_nil miss.claude_account_id
+    assert_equal [ @email, "claude_code" ], [ miss.account_email, miss.account_runtime ]
+  end
+
   test "deleting an account preserves its login attempts" do
     attempt = @account.runtime_login_attempts.create!(runtime: @account.runtime, status: "failed")
 

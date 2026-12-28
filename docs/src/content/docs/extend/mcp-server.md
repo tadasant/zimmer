@@ -1,6 +1,6 @@
 ---
 title: Zimmer's MCP server
-description: The native MCP server Zimmer serves at POST /mcp — its 70 tools, the scoped variants, API-key auth, and how to point a client at it.
+description: The native MCP server Zimmer serves at POST /mcp — its 71 tools, the scoped variants, API-key auth, and how to point a client at it.
 sidebar:
   order: 2
 ---
@@ -254,14 +254,14 @@ production.
 
 ## The tool surface
 
-70 tools, sixteen domains — 35 of them on the unscoped surface.
+71 tools, sixteen domains — 36 of them on the unscoped surface.
 
 | Group | Tools |
 | --- | --- |
 | `sessions` | `quick_search_sessions`, `get_session`, `get_session_provenance`, `get_configs`, `get_transcript_archive`, `get_user_view`, `quick_router`, `start_session`, `action_session`, `manage_enqueued_messages`, `manage_models`, `manage_board_categories`, `respond_to_elicitation`, `request_help` ([a session asking for help](/sessions/elicitation/#a-session-asking-for-help)), `get_outcome_analysis`, `get_cycle_time`, `save_outcome_analysis` |
 | `notifications` | `get_notifications`, `send_operator_dm` ([a Slack DM to the operator](/operate/reaching-the-operator/#send_operator_dm)), `send_push_notification` (listed while push is on), `action_notification` |
 | `triggers` | `search_triggers`, `action_trigger`, `list_mcp_event_sources`, `compare_trigger_fires`, `wake_me_up_later`, `wake_me_up_when_session_changes_state` |
-| `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`) |
+| `health` | `get_system_health`, `action_health`, `get_testflight_crashes`, `get_spot_policy`, `action_spot_policy`, `get_inference_accounts`, `get_quota_history`, `switch_inference_account`, `get_costs` (self-scoped variant on `self_session`) |
 | `gate_decisions` (opt-in) | `search_gate_decisions`, `get_gate_decision_feedback`, `record_gate_decision` |
 | `work_backlog` (opt-in) | `get_work_backlog`, `append_work_backlog_item`, `pull_work_backlog_items`, `hold_work_backlog_item_for_decision` |
 | `outcome_analyses` (opt-in) | `action_outcome_analysis` (its read, `get_outcome_analysis`, is in `sessions`) |
@@ -1179,6 +1179,17 @@ key is configured, so an empty list can be told apart from a poller that is not 
 
 It is a read in `health`, so `health_readonly` carries it too, which puts it on `zimmer-fleet`.
 See [TestFlight crash reports](/operate/observability/#testflight-crash-reports).
+
+### `get_quota_history`
+
+`get_quota_history` lists the stored quota readings of every Claude account over a time range, oldest
+first, to chart usage over time or compare it before and after a change. It takes `from` (included,
+default 24 hours before `to`), `to` (excluded, default now), `page` and `per_page` (default 100, at
+most 500), and prints a table with the call for the next page under it. It is the same query as
+[`GET /inference/quota_history`](/extend/rest-api/#quota-history), which describes the rows.
+
+Accounts are named by the `account_id` that `get_inference_accounts` lists. No email address is in it.
+It is a read in `health`, so `health_readonly` (and `zimmer-fleet`) carries it too.
 
 ### `get_inference_accounts` and `switch_inference_account`
 

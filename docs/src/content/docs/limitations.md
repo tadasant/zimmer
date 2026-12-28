@@ -3242,8 +3242,7 @@ unreachable is stored rather than thrown away.
 🟡 `/inference` reports what the last probe learned about the access token **currently** in the row,
 and a refresh writes a new one — so every proactive token refresh retires the verdict and the card
 falls back to *"Credentials stored, not yet checked against Anthropic."* until something probes again.
-For the serving account that is the next `ClaudeUsageSamplerJob` tick (15 minutes); for a spare it can
-be up to `SPARE_MAX_STALENESS` plus a tick, around 75 minutes. Pressing the card's refresh button
+That is the next `ClaudeUsageSamplerJob` tick, at most 15 minutes away. Pressing the card's refresh button
 probes immediately.
 
 That is the deliberate direction: the alternative is a card that keeps saying *"verified"* about a
@@ -3275,14 +3274,18 @@ evidence of how the account behaved survives the delete-and-re-authenticate loop
 ([#241](https://github.com/tadasant/zimmer/issues/241), and
 [Deleting an account keeps its history](/auth/harness/#deleting-an-account-keeps-its-history)). The
 cost is that the delete used to be the only thing that ever removed a snapshot:
-`claude_account_quota_snapshots` has no prune job, for live accounts either. A detached reading is
-therefore permanent unless `claude_accounts:clear_all` takes it, and nothing reads it — the rate
-metric skips detached rows on purpose, and `/inference` only ever looks up snapshots by live account id.
+`claude_account_quota_snapshots` has no prune job, for live accounts either. Keeping it is intended:
+it is the [quota history](/extend/rest-api/#quota-history), along with `claude_account_quota_misses`,
+which is kept and detached the same way. No job removes either;
+`claude_accounts:clear_all` does, and a snapshot can be deleted by hand in `/supervisor`.
 
-Small in practice: snapshots are written on rotation, on a `/inference` view, and by the reset checker,
-so the table grows at operator pace rather than at session pace. The honest fix is a retention job
-for the whole table, not a carve-out for orphans — deleting exactly the rows this change exists to
-preserve would undo it.
+The history names accounts by number and never by email, and a detached row has no number left. So the
+rows of every deleted account come back with `account_id: null` and cannot be told apart there. The
+email each row keeps is readable in `/supervisor`.
+
+The tables grow by 96 rows a day per Claude account, about 35,000 a year. That costs
+disk and not speed: the latest-reading query the spot gate runs reads one row per account, and the
+history reads are bounded by their time range.
 
 Login attempts are the opposite shape and worth not confusing with this: `CleanupRuntimeLoginAttemptsJob`
 hard-deletes every terminal attempt after a day, detached or not, so that history outlives its
@@ -8392,37 +8395,19 @@ and resume.
 
 ---
 
-## The spot gate decides on a reading up to 15 minutes old — 75 for a spare
+## The spot gate decides on a reading up to 15 minutes old
 
 The gate compares each window's utilization against its target, and that utilization is the average of
 the last `ClaudeAccountQuotaSnapshot` on file for every account in the pool. `ClaudeUsageSamplerJob`
-refreshes the serving account every 15 minutes, and each tick also re-reads up to two other accounts
-whose newest reading has aged past an hour — so a spare's contribution is at most 75 minutes old,
-against a serving account's 15. Between samples the gate is deciding on numbers that may already have
-moved, in either direction.
+reads every account every 15 minutes. Between samples the gate is deciding on numbers that may already
+have moved, in either direction.
 
-That 75 minutes is a steady-state bound, and three things sit outside it.
-
-An account in **`needs_reauth`** is never probed at all: Zimmer cannot authenticate as it, so its last
-reading stands until a human re-authenticates — and it is still averaged into the pool, because its
-window is really draining while it waits. The same goes for an account whose token has expired with no
-refresh token.
-
-A **pool larger than eleven accounts** — the serving one plus ten spares — cannot keep every spare
-inside the bound, because a spare re-probed every five ticks at two probes a tick is ten spares' worth
-of budget. Past that size the guarantee degrades toward round-robin: staleness grows with the pool
-instead of probes bursting in one tick. **The tick after a gap** behaves the same way: a deploy, a
-queue backlog or several accounts added at once leaves every spare stale simultaneously, and the sweep
-drains them a budget at a time rather than all at once.
-
-And a spare whose probe keeps **failing** writes no reading, so it stays eligible and is retried each
-tick — that is deliberate, since an account whose token starts working again has no other way back
-into the average. It means the honest per-day ceiling on this job is the per-tick budget (one serving
-probe plus at most four spare attempts, so 480/day) rather than the `96 + 24(N-1)` a pool of N costs
-while its probes answer.
-
-Both bounds are knobs, set as deploy environment rather than on the box:
-`CLAUDE_SPARE_SAMPLE_MAX_STALENESS_MINUTES` and `CLAUDE_SPARE_SAMPLE_MAX_PROBES_PER_TICK`.
+An account that cannot be read keeps its last reading in the average for as long as that lasts. That is
+an account in **`needs_reauth`**, whose window is really draining while it waits for a person to
+re-authenticate it, one whose token has expired with no refresh token, and one whose probe keeps
+**failing**. The gate does not say how old those readings are. The
+[quota history](/extend/rest-api/#quota-history) does: it has a `missed` row with the reason for every
+interval that got no reading.
 
 Two consequences worth knowing:
 
