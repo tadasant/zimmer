@@ -1566,6 +1566,20 @@ Promotion is gated on `refs/heads/main`. A dispatch from any other ref builds an
 stops, leaving the shared tags alone — which is what makes the workflow safe to exercise from a
 feature branch, and a base image built from unreviewed code is worse than a stale one.
 
+### A PR that touches the images builds them
+
+When a PR changes what the images are built from, `image_builds` in `ci.yml` builds the base image, then the
+app image on top of it, and starts the tools sessions depend on inside the result. It publishes nothing,
+and `all-checks-pass` waits for it. Such a PR's CI takes several minutes longer.
+
+Without it, a change that only fails when both images are built is found on `main`, and no release can
+be published until it is fixed.
+
+`.github/scripts/image-inputs-changed.sh` holds the list of files that count: both Dockerfiles, everything
+`Dockerfile.base` copies (so `Gemfile.lock` and `mcp.json` too), and the scripts `Dockerfile` runs.
+`test/config/image_build_check_test.rb` fails when a new one is missing. The app image also copies the rest of the
+repository, and a change there can still break its build on `main`, for example in `assets:precompile`.
+
 ### The docs never ship in the image
 
 This documentation site is single-source. The only copy that exists is `docs/` in the repository,
@@ -1604,9 +1618,9 @@ fails every attempt and still exits 2, saying how many it took.
 | `image_excludes_docs` in `ci.yml` | the real build context, via `Dockerfile.docs-audit` (busybox + `COPY . /ctx`) | on every PR, before merge |
 
 The second is a proxy for the first, and a tight one: `COPY` can only read from the build context, so
-docs absent from the context cannot reach the image. It exists because PR CI does not build the app
-image — pulling the multi-GB `zimmer-base` for a one-line assertion is not worth
-it — and catching the regression after merge is worse than catching it for a few megabytes of
+docs absent from the context cannot reach the image. It exists because PR CI builds the app image only
+[for a change to what the images are built from](#a-pr-that-touches-the-images-builds-them) — doing it on
+every PR for a one-line assertion is not worth it — and catching the regression after merge is worse than catching it for a few megabytes of
 busybox. The gap between them (an `ADD` from a URL, a `COPY --from` an outside image, a `RUN` that
 fetches the docs over the network) is what the `Dockerfile`-side assertion is there to close.
 
@@ -1866,7 +1880,7 @@ means for a job.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
+| `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `image_builds` (see [A PR that touches the images builds them](#a-pr-that-touches-the-images-builds-them)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
 | `pr-auto-close.yml` | push to main + schedule + manual | Zimmer does not accept pull requests: this comments on and closes open PRs from outsiders, pointing them at the issue tracker. See [Outside pull requests are closed](#outside-pull-requests-are-closed) |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
 | `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |

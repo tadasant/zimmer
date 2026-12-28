@@ -2,9 +2,9 @@
 
 require "test_helper"
 
-# No pull request builds the base image, and the release that does finds a wrong file owner
-# only when the app image is built on top of it (scripts/assert-path-closed.sh), after which
-# no image can be published.
+# A wrong file owner in the base image shows only when the app image is built on top of it
+# (scripts/assert-path-closed.sh). CI does that for a PR that touches Dockerfile.base, in
+# several minutes; this says why in one second.
 class DockerfileBaseArchivesTest < ActiveSupport::TestCase
   test "an archive unpacked as root does not keep the owner recorded in it" do
     user = "root"
