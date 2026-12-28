@@ -65,8 +65,8 @@ Which CLI actually runs: `claude_code`, `codex` or `pi`. Selected per session, d
 the agent root, then the global setting, then `claude_code`.
 
 The three behave differently in ways that leak. Claude and Pi accept a `--session-id` you
-generate; Codex mints its own. Claude reads `--mcp-config` and Pi reads a `.mcp.json` in the
-clone; Codex reads `~/.codex/config.toml`. Claude and Pi take `--append-system-prompt`; Codex
+generate; Codex mints its own. Claude and Pi take their MCP servers from a file named with
+`--mcp-config`; Codex reads `~/.codex/config.toml`. Claude and Pi take `--append-system-prompt`; Codex
 requires you to write into `AGENTS.md`. And Pi arrives with no MCP, hooks or plugins of its own
 — all three are supplied by pinned Pi extensions.
 

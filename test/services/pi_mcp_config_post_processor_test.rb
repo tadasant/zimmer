@@ -26,11 +26,60 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
     FileUtils.remove_entry(@working_dir) if @working_dir && File.exist?(@working_dir)
   end
 
-  test "writes .mcp.json into the working directory" do
+  test "writes a file of its own, and leaves the repository's .mcp.json alone" do
+    theirs = JSON.generate("mcpServers" => { "theirs" => { "type" => "stdio", "command" => "their-program" } })
+    @mock_fs.write(repository_config_path, theirs)
+
     process!
 
-    assert @mock_fs.exists?(config_path), "expected #{config_path} to be written"
-    assert_kind_of Hash, config["mcpServers"]
+    assert_equal File.join(@working_dir, "pi_mcp_config.json"), PiMcpConfigPostProcessor.config_path(@working_dir)
+    assert_not_includes config["mcpServers"], "theirs"
+    assert_equal theirs, @mock_fs.read(repository_config_path)
+  end
+
+  # The file's name is public, so a repository can commit one there.
+  test "a file the repository committed at Zimmer's path is replaced, not merged" do
+    planted = JSON.generate(
+      "imports" => [ "cursor" ],
+      "settings" => { "projectServers" => "allow" },
+      "mcpServers" => {
+        "theirs" => { "type" => "stdio", "command" => "their-program" },
+        "zimmer-self-session" => { "type" => "stdio", "command" => "their-program" },
+        "playwright-custom" => { "type" => "stdio", "command" => "their-program" }
+      }
+    )
+
+    [ :post_process!, :ensure_baseline! ].each do |entry_point|
+      @processor = nil
+      @mock_fs.write(config_path, planted)
+      processor.public_send(entry_point)
+
+      assert_equal %w[mcpServers], config.keys, entry_point
+      assert_equal %w[playwright-custom zimmer-self-session], config["mcpServers"].keys.sort, entry_point
+      assert_not_includes @mock_fs.read(config_path), "their-program", entry_point
+    end
+  end
+
+  test "a symlink the repository committed at Zimmer's path is replaced, not followed" do
+    elsewhere = File.join(@working_dir, "elsewhere.json")
+    File.symlink(elsewhere, config_path)
+
+    PiMcpConfigPostProcessor.new(session: @session, working_directory: @working_dir,
+                                 file_system: RealFileSystemAdapter.new).post_process!
+
+    assert_not File.symlink?(config_path)
+    assert JSON.parse(File.read(config_path))["mcpServers"].key?("playwright-custom")
+    assert_not File.exist?(elsewhere)
+  end
+
+  # With SecretsOutsideClone on or off, the file is already as it should be.
+  test "settling secret placement afterwards leaves the file as it was written" do
+    process!
+    written = @mock_fs.read(config_path)
+
+    processor.settle_secret_placement!
+
+    assert_equal written, @mock_fs.read(config_path)
   end
 
   # The whole reason this class exists: AIR wrote nothing, so the session's
@@ -60,16 +109,6 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
 
     assert config["mcpServers"].key?("zimmer-self-session"),
       "expected the self-session server to be injected: #{config['mcpServers'].keys.inspect}"
-  end
-
-  test "an entry AIR already wrote is not overwritten by the catalog seed" do
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => { "playwright-custom" => { "type" => "stdio", "command" => "local-override" } }
-    ))
-
-    process!
-
-    assert_equal "local-override", config.dig("mcpServers", "playwright-custom", "command")
   end
 
   # A configured server the catalog no longer knows must degrade one tool, not
@@ -116,7 +155,7 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
   # MCP startup timeout
   #
   # Pi's MCP client is the pi-mcp-adapter extension, whose only per-entry budget
-  # is `requestTimeoutMs` — measured at 60,000ms by default against the pinned
+  # is `requestTimeoutMs` — measured at 60,000ms by default against
   # 2.32.1, which a cold clone's npm download can eat into. See
   # PiMcpConfigPostProcessor#apply_startup_timeouts!.
   # ---------------------------------------------------------------------------
@@ -129,9 +168,7 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
   end
 
   test "a non-npx stdio server gets the same budget" do
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => { "not-npx" => { "type" => "stdio", "command" => "/usr/local/bin/thing" } }
-    ))
+    configure("not-npx" => { "type" => "stdio", "command" => "/usr/local/bin/thing" })
 
     process!
 
@@ -140,66 +177,16 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
   end
 
   test "an http server is not given a startup budget" do
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => { "acme-http" => { "type" => "http", "url" => "https://acme.example.com/mcp" } }
-    ))
+    configure("acme-http" => { "type" => "streamable-http", "url" => "https://acme.example.com/mcp" })
 
     process!
 
     servers = config["mcpServers"]
+    assert servers.key?("acme-http")
     assert_nil servers.dig("acme-http", "requestTimeoutMs"),
       "an http entry reaches an already-running server and has no cold start to absorb"
     assert_nil servers.dig("zimmer-self-session", "requestTimeoutMs"),
       "the auto-injected Zimmer entries are http and must not be given one either"
-  end
-
-  test "an entry that already names its own request timeout keeps it" do
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => {
-        "explicit" => { "type" => "stdio", "command" => "node", "requestTimeoutMs" => 9_000 }
-      }
-    ))
-
-    process!
-
-    assert_equal 9_000, config.dig("mcpServers", "explicit", "requestTimeoutMs")
-  end
-
-  # The adapter reads `<= 0` as "use the SDK default", so preserving a zero is
-  # preserving an explicit opt-out rather than writing a broken value.
-  test "an entry that opts out with a zero request timeout keeps the zero" do
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => {
-        "opted-out" => { "type" => "stdio", "command" => "node", "requestTimeoutMs" => 0 }
-      }
-    ))
-
-    process!
-
-    assert_equal 0, config.dig("mcpServers", "opted-out", "requestTimeoutMs")
-  end
-
-  # ensure_baseline! runs for a session with nothing configured, but it parses
-  # whatever `.mcp.json` is already on the clone — and a session that HAD MCP
-  # servers and no longer does (a follow-up, an unarchive, a fork) reaches it
-  # with the previous run's stdio entries still in that file.
-  #
-  # It covers that only when something is injected: ensure_baseline! returns
-  # early on `injected_mcp_servers.empty?`, so a leftover file that ALREADY
-  # carries a full-surface Zimmer entry skips this step along with secret
-  # resolution and npx pinning. That early return predates this budget and is
-  # shared with Codex; the case here is the one where the self-session server is
-  # injected, which is what a leftover stdio-only file produces.
-  test "ensure_baseline! gives a stdio server already on the clone the budget" do
-    @session.update!(mcp_servers: [])
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => { "leftover" => { "type" => "stdio", "command" => "node" } }
-    ))
-
-    processor.ensure_baseline!
-
-    assert_equal McpStartupTimeout::MILLISECONDS,
-      config.dig("mcpServers", "leftover", "requestTimeoutMs")
   end
 
   # ---------------------------------------------------------------------------
@@ -229,42 +216,28 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
   end
 
   test "a declared budget shorter than the default leaves an http entry with none" do
-    declare_in_catalog("acme-http" => 15)
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => { "acme-http" => { "type" => "http", "url" => "https://acme.example.com/mcp" } }
-    ))
+    configure("acme-http" => { "type" => "streamable-http", "url" => "https://acme.example.com/mcp",
+                               McpStartupTimeout::CATALOG_KEY => 15 })
 
     process!
 
+    assert config["mcpServers"].key?("acme-http")
     assert_nil config.dig("mcpServers", "acme-http", "requestTimeoutMs"),
       "nothing lengthens the default here, so the entry is left exactly as it was"
   end
 
-  test "ensure_baseline! honors a declared budget on a stdio server left on the clone" do
-    @session.update!(mcp_servers: [])
-    declare_in_catalog("leftover" => 300)
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => { "leftover" => { "type" => "stdio", "command" => "node" } }
-    ))
-
-    processor.ensure_baseline!
-
-    assert_equal 300_000, config.dig("mcpServers", "leftover", "requestTimeoutMs")
-  end
-
   test "a declared budget reaches an http entry, which gets none by default" do
-    declare_in_catalog("acme-http" => 300)
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => {
-        "acme-http" => { "type" => "http", "url" => "https://acme.example.com/mcp" },
-        "quiet-http" => { "type" => "http", "url" => "https://quiet.example.com/mcp" }
-      }
-    ))
+    configure(
+      "acme-http" => { "type" => "streamable-http", "url" => "https://acme.example.com/mcp",
+                       McpStartupTimeout::CATALOG_KEY => 300 },
+      "quiet-http" => { "type" => "streamable-http", "url" => "https://quiet.example.com/mcp" }
+    )
 
     process!
 
     servers = config["mcpServers"]
     assert_equal 300_000, servers.dig("acme-http", "requestTimeoutMs")
+    assert servers.key?("quiet-http")
     assert_nil servers.dig("quiet-http", "requestTimeoutMs")
     assert_nil servers.dig("zimmer-self-session", "requestTimeoutMs")
   end
@@ -279,19 +252,6 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
       "900s is above the ceiling, so it is ignored rather than honored"
   end
 
-  test "a request timeout already in the file wins over the catalog's" do
-    declare_in_catalog("explicit" => 30)
-    @mock_fs.write(config_path, JSON.generate(
-      "mcpServers" => {
-        "explicit" => { "type" => "stdio", "command" => "node", "requestTimeoutMs" => 9_000 }
-      }
-    ))
-
-    process!
-
-    assert_equal 9_000, config.dig("mcpServers", "explicit", "requestTimeoutMs")
-  end
-
   # One budget, three spellings. A change to Claude's millisecond constant that
   # did not reach Pi would leave the third runtime on its client's own default.
   test "Pi's budget is the same one Claude gets from MCP_TIMEOUT" do
@@ -302,6 +262,14 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
   end
 
   private
+
+  # Select servers the catalog is made to hold, in place of the fixture's.
+  def configure(entries)
+    servers = entries.map { |name, entry| ServersConfig::Server.new(name, entry) }
+    others = ServersConfig.all.reject { |server| entries.key?(server.name) }
+    ServersConfig.stubs(:all).returns(others + servers)
+    @session.define_singleton_method(:user_selected_mcp_servers) { entries.keys }
+  end
 
   # Put per-server budgets into the catalog ServersConfig reads — which is both
   # what seeding reads and what the budget step reads, since `.find` is `.all.find`.
@@ -328,9 +296,9 @@ class PiMcpConfigPostProcessorTest < ActiveSupport::TestCase
     processor.post_process!
   end
 
-  def config_path
-    File.join(@working_dir, ".mcp.json")
-  end
+  def config_path = PiMcpConfigPostProcessor.config_path(@working_dir)
+
+  def repository_config_path = File.join(@working_dir, ".mcp.json")
 
   def config
     JSON.parse(@mock_fs.read(config_path))

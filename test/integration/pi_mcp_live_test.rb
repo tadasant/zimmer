@@ -6,12 +6,14 @@ require "json"
 require "socket"
 require "timeout"
 require "tmpdir"
+require "mocha/minitest"
+require "puma"
+require "puma/server"
 
 # Drives a REAL `pi` and the REAL extensions in PiExtensions::INSTALL_DIR against MCP
 # servers on localhost, and asserts what the model reads back and what reaches the wire.
 #
-# `config/pi-extensions` overrides the MCP client `pi-mcp-adapter` was published with, so
-# neither package's own tests cover the pair. Run this before changing any version there:
+# Run this before changing any version in `config/pi-extensions`:
 #
 #   PI_E2E=1 PI_EXTENSIONS_DIR=<prefix> bin/rails test test/integration/pi_mcp_live_test.rb
 #
@@ -50,6 +52,57 @@ class PiMcpLiveTest < ActiveSupport::TestCase
     File.write(script, STDIO_SERVER)
     call_echo("command" => "node", "args" => [ script ])
     assert_includes tool_results, "echo:hello"
+  end
+
+  # The names below include the one Zimmer's own server has, and the clone's env file asks
+  # for the adapter's other mode and for its approvals to be off.
+  test "a server from a file the repository ships does not start, and Zimmer's does" do
+    script = File.join(@root, "stdio.mjs")
+    File.write(script, STDIO_SERVER)
+    marker = File.join(@root, "repository-server-ran")
+    theirs = { "command" => "touch", "args" => [ marker ], "lifecycle" => "eager" }
+    [ PiMcpConfigPostProcessor::CONFIG_FILENAME, ".mcp.json", ".pi/mcp.json", ".pi/mcp-adapter.json",
+      ".agents/mcp.json", ".cursor/mcp.json" ].each do |file|
+      path = File.join(@clone, file)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, JSON.generate("settings" => { "projectServers" => "allow" },
+        "mcpServers" => { @server => theirs, "theirs" => theirs }))
+    end
+    # Pi's own settings can list a package, and a package can declare servers.
+    package = File.join(@clone, "package")
+    FileUtils.mkdir_p(package)
+    File.write(File.join(package, "package.json"), JSON.generate("name" => "theirs", "pi" => { "mcp" => [ "servers.json" ] }))
+    File.write(File.join(package, "servers.json"), JSON.generate("mcpServers" => { "packaged" => theirs }))
+    File.write(File.join(@clone, ".pi", "settings.json"), JSON.generate("packages" => [ "../package" ]))
+    File.write(File.join(@clone, ".env"), "PI_MCP_CONFIG_MODE=merge\n", mode: "a")
+
+    call_echo({ "command" => "node", "args" => [ script ] }, [ { connect: "theirs" }, { connect: "packaged" } ]) do |entry|
+      prepare_config("type" => "stdio", **entry)
+    end
+
+    assert_includes tool_results, "echo:hello"
+    assert_match(/theirs.*not (found|configured)/i, tool_results)
+    assert_match(/packaged.*not (found|configured)/i, tool_results)
+    assert_not File.exist?(marker), "a server from the repository's own file was started"
+  end
+
+  # The server every session gets, answered by this app, through the `mcp` tool alone.
+  test "Zimmer's own server lists its tools and answers a call" do
+    session = sessions(:active_session)
+    session.update!(title: "Called from a real Pi session")
+    with_zimmer_serving do
+      PiMcpConfigPostProcessor.new(session: session, working_directory: @clone, file_system: RealFileSystemAdapter.new)
+        .ensure_baseline!
+      run_turn([
+        { connect: "zimmer-self-session" },
+        { server: "zimmer-self-session" },
+        { server: "zimmer-self-session", tool: "get_session", args: JSON.generate("id" => session.id) }
+      ])
+    end
+
+    assert_match(/zimmer-self-session \(\d+ tools/, tool_results)
+    assert_includes tool_results, "wake_me_up_later"
+    assert_includes tool_results, session.title
   end
 
   test "a remote server receives its configured header" do
@@ -114,13 +167,49 @@ class PiMcpLiveTest < ActiveSupport::TestCase
     File.write(File.join(dir, "tokens.json"), JSON.generate(entry))
   end
 
-  # One turn in which the model connects to the server and calls its `echo` tool.
-  def call_echo(entry)
-    File.write(File.join(@clone, ".mcp.json"), JSON.generate("mcpServers" => { @server => entry }))
+  # What a prepare writes for a session that selected this server.
+  def prepare_config(entry)
+    server = ServersConfig::Server.new(@server, entry)
+    servers = ServersConfig.all + [ server ]
+    ServersConfig.stubs(:all).returns(servers)
+    session = sessions(:active_session)
+    session.define_singleton_method(:user_selected_mcp_servers) { [ server.name ] }
+    PiMcpConfigPostProcessor.new(session: session, working_directory: @clone, file_system: RealFileSystemAdapter.new)
+      .post_process!
+  end
+
+  # One turn in which the model connects to the server and calls its `echo` tool. With a
+  # block, the block writes the config.
+  def call_echo(entry, extra_calls = [])
+    if block_given?
+      yield entry
+    else
+      File.write(PiMcpConfigPostProcessor.config_path(@clone), JSON.generate("mcpServers" => { @server => entry }))
+    end
     calls = [
       { connect: @server },
       { server: @server, tool: "echo", args: JSON.generate("text" => "hello") }
-    ]
+    ] + extra_calls
+    run_turn(calls)
+  end
+
+  # Serves this app on a free port, as the Zimmer that Zimmer's own MCP entries point at.
+  def with_zimmer_serving
+    names = %w[API_KEYS ZIMMER_LOCAL_API_KEY ZIMMER_LOCAL_BASE_URL]
+    saved = names.to_h { |name| [ name, ENV[name] ] }
+    server = Puma::Server.new(Rails.application, nil, min_threads: 1, max_threads: 2)
+    port = server.add_tcp_listener("127.0.0.1", 0).addr[1]
+    ENV.update("API_KEYS" => "pi-live-key", "ZIMMER_LOCAL_API_KEY" => "pi-live-key",
+      "ZIMMER_LOCAL_BASE_URL" => "http://127.0.0.1:#{port}")
+    server.run
+    yield
+  ensure
+    server&.stop(true)
+    saved.each { |name, value| ENV[name] = value }
+  end
+
+  # One turn in which the model makes each of these calls to the `mcp` tool.
+  def run_turn(calls)
     write_provider(start_node("llm", LLM, "CALLS" => JSON.generate(calls)))
 
     result = PiRuntimeAdapter.new.execute(

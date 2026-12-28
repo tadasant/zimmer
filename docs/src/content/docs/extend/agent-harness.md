@@ -84,7 +84,7 @@ convention:
   further argument that `pi-mcp-adapter` "routes every server through one `mcp`
   proxy tool, so a transcript shows `mcp` being called and never names the server
   behind it". **That was true of an older adapter and is not true of the pinned
-  one.** 2.32.1 registers a namespace-proxy tool *per server*, `mcp__<server>`
+  one.** 7.0.1 registers a namespace-proxy tool *per server*, `mcp__<server>`
   (`namespaceProxyName`), and the bare `mcp` proxy takes the server verbatim in
   its `connect` argument. `PiMcpStatusDetector` mines both. Until it did, every
   Pi session's servers read `pending` forever while they were connected and
@@ -388,9 +388,11 @@ tool call.
 
 **MCP, hooks and plugins arrive as Pi extensions.** `PiExtensions` is the
 registry, and `PiRuntimeAdapter` passes each entrypoint with `pi -e <path>` from
-`/opt/pi-extensions`. `pi-mcp-adapter` reads the same `.mcp.json` Claude Code
-does — that file is a cross-vendor convention, not a Claude private format, which
-is why the JSON format hooks live in the shared `McpJsonConfigFormat` module.
+`/opt/pi-extensions`. `pi-mcp-adapter` reads the same format as Claude Code's
+`.mcp.json` — a cross-vendor convention, not a Claude private format, which is why
+the JSON format hooks live in the shared `McpJsonConfigFormat` module. It reads it
+from `pi_mcp_config.json`, a file only Zimmer writes, and from [nowhere
+else](/sessions/runtimes/#a-pi-session-starts-only-the-mcp-servers-zimmer-gives-it).
 `@tadasant/pi-hooks` runs AIR hooks and `@tadasant/pi-plugins` resolves AIR
 plugins; both are configured by the files `PiAirBridge` generates, described next.
 The adapter is also where Pi's MCP startup budget lives — it has no env-var
@@ -449,10 +451,9 @@ Three decisions in that generation are worth knowing:
 - **A plugin's skills and MCP servers are left to their real owners.** The
   generated plugin entries carry `skills: []` and `mcp_servers: []`, because
   `air prepare pi` already installs plugin skills into `.pi/skills/` and
-  `PiMcpConfigPostProcessor` already writes plugin-bundled servers into
-  `.mcp.json` with secret resolution and retargeting. `pi-mcp-adapter` merges both
-  its config files by name, so letting the extension write its own copy would
-  start a second copy of every plugin server.
+  `PiMcpConfigPostProcessor` already writes plugin-bundled servers into the one
+  config `pi-mcp-adapter` reads, with secret resolution and retargeting. A copy the
+  extension wrote would be ignored.
 
 Only the hooks the session named directly go in the pi-hooks index; anything a
 selected plugin bundles is subtracted, because `pi-plugins` dispatches those

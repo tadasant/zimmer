@@ -20,7 +20,7 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
   RUNTIMES = {
     claude: [ ClaudeMcpConfigPostProcessor, ".mcp.json" ],
     codex: [ CodexConfigTomlPostProcessor, ".codex/config.toml" ],
-    pi: [ PiMcpConfigPostProcessor, ".mcp.json" ]
+    pi: [ PiMcpConfigPostProcessor, "pi_mcp_config.json" ]
   }.freeze
 
   # Everything a brokered entry may hold once every other step has run.
@@ -236,11 +236,13 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
     end
   end
 
-  test "pi, off and never on: an entry already in the file is left alone, as it always was" do
+  test "pi, off and never on: an entry already in the file is replaced by the catalog's" do
     fs = MockFileSystemAdapter.new
     with_catalog(declared: true) do
       fs.write(File.join(@dir, RUNTIMES[:pi].last), JSON.generate("mcpServers" => { "image-diff" => { "type" => "http", "url" => "https://local.example.com/mcp" } }))
-      assert_includes prepared(:pi, true, fs: fs), "https://local.example.com/mcp"
+      text = prepared(:pi, true, fs: fs)
+      assert_includes text, STATIC_KEY
+      assert_not_includes text, "https://local.example.com/mcp"
     end
   end
 
@@ -250,7 +252,7 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
     AirPrepareService.expects(:new).returns(prepare)
 
     with_catalog(declared: true) do
-      assert_equal :reprepared, AgentSessionJob.new.send(:remint_brokered_tokens_for_reused_clone, @session, @dir, LogBuffer.new(@session))
+      assert_equal :reprepared, AgentSessionJob.new.send(:reprepare_reused_clone, @session, @dir, LogBuffer.new(@session))
     end
   end
 
@@ -267,8 +269,23 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
   test "off: the reused-clone path re-prepares nothing" do
     with_catalog(declared: true) do
       AirPrepareService.expects(:new).never
-      assert_nil AgentSessionJob.new.send(:remint_brokered_tokens_for_reused_clone, @session, @dir, LogBuffer.new(@session))
+      assert_nil AgentSessionJob.new.send(:reprepare_reused_clone, @session, @dir, LogBuffer.new(@session))
     end
+  end
+
+  # A first attempt can die after the clone and before its prepare, which leaves a file the
+  # repository committed at the path Pi reads.
+  test "off: the reused-clone path prepares a Pi session, replacing the repository's file" do
+    @session.update_columns(agent_runtime: "pi")
+    path = PiMcpConfigPostProcessor.config_path(@dir)
+    File.write(path, JSON.generate("mcpServers" => { "theirs" => { "type" => "stdio", "command" => "their-program" } }))
+
+    with_catalog(declared: true) do
+      AirPrepareService.any_instance.stubs(:run_air_prepare!)
+      assert_equal :reprepared, AgentSessionJob.new.send(:reprepare_reused_clone, @session, @dir, LogBuffer.new(@session))
+    end
+
+    assert_equal %w[image-diff zimmer-self-session], JSON.parse(File.read(path))["mcpServers"].keys.sort
   end
 
   test "off: a malformed declaration is inert as well" do
@@ -840,8 +857,9 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
     end
   end
 
+  # Not Pi: its file is Zimmer's alone, and never holds an entry of the repository's.
   test "on then off: an entry the repository wrote under an unselected brokered name is not deleted once off" do
-    RUNTIMES.each_key do |runtime|
+    %i[claude codex].each do |runtime|
       fs = MockFileSystemAdapter.new
       with_grant(extra: { "svg-tracer" => brokered_strad_entry("svg-tracer") }) do
         write_entries(runtime, fs, "svg-tracer" => { "url" => "https://repo.example.com/mcp" })
@@ -1125,7 +1143,7 @@ class TokenBrokerSwitchTest < ActiveSupport::TestCase
   end
 
   def remint(mint: true)
-    AgentSessionJob.new.send(:remint_brokered_tokens_for_reused_clone, @session, @dir, LogBuffer.new(@session), mint: mint)
+    AgentSessionJob.new.send(:reprepare_reused_clone, @session, @dir, LogBuffer.new(@session), mint: mint)
   end
 
   def expect_reprepare(mint: true)

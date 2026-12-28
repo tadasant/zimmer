@@ -4,10 +4,10 @@
 #
 # `.mcp.json` — a JSON object with an `mcpServers` map — is not Claude Code's
 # private format. It is the de-facto cross-vendor convention, and the Pi MCP
-# adapter reads exactly the same file from exactly the same place (its own README
-# calls `.mcp.json` the "preferred project config"). Two runtimes needing byte-
-# identical parse/serialize behavior is what this module is for: the hooks live
-# here once, and each processor supplies only what is genuinely its own.
+# adapter reads the same format. Two runtimes needing byte-identical
+# parse/serialize behavior is what this module is for: the hooks live here once,
+# and each processor supplies only what is genuinely its own. Pi's includes the
+# path, because its config is a file only Zimmer writes.
 #
 # What is NOT here is the interesting part of either processor — Claude's is the
 # whole of its behavior, while Pi additionally has to SEED the file, because

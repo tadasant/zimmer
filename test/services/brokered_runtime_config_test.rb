@@ -155,7 +155,7 @@ class BrokeredRuntimeConfigTest < ActiveSupport::TestCase
     assert_equal "STRAD_API_KEY", toml_servers.dig("granola", "bearer_token_env_var")
   end
 
-  # --- Pi (.mcp.json seeded from the catalog) ------------------------------
+  # --- Pi (its own file, seeded from the catalog) ------------------------------
 
   test "pi: with no entry opted in, the seeded entry keeps the static header" do
     @session.update_columns(agent_runtime: "pi")
@@ -163,7 +163,7 @@ class BrokeredRuntimeConfigTest < ActiveSupport::TestCase
 
     pi_processor(mint: true).post_process!
 
-    assert_equal "Bearer #{STATIC_KEY}", json_servers.dig("image-diff", "headers", "Authorization")
+    assert_equal "Bearer #{STATIC_KEY}", pi_servers.dig("image-diff", "headers", "Authorization")
   end
 
   test "pi: a brokered entry seeded from the catalog carries the child token" do
@@ -175,8 +175,8 @@ class BrokeredRuntimeConfigTest < ActiveSupport::TestCase
       pi_processor(mint: true).post_process!
     end
 
-    assert_equal "Bearer #{McpBrokeredToken.sole.token}", json_servers.dig("image-diff", "headers", "Authorization")
-    assert_equal "Bearer #{STATIC_KEY}", json_servers.dig("granola", "headers", "Authorization")
+    assert_equal "Bearer #{McpBrokeredToken.sole.token}", pi_servers.dig("image-diff", "headers", "Authorization")
+    assert_equal "Bearer #{STATIC_KEY}", pi_servers.dig("granola", "headers", "Authorization")
   end
 
   # --- what else stops reaching a session -------------------------------
@@ -225,6 +225,7 @@ class BrokeredRuntimeConfigTest < ActiveSupport::TestCase
   end
 
   def json_path = File.join(@working_dir, ".mcp.json")
+  def pi_servers = JSON.parse(@mock_fs.read(PiMcpConfigPostProcessor.config_path(@working_dir)))["mcpServers"]
   def toml_path = File.join(@working_dir, ".codex", "config.toml")
 
   def write_json_config(servers) = @mock_fs.write(json_path, JSON.pretty_generate("mcpServers" => servers))

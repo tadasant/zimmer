@@ -11,7 +11,7 @@
 #
 # On, nothing under the working folder holds a resolved secret:
 #
-# - **Claude Code and Pi** get a `.mcp.json` whose credentials are `${ZIMMER_MCP_*}`
+# - **Claude Code and Pi** get a config whose credentials are `${ZIMMER_MCP_*}`
 #   placeholders. Both runtimes expand `${VAR}` in `headers`, `env`, `args` and
 #   `url` from their own process environment, which is where the values go.
 # - **Codex** cannot expand placeholders, so its `.codex/config.toml` names

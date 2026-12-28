@@ -106,10 +106,9 @@ class PiAirBridgeTest < ActiveSupport::TestCase
     assert PluginsConfig.find(PLUGIN).skills.any?, "fixture must bundle a skill to make this real"
   end
 
-  # PiMcpConfigPostProcessor writes every plugin-bundled server into .mcp.json
-  # with secret resolution and retargeting. pi-mcp-adapter merges both files by
-  # name, so letting the extension write its own copy under the qualified name
-  # would start a second copy of every plugin server.
+  # PiMcpConfigPostProcessor writes every plugin-bundled server into the one config
+  # pi-mcp-adapter reads, with secret resolution and retargeting. A copy the
+  # extension wrote would be ignored.
   test "plugin MCP servers are left to the MCP post-processor" do
     plugin_id = "screenshots-videos"
     @session.update!(catalog_plugins: [ plugin_id ])

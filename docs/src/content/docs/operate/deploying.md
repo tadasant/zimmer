@@ -1915,14 +1915,13 @@ ecosystem and directory.
 package pins the vulnerable version, the security-update job fails with `security_update_not_possible`
 and [pages #alerts](#ci-failure-alerts). Bumping the parent fixes it when a release allows the
 patched version. When none does, add an `overrides` entry to that directory's `package.json` and
-prove the build is unchanged. Four are in place:
+prove the build is unchanged. Three are in place:
 
 | Directory | Override | Pinned by | Proof it is safe |
 | --- | --- | --- | --- |
 | `/` | `postcss-selector-parser` `^6.1.5` | `@tailwindcss/typography`, which pins `6.0.10` even at its latest release | `app/assets/builds/tailwind.css` is byte-identical with and without it |
 | `docs/` | `css-select` `^7.0.0`, which brings in `domutils` 4 | `svgo@4` (under `astro`), which wants `^6`, and `css-select` 6 wants `domutils` 3 | `astro check && astro build` output is byte-identical, and `svgo`'s own plugin fixtures all pass on `css-select` 7 |
 | `docs/` | `css-what` `^8.1.0` | `svgo@4` directly, which wants `^7` | same as the row above, since `css-select` 7 asks for `css-what` 8 itself |
-| `config/pi-extensions/` | `@modelcontextprotocol/client` and `core` `2.3.1` | `pi-mcp-adapter`, which pins `2.0.0` exactly. Releases up to 5.1.0 stay on a vulnerable client, so the parent fix is three majors away | `test/integration/pi_mcp_live_test.rb` passes against it, and shows the credential the old client sent to another origin staying put. The adapter's own auth-start probe still follows redirects |
 
 **Override the package that asks for the vulnerable version when a newer major of it accepts the
 patched one.** The `domutils` advisories are patched through `css-select`, not through `domutils`.

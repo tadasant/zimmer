@@ -136,7 +136,7 @@ module RuntimeRegistry
   # skills-only. Two bundle slots follow directly from that:
   #
   #   * `config_post_processor_class` is PiMcpConfigPostProcessor, which SEEDS
-  #     `.mcp.json` from Zimmer's catalog rather than merely adjusting a file AIR
+  #     its config from Zimmer's catalog rather than merely adjusting a file AIR
   #     wrote — because for Pi, AIR writes none.
   #   * `mcp_status_detector_class` is PiMcpStatusDetector. Pi writes no
   #     per-server MCP log files, so the Claude log poller has nothing to read —

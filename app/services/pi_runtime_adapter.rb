@@ -10,7 +10,7 @@
 #
 #   pi -p --mode json --session-dir <dir> --session-id <uuid> \
 #      --model <provider/id> --append-system-prompt <file> \
-#      --approve -e <ext> ... -- [@<image> ...]   (prompt on stdin)
+#      --approve --mcp-config <file> -e <ext> ... -- [@<image> ...]   (prompt on stdin)
 #
 # - `-p/--print` is Pi's non-interactive mode: process the prompt and exit.
 # - `--mode json` streams session events as JSONL on stdout. Zimmer discards
@@ -29,9 +29,11 @@
 #   passes a FILE PATH: the orchestrator prompt is many kilobytes and putting it in
 #   argv risks E2BIG on a long prompt, which would fail the spawn outright.
 # - `--approve` trusts project-local files for the run. Zimmer writes `.pi/skills/`
-#   (via `air prepare pi`) and `.mcp.json` into the clone itself; without this flag
-#   Pi treats them as untrusted third-party content and, having no TTY in `-p` mode
-#   to ask about them, would silently ignore everything Zimmer just prepared.
+#   (via `air prepare pi`) into the clone itself; without this flag Pi treats them as
+#   untrusted third-party content and, having no TTY in `-p` mode to ask about them,
+#   would silently ignore everything Zimmer just prepared.
+# - `--mcp-config <file>` is a flag of the pi-mcp-adapter extension, not of Pi. It names
+#   the config PiMcpConfigPostProcessor wrote (see #apply_mcp_config_mode).
 # - `-e <path>` loads an extension file. Pi has no MCP, hooks, or plugins of its
 #   own; every one of those arrives as an extension (see PiExtensions). The hook
 #   and plugin extensions are configured through the environment rather than a
@@ -50,10 +52,10 @@
 #   CodexTranscriptSource needs a cwd-matching fallback to avoid reading another
 #   session's transcript. Pi sessions cannot collide, because the clone path is
 #   unique per session and the session directory lives inside it.
-# - MCP config: Pi reads `.mcp.json` from the working directory via the
-#   pi-mcp-adapter extension, so `mcp_config_path` IS meaningful here (unlike
-#   Codex, which ignores it) — but it is still not a CLI flag, because the
-#   adapter discovers the file by convention. PiMcpConfigPostProcessor writes it.
+# - MCP config: a file of Zimmer's own, named by flag, and the only one the
+#   pi-mcp-adapter extension reads. PiMcpConfigPostProcessor writes it, and says why
+#   it is not the clone's `.mcp.json`. `mcp_config_path` names that one, so it is
+#   ignored here.
 # - System prompt: delivered by flag, not by file convention. Codex has no
 #   `--append-system-prompt` and so must write AGENTS.md; Pi has the flag, so the
 #   prompt goes through a spawn-scoped file that Pi reads and Zimmer owns. Pi
@@ -109,9 +111,8 @@ class PiRuntimeAdapter
   # @param session_id [String] Zimmer session UUID — passed straight to Pi as
   #   `--session-id`, which creates the session with that exact id
   # @param working_dir [String] working directory for the process
-  # @param mcp_config_path [String, nil] accepted for contract symmetry. Pi's
-  #   MCP support comes from the pi-mcp-adapter extension, which discovers
-  #   `.mcp.json` in the working directory by convention rather than by flag.
+  # @param mcp_config_path [String, nil] accepted for contract symmetry, and unused:
+  #   Pi's config is always at PiMcpConfigPostProcessor.config_path.
   # @param images [Array<Hash>, nil] image hashes with a :path key
   # @param append_system_prompt [String, nil] staged to a file and passed with
   #   `--append-system-prompt`
@@ -222,6 +223,11 @@ class PiRuntimeAdapter
     cmd << "--session-dir" << PiTranscriptSource.session_directory(working_directory: working_dir)
     cmd << "--session-id" << session_id.to_s if session_id.present?
     cmd << "--model" << model if model.present?
+    # Before the `--`: the extension reads argv itself and stops there. Pi refuses the
+    # flag as unknown when the extension is not loaded.
+    if PiExtensions.mcp_adapter_installed?(file_system: @file_system)
+      cmd << "--mcp-config" << PiMcpConfigPostProcessor.config_path(working_dir)
+    end
 
     prompt_file = stage_system_prompt(working_dir, append_system_prompt)
     cmd << "--append-system-prompt" << prompt_file if prompt_file
@@ -312,6 +318,8 @@ class PiRuntimeAdapter
     # The provider credential Pi resolves per request. Without this the key set on
     # the Inference page's Pi tab reaches the store and stops there.
     env_vars = apply_provider_key(env_vars)
+    # After the clone's env file and every extension, so neither can turn it off.
+    env_vars = apply_mcp_config_mode(env_vars)
     # Last, so the clone's env file cannot override it. SessionUid does not
     # cover Pi: this refuses the spawn where it isolates every session, and is a no-op elsewhere.
     env_vars = apply_session_uid_env(env_vars, working_dir)
@@ -475,6 +483,17 @@ class PiRuntimeAdapter
   def apply_air_bridge_env(env_vars, working_dir)
     bridge_env = PiAirBridge.spawn_env(working_dir, file_system: @file_system)
     bridge_env.merge(env_vars.select { |key, value| !bridge_env.key?(key) || value.present? })
+  end
+
+  # Have pi-mcp-adapter read the file `--mcp-config` names and no other.
+  #
+  # Without this it also reads `.mcp.json` and `.pi/mcp.json` from the clone, which are
+  # the repository's to write, and holds back every server in them until a person
+  # approves it. With it, the servers of a Pi session are the ones Zimmer wrote. The
+  # value in the clone's env file is overridden, not honored: that file is the
+  # repository's too.
+  def apply_mcp_config_mode(env_vars)
+    env_vars.merge("PI_MCP_CONFIG_MODE" => "exclusive")
   end
 
   # Suppress the two Pi startup network calls that can only cost a Zimmer session

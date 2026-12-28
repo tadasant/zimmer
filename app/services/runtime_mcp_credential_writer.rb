@@ -58,7 +58,7 @@
 # runtime_key_for(credential) -> String
 #   The key this runtime stores a persisted McpOauthCredential under. The
 #   file-store runtimes key by the protocol-level `credential_key`, which is the
-#   default; Pi keys by the bare `.mcp.json` server name. Callers that hold a
+#   default; Pi keys by the bare server name in its config. Callers that hold a
 #   server_config use #credential_key_for instead — this is the overload for
 #   callers that hold only a DB row, chiefly RefreshMcpOauthTokensJob's cron
 #   sweep, which reconciles one credential against *every* runtime's store.

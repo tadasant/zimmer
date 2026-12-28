@@ -165,7 +165,7 @@ class PiHooksAndPluginsLiveTest < ActiveSupport::TestCase
     assert_includes stderr_log, "0 skill path(s)"
     assert_includes stderr_log, "0 MCP server(s)"
     assert_not File.exist?(File.join(@clone, ".pi", "mcp.json")),
-      "pi-plugins wrote its own MCP config; PiMcpConfigPostProcessor owns .mcp.json"
+      "pi-plugins wrote its own MCP config; PiMcpConfigPostProcessor owns Pi's"
   end
 
   # Pi exits 0 when the MODEL call fails, so before PiRetryStrategy#terminal_api_error

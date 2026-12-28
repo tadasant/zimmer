@@ -23,7 +23,7 @@
 #                 (ClaudeSpawnEnv#configure_mcp_env)
 #   Codex         startup_timeout_sec = 180     per `[mcp_servers.*]` table, seconds
 #                 (CodexConfigTomlPostProcessor#apply_startup_timeouts!)
-#   Pi            requestTimeoutMs = 180000     per `.mcp.json` entry, milliseconds
+#   Pi            requestTimeoutMs = 180000     per server entry, milliseconds
 #                 (PiMcpConfigPostProcessor#apply_startup_timeouts!)
 #
 # 180 is the default a server gets with nothing declared for it; the per-server
@@ -57,7 +57,7 @@
 #   Codex   writes the value into that server's `[mcp_servers.*]` table.
 #           `startup_timeout_sec` is startup-scoped and per server, so a fast
 #           server failing fast beside a slow one works here and only here.
-#   Pi      writes it into that server's `.mcp.json` entry, but only when it is
+#   Pi      writes it into that server's config entry, but only when it is
 #           LONGER than the default. `requestTimeoutMs` is the budget for every
 #           request on the connection, tool calls included, so writing a short
 #           one to make a startup fail fast would also kill that server's tool

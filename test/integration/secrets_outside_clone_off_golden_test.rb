@@ -36,7 +36,17 @@ class SecretsOutsideCloneOffGoldenTest < ActiveSupport::TestCase
   SERVERS = %w[slack-workspace secrets-service-account zimmer-sessions].freeze
 
   # Files a prepare writes that can hold a credential, per runtime.
-  SNAPSHOT_FILES = [ ".mcp.json", ".env", File.join(".codex", "config.toml"), File.join(".claude", "settings.json") ].freeze
+  SNAPSHOT_FILES = [
+    ".mcp.json", ".env", File.join(".codex", "config.toml"), File.join(".claude", "settings.json"),
+    PiMcpConfigPostProcessor::CONFIG_FILENAME
+  ].freeze
+
+  # Where each runtime's MCP config is.
+  MCP_CONFIG_FILES = {
+    "claude_code" => ".mcp.json",
+    "codex" => File.join(".codex", "config.toml"),
+    "pi" => PiMcpConfigPostProcessor::CONFIG_FILENAME
+  }.freeze
 
   MANAGED_ENV_VARS = %w[
     ZIMMER_LOCAL_BASE_URL ZIMMER_LOCAL_API_KEY ZIMMER_STAGING_BASE_URL ZIMMER_STAGING_API_KEY

@@ -86,8 +86,8 @@ module PiExtensions
       package: "pi-mcp-adapter",
       version: VERSIONS.fetch("pi-mcp-adapter"),
       entrypoint: File.join("pi-mcp-adapter", "index.ts"),
-      purpose: "MCP servers (Pi has no native MCP support). Reads the .mcp.json " \
-               "PiMcpConfigPostProcessor writes into the clone.",
+      purpose: "MCP servers (Pi has no native MCP support). Reads the config " \
+               "PiMcpConfigPostProcessor writes into the clone, and no other.",
       pending_publish: false
     ),
     # 0.2.0 is a floor, not just the latest. Below it these two speak only their
@@ -153,6 +153,12 @@ module PiExtensions
   def resolved_paths(file_system: nil)
     fs = file_system || RealFileSystemAdapter.new
     all.map(&:path).select { |path| fs.exists?(path) }
+  end
+
+  # Whether pi-mcp-adapter will be loaded, and with it the flags it registers.
+  def mcp_adapter_installed?(file_system: nil)
+    adapter = all.find { |extension| extension.package == "pi-mcp-adapter" }
+    (file_system || RealFileSystemAdapter.new).exists?(adapter.path)
   end
 
   # Declared extensions whose entrypoint is not on disk.

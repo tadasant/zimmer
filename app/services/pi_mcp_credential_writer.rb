@@ -35,7 +35,7 @@ require "open3"
 #    <Pi agent dir>/mcp-oauth/sha256-<server-hash>/tokens.json, then the
 #    plaintext file is removed."
 #
-# So Zimmer writes that file. `<server-hash>` is SHA-256 of the `.mcp.json`
+# So Zimmer writes that file. `<server-hash>` is SHA-256 of the MCP config's
 # server key, and the JSON is the adapter's `AuthEntry`: `serverUrl`, `tokens`
 # (accessToken / expiresAt / scope) and `clientInfo` (clientId). Every field is
 # taken from `ResolvedMcpCredential`, so nothing is synthesized.
@@ -109,7 +109,7 @@ class PiMcpCredentialWriter
   end
 
   # Pi keys its credential store by the MCP server name as it appears in
-  # `.mcp.json` — `getAuthEntryAccount` hashes that string and nothing else. So
+  # its config — `getAuthEntryAccount` hashes that string and nothing else. So
   # unlike Claude Code (which hashes the server CONFIG into the key), the key
   # here is the plain name.
   #
@@ -137,7 +137,7 @@ class PiMcpCredentialWriter
     oauth_dir
   end
 
-  # Pi keys its store by the bare `.mcp.json` server name, not the
+  # Pi keys its store by the bare server name in its config, not the
   # protocol-level credential key the file-store runtimes use.
   #
   # @param credential [McpOauthCredential]
