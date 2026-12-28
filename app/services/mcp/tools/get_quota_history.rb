@@ -20,7 +20,8 @@ module Mcp
 
         - **outcome** is `reading`, or `missed: <reason>` when the scheduled reading could not be taken:
           `needs_login`, `no_usable_token`, `token_refused`, `provider_error` or `internal_error`. No row at all
-          means the job did not run or the account did not exist.
+          means the job did not run or the account did not exist. History older than the first `missed` row can
+          be uneven: accounts that were not serving were sampled about every 75 minutes.
         - **5h_used** and **7d_used** are fractions of the window, 0 to 1, as Anthropic reported them. `-` on a
           `reading` means Anthropic did not report that window.
         - **account_id** is the number `get_inference_accounts` lists. It is `-` once the account has been deleted.

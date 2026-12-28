@@ -21,11 +21,13 @@ class ClaudeAccountQuotaMiss < ApplicationRecord
   REASONS = [
     # The account is in needs_reauth: a person has to log it in again.
     NEEDS_LOGIN = "needs_login",
-    # No access token to present: none stored, or it expired and was not refreshed.
+    # No access token to present: none stored, or it expired and has no refresh
+    # token that works.
     NO_USABLE_TOKEN = "no_usable_token",
     # Anthropic answered 401 or 403 to the token.
     TOKEN_REFUSED = "token_refused",
-    # Anthropic could not be reached, or answered without quota figures.
+    # Anthropic could not be reached, for the reading or to refresh an expired
+    # token, or answered without quota figures.
     PROVIDER_ERROR = "provider_error",
     # Zimmer raised while taking or storing the reading.
     INTERNAL_ERROR = "internal_error"

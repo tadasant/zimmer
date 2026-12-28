@@ -1830,15 +1830,17 @@ Each row has:
   marked `quota_exceeded`) and the rest are readings taken in between.
 - `outcome` — `reading`, or `missed` for a scheduled reading that could not be taken.
 - `failure_reason` — on a `missed` row: `needs_login` (the account is in `needs_reauth`),
-  `no_usable_token` (none stored, or it expired and could not be refreshed), `token_refused`
-  (Anthropic answered 401 or 403), `provider_error` (Anthropic could not be reached, or answered
-  without quota figures) or `internal_error` (Zimmer raised). `null` on a reading.
+  `no_usable_token` (none stored, or it expired with no refresh token that works), `token_refused`
+  (Anthropic answered 401 or 403), `provider_error` (Anthropic could not be reached, for the
+  reading or to refresh an expired token, or answered without quota figures) or `internal_error` (Zimmer raised). `null` on a reading.
 - `five_hour`, `seven_day` — `{utilization, reset_at}`, the utilization a fraction from 0 to 1 as
   Anthropic reported it. Both are `null` on a `missed` row. On a reading, a `null` window is one
   Anthropic did not report.
 
 An interval with no row for an account means the job did not run or the account did not exist.
-Readings from before the misses were recorded have no `missed` rows between them.
+History from before Zimmer recorded misses has no `missed` rows. Its `usage_sample` rows are uneven too:
+only the serving account was read every 15 minutes, and the others about every 75. For a comparison that
+reaches back that far, compare averages over longer periods rather than counting rows.
 
 ### Inference writes
 

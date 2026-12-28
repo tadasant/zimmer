@@ -61,8 +61,12 @@ class ClaudeUsageSamplerJob < ApplicationJob
   # one account with a dead token, a refused probe or a raising HTTP client must
   # not cost the accounts sampled after it their row.
   def sample(account)
+    # The list was read before the first probe, and a tick can take minutes.
+    account.reload
     reason = take_reading(account)
     record_miss(account, reason) if reason
+  rescue ActiveRecord::RecordNotFound
+    Rails.logger.info("[ClaudeUsageSamplerJob] Account #{account.id} was deleted before its turn")
   rescue StandardError => e
     Rails.logger.warn("[ClaudeUsageSamplerJob] Sampling account #{account.id} failed: #{e.class}: #{e.message}")
     record_miss(account, ClaudeAccountQuotaMiss::INTERNAL_ERROR)
@@ -72,10 +76,14 @@ class ClaudeUsageSamplerJob < ApplicationJob
   def take_reading(account)
     return ClaudeAccountQuotaMiss::NEEDS_LOGIN if account.needs_reauth?
 
-    token = access_token_for(account)
-    if token.blank?
-      # A refresh that finds the credential finished marks the account needs_reauth.
-      return account.reload.needs_reauth? ? ClaudeAccountQuotaMiss::NEEDS_LOGIN : ClaudeAccountQuotaMiss::NO_USABLE_TOKEN
+    refresh_failure = refresh_if_expiring(account)
+    return ClaudeAccountQuotaMiss::NEEDS_LOGIN if refresh_failure == :needs_reauth
+
+    # A failed refresh leaves the stored token as it was, and one that is only
+    # close to expiry still answers.
+    token = account.claude_access_token
+    if token.blank? || account.token_expired?
+      return refresh_failure == :transient ? ClaudeAccountQuotaMiss::PROVIDER_ERROR : ClaudeAccountQuotaMiss::NO_USABLE_TOKEN
     end
 
     # The repair-once refresh and the credential verdict live in
@@ -94,14 +102,13 @@ class ClaudeUsageSamplerJob < ApplicationJob
     Rails.logger.warn("[ClaudeUsageSamplerJob] Could not record a missed reading for account #{account.id}: #{e.class}: #{e.message}")
   end
 
-  def access_token_for(account)
-    if (account.token_expired? || account.token_expiring_soon?) && account.can_refresh_token?
-      return nil unless account.refresh_token!
+  # @return [Symbol, nil] ClaudeAccount#last_refresh_failure_reason when a refresh
+  #   was needed and failed
+  def refresh_if_expiring(account)
+    return unless account.can_refresh_token? && (account.token_expired? || account.token_expiring_soon?)
 
-      account.reload
-    end
-    return nil if account.token_expired?
-
-    account.claude_access_token
+    refreshed = account.refresh_token!
+    account.reload
+    account.last_refresh_failure_reason unless refreshed
   end
 end

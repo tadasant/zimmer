@@ -94,7 +94,7 @@ class QuotaHistoryTest < ActionDispatch::IntegrationTest
   end
 
   test "a bound that is not a time, or a backwards range, is refused on both surfaces" do
-    [ { from: "yesterday" }, { from: "2026-03-02", to: "2026-03-01" } ].each do |range|
+    [ { from: "yesterday" }, { from: "-99999-01-01" }, { to: "999999-01-01" }, { from: "2026-03-02", to: "2026-03-01" } ].each do |range|
       get "/api/v1/inference/quota_history", params: range, headers: { "X-API-Key" => API_KEY }
       assert_response :unprocessable_entity
       assert_raises(Mcp::ToolError) { mcp(**range) }

@@ -71,16 +71,19 @@ class ClaudeQuotaHistory
   # that share a timestamp cannot swap across a page boundary.
   def keys
     @keys ||= begin
-      union = SOURCES.map do |outcome, model|
-        in_range(model).select("'#{outcome}' AS outcome", :id, :created_at).to_sql
-      end.join(" UNION ALL ")
+      history = Arel::Table.new(:history)
+      union = SOURCES.map { |outcome, model| key_query(outcome, model) }.reduce { |left, right| left.union(:all, right) }
+      page_query = Arel::SelectManager.new(Arel::Nodes::TableAlias.new(union, history.name))
+        .project(history[:outcome], history[:id])
+        .order(history[:created_at], history[:outcome], history[:id])
+        .take(per_page).skip((page - 1) * per_page)
 
-      ApplicationRecord.connection.select_rows(<<~SQL.squish, "ClaudeQuotaHistory")
-        SELECT outcome, id FROM (#{union}) AS history
-        ORDER BY created_at, outcome, id
-        LIMIT #{per_page} OFFSET #{(page - 1) * per_page}
-      SQL
+      ApplicationRecord.connection.select_rows(page_query, "ClaudeQuotaHistory")
     end
+  end
+
+  def key_query(outcome, model)
+    in_range(model).select(Arel::Nodes.build_quoted(outcome).as("outcome"), :id, :created_at).arel
   end
 
   def in_range(model)
@@ -105,7 +108,11 @@ class ClaudeQuotaHistory
   def parse(value, name)
     return if value.blank?
 
-    Time.zone.iso8601(value.to_s.strip)
+    time = Time.zone.iso8601(value.to_s.strip)
+    # A year Postgres cannot store would fail in the query instead.
+    raise ArgumentError unless time.year.between?(1, 9999)
+
+    time
   rescue ArgumentError
     raise InvalidRange, "#{name} must be an ISO 8601 date or time like 2026-12-28T00:00:00Z"
   end

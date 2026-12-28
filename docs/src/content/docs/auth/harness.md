@@ -302,7 +302,7 @@ Two consequences worth knowing:
 - Nothing else removes a detached quota snapshot. `claude_account_quota_snapshots` has no prune
   job, and neither has `claude_account_quota_misses`: they are the
   [quota history](/extend/rest-api/#quota-history), so an account's readings are permanent unless
-  `clear_all` takes them. See [limitations](/limitations/#a-deleted-accounts-quota-snapshots-are-kept-forever).
+  `clear_all` takes them or someone deletes one in `/supervisor`. See [limitations](/limitations/#a-deleted-accounts-quota-snapshots-are-kept-forever).
 
 ## The refresh loop
 

@@ -3276,15 +3276,16 @@ evidence of how the account behaved survives the delete-and-re-authenticate loop
 cost is that the delete used to be the only thing that ever removed a snapshot:
 `claude_account_quota_snapshots` has no prune job, for live accounts either. Keeping it is intended:
 it is the [quota history](/extend/rest-api/#quota-history), along with `claude_account_quota_misses`,
-which is kept and detached the same way. `claude_accounts:clear_all` is the only thing that removes either.
+which is kept and detached the same way. No job removes either;
+`claude_accounts:clear_all` does, and a snapshot can be deleted by hand in `/supervisor`.
 
 The history names accounts by number and never by email, and a detached row has no number left. So the
 rows of every deleted account come back with `account_id: null` and cannot be told apart there. The
 email each row keeps is readable in `/supervisor`.
 
-The tables grow by 96 rows a day per Claude account, about 35,000 a year. If that ever
-matters, the fix is a retention job for the whole table, not a carve-out for orphans, whose rows are
-the ones the detaching exists to preserve.
+The tables grow by 96 rows a day per Claude account, about 35,000 a year. That costs
+disk and not speed: the latest-reading query the spot gate runs reads one row per account, and the
+history reads are bounded by their time range.
 
 Login attempts are the opposite shape and worth not confusing with this: `CleanupRuntimeLoginAttemptsJob`
 hard-deletes every terminal attempt after a day, detached or not, so that history outlives its

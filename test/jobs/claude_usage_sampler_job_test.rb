@@ -143,15 +143,48 @@ class ClaudeUsageSamplerJobTest < ActiveSupport::TestCase
     assert_equal 1, sampled(spare)
   end
 
-  test "an account whose token refresh fails is recorded as missed without a probe" do
+  test "an account whose refresh fails is still read on a token that has not expired" do
     spare = account("spare@example.com", expires_at: 5.minutes.from_now)
     stub_probe
     ClaudeAccount.any_instance.stubs(:refresh_token!).returns(false)
 
     ClaudeUsageSamplerJob.perform_now
 
-    assert_missed spare, "no_usable_token"
-    assert_empty @probed_tokens, "a failed refresh costs no Anthropic probe"
+    assert_equal 1, sampled(spare)
+    assert_equal 0, spare.quota_misses.count
+  end
+
+  test "an expired token that cannot be refreshed is told apart by why" do
+    { transient: "provider_error", stale: "no_usable_token", needs_reauth: "needs_login" }.each do |failure, reason|
+      expired = account("#{failure}@example.com", expires_at: 1.hour.ago)
+      stub_probe
+      ClaudeAccount.any_instance.stubs(:refresh_token!).returns(false)
+      ClaudeAccount.any_instance.stubs(:last_refresh_failure_reason).returns(failure)
+
+      ClaudeUsageSamplerJob.perform_now
+
+      assert_missed expired, reason
+      assert_empty @probed_tokens, "an expired token costs no probe"
+      expired.destroy!
+    end
+  end
+
+  test "an account is judged as it stands when its turn comes, and one deleted by then is skipped" do
+    first = account("first@example.com", current: true)
+    logged_in = account("logged-in@example.com", status: :needs_reauth)
+    deleted = account("deleted@example.com", priority: 1)
+    QuotaCheckService.stubs(:check_with_token).with do |token|
+      if token == token_for(first)
+        logged_in.update!(status: :active)
+        deleted.destroy!
+      end
+      true
+    end.returns(QuotaCheckService::Result.new(success: true, utilization_5h: 0.5, utilization_7d: 0.2))
+
+    ClaudeUsageSamplerJob.perform_now
+
+    assert_equal [ 1, 1 ], [ sampled(first), sampled(logged_in) ]
+    assert_equal 0, ClaudeAccountQuotaMiss.count
   end
 
   # --- Helpers ---------------------------------------------------------------
