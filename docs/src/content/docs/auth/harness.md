@@ -279,6 +279,7 @@ evidence. Each carries the identity at write time:
 | Table | Carries | Why |
 | --- | --- | --- |
 | `claude_account_quota_snapshots` | `account_email`, `account_runtime` | a reading attributable to nobody answers nothing |
+| `claude_account_quota_misses` | `account_email`, `account_runtime` | the scheduled readings that could not be taken, kept beside the ones that were |
 | `runtime_login_attempts` | `account_email` | "did this credential ever log in?" outlives the account, within the 1-day attempt retention window `CleanupRuntimeLoginAttemptsJob` already enforced |
 | `account_rotation_events` | `rotated_from_email`, `rotated_to_email`, `runtime` | the pool moved *from* and *to* something, and `/inference` filters the table by runtime |
 
@@ -299,8 +300,9 @@ Two consequences worth knowing:
   rows included — they find those by the denormalized runtime, since there is no foreign key
   left to find them by. They are the deliberate start-over affordance, and they say so.
 - Nothing else removes a detached quota snapshot. `claude_account_quota_snapshots` has no prune
-  job, so an account's readings are now permanent unless `clear_all` takes them. See
-  [limitations](/limitations/).
+  job, and neither has `claude_account_quota_misses`: they are the
+  [quota history](/extend/rest-api/#quota-history), so an account's readings are permanent unless
+  `clear_all` takes them. See [limitations](/limitations/#a-deleted-accounts-quota-snapshots-are-kept-forever).
 
 ## The refresh loop
 

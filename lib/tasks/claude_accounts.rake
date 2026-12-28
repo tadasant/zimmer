@@ -70,12 +70,15 @@ namespace :claude_accounts do
     snapshot_scope = ClaudeAccountQuotaSnapshot
       .where(claude_account_id: claude_ids)
       .or(ClaudeAccountQuotaSnapshot.where(claude_account_id: nil, account_runtime: runtime))
+    miss_scope = ClaudeAccountQuotaMiss
+      .where(claude_account_id: claude_ids)
+      .or(ClaudeAccountQuotaMiss.where(claude_account_id: nil, account_runtime: runtime))
     attempt_scope = RuntimeLoginAttempt
       .where(claude_account_id: claude_ids)
       .or(RuntimeLoginAttempt.where(claude_account_id: nil, runtime: runtime))
     event_count = event_scope.count
 
-    if account_count == 0 && event_count == 0 && snapshot_scope.count == 0 && attempt_scope.count == 0
+    if account_count == 0 && event_count == 0 && snapshot_scope.count == 0 && miss_scope.count == 0 && attempt_scope.count == 0
       puts "No Claude accounts or history to remove."
       next
     end
@@ -87,6 +90,7 @@ namespace :claude_accounts do
     ActiveRecord::Base.transaction do
       event_scope.delete_all
       snapshot_scope.delete_all
+      miss_scope.delete_all
       attempt_scope.delete_all
       ClaudeAccount.for_runtime(runtime).delete_all
     end

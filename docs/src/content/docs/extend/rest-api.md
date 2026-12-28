@@ -1802,6 +1802,46 @@ column against the reading on file, as opening the page does.
   `overridden`, `settable` (the three kinds no trigger starts; the rest take their class from the
   trigger) and `live_sessions`.
 
+### Quota history
+
+`GET /inference/quota_history` → `{from, to, rows, pagination}`: every stored quota reading of every
+Claude account in a time range, oldest first. Any key or grant may read. `get_quota_history` is the
+same query over MCP.
+
+| Parameter | Meaning |
+| --- | --- |
+| `from` | start of the range, included. ISO 8601, UTC unless it carries an offset. Default: 24 hours before `to` |
+| `to` | end of the range, excluded. Default: now |
+| `page`, `per_page` | default 1 and 100, `per_page` at most 500 |
+
+A bound that is not a time, or a `from` that is not before `to`, is a 422. The response echoes the
+range it used: when you leave a bound out, pass the echoed ones back for the next page, because a
+default moves with the clock.
+
+Each row has:
+
+- `id` — stable and unique across the history, like `reading-812` or `missed-40`.
+- `at` — when the reading was taken, or could not be.
+- `account_id` — the account's number, the `id` in `GET /inference`. `null` once the account has been
+  deleted. No email address is in the response.
+- `trigger` — what the reading was taken for. `usage_sample` is the scheduled one,
+  [every 15 minutes for every account](/sessions/spot-and-priority/#the-reading-behind-the-gate): keep
+  only those for an evenly spaced series. `rotation`, `page_view`, `scheduled` (the check of accounts
+  marked `quota_exceeded`) and the rest are readings taken in between.
+- `outcome` — `reading`, or `missed` for a scheduled reading that could not be taken.
+- `failure_reason` — on a `missed` row: `needs_login` (the account is in `needs_reauth`),
+  `no_usable_token` (none stored, or it expired and could not be refreshed), `token_refused`
+  (Anthropic answered 401 or 403), `provider_error` (Anthropic could not be reached, or answered
+  without quota figures) or `internal_error` (Zimmer raised). `null` on a reading.
+- `five_hour`, `seven_day` — `{utilization, reset_at}`, the utilization a fraction from 0 to 1 as
+  Anthropic reported it. Both are `null` on a `missed` row. On a reading, a `null` window is one
+  Anthropic did not report.
+
+An interval with no row for an account means the job did not run or the account did not exist.
+Readings from before the misses were recorded have no `missed` rows between them.
+
+### Inference writes
+
 The writes — the page's buttons and forms — take only the iOS app's token on a grant that acts as
 you; an API key and a relay-only grant get **403** having changed nothing. Each names you on the
 record the web writes: a rotation event's `triggered_by` and `AppSetting`'s policy audit line read

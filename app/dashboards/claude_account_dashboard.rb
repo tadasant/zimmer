@@ -18,6 +18,7 @@ class ClaudeAccountDashboard < Administrate::BaseDashboard
     credential_rejection_reason: Field::String,
     access_disabled_at: Field::DateTime,
     quota_snapshots: Field::HasMany,
+    quota_misses: Field::HasMany,
     created_at: Field::DateTime,
     updated_at: Field::DateTime
   }.freeze

@@ -89,9 +89,12 @@ class ClaudeAccount < ApplicationRecord
   #
   # The orphans stay interpretable because each child row denormalizes the
   # account's identity (email, and the runtime that scopes it) at write time.
-  # See ClaudeAccountQuotaSnapshot, RuntimeLoginAttempt, and AccountRotationEvent.
+  # See ClaudeAccountQuotaSnapshot, ClaudeAccountQuotaMiss, RuntimeLoginAttempt, and AccountRotationEvent.
   has_many :quota_snapshots,
     class_name: "ClaudeAccountQuotaSnapshot",
+    dependent: :nullify
+  has_many :quota_misses,
+    class_name: "ClaudeAccountQuotaMiss",
     dependent: :nullify
   has_many :rotation_events_from,
     class_name: "AccountRotationEvent",

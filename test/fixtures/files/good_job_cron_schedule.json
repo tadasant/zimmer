@@ -336,7 +336,7 @@
     "claude_usage_sampler": {
       "cron": "30 12-59/15 * * * *",
       "class": "ClaudeUsageSamplerJob",
-      "description": "Sample the serving Claude account's quota, plus any spare whose reading has gone stale, so the pool average the spot gate decides on is fresh"
+      "description": "Store one quota reading per Claude account, or the reason there is none, for the pool average the spot gate decides on and the quota history"
     },
     "refresh_runtime_auth_tokens": {
       "cron": "30 4-59/5 * * * *",
@@ -756,7 +756,7 @@
     "claude_usage_sampler": {
       "cron": "30 12-59/15 * * * *",
       "class": "ClaudeUsageSamplerJob",
-      "description": "Sample the serving Claude account's quota, plus any spare whose reading has gone stale, so the pool average the spot gate decides on is fresh"
+      "description": "Store one quota reading per Claude account, or the reason there is none, for the pool average the spot gate decides on and the quota history"
     },
     "refresh_runtime_auth_tokens": {
       "cron": "30 4-59/5 * * * *",

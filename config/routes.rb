@@ -24,6 +24,8 @@ Rails.application.routes.draw do
     resources :catalog_pins
     resources :claude_accounts
     resources :claude_account_quota_snapshots
+    # Read-only: ClaudeUsageSamplerJob writes these.
+    resources :claude_account_quota_misses, only: [ :index, :show ]
     resources :elicitations
     resources :enqueued_messages
     # Read-only: Zimmer plugins and their allowlists are managed on
@@ -350,6 +352,7 @@ Rails.application.routes.draw do
       # app's sign-in acting as you. See Api::V1::InferenceController.
       get "inference", to: "inference#show"
       scope "inference", controller: :inference, as: :inference do
+        get "quota_history", action: :quota_history, as: :quota_history
         post "accounts", action: :create_account, as: :accounts
         post "accounts/:id/refresh", action: :refresh_account, as: :refresh_account
         post "accounts/:id/activate", action: :activate_account, as: :activate_account

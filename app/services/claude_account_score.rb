@@ -48,10 +48,9 @@ class ClaudeAccountScore
   RELIEF_HORIZON_7D = 24.hours
   RELIEF_HORIZON_5H = 5.hours
 
-  # How old a reading may be and still decide a proactive switch. Spares are
-  # sampled hourly (ClaudeUsageSamplerJob::SPARE_MAX_STALENESS) and the serving
-  # account every 15 minutes, so twice the spare cadence tolerates one missed
-  # sample without ever switching on a reading from yesterday.
+  # How old a reading may be and still decide a proactive switch. Every
+  # account is sampled every 15 minutes (ClaudeUsageSamplerJob), so this
+  # tolerates a run of missed samples without ever switching on a reading from yesterday.
   FRESHNESS = 2.hours
 
   # The most of either window an account may have used and still be switched

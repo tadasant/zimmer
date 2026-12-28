@@ -244,6 +244,8 @@ module Mcp
       # one session managing itself has no business moving every other session.
       # The other account verbs (add, delete, log in) have no tool on any group.
       Definition.new(klass: "Mcp::Tools::GetInferenceAccounts", group: "health", write: false),
+      # The same accounts' readings over time, by number and never by email.
+      Definition.new(klass: "Mcp::Tools::GetQuotaHistory", group: "health", write: false),
       Definition.new(klass: "Mcp::Tools::SwitchInferenceAccount", group: "health", write: true),
 
       # Gate decisions — the pr-merge-gate / issue-work-gate ledger.

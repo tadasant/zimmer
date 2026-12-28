@@ -1261,8 +1261,19 @@ after picking a time means "not then, this instead".
 
 The sweep runs every five minutes, but what bounds how fast the ceiling reacts is the **reading**, not
 the sweep: utilization comes from quota snapshots, which land when `ClaudeUsageSamplerJob` samples
-(the serving account every 15 minutes, a spare within 75), when an account rotates, and when someone
-opens `/inference`.
+(every account, every 15 minutes), when an account rotates, and when someone opens `/inference`.
+
+### The reading behind the gate
+
+`ClaudeUsageSamplerJob` stores one reading per Claude account every 15 minutes, whether or not the
+account is serving, was used, or was just read by something else. When it cannot take one, it stores a
+`ClaudeAccountQuotaMiss` with the kind of reason instead.
+
+A miss is in a table of its own, so it is never an account's latest reading. The gate, rotation, the
+reset checker and `/inference` keep deciding on the last figures Anthropic gave.
+
+Both tables are kept indefinitely, on purpose. They are the history behind
+[`GET /api/v1/inference/quota_history`](/extend/rest-api/#quota-history) and `get_quota_history`.
 
 ## Precedence: ranking the spot queue
 
@@ -1765,6 +1776,7 @@ control that combines with the others, and each persists exactly as pressing **A
 | Set the backlog top-up ceiling, stretch and cooldown | Backlog top-up card on `/inference` | `action_spot_policy` (`set_top_up`) |
 | One-click promote a genesis (non-trigger kinds only) | `/inference` | `action_spot_policy` (`promote_genesis` / `demote_genesis`) |
 | Reset all genesis classes | `/inference` | `action_spot_policy` (`reset_genesis_classes`) |
+| Read every Claude account's quota readings over a time range | — | `get_quota_history` |
 | Read the inference accounts: which is current, their status and quota windows | Accounts on `/inference` | `get_inference_accounts` |
 | Switch the current inference account | **Switch** on `/inference` | `switch_inference_account` |
 | Add, delete or log in an inference account | `/inference` | none; a person does these |
