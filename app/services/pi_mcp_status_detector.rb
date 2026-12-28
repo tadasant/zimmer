@@ -8,7 +8,7 @@
 # "the pi-mcp-adapter extension routes every server through a single `mcp` proxy
 # tool, so a Pi transcript shows `mcp` being called and never names the server
 # behind it." That was true of an older adapter. It is NOT true of the pinned one
-# (`pi-mcp-adapter` 2.32.1, see PiExtensions), which registers a **namespace
+# (`pi-mcp-adapter` 7.0.1, see PiExtensions), which registers a **namespace
 # proxy tool per server**, named `mcp__<server>` — `namespaceProxyName` in the
 # adapter's `mcp-references.ts`. A Pi transcript therefore does name the server,
 # structurally, in the tool name.

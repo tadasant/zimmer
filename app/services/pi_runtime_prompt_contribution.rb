@@ -31,7 +31,7 @@ class PiRuntimePromptContribution < RuntimePromptContribution
   def guidelines_bullets
     [
       <<~BULLET.strip,
-        - **Reach MCP servers through the `mcp` proxy tool, not as individual tools.** Zimmer configures your MCP servers in `.mcp.json`, and Pi exposes them through a single `mcp` tool rather than registering every server's tools individually — that is deliberate, so a dozen servers do not consume your context window before you start. Discover what is available with `mcp({ search: "<what you need>" })` and then call it with `mcp({ tool: "<name>", args: { ... } })`. If a tool you expected is not in the search results, say so rather than assuming the server is missing.
+        - **Reach MCP servers through the `mcp` proxy tool, not as individual tools.** Zimmer configures your MCP servers in `pi_mcp_config.json`, and Pi exposes them through a single `mcp` tool rather than registering every server's tools individually — that is deliberate, so a dozen servers do not consume your context window before you start. Discover what is available with `mcp({ search: "<what you need>" })` and then call it with `mcp({ tool: "<name>", args: { ... } })`. If a tool you expected is not in the search results, say so rather than assuming the server is missing.
       BULLET
       <<~BULLET.strip,
         - **Use Zimmer-native primitives for "wait for X before doing Y" patterns** (wait for an npm publish, wait for CI, wait for another Zimmer session) instead of blocking on long sleeps:
@@ -60,7 +60,7 @@ class PiRuntimePromptContribution < RuntimePromptContribution
       Zimmer dynamically injects resources into your working directory at session start:
 
       - **`.pi/skills/`** — Skills (SKILL.md files) are translated from a centralized catalog into Pi's native skill layout based on the session's configured skill set. Pi treats any directory containing a `SKILL.md` as a skill. These appear as regular files but are managed by Zimmer, not checked into the repo — do not commit, modify, or delete them. If a skill already exists in the repo at the same path, the repo version takes priority.
-      - **`.mcp.json`** — MCP server configurations are generated from the session's configured MCP servers. Pi reads this file through the `pi-mcp-adapter` extension and exposes the servers through the single `mcp` proxy tool described above. This file is also managed by Zimmer.
+      - **`pi_mcp_config.json`** — MCP server configurations are generated from the session's configured MCP servers. Pi reads this file, and no other MCP config, through the `pi-mcp-adapter` extension and exposes the servers through the single `mcp` proxy tool described above. A `.mcp.json` the repository ships is not used, so its servers do not start here. This file is also managed by Zimmer.
 
       Treat both as read-only runtime resources. If you need to understand what skills or MCP servers are available, read the files — but do not attempt to version-control or modify them.
     SECTION

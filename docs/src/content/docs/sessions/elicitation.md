@@ -264,8 +264,8 @@ different ways:
 - `CliSpawnEnv#apply_elicitation_env` puts them on the agent CLI process. Claude Code hands a
   stdio server its own environment, so that reaches the server there.
 - `RuntimeConfigPostProcessor#inject_elicitation_env!` writes them into each stdio server's own
-  `env` table in the generated MCP config (`.mcp.json` for Claude Code and Pi, `.codex/config.toml`
-  for Codex), at `air prepare` time. Pi's post-processor inherits this step along with the rest of
+  `env` table in the generated MCP config (`.mcp.json` for Claude Code, `pi_mcp_config.json` for
+  Pi, `.codex/config.toml` for Codex), at `air prepare` time. Pi's post-processor inherits this step along with the rest of
   the shared pipeline, so its servers get the pair the same way. This is the only channel Codex
   honors: it rebuilds a server's environment from
   `HOME`/`LANG`/`PATH`/`PWD`/`SHELL` plus whatever the entry's own `env`/`env_vars` name. Measured

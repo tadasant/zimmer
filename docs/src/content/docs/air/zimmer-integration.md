@@ -355,11 +355,11 @@ never committed:
   directory. That covers an agent-root subdirectory, and a worktree shares its main repository's
   file. The paths are `.mcp.json`, `.env`, `.claude/`, `.codex/`, `.agents/skills/`, `.pi/`,
   `.npm-cache/`, `.bundle/`, `vendor/bundle/`, every file a runtime's process writes there (each
-  stderr log, Codex's `codex_events.jsonl` and `codex_last_message.txt`), `pi_system_prompt.md`, and
+  stderr log, Codex's `codex_events.jsonl` and `codex_last_message.txt`), `pi_system_prompt.md`, `pi_mcp_config.json`, and
   `AGENTS.md` for a runtime that reads its prompt from it. git honours `info/exclude` exactly like `.gitignore`, so
   none of them reach `git add -A`, `git add .` or `git commit -a`.
 - It marks a secret-bearing injected file the repository already **tracks** (`.mcp.json`, `.env`,
-  `.codex/config.toml`, `.claude/settings.json`) `--skip-worktree`. An exclude does nothing for a
+  `.codex/config.toml`, `pi_mcp_config.json`, `.claude/settings.json`) `--skip-worktree`. An exclude does nothing for a
   tracked file, so without this Zimmer's rewrite would ride along with `git commit -a`.
 
 It only adds lines that are missing, so a re-prepare changes nothing. A directory outside any git

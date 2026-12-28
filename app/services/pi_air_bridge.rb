@@ -59,12 +59,11 @@ require "json"
 # `@tadasant/pi-plugins` can materialize a plugin's MCP servers into `.pi/mcp.json`
 # for pi-mcp-adapter, and Zimmer must not let it. PiMcpConfigPostProcessor already
 # writes every server the session is configured with — including plugin-bundled
-# ones, via Session#user_selected_mcp_servers — into `<clone>/.mcp.json`, with
+# ones, via Session#user_selected_mcp_servers — into its own config file, with
 # secret resolution, Zimmer-instance retargeting, the elicitation address and npx
 # cache pinning that the extension's plain `${VAR}` interpolation does not do.
-# pi-mcp-adapter reads both files and merges them by name; the extension reserves
-# names already claimed by `.mcp.json` and writes its own copy under the
-# *qualified* name instead, which would start a second copy of every plugin server.
+# PiRuntimeAdapter also has pi-mcp-adapter read that file alone, so a
+# `.pi/mcp.json` the extension wrote would be ignored.
 # So the generated plugins entries carry `mcp_servers: []` and the generated config
 # declares no `mcp` index — one owner for MCP, and no "bundled server is not in any
 # mcp index" warning for a server that is, in fact, already running.

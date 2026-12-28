@@ -720,7 +720,7 @@ protocol-level `credential_key` (`server_name|hash`), because its `#credential_k
 `McpOauthCredential.compute_credential_key`. Codex uses the same shape over a different hash — it
 forces `type: "http"` and empty headers where the protocol key hashes the server's real type and
 headers, so the two coincide only for a headerless `streamable-http` server and diverge for an `sse`
-one or one carrying a header. Pi keys by the bare `.mcp.json` server name. A caller holding a server
+one or one carrying a header. Pi keys by the bare server name in its config. A caller holding a server
 config asks `#credential_key_for`; the cron, which holds only a DB row, asks `#runtime_key_for`, and
 each writer answers in its own shape. The shared contract test asserts the two agree per writer,
 because a writer whose key shapes disagree probes its store for something it never wrote and misses

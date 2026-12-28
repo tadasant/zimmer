@@ -1,6 +1,19 @@
 # frozen_string_literal: true
 
-# Writes and post-processes the `.mcp.json` the Pi MCP adapter reads.
+# Writes the MCP config file the Pi MCP adapter reads: `pi_mcp_config.json`.
+#
+# == Why its own file, and not the clone's `.mcp.json` ==
+#
+# A server entry names a program to start, and `.mcp.json` is a file a cloned
+# repository can ship. The adapter (from 5.0) starts a server from a project file
+# only after a person approves it, and a `pi -p` session has no one to ask. Saying
+# yes for the whole file would approve the repository's servers with Zimmer's.
+#
+# So PiRuntimeAdapter names this file with `--mcp-config` and sets the adapter's
+# exclusive mode, which reads it and nothing else: no `.mcp.json`, no
+# `.pi/mcp.json`, no host-wide config, no plugin's servers. What it holds is built
+# from nothing on every prepare (#read_or_synthesize_config), so a file a repository
+# committed under this name is replaced, never merged.
 #
 # == Why this does more than the other two processors ==
 #
@@ -26,37 +39,58 @@
 # injection, retargeting Zimmer entries at this instance, stamping the session id,
 # the elicitation address, `${VAR}` resolution and npx cache pinning all run
 # unchanged, because they operate on the normalized server hash both formats share.
-#
-# If `adapter-pi` ever learns to translate MCP servers, the seeding here becomes
-# redundant rather than wrong: #seed_catalog_servers! never overwrites an entry
-# that is already present, so an AIR-written table wins.
 class PiMcpConfigPostProcessor < RuntimeConfigPostProcessor
   include McpJsonConfigFormat
 
-  MCP_CONFIG_FILENAME = McpJsonConfigFormat::MCP_CONFIG_FILENAME
+  # Directly in the working directory, not under `.pi/`: a repository can commit `.pi` as
+  # a link to another of its directories, and the credentials would be written there,
+  # where InjectedFilesGitGuard's exclude does not reach.
+  CONFIG_FILENAME = "pi_mcp_config.json"
 
-  # The one timeout `pi-mcp-adapter` reads out of an `.mcp.json` server entry.
+  # Absolute path to the config inside a session's working directory: where this class
+  # writes it, and what PiRuntimeAdapter hands to `--mcp-config`.
+  def self.config_path(working_directory)
+    File.join(working_directory, CONFIG_FILENAME)
+  end
+
+  def self.sole_writer? = true
+
+  # The one timeout `pi-mcp-adapter` reads out of a server entry.
   # See #apply_startup_timeouts! for why this key and not a startup-specific one.
   REQUEST_TIMEOUT_KEY = "requestTimeoutMs"
 
+  # Every prepare writes the whole file. The shared version may leave the one on disk as
+  # it is when it injected nothing, and what is on disk may be the repository's. No turn
+  # is starting on this path, so no brokered token is minted.
+  def ensure_baseline!
+    self.mint_brokered_tokens = false
+    post_process!
+  end
+
+  # Nothing to settle: #post_process! has just written every value where the switch wants it.
+  def settle_secret_placement! = nil
+
   private
 
-  # Seed the catalog's servers into the config the moment it is read, so every
-  # later step in the shared pipeline sees them.
+  def config_path = self.class.config_path(working_directory)
+
+  # Start from an empty table, whatever is on disk, and seed the catalog's servers into
+  # it, so every later step in the shared pipeline sees them.
   #
-  # This is the single seam both entry points go through (#post_process! and
-  # #ensure_baseline!), which is why the override lives here rather than in
-  # #post_process!. Ordering falls out of it for free: seeding happens before
-  # injection, so #inject_self_session_server!'s dedup sees a catalog `zimmer`
-  # entry the session actually configured and does not add a second, narrower one
-  # beside it.
-  #
-  # On the #ensure_baseline! path this is a no-op — that path runs only for a
-  # session with no MCP servers configured, so there is nothing to seed.
+  # Seeding happens before injection, so #inject_self_session_server!'s dedup sees a
+  # catalog `zimmer` entry the session actually configured and does not add a second,
+  # narrower one beside it.
   def read_or_synthesize_config
-    config = super
+    config = empty_config
     seed_catalog_servers!(servers_map(config))
     config
+  end
+
+  # Whatever the repository has at this path goes first: a symlink there would send the
+  # servers' credentials to wherever it points.
+  def persist_config!(config)
+    file_system.rm_rf(config_path)
+    super
   end
 
   # Write every MCP server the session is configured with into the server table.
@@ -64,28 +98,14 @@ class PiMcpConfigPostProcessor < RuntimeConfigPostProcessor
   # Reads through ServersConfig, the same catalog reader the UI renders from, so
   # a Pi session's servers cannot drift from what the session page says it has.
   #
-  # An entry already in the table is left alone. Today nothing can put one there
-  # (adapter-pi writes no config), but that is a property of the current adapter
-  # rather than a guarantee, and "local wins" is the same precedence AIR itself
-  # applies to skills.
-  #
   # A configured server the catalog no longer knows is skipped with a warning
   # rather than raised on: the catalog evolves independently of the sessions that
   # reference it, and a removed server id must degrade one tool, not brick the
   # session's whole startup. This mirrors AirPrepareService#reconciled_catalog_selection.
-  #
-  # "Already in the table" excludes an entry the token broker wrote on an earlier
-  # prepare. It holds that turn's revoked token, so it is seeded again from the
-  # catalog, for the broker step to handle or, with the broker off, to keep.
   def seed_catalog_servers!(servers)
-    stale = brokered_entries_on_record
-
     session.user_selected_mcp_servers.each do |name|
-      next if servers.key?(name) && !stale.include?(name)
-
       server = ServersConfig.find(name)
       if server.nil?
-        servers.delete(name) if stale.include?(name)
         Rails.logger.warn(
           "[PiMcpConfigPostProcessor] Skipping unknown MCP server #{name.inspect} for session #{session.id}"
         )
@@ -93,14 +113,14 @@ class PiMcpConfigPostProcessor < RuntimeConfigPostProcessor
       end
 
       entry = catalog_entry_for(server)
-      entry ? servers[name] = entry : servers.delete(name)
+      servers[name] = entry if entry
     end
   end
 
   # Pi's entries are seeded under the canonical token, not the short id.
   def config_key_for(name) = name
 
-  # Translate a catalog Server into an `.mcp.json` entry.
+  # Translate a catalog Server into a server entry.
   #
   # `${VAR}` interpolations are written through verbatim — the base class's
   # #resolve_secrets! step resolves them from SecretsLoader afterwards, which is
@@ -134,8 +154,8 @@ class PiMcpConfigPostProcessor < RuntimeConfigPostProcessor
   # Pi reads.
   #
   # Pi itself has no MCP: the client is the `pi-mcp-adapter` extension
-  # (PiExtensions pins 2.32.1), and its knob is per-entry `requestTimeoutMs` in
-  # the `.mcp.json` this class writes. Measured against the pinned extension by
+  # (PiExtensions pins it), and its knob is per-entry `requestTimeoutMs` in
+  # the file this class writes. Measured against 2.32.1 by
   # pointing an `eager` stdio server at a `node` process that accepts the
   # connection and never answers `initialize`, and timing when the adapter gives
   # up:
@@ -198,20 +218,11 @@ class PiMcpConfigPostProcessor < RuntimeConfigPostProcessor
   # on Codex, whose `startup_timeout_sec` is startup-scoped and whose tool budget
   # is a separate `tool_timeout_sec`
   # ([#113](https://github.com/tadasant/zimmer/issues/113)).
-  #
-  # An entry that already names one keeps it, including a `0`, which the adapter
-  # reads as "use the SDK default" — an explicit opt-out is still the operator's
-  # call. That is a value a repo wrote into its own checked-in `.mcp.json`, which
-  # seeding merges around rather than replaces; the catalog field is a different
-  # source, and the local file wins. It is also why a clone prepared before a
-  # catalog declared a budget keeps the budget it was prepared with: Zimmer's own
-  # earlier write is indistinguishable from a repo's.
   def apply_startup_timeouts!(servers)
     declared = McpStartupTimeout.declared_seconds_map(servers.keys)
 
     timed = servers.filter_map do |name, entry|
       next unless entry.is_a?(Hash)
-      next if entry[REQUEST_TIMEOUT_KEY].present?
 
       # Only a longer budget survives the floor — see above.
       longer = declared[name] if declared[name] && declared[name] > McpStartupTimeout::SECONDS

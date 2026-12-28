@@ -47,7 +47,7 @@ class AgentSessionJobTokenBrokerTest < ActiveSupport::TestCase
     stub_mcp_catalog("image-diff" => static_strad_entry("image-diff"), "granola" => static_strad_entry("granola"))
     AirPrepareService.expects(:new).never
 
-    assert_nil @job.send(:remint_brokered_tokens_for_reused_clone, @session, Dir.tmpdir, @log_buffer)
+    assert_nil @job.send(:reprepare_reused_clone, @session, Dir.tmpdir, @log_buffer)
   end
 
   test "the reused-clone path re-prepares, minting, for a session with a brokered entry" do
@@ -55,7 +55,7 @@ class AgentSessionJobTokenBrokerTest < ActiveSupport::TestCase
     prepare = stub(prepare!: true, injected_mcp_servers: [], brokered_token_result: TokenBroker::MintResult.empty)
     AirPrepareService.expects(:new).with { |**kw| kw[:mint_brokered_tokens] == true && kw[:session] == @session }.returns(prepare)
 
-    assert_equal :reprepared, @job.send(:remint_brokered_tokens_for_reused_clone, @session, Dir.tmpdir, @log_buffer)
+    assert_equal :reprepared, @job.send(:reprepare_reused_clone, @session, Dir.tmpdir, @log_buffer)
   end
 
   # A brokered server carries no static credential, so naming the catalog's

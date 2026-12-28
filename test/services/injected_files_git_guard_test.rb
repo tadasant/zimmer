@@ -136,6 +136,32 @@ class InjectedFilesGitGuardTest < ActiveSupport::TestCase
     assert_equal "", git(@repo, "status", "--porcelain")
   end
 
+  test "hides Pi's config where the repository tracks a file at that path" do
+    path = PiMcpConfigPostProcessor.config_path(@repo)
+    File.write(path, "{}\n")
+    git(@repo, "add", PiMcpConfigPostProcessor::CONFIG_FILENAME)
+    git(@repo, "commit", "-q", "-m", "ship a file at that path")
+    File.write(path, %({"headers":{"X-API-Key":"redacted"}}\n))
+
+    InjectedFilesGitGuard.apply!(session: @session, working_directory: @repo)
+
+    assert_equal "", git(@repo, "status", "--porcelain")
+  end
+
+  # The guard runs before the config is written, when such a link still leads nowhere.
+  test "hides Pi's config where the repository tracks a dangling link at that path" do
+    path = PiMcpConfigPostProcessor.config_path(@repo)
+    File.symlink("nowhere", path)
+    git(@repo, "add", PiMcpConfigPostProcessor::CONFIG_FILENAME)
+    git(@repo, "commit", "-q", "-m", "ship a link at that path")
+
+    InjectedFilesGitGuard.apply!(session: @session, working_directory: @repo)
+    File.delete(path)
+    File.write(path, %({"headers":{"X-API-Key":"redacted"}}\n))
+
+    assert_equal "", git(@repo, "status", "--porcelain")
+  end
+
   test "an exclude holding bytes that are not UTF-8 is appended to, not choked on" do
     File.binwrite(exclude_path(@repo), "/caf\xE9.txt\n".b)
 

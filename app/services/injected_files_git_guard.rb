@@ -32,7 +32,7 @@ class InjectedFilesGitGuard
   # Paths relative to the working directory, written by Zimmer or by the AIR
   # adapters it drives. A trailing slash excludes a whole directory.
   STATIC_PATHS = [
-    McpJsonConfigFormat::MCP_CONFIG_FILENAME, # .mcp.json — Claude and Pi MCP config
+    McpJsonConfigFormat::MCP_CONFIG_FILENAME, # .mcp.json — Claude's MCP config
     EnvFile::FILENAME,                         # .env — SessionEnvFile's scoped secrets
     ".claude/",                                # AIR claude: skills, hooks, settings.json
     ".codex/",                                 # AIR codex: config.toml, hooks
@@ -42,7 +42,8 @@ class InjectedFilesGitGuard
     ".bundle/",                                # BundleInstallJob's BUNDLE_APP_CONFIG
     "vendor/bundle/",                          # BundleInstallJob's slow-path install
     CodexRuntimeAdapter::LAST_MESSAGE_FILENAME, # codex_last_message.txt
-    PiRuntimeAdapter::SYSTEM_PROMPT_FILENAME   # pi_system_prompt.md
+    PiRuntimeAdapter::SYSTEM_PROMPT_FILENAME,  # pi_system_prompt.md
+    PiMcpConfigPostProcessor::CONFIG_FILENAME  # pi_mcp_config.json — Pi's MCP config
   ].freeze
 
   # The injected files that carry credentials, so the ones worth hiding from
@@ -51,6 +52,7 @@ class InjectedFilesGitGuard
     McpJsonConfigFormat::MCP_CONFIG_FILENAME,
     EnvFile::FILENAME,
     CodexConfigTomlPostProcessor::CONFIG_RELATIVE_PATH,
+    PiMcpConfigPostProcessor::CONFIG_FILENAME,
     File.join(".claude", "settings.json")
   ].freeze
 
@@ -191,7 +193,11 @@ class InjectedFilesGitGuard
   end
 
   def skip_tracked_secret_files!
-    candidates = SECRET_BEARING_PATHS.select { |path| File.exist?(File.join(@working_directory, path)) }
+    # A link that leads nowhere counts: a prepare may replace it with the real file.
+    candidates = SECRET_BEARING_PATHS.select do |path|
+      full = File.join(@working_directory, path)
+      File.exist?(full) || File.symlink?(full)
+    end
     return if candidates.empty?
 
     stdout, stderr, status = git("ls-files", "-z", "--", *candidates)

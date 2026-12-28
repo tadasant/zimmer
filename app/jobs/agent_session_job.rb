@@ -1414,7 +1414,7 @@ class AgentSessionJob < ApplicationJob
             )
           end
 
-          # This path spawns without a prepare, so it is the one place the scoped
+          # This path may spawn without a prepare, so it is the one place the scoped
           # `.env` would otherwise never be written — a clone created before
           # scoping would keep the whole bundle across every retry.
           inject_secrets_to_env_file(session, working_directory, log_buffer)
@@ -1422,9 +1422,10 @@ class AgentSessionJob < ApplicationJob
 
           # The reused clone's config holds the previous attempt's brokered
           # token, which was revoked when that attempt came to rest. A session
-          # with a brokered entry re-prepares here to mint this turn's; every
-          # other session takes this path exactly as before.
-          return if remint_brokered_tokens_for_reused_clone(session, working_directory, log_buffer, mint: !clone_only) == :failed
+          # with a brokered entry re-prepares here to mint this turn's. So does a
+          # session whose runtime reads a config only Zimmer writes, because the
+          # previous attempt may have died before writing it.
+          return if reprepare_reused_clone(session, working_directory, log_buffer, mint: !clone_only) == :failed
 
           # Re-inject OAuth credentials before spawning into the reused clone.
           # The reused-clone path is taken after a job retry AND after the user
@@ -7448,8 +7449,10 @@ class AgentSessionJob < ApplicationJob
 
   # The reused-clone spawn path runs no prepare, so a session with a brokered
   # entry would start with the previous attempt's (revoked) token. Re-prepare
-  # just those sessions, minting this turn's. A session with no brokered entry
-  # returns at once and takes the path exactly as it always has.
+  # just those sessions, minting this turn's, and every session of a runtime whose
+  # config is Zimmer's alone (RuntimeConfigPostProcessor.sole_writer?): the previous
+  # attempt may have died between the clone and its prepare, which leaves whatever the
+  # repository has at that path. Any other session returns at once.
   #
   # Decided by whether ANY catalog entry is brokered here, with an unreadable
   # catalog counted as yes: the file on the clone may hold a brokered entry the
@@ -7461,9 +7464,10 @@ class AgentSessionJob < ApplicationJob
   #
   # @return [Symbol, nil] :failed when the prepare failed the session (the
   #   caller must return), :reprepared, or nil when there was nothing to do
-  def remint_brokered_tokens_for_reused_clone(session, working_directory, log_buffer, mint: true)
+  def reprepare_reused_clone(session, working_directory, log_buffer, mint: true)
     broker_shaped = Array(session.metadata&.dig(RuntimeConfigPostProcessor::BROKERED_ENTRIES_KEY)).any?
-    return nil unless broker_shaped || TokenBroker.any_brokered?
+    sole_writer = session.runtime.config_post_processor_class.sole_writer?
+    return nil unless sole_writer || broker_shaped || TokenBroker.any_brokered?
 
     air_service = AirPrepareService.new(
       session: session,

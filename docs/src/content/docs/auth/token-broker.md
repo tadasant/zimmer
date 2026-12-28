@@ -341,7 +341,7 @@ broker does not solve that. What the runtimes would allow, from reading their sh
   a repo-resident config it runs only once the workspace is trusted, and it scrubs
   credential-looking variables from the helper's environment, so a session credential would have
   to reach the helper through a file.
-- **Pi** (`pi-mcp-adapter` 2.32.1): a `headers` or `bearerToken` value starting with `!` is run as
+- **Pi** (as read in `pi-mcp-adapter` 2.32.1): a `headers` or `bearerToken` value starting with `!` is run as
   a command on each connection. `requestHeadersCommand` runs before every request. AIR's Pi adapter
   emits neither today.
 - **Codex** (as read in 0.146.0): no header command. Its streamable-HTTP client can refresh OAuth tokens it

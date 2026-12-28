@@ -68,6 +68,10 @@ class RuntimeConfigPostProcessor
 
   def session_authored_servers = @session_authored_servers || []
 
+  # Whether the config is only ever Zimmer's, so a turn must not start on one that this
+  # code has not written: what is at its path may be the repository's.
+  def self.sole_writer? = false
+
   # Every entry name that is Zimmer's to write for this session, whatever wrote the one on
   # the clone: what the session selected, and what Zimmer injects.
   def zimmer_server_names

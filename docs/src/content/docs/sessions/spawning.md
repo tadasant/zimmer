@@ -362,13 +362,14 @@ real CLI.
 ```bash
 pi -p --mode json --approve \
   --session-dir <wd>/.pi/sessions --session-id UUID [--model provider/id] \
+  --mcp-config <wd>/pi_mcp_config.json \
   [--append-system-prompt <wd>/pi_system_prompt.md] \
   -e /opt/pi-extensions/node_modules/... (once per extension) \
   -- [@image]...   # prompt on stdin
 ```
 
 Two of those flags have no counterpart on the other two runtimes. `--approve` trusts
-project-local files for the run: without it Pi treats the `.pi/skills/` and `.mcp.json` Zimmer
+project-local files for the run: without it Pi treats the `.pi/skills/` Zimmer
 just wrote as untrusted third-party content and, with no TTY in `-p` mode to ask about them,
 silently ignores everything that was prepared. `-e` loads a [Pi
 extension](/sessions/runtimes/#pi-brings-no-mcp-hooks-or-plugins-of-its-own), and is passed once
@@ -502,7 +503,7 @@ part of the configuration a claim has to match.
 | | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
 | Session ID | Zimmer generates it, passes `--session-id` | Codex mints its own; Zimmer captures it from the transcript | Zimmer generates it, passes `--session-id` — Pi creates the session with that exact id when none carries it |
-| MCP config | `--mcp-config <path>` | `~/.codex/config.toml` (no flag) | `.mcp.json` in the working directory (no flag — `pi-mcp-adapter` finds it by convention) |
+| MCP config | `--mcp-config <path>` | `~/.codex/config.toml` (no flag) | `--mcp-config <wd>/pi_mcp_config.json`, and [no other file](/sessions/runtimes/#a-pi-session-starts-only-the-mcp-servers-zimmer-gives-it) |
 | System prompt | `--append-system-prompt-file` | Written into `AGENTS.md` below a marker | `--append-system-prompt <file>` |
 | Resume | `--resume UUID` | `codex exec resume UUID` — and no `--cd` (the subcommand rejects it) | no resume subcommand — re-run with the same `--session-id` |
 | Transcript | plain `.jsonl` | zstd-compressed `.jsonl.zst` rollouts | plain `.jsonl`, in `<clone>/.pi/sessions/` rather than a host-global tree |
@@ -553,8 +554,8 @@ its own header. During `AirPrepareService#prepare!`,
 mints one child token per authorization server for the session and writes it as the entry's
 `Authorization: Bearer` header:
 
-- **Claude Code** and **Pi**: in the entry's `headers` in `.mcp.json`, replacing the catalog's header
-  under any casing.
+- **Claude Code** and **Pi**: in the entry's `headers` in `.mcp.json` or `pi_mcp_config.json`,
+  replacing the catalog's header under any casing.
 - **Codex**: as a literal `http_headers` value in `.codex/config.toml`, with the
   `bearer_token_env_var` and `env_http_headers` forwarding that AIR wrote for the static key
   removed.
@@ -1408,7 +1409,7 @@ swaps directories while it works.
 ## Secrets outside the clone (`ZIMMER_SECRETS_OUTSIDE_CLONE`)
 
 Off by default. With it off, a prepare writes every MCP credential into the clone as its value:
-`.mcp.json` (Claude Code, Pi) or `.codex/config.toml` (Codex), plus a `.env` holding the session's
+`.mcp.json` (Claude Code), `pi_mcp_config.json` (Pi) or `.codex/config.toml` (Codex), plus a `.env` holding the session's
 scoped secrets. Anything that searches the working folder reads them. A `grep -r` run from a
 subdirectory never sees the repository's `.gitignore`, and it reads hidden files.
 
@@ -1419,7 +1420,7 @@ holds a resolved value, with the exceptions below:
 | | Off (default) | On |
 | --- | --- | --- |
 | `air prepare` | resolves `${VAR}` from `SecretsLoader` with `@pulsemcp/air-secrets-env` | runs from an air.json without that extension, with `--skip-validation`, and gets no secret except the catalog provider's token |
-| Claude Code, Pi: `.mcp.json` | values | `${ZIMMER_MCP_*}` placeholders, which both runtimes expand from their own environment in `headers`, `env`, `args` and `url` (Claude Code also in `command`) |
+| Claude Code: `.mcp.json`; Pi: `pi_mcp_config.json` | values | `${ZIMMER_MCP_*}` placeholders, which both runtimes expand from their own environment in `headers`, `env`, `args` and `url` (Claude Code also in `command`) |
 | Codex: `.codex/config.toml` | values in `http_headers` and `env` | variable names: `env_http_headers`, `env_vars`, `bearer_token_env_var`. Codex expands no placeholder |
 | The session's scoped secrets | `<clone>/.env` | `<base>/<session id>/session.env` |
 | The values behind the config | (in the config) | `<base>/<session id>/mcp-env.json` |

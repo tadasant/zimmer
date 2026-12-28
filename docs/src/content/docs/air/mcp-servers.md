@@ -106,10 +106,11 @@ doing OAuth may need more. An entry can name its own budget instead
   floor. **Claude cannot shorten one server's at all**: `MCP_TIMEOUT` is a property of the agent
   process, so Zimmer hands it the **largest** budget any of the session's servers asks for, never
   less than the default. See [Timeouts and caching](#timeouts-and-caching).
-- **Default only.** A timeout a repo already wrote into its own checked-in `.codex/config.toml` or
-  `.mcp.json` wins over the catalog's, the same way every other local value does. So does one Zimmer
-  itself wrote on an earlier prepare — a clone keeps the budget it was prepared with, and picks up a
-  newly declared one when its config is regenerated rather than in place.
+- **Default only.** On Codex, a timeout a repo already wrote into its own checked-in
+  `.codex/config.toml` wins over the catalog's, the same way every other local value does. So does one
+  Zimmer itself wrote on an earlier prepare — a clone keeps the budget it was prepared with, and picks
+  up a newly declared one when its config is regenerated rather than in place. Pi's config is written
+  afresh on every prepare, so it picks one up on the next turn.
 - **It reaches a runtime only because Zimmer writes it.** AIR validates the entry (its server
   schema sets no `additionalProperties: false`) and `air resolve` returns the field verbatim, but
   neither the Claude nor the Codex adapter copies it into a runtime config — both translate a fixed
@@ -509,7 +510,7 @@ Tracked in [#63](https://github.com/tadasant/zimmer/issues/63).
   declares nothing of its own.
   Pi has no such variable either, and no MCP of its own — its client is the `pi-mcp-adapter`
   extension, whose knob is per-entry `requestTimeoutMs`, so `PiMcpConfigPostProcessor` writes
-  `"requestTimeoutMs": 180000` onto every **stdio** entry of the `.mcp.json` it seeds that declares
+  `"requestTimeoutMs": 180000` onto every **stdio** entry of the config it writes that declares
   nothing longer. The adapter
   also has a global `settings.requestTimeoutMs`, which Zimmer does not use: it would widen HTTP
   entries too, and those are exactly the ones left out.
@@ -526,7 +527,7 @@ Tracked in [#63](https://github.com/tadasant/zimmer/issues/63).
   the handshake for three minutes instead of thirty seconds, on every launch, since Zimmer
   respawns stdio servers per run. A slow start is recoverable and a dropped server is not, so
   that is the trade taken deliberately.
-- Pi's own default is the MCP SDK's 60 seconds, measured against the pinned
+- Pi's own default is the MCP SDK's 60 seconds, measured against
   `pi-mcp-adapter@2.32.1` the same way: an `eager` stdio server pointed at a `node` process that
   accepts the connection and never answers `initialize` is given up on at 63.4s with nothing set,
   at 33.6s with `requestTimeoutMs: 30000`, at 93.6s with `90000`, and at 183.2s with the `180000`
@@ -547,10 +548,10 @@ Tracked in [#63](https://github.com/tadasant/zimmer/issues/63).
   `RequestOptions` and hands it to `client.connect` and to every call after it. The trade goes the
   same way as the startup one: a slow tool is recoverable, a tool killed mid-flight is not.
 - A config entry that already carries `startup_timeout_sec` (or the deprecated
-  `startup_timeout_ms` Codex folds into the same field), or `requestTimeoutMs` on Pi, keeps its own
-  value — a timeout a repo wrote into its own checked-in `.codex/config.toml` or `.mcp.json`, which
-  AIR merges around rather than replaces. That is a different source from the catalog field below,
-  and the local file wins over it.
+  `startup_timeout_ms` Codex folds into the same field) keeps its own value — a timeout a repo wrote
+  into its own checked-in `.codex/config.toml`, which AIR merges around rather than replaces. That is
+  a different source from the catalog field below, and the local file wins over it. Pi has no such
+  case: [its config holds only what Zimmer writes](/sessions/runtimes/#a-pi-session-starts-only-the-mcp-servers-zimmer-gives-it).
 - **A catalog entry can declare its own budget**: `"startup_timeout_sec": 20` on the entry. Codex
   honors it in both directions, because its key is startup-scoped and its tool budget is the
   separate `tool_timeout_sec`. Pi honors only a **longer** one: `requestTimeoutMs` covers every

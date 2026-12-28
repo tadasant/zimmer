@@ -105,13 +105,37 @@ class PiRuntimeAdapterTest < ActiveSupport::TestCase
     assert_flag_value "--session-dir", File.join(WORKING_DIR, ".pi", "sessions")
   end
 
-  # Without --approve, Pi treats the .pi/skills and .mcp.json Zimmer just wrote
+  # Without --approve, Pi treats the .pi/skills Zimmer just wrote
   # as untrusted project-local files and, having no TTY in -p mode to ask about
   # them, silently ignores everything prepared for the session.
   test "execute trusts the project-local files Zimmer prepared" do
     execute!
 
     assert_includes command, "--approve"
+  end
+
+  # The extension stops reading argv at `--`, so the flag has to come first.
+  test "the MCP config is Zimmer's own file, named before the end of the options" do
+    adapter = PiExtensions.all.find { |extension| extension.package == "pi-mcp-adapter" }
+    @file_system.write(adapter.path, "")
+    execute!
+
+    assert_flag_value "--mcp-config", File.join(WORKING_DIR, "pi_mcp_config.json")
+    assert_operator command.index("--mcp-config"), :<, command.index("--")
+  end
+
+  # Pi exits with "Unknown option" on it.
+  test "the MCP config flag is left out when the extension that takes it is not installed" do
+    execute!
+
+    assert_not_includes command, "--mcp-config"
+  end
+
+  test "no other MCP config is read, whatever the clone's .env says" do
+    @file_system.write(File.join(WORKING_DIR, ".env"), "PI_MCP_CONFIG_MODE=merge\n")
+    execute!
+
+    assert_equal "exclusive", @process_manager.spawned_processes.last[:env]["PI_MCP_CONFIG_MODE"]
   end
 
   # An argv is readable by every process in the container.

@@ -241,7 +241,7 @@ can learn whether the key is set without any surface being able to tell it what 
 | | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
 | Session id | Zimmer generates it, `--session-id` | Codex mints its own; Zimmer reads it off `codex exec --json` | Zimmer's id **is** Pi's id, `--session-id` (it creates the session when missing) |
-| MCP config | `--mcp-config <path>` | `~/.codex/config.toml` (no flag) | `.mcp.json` in the working directory, read by the `pi-mcp-adapter` extension (no flag) |
+| MCP config | `--mcp-config <path>` | `~/.codex/config.toml` (no flag) | `--mcp-config <wd>/pi_mcp_config.json`, read by the `pi-mcp-adapter` extension |
 | System prompt | `--append-system-prompt-file` | written into `AGENTS.md` below a marker | `--append-system-prompt <file>` |
 | Resume | `--resume UUID` | `codex exec resume UUID` | re-run with the same `--session-id` — no resume subcommand |
 | Transcript | `~/.claude/projects/…/*.jsonl` | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl{,.zst}` | `<clone>/.pi/sessions/*.jsonl` |
@@ -257,7 +257,7 @@ Pi also reads `AGENTS.md` and `CLAUDE.md` from the working directory on its own,
 a project file *as well* would put it in the model's context twice.
 
 Two flags on the Pi command line have no analogue on the other two. `--approve` trusts
-project-local files for the run — without it Pi treats the `.pi/skills/` and `.mcp.json` Zimmer
+project-local files for the run — without it Pi treats the `.pi/skills/` Zimmer
 just wrote as untrusted third-party content and, having no TTY in `-p` mode to ask about them,
 silently ignores everything. `-e <path>` loads each Pi extension, once per extension.
 
@@ -270,7 +270,7 @@ depend on:
 
 | Extension | What it supplies |
 | --- | --- |
-| `pi-mcp-adapter` | MCP servers, read from the `.mcp.json` in the clone |
+| `pi-mcp-adapter` | MCP servers, read from the `pi_mcp_config.json` Zimmer writes |
 | `@tadasant/pi-hooks` | AIR lifecycle hooks |
 | `@tadasant/pi-plugins` | AIR plugins — a manifest's skills, hooks and MCP servers |
 
@@ -305,6 +305,23 @@ The implementation — why `PiMcpConfigPostProcessor` *writes* the server table 
 adjusting one, and what `PiAirBridge` generates so the hook and plugin extensions run the
 session's selection and not the cloned repo's — is in [Pi is the runtime that supplies
 nothing](/extend/agent-harness/#pi-is-the-runtime-that-supplies-nothing).
+
+### A Pi session starts only the MCP servers Zimmer gives it
+
+Those are the ones selected on the session and the ones Zimmer adds. A `.mcp.json` or `.pi/mcp.json`
+the repository ships is not read, and neither is an MCP config in the host's home directory. To use
+one of those servers in a Pi session, add it to the catalog and select it.
+
+A server entry names a program to run, and `pi-mcp-adapter` won't start one from a project file until a
+person approves it, which nobody can do in a `pi -p` session. So `PiMcpConfigPostProcessor` writes
+`pi_mcp_config.json` from nothing before every turn, replacing whatever the repository has at that
+path, and `PiRuntimeAdapter` names it with `--mcp-config`. It also sets
+`PI_MCP_CONFIG_MODE=exclusive`, over any value in the clone's `.env`, which has the adapter read that
+file and no other.
+
+This is about MCP config only. `--approve` has Pi load the repository's own `.pi/extensions/`, and
+those are programs too. Pi also still reads the repository's `.pi/settings.json`, including the
+packages it lists. An MCP server such a package declares doesn't start.
 
 ## Where Pi is partial today
 

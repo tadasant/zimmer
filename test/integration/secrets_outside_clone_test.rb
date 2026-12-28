@@ -21,6 +21,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
   GOLDEN_DIR = SecretsOutsideCloneOffGoldenTest::GOLDEN_DIR
   FAKE_SECRETS = SecretsOutsideCloneOffGoldenTest::FAKE_SECRETS
   SERVERS = SecretsOutsideCloneOffGoldenTest::SERVERS
+  MCP_CONFIG_FILES = SecretsOutsideCloneOffGoldenTest::MCP_CONFIG_FILES
   FAKE_LOCAL_API_KEY = "fake-local-api-key-0005"
   SECRET_VALUES = (FAKE_SECRETS.values + [ FAKE_LOCAL_API_KEY ]).freeze
 
@@ -98,7 +99,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
       AirPrepareService.new(session: @session, working_directory: repo).prepare!
 
       golden = JSON.parse(File.read(GOLDEN_DIR.join("#{runtime}.json")))
-      config = runtime == "codex" ? File.join(".codex", "config.toml") : ".mcp.json"
+      config = MCP_CONFIG_FILES.fetch(runtime)
       assert_equal golden.dig("files", config, "content"), normalize_text(File.read(File.join(repo, config)), repo)
     end
   end
@@ -224,7 +225,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
       servers = TomlRB.parse(File.read(File.join(repo, ".codex", "config.toml"))).fetch("mcp_servers")
       servers.transform_values { |entry| codex_effective(entry, env) }
     else
-      expand(JSON.parse(File.read(File.join(repo, ".mcp.json"))).fetch("mcpServers"), env)
+      expand(JSON.parse(File.read(File.join(repo, MCP_CONFIG_FILES.fetch(runtime)))).fetch("mcpServers"), env)
     end.then { |servers| normalize(servers, repo) }
   end
 
@@ -234,7 +235,7 @@ class SecretsOutsideCloneTest < ActiveSupport::TestCase
       servers = TomlRB.parse(golden.dig("files", File.join(".codex", "config.toml"), "content")).fetch("mcp_servers")
       servers.transform_values { |entry| codex_effective(entry, FAKE_SECRETS) }
     else
-      JSON.parse(golden.dig("files", ".mcp.json", "content")).fetch("mcpServers")
+      JSON.parse(golden.dig("files", MCP_CONFIG_FILES.fetch(runtime), "content")).fetch("mcpServers")
     end
   end
 
