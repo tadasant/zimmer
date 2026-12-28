@@ -414,7 +414,7 @@ jobs:
         run: docker image rm --force zimmer-extensions-audit:${{ github.run_id }} || true
 
   # Whether a PR touches what the images are built from (the list is in the script).
-  # A push does not ask: release-image.yml builds both images from it.
+  # A push does not ask: release-image.yml builds what it needs.
   image-changes:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
@@ -431,10 +431,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ENDPOINT: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           set -euo pipefail
-          # A moved file counts under its old name too. No answer means build.
-          if files=$(gh api --paginate "$ENDPOINT" --jq '.[] | .filename, .previous_filename // empty') && [ -n "$files" ]; then
+          # A moved file counts under its old name too. No answer means build, and so does a
+          # list GitHub cuts short, which it does at 3,000 files.
+          if [ "$CHANGED_FILES" -lt 3000 ] && files=$(gh api --paginate "$ENDPOINT" --jq '.[] | .filename, .previous_filename // empty') && [ -n "$files" ]; then
             image=$(.github/scripts/image-inputs-changed.sh <<<"$files")
           else
             image=true

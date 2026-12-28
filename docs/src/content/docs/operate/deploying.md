@@ -1576,9 +1576,12 @@ Without it, a change that only fails when both images are built is found on `mai
 be published until it is fixed.
 
 `.github/scripts/image-inputs-changed.sh` holds the list of files that count: both Dockerfiles, everything
-`Dockerfile.base` copies (so `Gemfile.lock` and `mcp.json` too), and the scripts `Dockerfile` runs.
+`Dockerfile.base` copies (so `Gemfile.lock` and `mcp.json` too), the scripts `Dockerfile` runs, and `ci.yml`.
 `test/config/image_build_check_test.rb` fails when a new one is missing. The app image also copies the rest of the
 repository, and a change there can still break its build on `main`, for example in `assets:precompile`.
+
+The check always builds a new base image. A release reuses the published one when no base input changed, so
+the two can differ in what is not pinned, such as apt packages.
 
 ### The docs never ship in the image
 

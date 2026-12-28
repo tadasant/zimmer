@@ -16,6 +16,11 @@ class ImageBuildCheckTest < ActiveSupport::TestCase
     { "true" => true, "false" => false }.fetch(output.strip)
   end
 
+  # A Dockerfile's instructions, each on one line, without its comments.
+  def instructions(name)
+    Rails.root.join(name).readlines.reject { |line| line.lstrip.start_with?("#") }.join.gsub(/\\\n/, " ").lines.map(&:strip)
+  end
+
   def assert_input(path)
     path = "#{path}/file" if Rails.root.join(path).directory?
     assert changed?("README.md", path), "#{path} is not in #{SCRIPT}"
@@ -30,16 +35,23 @@ class ImageBuildCheckTest < ActiveSupport::TestCase
   end
 
   test "everything Dockerfile.base copies counts" do
-    copied = Rails.root.join("Dockerfile.base").read.scan(/^COPY (?!--from)(.+)$/).flat_map { |line| line.first.split[0..-2] }
+    commands = instructions("Dockerfile.base")
+    assert_empty commands.grep(/\AADD /), "this test does not read ADD"
+    copied = commands.grep(/\ACOPY (?!--from)/).flat_map { |line| line.split.drop(1).reject { |word| word.start_with?("--") }[0..-2] }
     assert_operator copied.size, :>, 5
     copied.each { |path| assert_input path }
   end
 
   test "the Dockerfile and the scripts it runs count" do
-    commands = Rails.root.join("Dockerfile").readlines.reject { |line| line.start_with?("#") }.join
-    scripts = commands.scan(%r{/rails/((?:scripts|bin)/[\w.-]+)}).flatten.uniq - %w[bin/docker-entrypoint]
+    commands = instructions("Dockerfile").grep(/\ARUN /).join("\n")
+    # bin/rails is the app itself.
+    scripts = commands.scan(%r{(?:/rails|\.)/((?:scripts|bin)/[\w.-]+)}).flatten.uniq - %w[bin/rails]
     assert_includes scripts, "scripts/assert-path-closed.sh"
-    [ "Dockerfile", ".dockerignore", *scripts ].each { |path| assert_input path }
+    required = scripts.flat_map do |script|
+      Rails.root.join(script).read.scan(/^require_relative "([^"]+)"/).map { |(path)| File.join(File.dirname(script), "#{path}.rb") }
+    end.map { |path| Pathname(path).cleanpath.to_s }
+    assert_includes required, "test/support/migration_version_guard.rb"
+    [ "Dockerfile", ".dockerignore", *scripts, *required ].each { |path| assert_input path }
   end
 
   test "anything else does not, however close its name" do

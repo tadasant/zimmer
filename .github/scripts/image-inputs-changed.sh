@@ -23,11 +23,13 @@ inputs=(
   config/pi-extensions/
   # Run by the app image's build.
   bin/migration-version-guard
+  test/support/migration_version_guard.rb
   bin/zimmer-gh
   scripts/assert-docs-excluded.sh
   scripts/assert-extensions-shipped.sh
   scripts/assert-path-closed.sh
   # The check itself.
+  .github/workflows/ci.yml
   .github/scripts/image-inputs-changed.sh
   .github/scripts/check-app-image.sh
 )
