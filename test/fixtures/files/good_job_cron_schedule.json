@@ -208,6 +208,11 @@
       "class": "TranscriptPurgeJob",
       "description": "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true"
     },
+    "summary_fork_transcript_trim": {
+      "cron": "30 1-59/10 * * * *",
+      "class": "SummaryForkTranscriptTrimJob",
+      "description": "Remove the conversation a finished status-summary fork copied from its source, once the source is checked to hold it"
+    },
     "text_removal_sweep": {
       "cron": "30 3-59/5 * * * *",
       "class": "TextRemovalSweepJob",
@@ -622,6 +627,11 @@
       "cron": "30 8-59/10 * * * *",
       "class": "TranscriptPurgeJob",
       "description": "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true"
+    },
+    "summary_fork_transcript_trim": {
+      "cron": "30 1-59/10 * * * *",
+      "class": "SummaryForkTranscriptTrimJob",
+      "description": "Remove the conversation a finished status-summary fork copied from its source, once the source is checked to hold it"
     },
     "text_removal_sweep": {
       "cron": "30 3-59/5 * * * *",

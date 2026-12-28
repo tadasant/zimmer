@@ -986,6 +986,7 @@ class HealthMonitorService
           estimated_rows: estimated_rows(row["estimated_rows"])
         }
       end,
+      summary_fork_trim: summary_fork_trim_counts,
       status: database_size_status(total, in_use, capacity)
     }
   rescue StandardError => e
@@ -1131,6 +1132,15 @@ class HealthMonitorService
       configured: false, bucket: nil, copy_after_days: TranscriptCopyJob.copy_after_days, **TRANSCRIPT_COUNTS_OFF,
       status: HealthStatus.new(status: :unknown, message: "TranscriptCopyJob has not recorded the configuration in the last day")
     }
+  end
+
+  # What SummaryForkTranscriptTrimJob has removed and has left. nil when it cannot be read,
+  # which must not cost the sizes beside it.
+  def summary_fork_trim_counts
+    Rails.cache.fetch([ "health", "summary_fork_trim" ], expires_in: TRANSCRIPT_COUNTS_TTL) { SummaryForkTranscriptTrimJob.counts }
+  rescue StandardError => e
+    @logger.warn("Summary fork trim counts could not be read", error: e.class.name)
+    nil
   end
 
   # Whether TranscriptPurgeJob may run, how much it has taken out, and its last drill.

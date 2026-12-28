@@ -878,6 +878,37 @@ on either the success or the failure path:
   `PENDING_TIMEOUT` into the "started but never came back" state the panel already renders. Nothing
   about the source session is different from before the click.
 
+## A finished fork does not keep its copy
+
+A fork's row starts as a copy of the source's whole conversation, so every summary used to leave a
+second copy in the database for good ([#1954](https://github.com/tadasant/zimmer/issues/1954)).
+`SummaryForkTranscriptTrimJob` runs every 10 minutes and removes it. What the fork wrote itself, the
+summary request and its answer, stays. A fork that was refused or abandoned wrote nothing, and is left
+with no transcript.
+
+The deletion cannot be undone, so `SummaryForkTranscriptTrimmer` checks three things first:
+
+- **It is a fork made for a summary.** It carries the marker, and the marker names the session it was
+  forked from. A fork a person made has no marker, and a source session is not a fork.
+- **It is over.** It has been archived for an hour, no turn is unfinished, it is not being unarchived,
+  and its clone and transcript file are gone. Deleting the clone is what stores the end of the
+  transcript and sweeps its token usage into the ledger, and it reads the file to do it. A trim before
+  that would be undone by it.
+- **The source still holds every copied line.** The two stored transcripts are compared event by event.
+  If the source was deleted, is in object storage, or no longer matches, the fork keeps its copy and is
+  asked again in a week.
+
+Harvested, refused and abandoned forks all end up archived, so the one job covers them, and it covers
+the forks archived before it existed the same way. It takes at most 100 a tick.
+
+The fork's size, line count and digest then describe what is left, so copying it to object storage,
+purging it and restoring it work as for any session. A copy already in object storage still holds the
+full text. The fork's timeline says how many lines were removed and which session holds them, and
+*Database Size* on `/health` counts forks trimmed, waiting and kept.
+
+Pi forks are left alone: Pi's token usage is read from the stored transcript and keyed on a line in the
+copied part, so a later re-scan would count the fork's turn twice. Pi summaries do not fork anyway.
+
 ## Failure and abandonment
 
 A fork that fails, or comes back with nothing usable, records the reason on the summary record and

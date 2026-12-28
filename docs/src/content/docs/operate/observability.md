@@ -1205,6 +1205,10 @@ section warns when the space in use reaches 65% of that or the size on disk reac
 warns when it is unset. It is not part of `overall_status`, because the provider already pages on the
 disk.
 
+The section also counts what `SummaryForkTranscriptTrimJob` has
+[removed from finished summary forks](/sessions/status-summary/#a-finished-fork-does-not-keep-its-copy)
+and what is waiting for it. Those counts are up to three minutes old.
+
 | Surface | Where |
 | --- | --- |
 | **Web** | `/health` → the *Database Size* panel |

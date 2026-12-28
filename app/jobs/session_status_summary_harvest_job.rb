@@ -118,7 +118,7 @@ class SessionStatusSummaryHarvestJob < ApplicationJob
   # caller reads two things out of it: the blurb (StatusSummaryAnswer.clean) and
   # the CarPlay-fit trailer (StatusSummaryAnswer.carplay_fit).
   def extracted_answer(fork)
-    start_index = fork.metadata&.dig("forked_at_message_index").to_i + 1
+    start_index = fork.inherited_transcript_message_count
     total = fork.transcript_line_count
     return nil if total <= start_index
 
