@@ -1953,8 +1953,8 @@ outsiders, with a comment that points to the issue tracker. It runs on every pus
 schedule for days without one.
 
 **An outsider's PR can stay open for hours.** The schedule asks for two runs an hour, but GitHub starts few of
-them: over a weekend in December 2026 there were 11, between 3 and 7 hours apart. A push to `main`
-starts a run at once.
+them: from 25 to 27 December 2026 there were 11, between 3 and 7 hours apart. A push to `main` normally
+starts one straight away.
 
 It does not react to a PR being opened, because the event that would let it, `pull_request_target`, is
 [blocked by default in public repositories](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2).

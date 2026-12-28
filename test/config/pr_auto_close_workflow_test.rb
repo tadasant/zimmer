@@ -157,6 +157,7 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
   test "two runs never handle PRs at once, whatever started them" do
     assert_equal({ "group" => "pr-auto-close", "cancel-in-progress" => false }, workflow["concurrency"])
     assert_nil workflow.dig("jobs", "close", "concurrency")
+    assert_nil workflow.dig("jobs", "close", "if"), "no trigger is skipped"
   end
 
   test "listing closes nothing, and never prints a title" do
