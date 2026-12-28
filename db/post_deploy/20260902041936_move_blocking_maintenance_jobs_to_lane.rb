@@ -17,6 +17,7 @@ class MoveBlockingMaintenanceJobsToLane < PostDeployTask
     OrphanCloneFilesystemCleanupJob
     OrphanTranscriptDirectoryCleanupJob
     StaleCloneCleanupJob
+    SummaryForkTranscriptTrimJob
     TokenUsageBackfillJob
     TranscriptArchiveJob
     TranscriptCopyJob
