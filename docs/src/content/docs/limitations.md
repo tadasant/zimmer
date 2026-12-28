@@ -318,7 +318,8 @@ on the list, so trying again with the App host works.
 The iOS app's *Ask Zimmer* App Intent (`ios/App/Zimmer/Intents/AskZimmerIntent.swift`) is compiled
 by CI, and its start and every failure's sentence are `AskZimmer` in ZimmerKit, tested on Linux
 against scripted refusals. It has not been run from Shortcuts, the Action Button or Siri on a device,
-and no UI test can drive Shortcuts. How Shortcuts passes an empty text variable, whether Siri
+and no UI test can drive Shortcuts. Whether words kept from a run that iOS ends (`UnsentAsks`) are always
+on disk by then is unobserved too. How Shortcuts passes an empty text variable, whether Siri
 matches "Ask Zimmer" ahead of its own handling, and the unlock prompt it requires on a locked phone
 are unobserved.
 

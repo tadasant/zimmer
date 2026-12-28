@@ -257,12 +257,21 @@ struct QuickRouterBar: View {
     }
 
     private var bar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !attachments.isEmpty {
-                AttachmentChips(attachments: $attachments, identifier: "quickrouter.bar.attachment")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        VStack(alignment: .leading, spacing: 0) {
+            if let deployment = app.deployment {
+                UnsentAskCard(unsent: UnsentAsks(deployment: deployment)) { words in
+                    // Under what is already typed, never over it.
+                    prompt = prompt.isEmpty ? words : prompt + "\n" + words
+                    focused = true
+                }
             }
-            row
+            VStack(alignment: .leading, spacing: 8) {
+                if !attachments.isEmpty {
+                    AttachmentChips(attachments: $attachments, identifier: "quickrouter.bar.attachment")
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                row
+            }
         }
         .animation(.easeOut(duration: 0.2), value: attachments.isEmpty)
         .padding(.horizontal, Theme.margin)

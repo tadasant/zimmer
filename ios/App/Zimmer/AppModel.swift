@@ -340,6 +340,12 @@ final class AppModel: ObservableObject {
                 MessageAttachment(filename: "deploy.log", mediaType: "text/plain", data: Data("failed at step 3\n".utf8)),
             ])
         }
+        // `-ZimmerFixtureUnsentAsk`: an *Ask Zimmer* run failed, which no UI test can make happen.
+        if arguments.contains("-ZimmerFixtureUnsentAsk"), let deployment {
+            let unsent = UnsentAsks(deployment: deployment)
+            unsent.failed(unsent.keep("Rotate the staging deploy key"), reason: AskZimmerFailure.signInNeeded.message)
+            NotificationCenter.default.post(name: .zimmerAskUnsent, object: nil)
+        }
         fixtureOpensPrompt = arguments.contains("-ZimmerFixtureOpenPrompt")
         fixtureOpensCustomSnooze = arguments.contains("-ZimmerFixtureCustomSnooze")
         fixtureOpensPanels = arguments.contains("-ZimmerFixtureOpenPanels")
