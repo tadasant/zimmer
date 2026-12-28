@@ -9,6 +9,9 @@ import ZimmerKit
 /// It uses the app's own sign-in and edge credential, and cannot renew the edge one without Zimmer
 /// on screen: when they have lapsed it fails with `AskZimmerFailure.signInMessage`, whose fix is to
 /// open the app and sign in.
+///
+/// Words that start no session are kept (`UnsentAsks`) and shown over the board's Quick Router bar
+/// (`UnsentAskCard`), so a run that fails, or that iOS ends, loses nothing it was given.
 struct StartQuickRouterIntent: AppIntent {
     static let title: LocalizedStringResource = "Ask Zimmer"
     static var description: IntentDescription {
@@ -40,13 +43,16 @@ struct StartQuickRouterIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<StartedZimmerSession> & ProvidesDialog {
+        let connection = AppEnvironment.shared.backgroundConnection()
+        let unsent = connection.map { UnsentAsks(deployment: $0.deployment) }
         do {
-            let connection = AppEnvironment.shared.backgroundConnection()
-            let started = try await AskZimmer.start(prompt, api: connection?.api, web: connection?.web, spoken: spoken)
+            let started = try await AskZimmer.start(prompt, api: connection?.api, web: connection?.deployment.origins.web,
+                                                    spoken: spoken, unsent: unsent)
             let session = StartedZimmerSession(started)
             return .result(value: session, dialog: "Started Zimmer session #\(started.sessionID).")
         } catch {
-            throw AskZimmerIntentError(AskZimmerFailure(error))
+            NotificationCenter.default.post(name: .zimmerAskUnsent, object: nil)
+            throw AskZimmerIntentError(AskZimmerFailure(error), wordsKept: unsent != nil)
         }
     }
 }
@@ -54,14 +60,14 @@ struct StartQuickRouterIntent: AppIntent {
 /// The failure as Shortcuts shows it: `localizedStringResource` is the text in the alert and in
 /// the shortcut's run log.
 struct AskZimmerIntentError: Error, CustomLocalizedStringResourceConvertible, LocalizedError {
-    let failure: AskZimmerFailure
+    let message: String
 
-    init(_ failure: AskZimmerFailure) {
-        self.failure = failure
+    init(_ failure: AskZimmerFailure, wordsKept: Bool) {
+        message = wordsKept ? failure.messageWithWordsKept : failure.message
     }
 
-    var localizedStringResource: LocalizedStringResource { "\(failure.message)" }
-    var errorDescription: String? { failure.message }
+    var localizedStringResource: LocalizedStringResource { "\(message)" }
+    var errorDescription: String? { message }
 }
 
 /// What *Ask Zimmer* returns: the new session's id and link, each usable on its own in a

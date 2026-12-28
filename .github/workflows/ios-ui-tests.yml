@@ -155,7 +155,7 @@ jobs:
             classes: SessionParityUITests,BoardViewUITests,RankedUITests,SessionActionsUITests,SessionExtrasUITests,LiveUITests,LiveHandoverUITests,AttachmentsUITests,SessionSectionsUITests,CatalogUITests,QuickRouterKeyboardUITests,LiveUpdatesUITests,CarplayFitUITests,OptimisticActionsUITests,RowLongPressUITests,ScreenshotsUITests,LaunchUITests
             photos: false
           - name: photos
-            classes: AccountUITests,WaitingUITests,InteractionUITests,DecisionsUITests,SessionListUITests,BoardFiltersUITests,InAppLinksUITests,BoardStaysCurrentUITests,DeploymentSwitcherUITests,QuickRouterAttachmentsUITests
+            classes: AccountUITests,WaitingUITests,InteractionUITests,DecisionsUITests,SessionListUITests,BoardFiltersUITests,InAppLinksUITests,BoardStaysCurrentUITests,DeploymentSwitcherUITests,QuickRouterAttachmentsUITests,UnsentAskUITests
             photos: true
     # Per shard: a few minutes of Xcode build, a simulator boot, 16 to 26 minutes of UI tests
     # at the balance above (double that on a loaded runner: 52 at most), ten minutes of

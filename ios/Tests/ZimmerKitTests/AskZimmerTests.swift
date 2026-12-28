@@ -233,12 +233,141 @@ final class AskZimmerTests: XCTestCase {
         XCTAssertEqual(failure, .signInNeeded, "edgeNeedsAppHost: opening the app shows what to fix")
     }
 
+    // MARK: - Words that started no session are kept
+
+    private func unsentAsks() -> UnsentAsks {
+        let suite = "AskZimmerTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return UnsentAsks(deployment: Deployment(id: "one", origins: Fixtures.split), defaults: defaults)
+    }
+
+    private func failure(keeping unsent: UnsentAsks, api: ZimmerAPI?, raw: String = " Rotate the key ",
+                         patience: Duration = AskZimmer.patience) async -> AskZimmerFailure? {
+        do {
+            _ = try await AskZimmer.start(raw, api: api, web: Fixtures.base, unsent: unsent, patience: patience)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    func testAFailedRunKeepsItsWordsAndWhy() async {
+        let unsent = unsentAsks()
+        let (api, _) = client([{ _ in throw URLError(.notConnectedToInternet) }])
+        let failure = await failure(keeping: unsent, api: api)
+        XCTAssertEqual(failure, .unreachable)
+        XCTAssertEqual(unsent.toShow().map(\.words), ["Rotate the key"])
+        XCTAssertEqual(unsent.toShow().first?.reason, AskZimmerFailure.unreachable.message)
+        XCTAssertEqual(failure?.messageWithWordsKept.hasSuffix("Your request is saved in the Zimmer app."), true)
+    }
+
+    func testTheWordsAreKeptBeforeTheRequestGoesOutAndForgottenOnceItStarts() async {
+        let unsent = unsentAsks()
+        let later = Date().addingTimeInterval(UnsentAsks.inFlight + 60)
+        let (api, _) = client([{ _ in
+            // What a run iOS ends right here leaves behind.
+            XCTAssertEqual(unsent.toShow(), [], "a run still going is not shown as unsent")
+            XCTAssertEqual(unsent.toShow(now: later).map(\.words), ["Rotate the key"])
+            XCTAssertEqual(unsent.toShow(now: later).first?.reason, AskZimmerFailure.cancelled.message)
+            return Fixtures.json(201, ["session_id": 7])
+        }])
+        let failure = await failure(keeping: unsent, api: api)
+        XCTAssertNil(failure)
+        XCTAssertEqual(unsent.toShow(now: later), [])
+    }
+
+    func testABlankRequestKeepsNothing() async {
+        let unsent = unsentAsks()
+        let failure = await failure(keeping: unsent, api: nil, raw: " \n ")
+        XCTAssertEqual(failure, .emptyPrompt)
+        XCTAssertEqual(unsent.toShow(), [])
+        XCTAssertEqual(failure?.messageWithWordsKept, failure?.message)
+    }
+
+    func testARunGivesUpBeforeIOSEndsItAndNothingIsSentAfterwards() async throws {
+        XCTAssertLessThan(AskZimmer.patience, .seconds(25))
+        let unsent = unsentAsks()
+        // The token has expired, so the refresh is what the time goes on.
+        let transport = LateTransport(delay: .milliseconds(500))
+        let auth = AuthSession(store: Fixtures.signedIn(expiresAt: Date().addingTimeInterval(-60)), transport: transport)
+        let api = ZimmerHTTPClient(auth: auth, transport: transport)
+        let began = ContinuousClock.now
+        let failure = await failure(keeping: unsent, api: api, patience: .milliseconds(50))
+        XCTAssertLessThan(ContinuousClock.now - began, .milliseconds(450), "it does not wait for the refresh")
+        XCTAssertEqual(failure, .noAnswer)
+
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(transport.answered, ["/oauth/token"], "the start never goes out behind the person")
+        XCTAssertEqual(unsent.toShow().first?.reason, AskZimmerFailure.noAnswer.message, "the first reason stands")
+    }
+
+    func testAStoppedRunAndASignedOutOneKeepTheirWords() async {
+        let unsent = unsentAsks()
+        let signedOut = await failure(keeping: unsent, api: nil)
+        XCTAssertEqual(signedOut, .signInNeeded)
+        XCTAssertEqual(unsent.toShow().first?.reason, Self.signIn)
+
+        let (api, _) = client([{ _ in throw URLError(.cancelled) }])
+        let run = Task { () -> AskZimmerFailure? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await AskZimmer.start("Stopped", api: api, web: Fixtures.base, unsent: unsent)
+                return nil
+            } catch {
+                return error as? AskZimmerFailure
+            }
+        }
+        let stopped = await run.value
+        XCTAssertEqual(stopped, .cancelled)
+        XCTAssertEqual(unsent.toShow().first?.words, "Stopped")
+        XCTAssertEqual(unsent.toShow().first?.reason, AskZimmerFailure.cancelled.message)
+    }
+
+    func testUnsentWordsAreNewestFirstCappedAndGoWithTheDeployment() {
+        let suite = "AskZimmerTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        for id in [Deployment.migratedID, "two"] {
+            let deployment = Deployment(id: id, origins: Fixtures.split)
+            let unsent = UnsentAsks(deployment: deployment, defaults: defaults)
+            for n in 1...(UnsentAsks.limit + 1) { unsent.failed(unsent.keep("ask \(n)"), reason: "first") }
+            let shown = unsent.toShow()
+            XCTAssertEqual(shown.count, UnsentAsks.limit)
+            XCTAssertEqual(shown.first?.words, "ask \(UnsentAsks.limit + 1)")
+            unsent.failed(shown[0].id, reason: "second")
+            XCTAssertEqual(unsent.toShow().first?.reason, "first")
+            unsent.remove(shown[0].id)
+            XCTAssertEqual(unsent.toShow().count, UnsentAsks.limit - 1)
+            UserDefaultsDeploymentStore.forgetDefaults(of: deployment, in: defaults, legacyKeys: [])
+            XCTAssertEqual(unsent.toShow(), [], id)
+        }
+    }
+
     func testShortcutsReadsTheSentenceAsTheErrorsDescription() {
-        let cases: [AskZimmerFailure] = [.emptyPrompt, .signInNeeded, .rateLimited, .unreachable, .timedOut, .serverError,
+        let cases: [AskZimmerFailure] = [.emptyPrompt, .signInNeeded, .rateLimited, .unreachable, .timedOut, .noAnswer, .serverError,
                                          .refused("nope"), .refused(nil), .cancelled, .appOutOfDate]
         for failure in cases {
             XCTAssertEqual((failure as Error).localizedDescription, failure.message, "\(failure)")
             XCTAssertFalse(failure.message.isEmpty)
         }
+    }
+}
+
+/// Answers every request late, unless its task is cancelled first, as `URLSession` does.
+private final class LateTransport: HTTPTransport, @unchecked Sendable {
+    private let delay: Duration
+    private let lock = NSLock()
+    private var paths: [String] = []
+
+    init(delay: Duration) { self.delay = delay }
+
+    /// The paths it answered.
+    var answered: [String] { lock.withLock { paths } }
+
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await Task.sleep(for: delay)
+        lock.withLock { paths.append(request.url.path) }
+        return Fixtures.json(200, ["access_token": "new", "refresh_token": "next", "expires_in": 3600, "token_type": "Bearer", "session_id": 8])
     }
 }

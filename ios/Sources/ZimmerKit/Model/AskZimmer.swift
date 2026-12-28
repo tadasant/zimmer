@@ -28,6 +28,11 @@ public enum AskZimmer {
         return trimmed
     }
 
+    /// How long a run waits for Zimmer's answer. iOS ends a background run at about 30 seconds,
+    /// and then Shortcuts shows its own error rather than any sentence of ours, so the run has to
+    /// give up first.
+    public static let patience: Duration = .seconds(20)
+
     /// Start the session.
     ///
     /// - Parameters:
@@ -35,20 +40,55 @@ public enum AskZimmer {
     ///   - web: that deployment's web origin, for the session's link when the server sent none.
     ///   - spoken: the words were dictated; the turn says `voice_dictation` so the agent can
     ///     allow for transcription slips.
-    public static func start(_ raw: String?, api: ZimmerAPI?, web: URL?, spoken: Bool = false)
+    ///   - unsent: where the words are kept until a session has started from them.
+    public static func start(_ raw: String?, api: ZimmerAPI?, web: URL?, spoken: Bool = false,
+                             unsent: UnsentAsks? = nil, patience: Duration = Self.patience)
         async throws(AskZimmerFailure) -> QuickRouterStart {
         let words = try prompt(raw)
-        guard let api else { throw .signInNeeded }
-        do {
-            var started = try await api.startQuickRouter(QuickRouterRequest(prompt: words),
-                                                         modality: spoken ? .voiceDictation : nil)
-            if started.sessionURL == nil, let web {
-                started.sessionURL = ServerURL.join(web, "sessions/\(started.sessionID)")
+        let kept = unsent?.keep(words)
+        guard let api else { throw failed(.signInNeeded, kept, unsent) }
+
+        // A task of its own, so giving up does not wait for it: a token refresh in flight cannot
+        // be cancelled. Giving up cancels the rest, so a request still waiting on that refresh is
+        // never sent later, behind a person who has been told it was not answered.
+        let request = Task { () -> Result<QuickRouterStart, AskZimmerFailure> in
+            do {
+                var started = try await api.startQuickRouter(QuickRouterRequest(prompt: words),
+                                                             modality: spoken ? .voiceDictation : nil)
+                if started.sessionURL == nil, let web {
+                    started.sessionURL = ServerURL.join(web, "sessions/\(started.sessionID)")
+                }
+                if let kept { unsent?.remove(kept) }
+                return .success(started)
+            } catch {
+                return .failure(Task.isCancelled ? .cancelled : AskZimmerFailure(error))
             }
-            return started
-        } catch {
-            throw Task.isCancelled ? .cancelled : AskZimmerFailure(error)
         }
+        let (outcomes, outcome) = AsyncStream<Result<QuickRouterStart, AskZimmerFailure>>.makeStream()
+        Task { outcome.yield(await request.value) }
+        let timer = Task {
+            try await Task.sleep(for: patience)
+            outcome.yield(.failure(.noAnswer))
+        }
+        defer { timer.cancel() }
+        let first = await withTaskCancellationHandler {
+            var iterator = outcomes.makeAsyncIterator()
+            return await iterator.next()
+        } onCancel: {
+            request.cancel()
+        }
+        // No outcome at all is the stream ending because this run was cancelled.
+        switch first ?? .failure(.cancelled) {
+        case let .success(started): return started
+        case let .failure(failure):
+            request.cancel()
+            throw failed(failure, kept, unsent)
+        }
+    }
+
+    private static func failed(_ failure: AskZimmerFailure, _ kept: UUID?, _ unsent: UnsentAsks?) -> AskZimmerFailure {
+        if let kept { unsent?.failed(kept, reason: failure.message) }
+        return failure
     }
 }
 
@@ -68,6 +108,9 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
     case unreachable
     /// Zimmer, or the edge, gave up waiting.
     case timedOut
+    /// Zimmer had not answered when the run had to give up (`AskZimmer.patience`). The session may
+    /// or may not have started.
+    case noAnswer
     /// Zimmer failed rather than refused.
     case serverError
     /// Zimmer refused this request for a reason of its own, in its own words when it gave them.
@@ -124,6 +167,8 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
             return "Couldn't reach Zimmer. Check this phone's internet connection, then run this shortcut again."
         case .timedOut:
             return "Zimmer took too long to answer. Run this shortcut again in a moment."
+        case .noAnswer:
+            return "Zimmer hadn't answered when the shortcut had to stop. Check Zimmer for the session before running it again."
         case .serverError:
             return "Zimmer had a problem starting the session. Run this shortcut again in a moment."
         case let .refused(reason?):
@@ -137,6 +182,11 @@ public enum AskZimmerFailure: Error, Equatable, Sendable, LocalizedError {
         case .appOutOfDate:
             return "Zimmer answered in a way this version of the app can't read. Update the Zimmer app, then run this shortcut again."
         }
+    }
+
+    /// What Shortcuts shows when the words were kept (`UnsentAsks`), which a blank request has none of.
+    public var messageWithWordsKept: String {
+        self == .emptyPrompt ? message : message + " Your request is saved in the Zimmer app."
     }
 
     public var errorDescription: String? { message }

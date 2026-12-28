@@ -249,6 +249,9 @@ struct QuickRouterBar: View {
     @Environment(\.isSearching) private var isSearching
     var editing = false
     @State private var prompt = ""
+    /// *Ask Zimmer* words put in the box (`UnsentAskCard`): still on the phone until the box is
+    /// sent or emptied, so the app being closed meanwhile brings them back.
+    @State private var takenAsks: [UUID] = []
     @State private var attachments: [MessageAttachment] = []
     @FocusState private var focused: Bool
 
@@ -257,12 +260,22 @@ struct QuickRouterBar: View {
     }
 
     private var bar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !attachments.isEmpty {
-                AttachmentChips(attachments: $attachments, identifier: "quickrouter.bar.attachment")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        VStack(alignment: .leading, spacing: 0) {
+            if let deployment = app.deployment {
+                UnsentAskCard(unsent: UnsentAsks(deployment: deployment), taken: takenAsks) { ask in
+                    // Under what is already typed, never over it.
+                    prompt = prompt.isEmpty ? ask.words : prompt + "\n" + ask.words
+                    takenAsks.append(ask.id)
+                    focused = true
+                }
             }
-            row
+            VStack(alignment: .leading, spacing: 8) {
+                if !attachments.isEmpty {
+                    AttachmentChips(attachments: $attachments, identifier: "quickrouter.bar.attachment")
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                row
+            }
         }
         .animation(.easeOut(duration: 0.2), value: attachments.isEmpty)
         .padding(.horizontal, Theme.margin)
@@ -359,6 +372,16 @@ struct QuickRouterBar: View {
         prompt = draft.prompt
         attachments = draft.attachments
         app.quickRouterBarHandback = nil
+        if prompt.isEmpty { forgetTakenAsks() }
+    }
+
+    /// The box was sent or emptied, and the words taken into it went with it.
+    private func forgetTakenAsks() {
+        if let deployment = app.deployment {
+            let unsent = UnsentAsks(deployment: deployment)
+            takenAsks.forEach(unsent.remove)
+        }
+        takenAsks = []
     }
 
     /// What the paperclip's pickers returned, less what the server would refuse; a refusal is
@@ -379,6 +402,7 @@ struct QuickRouterBar: View {
     private func cancel() {
         prompt = ""
         attachments = []
+        forgetTakenAsks()
         focused = false
         dismissKeyboard()
     }
@@ -391,6 +415,7 @@ struct QuickRouterBar: View {
         app.startQuickRouter(QuickRouterRequest(prompt: prompt, attachments: attachments))
         prompt = ""
         attachments = []
+        forgetTakenAsks()
     }
 }
 

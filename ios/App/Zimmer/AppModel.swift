@@ -305,6 +305,8 @@ final class AppModel: ObservableObject {
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.contains("draft.") {
             UserDefaults.standard.removeObject(forKey: key)
         }
+        // The board may have read an earlier launch's before they were cleared.
+        NotificationCenter.default.post(name: .zimmerAskUnsent, object: nil)
         if let flag = arguments.firstIndex(of: "-ZimmerFixtureOpenSession"),
            arguments.indices.contains(flag + 1), let id = Int(arguments[flag + 1]) {
             path = [id]
@@ -339,6 +341,12 @@ final class AppModel: ObservableObject {
             quickRouterBarHandback = QuickRouterDraft(prompt: "", attachments: [
                 MessageAttachment(filename: "deploy.log", mediaType: "text/plain", data: Data("failed at step 3\n".utf8)),
             ])
+        }
+        // `-ZimmerFixtureUnsentAsk`: an *Ask Zimmer* run failed, which no UI test can make happen.
+        if arguments.contains("-ZimmerFixtureUnsentAsk"), let deployment {
+            let unsent = UnsentAsks(deployment: deployment)
+            unsent.failed(unsent.keep("Rotate the staging deploy key"), reason: AskZimmerFailure.signInNeeded.message)
+            NotificationCenter.default.post(name: .zimmerAskUnsent, object: nil)
         }
         fixtureOpensPrompt = arguments.contains("-ZimmerFixtureOpenPrompt")
         fixtureOpensCustomSnooze = arguments.contains("-ZimmerFixtureCustomSnooze")

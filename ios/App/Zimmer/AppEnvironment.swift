@@ -7,6 +7,8 @@ extension Notification.Name {
     /// Another deployment came to the front (`AppEnvironment.activate`). The CarPlay scene hears
     /// it, since it cannot observe SwiftUI state.
     static let zimmerDeploymentChanged = Notification.Name("ZimmerDeploymentChanged")
+    /// An *Ask Zimmer* run ended without a session, so its words are waiting (`UnsentAsks`).
+    static let zimmerAskUnsent = Notification.Name("ZimmerAskUnsent")
 }
 
 /// The one place the real adapters are chosen, and the deployments the app is configured for.
@@ -130,10 +132,10 @@ final class AppEnvironment {
     /// refused unless Zimmer is on the phone's screen (`WebAuthPresenter.phoneIsInFront`), so
     /// behind a Shortcut a refused edge credential fails the call. Nil when no deployment is
     /// signed in.
-    func backgroundConnection() -> (api: ZimmerAPI, web: URL)? {
+    func backgroundConnection() -> (api: ZimmerAPI, deployment: Deployment)? {
         _ = reloadIfEmpty()
         guard let deployment = connection.deployment else { return nil }
-        return (connection.api, deployment.origins.web)
+        return (connection.api, deployment)
     }
 
     // MARK: - Adding, renaming, ordering and removing
