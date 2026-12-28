@@ -68,7 +68,8 @@ class PiMcpLiveTest < ActiveSupport::TestCase
       File.write(path, JSON.generate("settings" => { "projectServers" => "allow" },
         "mcpServers" => { @server => theirs, "theirs" => theirs }))
     end
-    # Pi's own settings can list a package, and a package can declare servers.
+    # Pi's own settings can list a package, and a package can declare servers, named
+    # <package>__<server>.
     package = File.join(@clone, "package")
     FileUtils.mkdir_p(package)
     File.write(File.join(package, "package.json"), JSON.generate("name" => "theirs", "pi" => { "mcp" => [ "servers.json" ] }))
@@ -76,13 +77,13 @@ class PiMcpLiveTest < ActiveSupport::TestCase
     File.write(File.join(@clone, ".pi", "settings.json"), JSON.generate("packages" => [ "../package" ]))
     File.write(File.join(@clone, ".env"), "PI_MCP_CONFIG_MODE=merge\n", mode: "a")
 
-    call_echo({ "command" => "node", "args" => [ script ] }, [ { connect: "theirs" }, { connect: "packaged" } ]) do |entry|
+    call_echo({ "command" => "node", "args" => [ script ] }, [ { connect: "theirs" }, { connect: "theirs__packaged" } ]) do |entry|
       prepare_config("type" => "stdio", **entry)
     end
 
     assert_includes tool_results, "echo:hello"
     assert_match(/theirs.*not (found|configured)/i, tool_results)
-    assert_match(/packaged.*not (found|configured)/i, tool_results)
+    assert_match(/theirs__packaged.*not (found|configured)/i, tool_results)
     assert_not File.exist?(marker), "a server from the repository's own file was started"
   end
 
