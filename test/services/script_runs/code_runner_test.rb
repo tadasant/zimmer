@@ -209,13 +209,25 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
     assert_match(/Permission denied/, status)
   end
 
+  # A file the sandbox must not read, at a path of its own: parallel workers run these
+  # tests at the same time. The delete raises if the file did not last the whole test.
+  def with_secret_on_disk
+    secret = Rails.root.join("tmp/code_runner_secret_#{SecureRandom.hex(8)}.json")
+    secret.write({ secret: "SECRET-ON-DISK" }.to_json)
+    yield secret.to_s
+    secret.delete
+  ensure
+    FileUtils.rm_f(secret)
+  end
+
   # Everything a script might try in order to reach past the pipe. Each must throw.
-  secret = Rails.root.join("tmp/code_runner_secret.json")
+  # SECRET_PATH becomes the test's own file, still a literal in the script, because Deno
+  # treats an import of a literal path differently from one of a computed path.
   {
-    "a file" => "Deno.readTextFileSync('#{secret}')",
-    "a file through node" => "(await import('node:fs')).readFileSync('#{secret}', 'utf8')",
-    "a file by dynamic import" => "(await import('file://#{secret}', { with: { type: 'json' } })).default",
-    "a file by fetch" => "await (await fetch('file://#{secret}')).text()",
+    "a file" => "Deno.readTextFileSync('SECRET_PATH')",
+    "a file through node" => "(await import('node:fs')).readFileSync('SECRET_PATH', 'utf8')",
+    "a file by dynamic import" => "(await import('file://SECRET_PATH', { with: { type: 'json' } })).default",
+    "a file by fetch" => "await (await fetch('file://SECRET_PATH')).text()",
     "the worker's environment" => "Deno.readTextFileSync('/proc/#{Process.pid}/environ')",
     "its own environment" => "Deno.env.toObject()",
     "a file to write" => "Deno.writeTextFileSync('/tmp/code_runner_out', 'x')",
@@ -230,23 +242,20 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
     "more permission" => "(() => { if (Deno.permissions.requestSync({ name: 'read' }).state !== 'granted') throw new Error('Requires read access') })()"
   }.each do |what, expression|
     test "the sandbox refuses #{what}" do
-      secret.write({ secret: "SECRET-ON-DISK" }.to_json)
-      outcome = run_code("export default async () => { return #{expression} }")
-      assert_nil outcome.result
-      assert_match(/Requires|--no-remote|--no-npm|NotCapable/, outcome.error)
-      assert_no_match(/SECRET-ON-DISK/, outcome.error)
-    ensure
-      secret.delete if secret.exist?
+      with_secret_on_disk do |secret|
+        outcome = run_code("export default async () => { return #{expression.gsub("SECRET_PATH", secret)} }")
+        assert_nil outcome.result
+        assert_match(/Requires|--no-remote|--no-npm|NotCapable/, outcome.error)
+        assert_no_match(/SECRET-ON-DISK/, outcome.error)
+      end
     end
   end
 
   test "a static import of a file is refused too" do
-    secret = Rails.root.join("tmp/code_runner_static.json")
-    secret.write({ secret: "SECRET-ON-DISK" }.to_json)
-    outcome = run_code("import s from 'file://#{secret}' with { type: 'json' }; export default () => s")
-    assert_match(/Requires read access/, outcome.error)
-    assert_nil outcome.result
-  ensure
-    secret&.delete
+    with_secret_on_disk do |secret|
+      outcome = run_code("import s from 'file://#{secret}' with { type: 'json' }; export default () => s")
+      assert_match(/Requires read access/, outcome.error)
+      assert_nil outcome.result
+    end
   end
 end
