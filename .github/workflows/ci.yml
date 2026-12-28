@@ -379,9 +379,9 @@ jobs:
   # This job builds Dockerfile.docs-audit -- busybox plus `COPY . /ctx` -- against the
   # REAL build context and runs scripts/assert-docs-excluded.sh inside it. `Dockerfile`
   # runs the SAME script against /rails in its final stage, which is the direct assertion
-  # against the published image and the one that stops a bad image from being pushed; PR
-  # CI does not build the app image, so this job buys that signal before merge for a few
-  # megabytes instead of a multi-GB zimmer-base pull.
+  # against the published image and the one that stops a bad image from being pushed. PR
+  # CI builds the app image only for a change to what the images are built from
+  # (`image_builds`), so this job buys that signal for every PR, for a few megabytes.
   #
   # See docs/operate/deploying.md, "The docs never ship in the image".
   image_excludes_docs:
@@ -412,6 +412,60 @@ jobs:
       - name: Remove the audit image
         if: always()
         run: docker image rm --force zimmer-extensions-audit:${{ github.run_id }} || true
+
+  # Whether a PR touches what the images are built from (the list is in the script).
+  # A push does not ask: release-image.yml builds what it needs.
+  image-changes:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      image: ${{ steps.filter.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for changes to what the images are built from
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENDPOINT: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -euo pipefail
+          # A moved file counts under its old name too. No answer means build, and so does a
+          # list GitHub cuts short, which it does at 3,000 files.
+          if [ "$CHANGED_FILES" -lt 3000 ] && files=$(gh api --paginate "$ENDPOINT" --jq '.[] | .filename, .previous_filename // empty') && [ -n "$files" ]; then
+            image=$(.github/scripts/image-inputs-changed.sh <<<"$files")
+          else
+            image=true
+          fi
+          echo "image=$image" | tee -a "$GITHUB_OUTPUT"
+
+  # Builds the base image and then the app image on top of it, as a release does, and
+  # publishes neither. Without this a change that only fails there is found on main, where
+  # it stops every release until it is fixed: one did, over the owner of two files in the
+  # base image that the app image's build refused (#1935).
+  image_builds:
+    if: ${{ needs.image-changes.outputs.image == 'true' }}
+    needs: image-changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space for the image build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build the base image
+        run: docker build --file Dockerfile.base --tag zimmer-base-check:${{ github.run_id }} .
+      - name: Build the app image on top of it
+        run: docker build --build-arg BASE_IMAGE=zimmer-base-check:${{ github.run_id }} --tag zimmer-check:${{ github.run_id }} .
+      - name: Check that what sessions depend on starts
+        run: docker run --rm -i --network none --entrypoint bash zimmer-check:${{ github.run_id }} -s < .github/scripts/check-app-image.sh
 
   # Standalone unit tests for the GHCR retention selector. Pure Ruby, no Rails
   # boot required, so it runs fast and independently of the app suite.
@@ -884,6 +938,9 @@ jobs:
       - docs_site
       - image_excludes_docs
       - image_includes_extensions
+      # Skips on a push, and on a PR that touches nothing the images are built from.
+      - image-changes
+      - image_builds
       - retention_logic
       - shellcheck
       - watchdog-fuse-hang
@@ -916,4 +973,4 @@ jobs:
                 exit 1 ;;
             esac
           done
-          echo "All required CI checks passed (skipped jobs are allowed: fork guards, the iOS path filter)."
+          echo "All required CI checks passed (skipped jobs are allowed: fork guards, the iOS and image path filters)."
