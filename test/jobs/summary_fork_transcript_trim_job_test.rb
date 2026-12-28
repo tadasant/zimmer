@@ -207,10 +207,10 @@ class SummaryForkTranscriptTrimJobTest < ActiveSupport::TestCase
     end
 
     Tempfile.create("transcript") do |file|
-      ClaudeTranscriptSource.any_instance.stubs(:resume_transcript_path).returns(file.path)
+      ClaudeTranscriptSource.any_instance.stubs(:locate).returns(file.path)
       assert_untouched(fork) { assert_equal 0, run_job[:trimmed] }
     end
-    ClaudeTranscriptSource.any_instance.unstub(:resume_transcript_path)
+    ClaudeTranscriptSource.any_instance.unstub(:locate)
 
     Sessions::LiveTurn.stubs(:unfinished_turns).returns([ :a_turn ])
     assert_untouched(fork) { assert_equal 0, run_job[:trimmed] }
@@ -236,7 +236,7 @@ class SummaryForkTranscriptTrimJobTest < ActiveSupport::TestCase
     result = assert_untouched(*forks) { run_job }
 
     assert_equal [ 0, 3 ], result.values_at(:trimmed, :kept)
-    assert_equal({ trimmed: 0, trimmed_bytes: 0, waiting: 0, kept: 3 }, SummaryForkTranscriptTrimJob.counts)
+    assert_equal({ trimmed: 0, trimmed_bytes: 0, waiting: 0, kept: 3, failed: 0 }, SummaryForkTranscriptTrimJob.counts)
     assert_equal 0, run_job[:kept]
     travel 8.days
     assert_equal 3, SummaryForkTranscriptTrimJob.candidates.count
@@ -255,6 +255,92 @@ class SummaryForkTranscriptTrimJobTest < ActiveSupport::TestCase
 
     assert_untouched(fork) { assert_equal 1, run_job[:failed] }
     assert_consistent(fork)
+  end
+
+  test "text in the fork's chunks that its row does not know of is never dropped" do
+    fork = harvested_fork
+    last = SessionTranscriptChunk.where(session_id: fork.id).order(:seq).last
+    last.update_columns(content: last.content + own_turn)
+
+    assert_untouched(fork) { assert_equal 1, run_job[:kept] }
+  end
+
+  # Runs +change+ after both transcripts have been read and before anything is locked.
+  def between_read_and_lock(&change)
+    trimmer = SummaryForkTranscriptTrimmer.new
+    read = trimmer.method(:split)
+    trimmer.define_singleton_method(:split) { |*args| read.call(*args).tap { change.call } }
+    trimmer
+  end
+
+  test "a source rewritten, purged or deleted after it was read keeps the fork whole" do
+    changes = {
+      rewritten: ->(source) { Session.find(source.id).update!(transcript: "{}\n") },
+      purged: ->(source) { Session.where(id: source.id).update_all(transcript_purged_at: Time.current) },
+      deleted: ->(source) { Session.find(source.id).destroy! }
+    }
+    changes.each_value do |change|
+      source = create_session(status: :needs_input, transcript: conversation(6))
+      fork = harvested_fork(source)
+      trimmer = between_read_and_lock { change.call(source) }
+
+      assert_untouched(fork) { assert_raises(SummaryForkTranscriptTrimmer::NotReady) { trimmer.trim(fork.id) } }
+    end
+  end
+
+  # A job runs with the query cache on, and another process's write does not clear it. The
+  # writes here go round ActiveRecord for that reason.
+  test "an unarchive or a turn that starts after the first check is seen under the lock" do
+    starts = [
+      ->(fork) { "UPDATE sessions SET metadata = metadata || jsonb_build_object('#{Session::UNARCHIVE_IN_FLIGHT_KEY}', '#{Time.current.utc.iso8601}') WHERE id = #{fork.id}" },
+      ->(fork) {
+        "INSERT INTO good_jobs (id, active_job_id, job_class, queue_name, serialized_params, created_at, updated_at) VALUES " \
+          "(gen_random_uuid(), gen_random_uuid(), 'AgentSessionJob', 'agents', '{\"arguments\": [#{fork.id}]}', now(), now())"
+      }
+    ]
+    starts.each do |start|
+      fork = harvested_fork
+      before = stored(fork)
+      freeze_time do
+        trimmer = between_read_and_lock { ActiveRecord::Base.connection.raw_connection.exec(start.call(fork)) }
+        ActiveRecord::Base.cache do
+          assert_raises(SummaryForkTranscriptTrimmer::NotReady) { trimmer.trim(fork.id) }
+        end
+      end
+      assert_equal before, stored(fork)
+    end
+  end
+
+  test "a fork that fails is retried in a day and does not hold up the ones behind it" do
+    stuck = harvested_fork(archived: 3.days)
+    behind = harvested_fork
+    SummaryForkTranscriptTrimmer.any_instance.stubs(:trim).with(stuck.id).raises(ActiveRecord::StatementTimeout, "slow")
+    SummaryForkTranscriptTrimmer.any_instance.stubs(:trim).with(behind.id).returns(10)
+
+    assert_equal [ 1, 1 ], run_job.values_at(:trimmed, :failed)
+    assert_equal [ 0, 1 ], SummaryForkTranscriptTrimJob.counts.values_at(:kept, :failed)
+    SummaryForkTranscriptTrimmer.any_instance.unstub(:trim)
+    assert_not_includes SummaryForkTranscriptTrimJob.candidates.ids, stuck.id
+    travel 25.hours
+    assert_includes SummaryForkTranscriptTrimJob.candidates.ids, stuck.id
+  end
+
+  test "a copy left in the column the chunk table replaced goes too" do
+    fork = harvested_fork
+    Session.where(id: fork.id).update_all([ "transcript = to_json(?::text)", "the old copy" ])
+
+    assert_equal 1, run_job[:trimmed]
+    assert_nil Session.connection.select_value("SELECT transcript FROM sessions WHERE id = #{fork.id}")
+    assert_consistent(fork)
+  end
+
+  test "a Codex fork is trimmed once its clone is gone, whatever rollouts remain" do
+    fork = harvested_fork
+    fork.update_columns(agent_runtime: "codex")
+    CodexTranscriptSource.any_instance.stubs(:locate).returns("/somewhere/rollout.jsonl")
+
+    assert_equal 1, run_job[:trimmed]
+    assert_equal own_turn, stored(fork)
   end
 
   test "one tick is bounded" do

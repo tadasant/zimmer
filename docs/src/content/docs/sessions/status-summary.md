@@ -896,15 +896,17 @@ The deletion cannot be undone, so `SummaryForkTranscriptTrimmer` checks three th
   that would be undone by it.
 - **The source still holds every copied line.** The two stored transcripts are compared event by event.
   If the source was deleted, is in object storage, or no longer matches, the fork keeps its copy and is
-  asked again in a week.
+  asked again in a week. The fork's own chunks also have to match its row, and neither session may
+  have changed since they were read.
 
 Harvested, refused and abandoned forks all end up archived, so the one job covers them, and it covers
-the forks archived before it existed the same way. It takes at most 100 a tick.
+the forks archived before it existed the same way. It takes at most 100 a tick. One that fails with an
+error is tried again after a day.
 
 The fork's size, line count and digest then describe what is left, so copying it to object storage,
 purging it and restoring it work as for any session. A copy already in object storage still holds the
 full text. The fork's timeline says how many lines were removed and which session holds them, and
-*Database Size* on `/health` counts forks trimmed, waiting and kept.
+*Database Size* on `/health` counts forks trimmed, waiting, kept and failed.
 
 Pi forks are left alone: Pi's token usage is read from the stored transcript and keyed on a line in the
 copied part, so a later re-scan would count the fork's turn twice. Pi summaries do not fork anyway.

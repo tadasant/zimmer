@@ -318,7 +318,7 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
   end
 
   test "database_size_health counts summary fork trims, and survives not being able to" do
-    assert_equal({ trimmed: 0, trimmed_bytes: 0, waiting: 0, kept: 0 }, database_sizes(1.gigabyte)[:summary_fork_trim])
+    assert_equal({ trimmed: 0, trimmed_bytes: 0, waiting: 0, kept: 0, failed: 0 }, database_sizes(1.gigabyte)[:summary_fork_trim])
 
     SummaryForkTranscriptTrimJob.stubs(:counts).raises(ActiveRecord::StatementTimeout, "slow")
     Rails.cache.clear

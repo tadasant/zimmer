@@ -59,7 +59,7 @@
       <p class="mt-4 text-sm text-gray-500">
         Status-summary forks: copied conversation removed from <%= number_with_delimiter(trim[:trimmed]) %>
         (<%= number_to_human_size(trim[:trimmed_bytes]) %>), <%= number_with_delimiter(trim[:waiting]) %> waiting,
-        <%= number_with_delimiter(trim[:kept]) %> kept because the source could not be checked.
+        <%= number_with_delimiter(trim[:kept]) %> kept because the copy could not be checked against its source<%= ", #{number_with_delimiter(trim[:failed])} failed and will be retried" if trim[:failed].positive? %>.
       </p>
     <% end %>
 

@@ -50,26 +50,36 @@ class SummaryForkTranscriptTrimmer
   # @return [Integer] the transcript bytes deleted
   # @raise [NotReady, Unverifiable]
   def trim(fork_id)
+    # A job runs with the query cache on, which would answer the checks made under the lock
+    # from the ones made before it.
+    Session.uncached { trim_uncached(fork_id) }
+  end
+
+  private
+
+  def trim_uncached(fork_id)
     fork = self.class.scope.archived.find_by(id: fork_id)
     raise NotReady, "session #{fork_id} is not a finished summary fork with a copy to drop" if fork.nil?
 
     check_at_rest!(fork)
-    digest = fork.transcript_digest
     source_id = fork.status_summary_source_id
+    # Read before the source's text is, so a write to it from here on shows.
+    source_digest = verifiable_source_digest(source_id)
     copied = fork.inherited_transcript_message_count
-    copied_bytes = verify_copy!(fork, source_id, copied)
-    own = fork.each_transcript_line(copied, fork.transcript_line_count).map(&:last).join
+    copied_bytes, own = split(fork, source_id, copied)
 
     Session.transaction do
       locked = self.class.scope.archived.lock.find_by(id: fork_id)
-      raise NotReady, "session #{fork_id} changed while it was being read" unless locked && locked.transcript_digest == digest
+      raise NotReady, "session #{fork_id} changed while it was being read" unless locked && locked.transcript_digest == fork.transcript_digest
 
       check_at_rest!(locked)
-      # Held to the end of the transaction, so the source cannot be deleted under this.
-      source = Session.lock("FOR KEY SHARE").find_by(id: source_id)
-      raise Unverifiable, "source session #{source_id} is gone" if source.nil?
+      # Shared, and held to the end: the source can be neither deleted nor rewritten under this.
+      unchanged = Session.lock("FOR SHARE").where(id: source_id, transcript_purged_at: nil).pick(:transcript_digest) == source_digest
+      raise NotReady, "source session #{source_id} changed while it was being read" unless unchanged
 
       locked.transcript = own
+      # The column the chunk table replaced. A row its backfill missed would keep the copy there.
+      locked[:transcript] = nil
       # Without validation: a catalog or runtime that has moved on since must not keep an
       # archived fork's copy forever.
       locked.save!(validate: false)
@@ -82,42 +92,56 @@ class SummaryForkTranscriptTrimmer
     copied_bytes
   end
 
-  private
-
   def check_at_rest!(fork)
     raise NotReady, "session #{fork.id} is being unarchived" if Session.reap_protected?(fork.id)
     raise NotReady, "session #{fork.id} has an unfinished turn" if Sessions::LiveTurn.unfinished_turns(fork).any?
     raise NotReady, "session #{fork.id} still has its clone" if fork.clone_root.present? && File.exist?(fork.clone_root.to_s)
-
-    file = resume_transcript_path(fork)
-    raise NotReady, "session #{fork.id} still has its transcript file" if file && File.exist?(file)
+    raise NotReady, "session #{fork.id} still has its transcript file" if transcript_file?(fork)
   end
 
-  # nil for a runtime with no one file per session (Codex), whose rollout holds only the
-  # fork's own turn.
-  def resume_transcript_path(fork)
-    return if fork.working_directory.blank? || fork.session_id.blank?
+  # Found the way the poller finds it. Never for a runtime with no one file per session
+  # (Codex): its rollouts are not deleted with the clone, and hold only the fork's own turn.
+  def transcript_file?(fork)
+    where = { session: fork, working_directory: fork.working_directory }
+    return false if where[:working_directory].blank?
 
-    TranscriptRuntime.source_for(fork).resume_transcript_path(session: fork, working_directory: fork.working_directory)
+    source = TranscriptRuntime.source_for(fork)
+    source.resume_transcript_path(**where).present? && source.locate(**where).present?
   end
 
-  # Walks both transcripts together, one chunk of each in memory.
-  #
-  # @return [Integer] the bytes of the fork's copied lines
-  def verify_copy!(fork, source_id, copied)
+  def verifiable_source_digest(source_id)
     source = Session.find_by(id: source_id)
     raise Unverifiable, "source session #{source_id} is gone" if source.nil?
     raise Unverifiable, "source session #{source_id}'s transcript is in object storage" if source.transcript_purged?
 
-    theirs = LineReader.new(source.id)
+    source.transcript_digest.presence || raise(Unverifiable, "source session #{source_id} has no transcript")
+  end
+
+  # Walks both transcripts together, one chunk of each in memory, and then the rest of the
+  # fork's. The fork's chunks also have to add up to what its row says, or "the rest" could
+  # leave out something it wrote.
+  #
+  # @return [Array(Integer, String)] the bytes of the copied lines, and the fork's own text
+  def split(fork, source_id, copied)
+    theirs = LineReader.new(source_id)
     ours = LineReader.new(fork.id)
-    copied.times.sum do |index|
+    sha = Digest::SHA256.new
+    copied_bytes = copied.times.sum do |index|
       line = ours.next_line
       raise Unverifiable, "the fork holds fewer lines than it copied" if line.nil?
       raise Unverifiable, "line #{index} is not what session #{source_id} holds" unless matched?(line, theirs)
 
+      sha << line
       line.bytesize
     end
+    own = +""
+    while (line = ours.next_line)
+      own << line
+    end
+    sha << own
+    raise Unverifiable, "the fork's chunks do not match its row" unless sha.hexdigest == fork.transcript_digest
+
+    [ copied_bytes, own ]
   end
 
   # Whether the source's next event is this line. ForkSessionService re-encodes each event,

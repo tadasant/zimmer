@@ -8,8 +8,9 @@
 # some time later, and forks archived before this job existed are the same query.
 #
 # A trimmed fork leaves the candidate set, so a second run finds nothing to do. One whose
-# copy could not be verified keeps it and is asked again after RECHECK_AFTER. Counts of all
-# three are on /health.
+# copy could not be verified keeps it and is asked again after RECHECK_AFTER, and one that
+# failed for any other reason after RETRY_AFTER, so neither holds up the forks behind it.
+# Counts are on /health.
 class SummaryForkTranscriptTrimJob < ApplicationJob
   include DatabaseRetry
   include SingletonSweep
@@ -23,7 +24,9 @@ class SummaryForkTranscriptTrimJob < ApplicationJob
   # Per tick. Each trim is a change TranscriptArchiveJob rebuilds, and it takes 250 a tick.
   MAX_TRIMS = 100
   RECHECK_AFTER = 7.days
+  RETRY_AFTER = 1.day
   RECHECK_AT_KEY = "summary_fork_transcript_trim_recheck_at"
+  RECHECK_REASON_KEY = "summary_fork_transcript_trim_recheck_reason"
 
   class << self
     # A transcript a person had restored from object storage is left for as long as the
@@ -37,10 +40,10 @@ class SummaryForkTranscriptTrimJob < ApplicationJob
     def counts(now: Time.current)
       trimmed = Session.status_summary_forks.where("sessions.metadata ->> ? IS NOT NULL", SummaryForkTranscriptTrimmer::TRIM_KEY)
         .pick(Arel.sql("COUNT(*)"), Arel.sql("COALESCE(SUM((sessions.metadata -> '#{SummaryForkTranscriptTrimmer::TRIM_KEY}' ->> 'bytes')::bigint), 0)"))
-      {
-        trimmed: trimmed[0], trimmed_bytes: trimmed[1].to_i, waiting: candidates(now: now).count,
-        kept: waiting(now: now).where("sessions.metadata ->> ? > ?", RECHECK_AT_KEY, now.utc.iso8601).count
-      }
+      held = waiting(now: now).where("sessions.metadata ->> ? > ?", RECHECK_AT_KEY, now.utc.iso8601)
+        .group(Arel.sql("sessions.metadata ->> '#{RECHECK_REASON_KEY}'")).count
+      { trimmed: trimmed[0], trimmed_bytes: trimmed[1].to_i, waiting: candidates(now: now).count,
+        kept: held["kept"].to_i, failed: held["failed"].to_i }
     end
 
     private
@@ -72,22 +75,22 @@ class SummaryForkTranscriptTrimJob < ApplicationJob
     Rails.logger.info("[SummaryForkTranscriptTrimJob] #{e.message}")
   rescue SummaryForkTranscriptTrimmer::Unverifiable => e
     Rails.logger.warn("[SummaryForkTranscriptTrimJob] session #{fork_id} keeps its copy: #{e.message}")
-    recheck_later(fork_id)
+    hold(fork_id, "kept", RECHECK_AFTER)
     result[:kept] += 1
-  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed, ActiveRecord::StatementTimeout
+  rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed
     raise
   rescue StandardError => e
     # The class only: another's message could quote the transcript.
     Rails.logger.error("[SummaryForkTranscriptTrimJob] session #{fork_id}: #{e.class}")
-    recheck_later(fork_id)
+    hold(fork_id, "failed", RETRY_AFTER)
     result[:failed] += 1
   end
 
   # `update_all`, so `updated_at` does not move: TranscriptArchiveJob reads it as a change.
-  def recheck_later(fork_id)
+  def hold(fork_id, reason, duration)
     with_db_retry do
-      Session.where(id: fork_id).update_all([ "metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(?::text, ?::text)",
-        RECHECK_AT_KEY, RECHECK_AFTER.from_now.utc.iso8601 ])
+      Session.where(id: fork_id).update_all([ "metadata = COALESCE(metadata, '{}'::jsonb) || ?::jsonb",
+        { RECHECK_AT_KEY => duration.from_now.utc.iso8601, RECHECK_REASON_KEY => reason }.to_json ])
     end
   end
 

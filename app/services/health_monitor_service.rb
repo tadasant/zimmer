@@ -1139,6 +1139,8 @@ class HealthMonitorService
   def summary_fork_trim_counts
     Rails.cache.fetch([ "health", "summary_fork_trim" ], expires_in: TRANSCRIPT_COUNTS_TTL) { SummaryForkTranscriptTrimJob.counts }
   rescue StandardError => e
+    raise if @raise_unreadable
+
     @logger.warn("Summary fork trim counts could not be read", error: e.class.name)
     nil
   end
