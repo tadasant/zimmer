@@ -7,14 +7,16 @@ import ZimmerKit
 /// answer may have started its session, and only the person can tell.
 struct UnsentAskCard: View {
     let unsent: UnsentAsks
-    let use: (String) -> Void
+    /// Asks whose words are in the bar's box: kept until they are sent, but not shown twice.
+    let taken: [UUID]
+    let use: (UnsentAsk) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var asks: [UnsentAsk] = []
 
     var body: some View {
         // A container that is always there, so the reads below run with nothing to show.
         VStack(spacing: 0) {
-            if let ask = asks.first { card(ask).padding(.bottom, 8) }
+            if let ask = waiting.first { card(ask).padding(.bottom, 8) }
         }
         // Again while the board is up: a run iOS ended shows only once it is surely over, and an
         // answer that came late takes its words away.
@@ -30,7 +32,7 @@ struct UnsentAskCard: View {
     private func card(_ ask: UnsentAsk) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(asks.count > 1 ? "Not sent from your shortcut (\(asks.count))" : "Not sent from your shortcut")
+                Text(waiting.count > 1 ? "Not sent from your shortcut (\(waiting.count))" : "Not sent from your shortcut")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.danger)
                 Spacer()
@@ -51,9 +53,7 @@ struct UnsentAskCard: View {
             }
             HStack(spacing: 20) {
                 Button("Put in the box") {
-                    unsent.remove(ask.id)
-                    use(ask.words)
-                    read()
+                    use(ask)
                 }
                 .accessibilityIdentifier("unsent.use")
                 Button("Discard", role: .destructive) {
@@ -70,6 +70,8 @@ struct UnsentAskCard: View {
         .padding(12)
         .themeCard(radius: Theme.smallRadius)
     }
+
+    private var waiting: [UnsentAsk] { asks.filter { !taken.contains($0.id) } }
 
     private func read() {
         asks = unsent.toShow()

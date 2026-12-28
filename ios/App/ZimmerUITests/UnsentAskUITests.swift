@@ -23,6 +23,10 @@ final class UnsentAskUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "Rotate the staging deploy key")
         app.buttons["quickrouter.bar.start"].tap()
         XCTAssertTrue(app.staticTexts["detail.title"].waitForExistence(timeout: timeout))
+
+        app.navigationBars.buttons["Sessions"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: timeout))
+        XCTAssertFalse(use.exists, "sent, so no longer unsent")
     }
 
     func test_the_words_can_be_discarded() throws {

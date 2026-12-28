@@ -18,7 +18,7 @@ public struct UnsentAsk: Codable, Hashable, Sendable, Identifiable {
 }
 
 /// The words of every *Ask Zimmer* run that did not start a session, kept on the phone until the
-/// person sends or discards them.
+/// person sends or discards them, or `limit` newer ones have come.
 ///
 /// Written before the request goes out, not when it fails: iOS can end a background run at any
 /// moment, and then nothing after that moment runs. Kept per deployment under its `draft.` keys,
@@ -56,7 +56,7 @@ public final class UnsentAsks: @unchecked Sendable {
         }
     }
 
-    /// Forget `id`: its session started, or the person took the words back or discarded them.
+    /// Forget `id`: its session started, or the person sent the words from the app or discarded them.
     public func remove(_ id: UUID) {
         update { $0.removeAll { $0.id == id } }
     }

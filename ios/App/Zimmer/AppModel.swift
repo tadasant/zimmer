@@ -305,6 +305,8 @@ final class AppModel: ObservableObject {
         for key in UserDefaults.standard.dictionaryRepresentation().keys where key.contains("draft.") {
             UserDefaults.standard.removeObject(forKey: key)
         }
+        // The board may have read an earlier launch's before they were cleared.
+        NotificationCenter.default.post(name: .zimmerAskUnsent, object: nil)
         if let flag = arguments.firstIndex(of: "-ZimmerFixtureOpenSession"),
            arguments.indices.contains(flag + 1), let id = Int(arguments[flag + 1]) {
             path = [id]

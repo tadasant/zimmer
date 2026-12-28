@@ -49,7 +49,8 @@ public enum AskZimmer {
         guard let api else { throw failed(.signInNeeded, kept, unsent) }
 
         // A task of its own, so giving up does not wait for it: a token refresh in flight cannot
-        // be cancelled. It is left running, and an answer that comes late still clears the words.
+        // be cancelled. Giving up cancels the rest, so a request still waiting on that refresh is
+        // never sent later, behind a person who has been told it was not answered.
         let request = Task { () -> Result<QuickRouterStart, AskZimmerFailure> in
             do {
                 var started = try await api.startQuickRouter(QuickRouterRequest(prompt: words),
@@ -79,7 +80,9 @@ public enum AskZimmer {
         // No outcome at all is the stream ending because this run was cancelled.
         switch first ?? .failure(.cancelled) {
         case let .success(started): return started
-        case let .failure(failure): throw failed(failure, kept, unsent)
+        case let .failure(failure):
+            request.cancel()
+            throw failed(failure, kept, unsent)
         }
     }
 

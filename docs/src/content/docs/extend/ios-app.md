@@ -875,7 +875,8 @@ is `AskZimmerFailure` in ZimmerKit, tested in `AskZimmerTests`.
 out (`UnsentAsks`) and forgotten once the session has started. If the run fails, or iOS ends it with no
 message, the board shows them above the Quick Router bar with the reason, *Put in the box* and *Discard*.
 Zimmer never sends them again by itself, because a run that got no answer may have started its session.
-They belong to the deployment in front at the time, and signing out of it forgets them. The run waits 20
+They belong to the deployment in front at the time, and signing out of it forgets them; with no
+deployment on the phone there is nowhere to keep them. The newest 20 are kept. The run waits 20
 seconds for an answer (`AskZimmer.patience`): iOS ends a background run at about 30, and Shortcuts then
 shows its own error instead of Zimmer's.
 
