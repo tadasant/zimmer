@@ -87,7 +87,10 @@ class Api::V1::CostsController < Api::BaseController
   #   - from, to: UTC days as YYYY-MM-DD, both included
   #   - page, per_page
   def totals
-    render json: TokenSpendTotals.new(**params.permit(:from, :to, :page, :per_page).to_h.symbolize_keys).as_json
+    # The bounds go in unpermitted, so one that is not text is refused like any
+    # other bad date. `permit` would drop it, and the default range would answer.
+    render json: TokenSpendTotals.new(from: params[:from], to: params[:to],
+      **params.permit(:page, :per_page).to_h.symbolize_keys).as_json
   rescue TokenSpendTotals::InvalidRange => e
     render_api_error("Invalid range", e.message, status: :unprocessable_entity)
   end

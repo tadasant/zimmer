@@ -1962,9 +1962,10 @@ Each row has:
 A combination with no calls has no row.
 
 `ledger_coverage` holds `complete`, `status`, `progress_pct`, `covers_since` (the UTC day of the oldest call
-stored) and `covers_until` (the time of the newest). With `complete` true, the ledger is complete from
-`covers_since` on. With it false, the one-time sweep of old transcripts has not finished, and any past day
-can still grow.
+stored) and `covers_until` (the time of the newest). `complete` true means the one-time sweep of old
+transcripts has finished, so the ledger covers `covers_since` onward. It does not promise every call: a
+transcript that could not be read is [not in the ledger](/limitations/#the-historical-backfill-sweeps-forward-only-and-complete-means-one-pass). `complete` false means the
+sweep has not finished, and any past day can still grow.
 
 **These days can differ from the ones `get_costs` uses.** `get_costs` starts and ends its range on days in
 the deployment's time zone, so where that is not UTC, the same `from` and `to` cover slightly different

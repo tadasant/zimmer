@@ -102,7 +102,7 @@ class TokenSpendTotals
     model.where(called_at: from.in_time_zone("UTC")...(to + 1).in_time_zone("UTC"))
   end
 
-  # TokenUsageBackfill.coverage, cut to what says which days are whole.
+  # TokenUsageBackfill.coverage, cut to what says how much history is stored.
   # `last_error` stays out: it can quote a transcript path.
   def coverage
     ledger = TokenUsageBackfill.coverage

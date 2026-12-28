@@ -158,17 +158,31 @@ class TokenSpendTotalsTest < ActionDispatch::IntegrationTest
     [ @session.title, "secret", "a-root-nobody-should-see", "req_" ].each { |text| assert_not_includes body.to_json, text }
   end
 
-  test "a long range costs one scan per ledger table" do
-    scans = ->(from) do
-      queries = []
-      subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| queries << payload[:sql] if payload[:sql].include?("GROUP BY") }
-      TokenSpendTotals.new(from: from, to: "2026-03-10").as_json
-      queries.size
-    ensure
-      ActiveSupport::Notifications.unsubscribe(subscriber)
+  test "a bound over REST that is not text is refused, not replaced by the default" do
+    [ { from: [ "2026-03-10" ] }, { to: { day: "2026-03-10" } } ].each do |range|
+      get "/api/v1/costs/totals", params: range, headers: headers
+      assert_response :unprocessable_entity, range.inspect
     end
+  end
 
-    assert_equal [ 2, 2 ], [ scans.("2026-03-10"), scans.("2025-03-10") ]
+  test "a long range costs one scan per ledger table" do
+    assert_equal 2, scans { TokenSpendTotals.new(from: "2026-03-10", to: "2026-03-10").as_json }
+    assert_equal 2, scans { TokenSpendTotals.new(from: "2025-03-10", to: "2026-03-10").as_json }
+  end
+
+  test "pages of a range share one scan, until ingestion adds a row" do
+    session_call
+    session_call(called_at: at(DAY + 1))
+    rows = ->(from:, page: 1) { TokenSpendTotals.new(from: from, to: "2026-03-11", page: page, per_page: 1).as_json }
+
+    Rails.stub(:cache, ActiveSupport::Cache::MemoryStore.new) do
+      assert_equal(2, scans { assert_equal "2026-03-10", rows.(from: "2026-03-10")[:rows].sole[:day] })
+      assert_equal(0, scans { assert_equal "2026-03-11", rows.(from: "2026-03-10", page: 2)[:rows].sole[:day] })
+      assert_equal 1, rows.(from: "2026-03-11")[:pagination][:total_count], "another range has its own rows"
+
+      adhoc_call
+      assert_equal 3, rows.(from: "2026-03-10")[:pagination][:total_count]
+    end
   end
 
   test "REST needs a key" do
@@ -189,6 +203,14 @@ class TokenSpendTotalsTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  # How many grouped scans the block ran.
+  def scans(&block)
+    count = 0
+    counter = ->(*, payload) { count += 1 if payload[:sql].include?("GROUP BY") }
+    ActiveSupport::Notifications.subscribed(counter, "sql.active_record", &block)
+    count
+  end
 
   def headers = { "X-API-Key" => API_KEY }
 

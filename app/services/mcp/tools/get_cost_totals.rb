@@ -26,9 +26,10 @@ module Mcp
         A day, source, runtime and model with no calls has no row. Rows are ordered by day, then source, runtime
         and model. Read every page before adding rows up: `pagination.total_pages` says how many there are.
 
-        `ledger_coverage` says how much history is stored. With `complete` true, the ledger is complete from the
-        day `covers_since` on. With `complete` false, the one-time sweep of old transcripts has not finished, and
-        any past day can still grow. `covers_until` is the newest call stored; the current day is always partial.
+        `ledger_coverage` says how much history is stored. `complete` true means the one-time sweep of old
+        transcripts has finished, so the ledger covers the day `covers_since` onward, less any transcript that
+        could not be read. `complete` false means it has not, and any past day can still grow. `covers_until` is
+        the newest call stored; the current day is always partial.
       DESC
 
       input_schema({
