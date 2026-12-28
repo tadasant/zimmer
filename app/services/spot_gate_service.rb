@@ -808,8 +808,12 @@ class SpotGateService
   def short_small_account_runway(pool)
     return nil unless pool.mixed_sizes
 
-    serving = ClaudeAccountRanking.current.entries.select(&:can_serve?)
-    return nil if serving.empty? || !serving.all?(&:smaller?)
+    entries = ClaudeAccountRanking.current.entries
+    serving = entries.select(&:can_serve?)
+    # Small beside the whole pool, an account waiting for a login included: that
+    # one being away is what leaves only small accounts to serve.
+    small = serving.select { |entry| entries.any? { |other| entry.size.smaller_than?(other.size) } }
+    return nil if serving.empty? || small.size < serving.size
     return nil if serving.any? { |entry| entry.runway_minutes.nil? }
 
     minutes = serving.map(&:runway_minutes).max * pace_dilution

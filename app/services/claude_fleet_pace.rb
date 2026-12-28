@@ -9,8 +9,8 @@
 # outside this deployment, which Zimmer's token ledger never sees.
 #
 # An account that has just become current has no history of carrying the fleet, so
-# until it has MIN_SPAN of it the pace is the previous account's, over the WINDOW
-# before the switch. The fleet did not slow down because it moved.
+# until it has MIN_SPAN of it the pace is that of the last account that did, over
+# the time it was current. The fleet did not slow down because it moved.
 #
 # A window whose counter did not move is nil, not zero. The counters are coarse,
 # so "no movement" is either an idle fleet or a pace too slow to see, and neither
@@ -41,11 +41,29 @@ class ClaudeFleetPace
     own = over(current.id, sizes[current.id], since..now)
     return own if own
 
-    switch = AccountRotationEvent.where(rotated_to_id: current.id).order(created_at: :desc).first
-    return UNREADABLE if switch&.rotated_from_id.nil? || switch.created_at < now - WINDOW
-
-    over(switch.rotated_from_id, sizes[switch.rotated_from_id], (switch.created_at - WINDOW)..switch.created_at) || UNREADABLE
+    earlier_tenures(now).each do |account_id, range|
+      reading = over(account_id, sizes[account_id], range)
+      return reading if reading
+    end
+    UNREADABLE
   end
+
+  # Who carried the fleet before the switches of the last WINDOW, and when,
+  # newest first. Each only for as long as it did: the time an account sat idle
+  # before its turn would water its pace down.
+  def self.earlier_tenures(now)
+    switches = AccountRotationEvent.for_runtime(ClaudeAuthProvider::RUNTIME)
+      .where(created_at: (now - WINDOW * 2)..now).order(created_at: :desc, id: :desc)
+      .pluck(:rotated_from_id, :created_at)
+
+    switches.each_with_index.filter_map do |(from_id, ended_at), index|
+      next if from_id.nil? || ended_at < now - WINDOW
+
+      began_at = switches[index + 1]&.last
+      [ from_id, [ ended_at - WINDOW, began_at&.-(SWITCH_SLACK) ].compact.max..ended_at ]
+    end
+  end
+  private_class_method :earlier_tenures
 
   # @return [Reading, nil] nil when the readings span less than MIN_SPAN
   def self.over(account_id, size, range)

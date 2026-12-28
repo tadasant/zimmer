@@ -73,6 +73,19 @@ class ClaudeFleetPaceTest < ActiveSupport::TestCase
     assert_in_delta 0.40 / 20, pace.five_hour, 0.0001
   end
 
+  test "the previous account's pace covers only the time it was current" do
+    [ [ @current, @previous, 17 ], [ @previous, @current, 5 ] ].each do |from, to, ago|
+      AccountRotationEvent.create!(rotated_from: from, rotated_to: to, source: "automatic", created_at: ago.minutes.ago)
+    end
+    @current.update_columns(last_rotated_to_at: 5.minutes.ago)
+    # Idle until it took over 17 minutes ago, then 96% in 12 minutes.
+    read_at(@previous, 34, u5: 0.0)
+    read_at(@previous, 17, u5: 0.0)
+    read_at(@previous, 5, u5: 0.96)
+
+    assert_in_delta 0.96 / 12, pace.five_hour, 0.0001
+  end
+
   test "a switch longer ago than the window hands down nothing" do
     AccountRotationEvent.create!(rotated_from: @previous, rotated_to: @current, source: "automatic", created_at: 2.hours.ago)
     read_at(@previous, 140, u5: 0.50)

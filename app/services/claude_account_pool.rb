@@ -142,7 +142,7 @@ class ClaudeAccountPool
 
   # One account's part of a window: its share of the pool's capacity (0..1), how
   # much of its own allowance it has used, and when that comes back (nil when the
-  # account could not say).
+  # account could not say, or cannot be served from until somebody logs it in).
   AccountWindow = Data.define(:share, :utilization, :seconds_remaining)
 
   class << self
@@ -231,7 +231,10 @@ class ClaudeAccountPool
       end
       week_left = snapshot.reset_7d - now if pending?(snapshot.reset_7d)
       weekly_remaining << [ week_left, size.weekly ] if week_left
-      weekly_readings << [ weekly, size.weekly, week_left ] if weekly
+      # Nothing can be spent on an account waiting for a login before its week
+      # ends, so its reset is not one to sprint for: it goes in without a time.
+      reachable = !account.needs_reauth? && !account.credential_rejected?
+      weekly_readings << [ weekly, size.weekly, (week_left if reachable) ] if weekly
 
       if weekly_spent
         weekly_spent_count += 1

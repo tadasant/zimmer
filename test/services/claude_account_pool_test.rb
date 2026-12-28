@@ -473,4 +473,15 @@ class ClaudeAccountPoolTest < ActiveSupport::TestCase
     assert_in_delta 5.days.to_i, large.seconds_remaining, 5
     assert_equal [ 0.60, nil ], [ small.utilization, small.seconds_remaining ]
   end
+
+  test "an account waiting for a login has no weekly reset to sprint for" do
+    waiting = sized("a@example.com", LARGE, five_hour: 0.1, weekly: 0.2, reset_7d: 6.hours.from_now)
+    waiting.update!(status: :needs_reauth)
+    sized("b@example.com", LARGE, five_hour: 0.1, weekly: 0.5, reset_7d: 5.days.from_now)
+
+    parts = ClaudeAccountPool.measure.weekly_accounts.sort_by(&:utilization)
+
+    assert_nil parts.first.seconds_remaining
+    assert_in_delta 5.days.to_i, parts.last.seconds_remaining, 5
+  end
 end

@@ -467,4 +467,29 @@ class AccountRebalanceServiceTest < ActiveSupport::TestCase
 
     assert_stayed_on(@primary) { assert_not @service.rebalance![:rebalanced] }
   end
+
+  test "leaving early tries the next account when the first cannot be probed" do
+    busy!
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary, u7: 0.0)
+    idle(@tertiary)
+    healthy = QuotaCheckService::Result.new(success: true, rate_limit_tier: LARGE, utilization_5h: 0.0, utilization_7d: 0.3,
+      reset_7d: 4.days.from_now)
+    QuotaCheckService.stubs(:check_with_token)
+      .returns(QuotaCheckService::Result.new(success: false, unreachable: true, error_message: "overloaded")).then.returns(healthy)
+
+    assert @service.rebalance![:rebalanced]
+    assert @tertiary.reload.is_current?
+  end
+
+  test "leaving early gives up for this sweep after two accounts that cannot be probed" do
+    busy!
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary)
+    idle(@tertiary)
+    QuotaCheckService.expects(:check_with_token).twice
+      .returns(QuotaCheckService::Result.new(success: false, unreachable: true, error_message: "overloaded"))
+
+    assert_stayed_on(@primary) { assert_equal :candidate_unprobeable, @service.rebalance![:state] }
+  end
 end

@@ -1,10 +1,9 @@
 # frozen_string_literal: true
 
 # The proactive half of Claude Code account rotation: every few minutes, ask
-# AccountRebalanceService whether an idle pool should move to a better account,
-# and move it if so. Off the request path entirely — no session start or turn
-# waits on this — and a no-op whenever any turn is in flight or the pool has
-# been active within the prompt-cache TTL.
+# AccountRebalanceService whether the pool should move to a better account, and
+# move it if so. Off the request path entirely: no session start or turn waits on
+# this, and turns already running finish on the account they started with.
 class AccountRebalanceJob < ApplicationJob
   queue_as :default
   include SingletonSweep

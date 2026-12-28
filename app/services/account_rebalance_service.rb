@@ -76,6 +76,10 @@ class AccountRebalanceService
   # window is the price the order is worth.
   STEP_UP_SPACING = Integer(ENV.fetch("CLAUDE_REBALANCE_STEP_UP_HOURS", "5")).hours
 
+  # How many accounts one sweep will probe to leave early. The probes run under the
+  # pool lock, and each can take the length of a timeout.
+  LEAVE_EARLY_PROBES = 2
+
   # Off switch, for an operator who wants the pool to move only on quota walls.
   ENABLED = ENV.fetch("CLAUDE_REBALANCE_ENABLED", "true") != "false"
 
@@ -128,8 +132,9 @@ class AccountRebalanceService
     @logger = StructuredLogger.new({ service: "AccountRebalanceService" })
   end
 
+  # @param except [Array<Integer>] account ids not to move to
   # @return [Plan]
-  def plan(now: Time.current)
+  def plan(now: Time.current, except: [])
     ranking = ClaudeAccountRanking.current(now: now)
     current = ranking.entries.find { |entry| entry.account.is_current? }
     base = Plan.new(state: :disabled, switch: nil, now: now, current: current, best: nil, usable: usable?(current),
@@ -138,7 +143,7 @@ class AccountRebalanceService
     return base unless @enabled
     return base.with(state: :no_current_account) if current.nil?
 
-    others = ranking.entries.reject { |entry| entry == current }
+    others = ranking.entries.reject { |entry| entry == current || except.include?(entry.account.id) }
     best = others.find(&:eligible?)
     base = base.with(
       best: best, turns_in_flight: turns_in_flight, last_activity_at: last_activity_at,
@@ -226,15 +231,22 @@ class AccountRebalanceService
     AccountRotationEvent.for_runtime(RUNTIME).where(reason: STEP_UP).maximum(:created_at)
   end
 
-  def rebalance_under_lock(now)
-    plan = plan(now: now)
+  def rebalance_under_lock(now, except: [])
+    plan = plan(now: now, except: except)
     return { rebalanced: false, state: plan.state } unless plan.due?
 
     candidate = plan.best.account
     # The candidate's reading may be up to two hours old. Read it again before
     # handing it the pool — the probe is also what proves its credential works.
     unless probe(candidate)
-      @logger.warn("Rebalance candidate could not be probed, staying put", email: candidate.email)
+      @logger.warn("Rebalance candidate could not be probed", email: candidate.email, switch: plan.switch)
+      failed = [ *except, candidate.id ]
+      # An idle switch can wait for the next sweep. An account about to run out
+      # cannot, and the next sweep would only pick the same candidate.
+      if plan.switch == LEAVE_EARLY && failed.size < LEAVE_EARLY_PROBES
+        retried = rebalance_under_lock(now, except: failed)
+        return retried if retried[:rebalanced]
+      end
       return { rebalanced: false, state: :candidate_unprobeable }
     end
 
@@ -242,7 +254,7 @@ class AccountRebalanceService
     # after the probe: a session may have started while it was in flight. Another
     # candidate that has overtaken this one is the next sweep's, with a probe of
     # its own.
-    confirmed = plan(now: now)
+    confirmed = plan(now: now, except: except)
     return { rebalanced: false, state: confirmed.state } unless confirmed.due?
     unless confirmed.switch == plan.switch && confirmed.best.account == candidate
       @logger.info("Rebalance candidate's fresh reading no longer clears the bar, staying put", email: candidate.email)

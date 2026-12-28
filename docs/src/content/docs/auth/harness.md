@@ -466,7 +466,7 @@ A size that fell back to 1.0 is labelled on /inference and in `get_inference_acc
 whichever window empties first. A window that resets before it empties is counted as refilled once. The
 pace (`ClaudeFleetPace`) is the current account's own movement over the last 30 minutes times its size,
 so it needs no dollar estimate and includes use from outside Zimmer. In the first ten minutes or so after
-a switch it is the previous account's pace instead.
+a switch it is the pace of the last account that carried the fleet for that long.
 
 **Room** is 45 minutes of runway. When a window's counter has not moved, there is no pace to read, and
 that window is judged on being at most 90% used.
@@ -519,7 +519,8 @@ Otherwise it stays put while it is busy. `CLAUDE_REBALANCE_BUSY_SWITCHES=false` 
 and stepping up, so that a busy pool moves only on a wall.
 
 The switch holds the pool lock, probes the candidate once (which also proves its credential), and decides
-again on that reading and on the fleet as it is by then. It never marks the outgoing account: a rebalance
+again on that reading and on the fleet as it is by then. When leaving early, a candidate that cannot be
+probed is passed over for one more. It never marks the outgoing account: a rebalance
 says nothing about its quota. The `AccountRotationEvent` carries the rank the pool left and the one it
 moved to.
 
@@ -533,7 +534,9 @@ switch that is due, and every account in order with its rank, size, runway and s
 `get_inference_accounts` and `GET /api/v1/inference` have the same figures, and the rotation log has the
 ranks.
 
-The thresholds are environment variables, passed through `config/deploy.yml`:
+The thresholds are environment variables. `config/deploy.yml` holds the defaults and takes an override
+from the environment the deploy command runs in; no workflow in this repo sets one, so either set it there
+or change the default in that file:
 
 | Variable | Default | |
 | --- | --- | --- |

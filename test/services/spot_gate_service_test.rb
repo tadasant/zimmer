@@ -1373,6 +1373,15 @@ class SpotGateServiceTest < ActiveSupport::TestCase
     assert SpotGateService.evaluate.allowed?, "no pace to read a runway from"
   end
 
+  test "it holds when the only larger account is waiting for a login" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    sized("large", LARGE, u5: 0.0).update!(status: :needs_reauth)
+    sized("small", SMALL, u5: 0.60, current: true, spent_in_20_minutes: 0.59)
+    @setting.update!(spot_reserve_five_hour_pct: 0)
+
+    assert_equal :small_account_runway, SpotGateService.evaluate.ceiling
+  end
+
   test "an account nobody has read is not taken for one that cannot serve" do
     ClaudeAccount.for_runtime("claude_code").destroy_all
     sized("small", SMALL, u5: 0.60, current: true, spent_in_20_minutes: 0.59)
@@ -1399,7 +1408,6 @@ class SpotGateServiceTest < ActiveSupport::TestCase
     assert_equal :small_account_runway, decision.ceiling, decision.detail
     assert_in_delta 10.2, decision.small_account_runway_minutes, 0.2
   end
-
 
   private
 

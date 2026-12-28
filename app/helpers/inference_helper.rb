@@ -515,7 +515,7 @@ module InferenceHelper
     [ current, target, current != kind.default_class, badge ]
   end
 
-  # The one sentence that says whether the idle pool is about to move to a
+  # The one sentence that says whether the pool is about to move to a
   # better account, and if not, which of AccountRebalanceService's conditions is
   # holding it — so "why are we still on the 81% account?" has an answer on the
   # page rather than in a log.

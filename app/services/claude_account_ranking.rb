@@ -101,7 +101,8 @@ class ClaudeAccountRanking
     @now = now
     @sizes = ClaudePlanSize.for_accounts(accounts, snapshots: snapshots)
     @pace = ClaudeFleetPace.read(current: accounts.find(&:is_current?), sizes: @sizes, now: now)
-    # An account waiting for a login is not what the others are small beside.
+    # An account waiting for a login is not what the others are small beside:
+    # keeping it in reserve is not a reason to use them first.
     in_service = accounts.reject(&:needs_reauth?).map { |account| @sizes[account.id] }
 
     @entries = accounts

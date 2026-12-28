@@ -199,7 +199,7 @@ figure [`get_spot_policy`](/sessions/spot-and-priority/) reports:
 | Ceiling holding the gate | What a large `spot_held` means | Is a pull of zero healthy? |
 | --- | --- | --- |
 | `fleet_cap` | every session slot is taken — the fleet is **busy** | **yes** |
-| `spot_budget`, `pacing_curve` | a quota window is spent or ahead of its curve — the fleet is **idle** with capacity to spare | no, though zero is still the right pull |
+| `spot_budget`, `pacing_curve`, `small_account_runway` | a quota window is spent or ahead of its curve, or only nearly empty small accounts can serve — the fleet is **idle** with capacity to spare | no, though zero is still the right pull |
 
 So anything drawing a conclusion from the number asks `get_spot_policy` which ceiling is holding,
 and reports both:

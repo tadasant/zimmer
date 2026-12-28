@@ -252,7 +252,9 @@ catches up. No cliff at either end.
 The **weekly** rate is added up account by account: each one's remaining budget over its own time to
 reset. An average would hide one account that resets in six hours with half its week unspent behind
 others that reset in five days, and that is the one worth sprinting on. When every account resets
-together the sum is the same number as the pool's.
+together the sum is the same number as the pool's. An account waiting for a login is paced on the pool's
+average, because nothing can be spent on it before its reset. Without a dollar estimate there is no rate to
+add up, and the window is paced on the averages.
 
 ### There is always room for one session
 

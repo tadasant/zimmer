@@ -238,7 +238,7 @@ class QuotaCapacityModel
     # its own share of the budget has nothing left rather than a negative amount,
     # and the others have to make up for what it overspent.
     #
-    # An account that cannot say when it resets is given the pool's average, and
+    # An account with no reset time to pace against is given the pool's average, and
     # no account is given less than LOOKAHEAD, because a decision stands that long
     # and cannot spend an account's budget faster than once.
     def sustainable_across_accounts
