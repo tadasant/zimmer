@@ -2,13 +2,15 @@
 
 # Read API over the token-spend ledger.
 #
-# Two shapes, because the two questions are different:
+# Three shapes, because the questions are different:
 #
 #   GET /api/v1/costs          — rollups. What the Token Spend page renders, as JSON.
 #   GET /api/v1/costs/records  — the rows themselves, paginated. The export path
 #                                for analysis that this app should not be doing,
 #                                including the cost-vs-performance work these
 #                                tables exist to enable.
+#   GET /api/v1/costs/totals   — totals per UTC day, source, runtime and model,
+#                                with nothing that names a session.
 #   POST /api/v1/costs/backfill — ask for a fresh sweep of the whole transcript
 #                                corpus into the ledger. An ops action with an
 #                                endpoint, because it must not need a prod shell.
@@ -77,6 +79,17 @@ class Api::V1::CostsController < Api::BaseController
       records: result[:records].map { |r| record_json(r) },
       pagination: result[:pagination]
     }
+  end
+
+  # GET /api/v1/costs/totals
+  #
+  # The `get_cost_totals` tool's rows. TokenSpendTotals reads the parameters:
+  #   - from, to: UTC days as YYYY-MM-DD, both included
+  #   - page, per_page
+  def totals
+    render json: TokenSpendTotals.new(**params.permit(:from, :to, :page, :per_page).to_h.symbolize_keys).as_json
+  rescue TokenSpendTotals::InvalidRange => e
+    render_api_error("Invalid range", e.message, status: :unprocessable_entity)
   end
 
   private

@@ -236,6 +236,9 @@ module Mcp
         composite_overrides: { "self_session" => "Mcp::Tools::SelfSessionGetCosts" },
         self_only: "Mcp::Tools::SelfOnlyGetCosts"
       ),
+      # The same ledger as bare totals per day, source, runtime and model, for a
+      # script. Fleet-wide, so self_session does not get it.
+      Definition.new(klass: "Mcp::Tools::GetCostTotals", group: "health", write: false),
       Definition.new(klass: "Mcp::Tools::GetSpotPolicy", group: "health", write: false),
       Definition.new(klass: "Mcp::Tools::ActionSpotPolicy", group: "health", write: true),
       # Which account the fleet runs on: the same posture question, so the same

@@ -389,7 +389,9 @@ Rails.application.routes.draw do
       # Token-spend ledger. `index` is the rollups the Token Spend page renders;
       # `records` is the row-level export the cost-vs-performance analysis needs.
       get "costs", to: "costs#index"
+      # `totals` is the ledger per UTC day, source, runtime and model.
       get "costs/records", to: "costs#records"
+      get "costs/totals", to: "costs#totals"
       # Ops action, not a shell: sweep every transcript into the ledger.
       post "costs/backfill", to: "costs#backfill"
 
