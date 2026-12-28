@@ -3348,9 +3348,10 @@ already using. It re-spawns once into the same wall.
 
 It self-corrects rather than looping: adopting rewrites the record to B, so the next failure takes
 the rotate branch for real. The cost is one wasted respawn and one misleading log line, against a
-prior behaviour of three. The rotation-collapse path avoids the same trap with a recency gate
-(`AccountRotationService::COLLAPSE_WINDOW`, 60s) — a rotation older than that is the account the
-caller has been living with, not a stampede to ride.
+prior behaviour of three. A Claude Code quota wall is charged on the same record, with the same bound:
+a stale one marks the old account, resumes on the current one, and the next wall names the right account.
+Codex's rotation avoids the trap with a recency gate instead (`AccountRotationService::COLLAPSE_WINDOW`,
+60s) — a rotation older than that is the account the caller has been living with, not a stampede to ride.
 
 ### A rotation that wedges makes other sessions wait, then guess
 
@@ -8425,11 +8426,12 @@ Two consequences worth knowing:
 
 ## The gate decides on the pool, but a session spends against one account
 
-The gate averages every account's utilization (`ClaudeAccountPool`), while a session that starts
-spends against whichever account is serving. `AccountRotationService` moves to a spare when the
-serving account is **refused** — roughly, at 100% or a rejected status — not when it reaches the 80%
-target. So a pool comfortably under target can still start a session onto an account with nothing
-left, which is answered by a refusal and a rotation rather than by the gate.
+The gate averages every account's utilization, weighted by plan size (`ClaudeAccountPool`), while a
+session that starts spends against whichever account is serving. The pool moves to a spare when the
+serving account has [under 15 minutes of runway](/auth/harness/#proactive-rebalancing) or, when that could
+not be read in time, when the account is **refused**. So a pool comfortably under target can still start
+a session onto an account with almost nothing left, which is answered by a rotation rather than by the
+gate.
 
 That is the intended trade. Deciding on the serving account alone meant one account at its cap held
 the whole fleet while the rest of the pool sat idle, which is not what the pool is for. The cost is
@@ -8456,10 +8458,10 @@ dead weight until then.
 
 ## Rebalancing is tuned by environment variable, not from /inference
 
-`AccountRebalanceJob`'s idle window, its score margin and its on/off switch are
-`CLAUDE_REBALANCE_IDLE_MINUTES`, `CLAUDE_REBALANCE_MIN_SCORE_GAIN` and `CLAUDE_REBALANCE_ENABLED`.
-They pass through `config/deploy.yml`, so changing one takes a deploy; there is no form field or MCP
-action for them, and /inference prints the idle window and the margin only in the states they decide. See [Proactive rebalancing](/auth/harness/#proactive-rebalancing).
+`AccountRebalanceJob`'s thresholds, its off switches and the plan size table are
+[environment variables](/auth/harness/#proactive-rebalancing). They pass through `config/deploy.yml`, so
+changing one takes a deploy; there is no form field or MCP action for them, and /inference prints a
+threshold only in the states it decides.
 
 ## Rebalancing measures idleness from transcript activity
 
@@ -8470,22 +8472,43 @@ hour after the last transcript entry can still throw away a cache that some side
 
 ## A quota wall rewrites every Claude Code account's priority
 
-Each quota rotation and each rebalance re-ranks `priority` by `ClaudeAccountScore`, so a priority
+Each quota rotation and each rebalance rewrites `priority` from `ClaudeAccountRanking`, so a priority
 set by hand lasts only until the next one. There is no way to pin an account's position. A manual
 switch, from /inference, the iOS app or a session's `switch_inference_account`, holds off rebalancing
-for 24 hours (`AccountRebalanceService::MANUAL_HOLD`); after that the pool may move again. Choosing
+(except leaving an account that is about to run out) for 24 hours (`AccountRebalanceService::MANUAL_HOLD`); after that the pool may move again. Choosing
 the account that is already current starts no hold.
 
-## A turn left on the old account can undo a manual switch
+## A Codex turn left on the old account can undo a manual switch
 
-A manual switch moves the pool, but a turn already running stays on the account it started with. If
-that turn hits the old account's quota limit more than 60 seconds after the switch
-(`AccountRotationService::COLLAPSE_WINDOW`), the rotation cannot tell its complaint from one about the
-new account. It marks the new account `quota_exceeded`, moves the pool to a third one, and so ends the
-24-hour hold on rebalancing. `QuotaResetCheckerJob` clears the label once a reading shows room, but the
-pool does not move back. This applies to **Switch** on /inference, the iOS app and
-`switch_inference_account` alike, and it is likeliest when the switch was made because the old account
-was nearly spent. Switch again once the long turns have finished.
+A switch moves the pool, but a turn already running stays on the account it started with. For Claude
+Code a limit that turn hits is
+[charged to the account it ran on](/auth/harness/#a-wall-is-charged-to-the-account-the-turn-ran-on).
+Codex sessions share one credential file, so a session's recorded identity does not prove which account
+its turn was using. If a Codex turn hits the old account's limit more than 60 seconds after a switch
+(`AccountRotationService::COLLAPSE_WINDOW`), Zimmer reads it as the new account's limit, marks that one
+`quota_exceeded` and moves the pool to a third. Switch again once the long turns have finished.
+
+## Plan sizes are nominal
+
+`ClaudePlanSize` counts the 5x Max plan as a quarter of the 20x one on both windows, because that is what
+the plans are called. Two things about it have not been checked against real accounts:
+
+- **The tier strings a mixed pool reports.** The table lists `default_claude_max_20x` and
+  `default_claude_max_5x`. The field describes the organization, so a team seat may not be described
+  correctly by it. A tier the table does not list, or that was never reported, counts as full size, and
+  /inference says so on that account.
+- **The weekly ratio.** It may differ from the 5-hour one, which is why they are separate numbers.
+
+If either is wrong for a deployment, `CLAUDE_PLAN_SIZES` corrects it with a deploy. Until then a small
+account of an unknown tier is treated as a large one: ranked by percentages and averaged at full weight.
+
+## The runway is as coarse as Anthropic's counters
+
+An account's runway divides what it has left by how far the current account's counters moved in the last
+30 minutes. The counters are read every 15 minutes, or every 5 on a smaller plan, and they move in
+coarse steps. So a burst that starts between two readings is not in the figure yet, and an account can
+still hit its limit before the pool has left it. The weekly counter often does not move at all in half an
+hour, and then that window is judged on its percentage.
 
 ## A held spot session has exactly one thread back to life
 
@@ -8674,7 +8697,8 @@ a window is visible rather than mysterious.
 ## Quota capacity in dollars is an estimate, not a measurement
 
 `QuotaCapacityCalibrator` divides Zimmer's own Opus-denominated spend over a window by the pool's
-average utilization of it. Three approximations ride along: Zimmer's ledger is list-price spend read
+average utilization of it, weighted by [plan size](#plan-sizes-are-nominal). Three approximations ride
+along: Zimmer's ledger is list-price spend read
 from transcripts while Anthropic's counter is its own accounting of the same calls; "the last five
 hours of spend" is not exactly "the spend inside each account's own five-hour window", because
 accounts reset at different moments; and spend from a transcript Zimmer could not read is missing

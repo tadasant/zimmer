@@ -1770,17 +1770,21 @@ column against the reading on file, as opening the page does.
   `quota` (`null` for Codex, which has no probe: `taken_at`, `trigger`, `subscription_type`,
   `rate_limit_tier`, `five_hour` and `seven_day` each `{utilization, effective_utilization, status,
   reset_at, reset_passed}` — `status` is dropped once the window has rolled over, as the badge is
-  — and `five_hour_headroom_unusable`), and `login` (`available`, `active_attempt`,
+  — and `five_hour_headroom_unusable`), `ranking` (Claude Code only, `null` elsewhere: where the account
+  stands in [the order accounts are used in](/auth/harness/#the-order-accounts-are-used-in), as `rank`,
+  `label`, `score`, `runway_minutes`, which is `null` when it could not be read, `eligible`,
+  `ineligible_reason`, and `size` with `five_hour`, `weekly`, `tier`, `known` and `caveat`), and `login` (`available`, `active_attempt`,
   `last_attempt`). No OAuth token, refresh token or API key is ever in it, and an in-flight login's
   `verification_url` and `verification_code` are `null` unless the caller is a person (the app's
   token on a grant that acts as you): with the device code, a holder of the fleet's key could
   finish the login with an account of its own and have it captured under your email.
 - `pool` — the Account Pool card: the four counts, `five_hour_utilization` and `weekly_utilization`
-  (the averages the spot gate decides on), the worst account on each, `read_count`,
+  (the averages the spot gate decides on; `weighted_by_plan_size` says whether the pool mixes plan sizes), the worst account on each, `read_count`,
   `servable_count`, `weekly_spent_count`, `capacity_now`, `next_capacity_at`, `next_weekly_reset`,
   the dollar `windows`, and `dry` (`{reasons, breakdown, recovery}`) when no account can serve.
 - `rotation_log` — the runtime's 50 most recent rotations: `at`, `from` and `to` (`{email, deleted}`),
-  `reason`, `source`, `triggered_by`, and `session_id` when a session triggered it.
+  `reason`, `source`, `from_rank` and `to_rank` (`null` when the ranking did not decide the move),
+  `triggered_by`, and `session_id` when a session triggered it.
 - `openrouter_key` — on `runtime=pi` only, where the page shows it, and `null` elsewhere: the key's
   state and never the key — `variable`, `present`, `provider_label`, `provider_badge`, `path` (the
   parameter it belongs at, `null` with no Parameter Store configured), `in_store` (whether the value
@@ -1826,7 +1830,8 @@ Each row has:
   deleted. No email address is in the response.
 - `trigger` — what the reading was taken for. `usage_sample` is the scheduled one,
   [every 15 minutes for every account](/sessions/spot-and-priority/#the-reading-behind-the-gate): keep
-  only those for an evenly spaced series. `rotation`, `page_view`, `scheduled` (the check of accounts
+  only those for an evenly spaced series. `small_account_sample` is the extra reading of a serving account
+  on a smaller plan. `rotation`, `page_view`, `scheduled` (the check of accounts
   marked `quota_exceeded`) and the rest are readings taken in between.
 - `outcome` — `reading`, or `missed` for a scheduled reading that could not be taken.
 - `failure_reason` — on a `missed` row: `needs_login` (the account is in `needs_reauth`),

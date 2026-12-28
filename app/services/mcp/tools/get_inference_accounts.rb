@@ -15,7 +15,8 @@ module Mcp
 
       description <<~DESC
         List the inference accounts Zimmer runs agent turns on, per runtime: which one is current, each
-        account's status, and how much of its 5-hour and 7-day quota windows is used.
+        account's status, how much of its 5-hour and 7-day quota windows is used, and where it stands in
+        the order Zimmer uses the pool in.
 
         Read this before `switch_inference_account`, which takes the account id listed here.
 
@@ -25,6 +26,11 @@ module Mcp
           account whose quota was just reset can still show the old figures; `switch_inference_account`
           takes a fresh reading of an account marked `quota_exceeded` before it decides. Codex accounts
           have no quota reading.
+        - **Rank** (Claude Code only) is the order automatic switches follow, best first: 1 a week ending
+          soon with quota unspent, 2 a smaller plan with room, 3 any other account with room, 4 short on
+          runway, 5 spent. No rank means no fresh reading. **Size** is the plan relative to the largest, so
+          50% of a size 0.25 account is an eighth of a full one. **Runway** is how long the account would
+          carry the whole fleet at its present pace; it is `unknown` when the pace could not be read.
         - Tokens, API keys and login links are never included.
       DESC
 
@@ -78,16 +84,31 @@ module Mcp
         parts << "no credentials stored" unless account[:credentials][:stored]
         parts << "credential refused" if account[:credentials][:refused]
         parts << "quota: #{self.class.quota_line(account[:quota])}" unless account[:runtime] == CodexAuthProvider::RUNTIME
+        parts << ranking_line(account[:ranking]) if account[:ranking]
         parts.join("; ")
+      end
+
+      def ranking_line(ranking)
+        size = ranking[:size]
+        sizes = [ size[:five_hour], size[:weekly] ].uniq
+        size_text = sizes.one? ? sizes.first.to_s : "#{size[:five_hour]} on 5-hour, #{size[:weekly]} on 7-day"
+        [
+          ranking[:rank] ? "rank #{ranking[:rank]} (#{ranking[:label]})" : "no rank",
+          "size #{size_text}#{" (#{size[:caveat]})" if size[:caveat]}",
+          "runway #{ranking[:runway_minutes] ? "#{ranking[:runway_minutes]} min" : 'unknown'}"
+        ].join("; ")
       end
 
       def last_move_line(runtime)
         event = AccountRotationEvent.for_runtime(runtime).order(created_at: :desc).first
         return unless event
 
-        by = " by #{event.triggered_by}" if event.triggered_by.present?
+        # A rebalance records the figure it was decided on there, not an actor.
+        rebalance = [ AccountRebalanceService::IDLE, AccountRebalanceService::LEAVE_EARLY, AccountRebalanceService::STEP_UP ].include?(event.reason)
+        by = "#{rebalance ? ':' : ' by'} #{event.triggered_by}" if event.triggered_by.present?
+        ranks = ", #{event.rank_move}" if event.rank_move
         "Last move: #{event.from_email || 'none'} → #{event.to_email} at #{event.created_at.iso8601} " \
-          "(#{event.source}, #{event.reason}#{by})"
+          "(#{event.source}, #{event.reason}#{ranks}#{by})"
       end
     end
   end

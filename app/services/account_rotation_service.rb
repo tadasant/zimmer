@@ -16,7 +16,8 @@
 #   # => { success: false, reason: "no_available_accounts" }
 class AccountRotationService
   # How recently another session must have rotated onto an account for a caller
-  # to ride that rotation instead of performing its own. Sized to a stampede —
+  # to ride that rotation instead of performing its own, when the caller's reason
+  # does not say which account it is about. Sized to a stampede —
   # the racers arrive within seconds of each other — and deliberately far below
   # the time a session would spend actually working on the new account.
   COLLAPSE_WINDOW = 60.seconds
@@ -51,11 +52,18 @@ class AccountRotationService
   # again — which is the same "someone else already fixed this" test
   # AuthRecoveryCoordinator makes.
   #
+  # A quota wall is charged to that identity, not to whichever account is current:
+  # a turn keeps the account it was spawned with, so one left behind by a switch
+  # hits the OLD account's limit however long ago the pool moved. See
+  # #charge_left_behind_wall!.
+  #
   # @param reason [String] why the rotation happened (e.g., "quota_exceeded")
   # @param triggered_by [String] what triggered the rotation (e.g., "session:123")
   # @param expected_current_email [String, nil] the identity the caller was running
   #   as. When the pool has already moved off it, the caller's complaint is stale.
-  # @return [Hash] { success: true, account: ClaudeAccount } or { success: false, reason: String }
+  # @return [Hash] { success: true, account: ClaudeAccount } or { success: false, reason: String }.
+  #   `collapsed: true` when the pool did not move, and `charged:` names the
+  #   account the wall was charged to when that is not the one the pool was on
   def rotate!(reason: "quota_exceeded", triggered_by: nil, expected_current_email: nil)
     result = ClaudeAccount.with_pool_lock(ClaudeAuthProvider::RUNTIME) do
       [ rotate_under_lock(reason, triggered_by, expected_current_email) ]
@@ -67,19 +75,13 @@ class AccountRotationService
     { success: false, reason: "rotation_in_flight" }
   end
 
-  # A rotation this caller can ride instead of performing its own.
+  # A rotation this caller can ride instead of performing its own, for a rotation
+  # that is NOT about a quota wall (a wall is settled by #charge_left_behind_wall!).
   #
-  # Two conditions, and the second one matters more than it looks. "The pool is
-  # not on the account I expected" is NOT sufficient: a caller's recorded
-  # identity goes stale whenever the pool moves without telling it (another
-  # session's rotation, an operator's manual switch), so a long-running session
-  # that has since been happily using account B would pass expected=A, see
-  # current=B, and collapse — getting re-spawned straight back onto the account
-  # whose quota it just hit.
-  #
-  # So the rotation must also be RECENT. A stampede is N sessions arriving within
-  # seconds of each other; a pool that moved onto this account minutes ago is one
-  # the caller has been living with, and its complaint is about that account.
+  # "The pool is not on the account I expected" is not enough on its own, because
+  # nothing here says which account the caller's complaint is about. So the
+  # rotation must also be RECENT: a stampede is N sessions arriving within seconds
+  # of each other.
   def collapse_onto?(current, expected_current_email)
     return false if expected_current_email.blank?
     return false if current.nil?
@@ -95,8 +97,17 @@ class AccountRotationService
     # Re-read under the lock: a racer that queued behind another rotation must
     # see the pool as it is now, not as it was when it decided to rotate.
     current = ClaudeAccount.current_account
+    quota_wall = QUOTA_ROTATION_REASONS.include?(reason)
+    left_behind = quota_wall && expected_current_email.present? && current&.email != expected_current_email
 
-    if collapse_onto?(current, expected_current_email)
+    if left_behind
+      charged = charge_left_behind_wall!(expected_current_email, reason)
+      if ready_to_serve?(current)
+        @logger.info("Quota wall belongs to an account the pool has already left, resuming on the current one",
+          expected: expected_current_email, current: current.email)
+        return { success: true, account: current, collapsed: true, charged: charged }.compact
+      end
+    elsif collapse_onto?(current, expected_current_email)
       @logger.info("Rotation already performed by another session, collapsing",
         expected: expected_current_email, current: current.email)
       return { success: true, account: current, collapsed: true }
@@ -106,14 +117,17 @@ class AccountRotationService
       # Take a snapshot of the outgoing account before switching
       snapshot = take_snapshot(current, trigger: "rotation")
 
-      mark_outgoing!(current, reason, snapshot)
+      # A left-behind wall is evidence about the account it was charged to and
+      # none about this one, which only its own reading can condemn.
+      mark_outgoing!(current, left_behind ? "left_behind_wall" : reason, snapshot)
     end
 
     # A quota wall is the moment the pool's ranking is most out of date, so it
     # is re-ranked before the successor is chosen — and activate_next_account
     # walks `available` in priority order, so the reactive path falls through to
     # the account the proactive one would have picked.
-    self.class.reprioritize! if QUOTA_ROTATION_REASONS.include?(reason)
+    ranking = ClaudeAccountRanking.current if quota_wall
+    self.class.reprioritize!(ranking: ranking) if ranking
 
     result = activate_next_account(exclude_ids: [ current&.id ].compact)
 
@@ -122,6 +136,8 @@ class AccountRotationService
       event = AccountRotationEvent.create(
         rotated_from: current,
         rotated_to: result[:account],
+        rotated_from_rank: (ranking[current]&.rank if ranking && current),
+        rotated_to_rank: (ranking[result[:account]]&.rank if ranking),
         reason: reason,
         source: "automatic",
         triggered_by: triggered_by
@@ -130,6 +146,35 @@ class AccountRotationService
     end
 
     result
+  end
+
+  # Charge a quota wall to the account the turn ran on, when that is not the
+  # account the pool is on.
+  #
+  # `email` is the identity recorded when the turn's process was spawned
+  # (AuthRecoveryCoordinator.record_spawn_credentials!), and a Claude process
+  # holds that account's token until it exits. So the record names the account
+  # whose limit was hit, whether the pool moved a second or an hour ago.
+  #
+  # Every turn left on the old account hits the same wall, so an account already
+  # out of service is not probed or counted again.
+  #
+  # @return [ClaudeAccount, nil] nil when the account has since been deleted
+  private def charge_left_behind_wall!(email, reason)
+    account = ClaudeAccount.for_runtime(ClaudeAuthProvider::RUNTIME).find_by(email: email)
+    return nil unless account
+
+    mark_outgoing!(account, reason, take_snapshot(account, trigger: "rotation")) if account.active?
+    account
+  end
+
+  # Whether a session can be sent back to `current` as it stands, on what is
+  # already known about it.
+  private def ready_to_serve?(current)
+    return false unless current&.usable_as_current?
+
+    snapshot = current.latest_snapshot
+    snapshot.nil? || !(snapshot.seven_day_window_spent? || snapshot.five_hour_window_spent?)
   end
 
   # Record what rotating away from `current` proves about it.
@@ -254,21 +299,16 @@ class AccountRotationService
     take_snapshot(account, trigger: snapshot_trigger)
   end
 
-  # Rewrite every Claude Code account's `priority` from its ClaudeAccountScore,
-  # best first: 0, 1, 2, … in descending score. Since the score is mostly weekly
-  # headroom, the accounts with the most 7-day usage sink to the bottom.
+  # Rewrite every Claude Code account's `priority` to its place in
+  # ClaudeAccountRanking, best first: 0, 1, 2, …
   #
-  # An account whose reading says a window is spent and not yet reset ranks
-  # after every account that can serve now, whatever its score. Relief can score
-  # a 5-hour-spent account with a fresh week near the top, and
-  # activate_next_account only refuses a spent WEEK — so ranking it first would
-  # hand the very next rotation an account that walls on its first request.
-  #
-  # Ranked on each account's latest reading whatever its age — freshness is the
-  # bar for switching the pool onto an account, not for ordering the fallback
-  # list. An account with no reading at all ranks after every scored one that
-  # can serve now, keeping its old relative position. Ties keep their old order too, so a
-  # reshuffle over identical readings is a no-op.
+  # An account whose reading says a window is spent and not yet reset comes after
+  # every account that can serve now. activate_next_account only refuses a spent
+  # WEEK, so ranking a 5-hour-spent one first would hand the very next rotation an
+  # account that walls on its first request. An account with no fresh reading comes
+  # between the two: freshness is the bar for switching the pool onto an account,
+  # not for being in the fallback list. Ties keep their old order, so a reshuffle
+  # over identical readings is a no-op.
   #
   # `update_columns` deliberately: it leaves `updated_at` alone, and
   # ClaudeAccount.serviceable_for weighs a quota label against readings by
@@ -278,15 +318,8 @@ class AccountRotationService
   # Called with the pool lock held, from a quota rotation and from a rebalance.
   #
   # @return [Array<ClaudeAccount>] the accounts in their new order
-  def self.reprioritize!(now: Time.current)
-    accounts = ClaudeAccount.for_runtime(ClaudeAuthProvider::RUNTIME).order(:priority, :id).to_a
-    scores = ClaudeAccountScore.for_accounts(accounts, now: now)
-
-    ranked = accounts.each_with_index.sort_by do |account, index|
-      score = scores[account.id]
-      value = score.value
-      [ score.spent? ? 1 : 0, value.nil? ? 1 : 0, -(value || 0), index ]
-    end.map(&:first)
+  def self.reprioritize!(ranking: ClaudeAccountRanking.current)
+    ranked = ranking.accounts
 
     ranked.each_with_index do |account, priority|
       account.update_columns(priority: priority) unless account.priority == priority
@@ -296,13 +329,12 @@ class AccountRotationService
     # it, and walking past it is where activate_next_account labels it (#248).
     # Label it here on the same evidence instead, so `available` and every
     # pool-dry surface stop counting it until QuotaResetCheckerJob restores it.
-    ranked.each do |account|
-      snapshot = scores[account.id].snapshot
-      account.mark_quota_exceeded! if account.active? && snapshot&.seven_day_window_spent?
+    ranking.entries.each do |entry|
+      entry.account.mark_quota_exceeded! if entry.account.active? && entry.score.snapshot&.seven_day_window_spent?
     end
 
-    Rails.logger.info "[AccountRotationService] Re-ranked the pool by score: " +
-      ranked.map { |account| "#{account.email}=#{scores[account.id].value.inspect}" }.join(", ")
+    Rails.logger.info "[AccountRotationService] Re-ranked the pool: " +
+      ranking.entries.map { |entry| "#{entry.account.email}=rank #{entry.rank || 'none'}" }.join(", ")
     ranked
   end
 

@@ -582,15 +582,21 @@ module CronSchedule
       environments: %i[production staging]
     },
     account_rebalance: {
-      cron: "30 3-59/5 * * * *", # Every 5 minutes — the idle window is an hour, so this is not the bound
+      cron: "30 3-59/5 * * * *", # Every 5 minutes: leaving an account early has 15 minutes of runway to notice in
       class: "AccountRebalanceJob",
-      description: "Move an idle Claude Code pool onto its best-scoring account once the prompt cache has expired",
+      description: "Move the Claude Code pool onto a better account: when idle, before the current one runs out, or up a rank at most every 5 hours",
       environments: %i[production staging]
     },
     claude_usage_sampler: {
       cron: "30 12-59/15 * * * *", # Every 15 minutes
       class: "ClaudeUsageSamplerJob",
       description: "Store one quota reading per Claude account, or the reason there is none, for the pool average the spot gate decides on and the quota history",
+      environments: %i[production staging]
+    },
+    small_account_sampler: {
+      cron: "30 2,7,17,22,32,37,47,52 * * * *", # With claude_usage_sampler's 12,27,42,57: every 5 minutes, a minute before account_rebalance
+      class: "SmallAccountSamplerJob",
+      description: "Read the current Claude account every 5 minutes while it is on a smaller plan, which can run out between 15-minute samples",
       environments: %i[production staging]
     },
     refresh_runtime_auth_tokens: {

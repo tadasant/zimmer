@@ -277,7 +277,7 @@ class InferenceController < ApplicationController
     # old the oldest wait is, and which session (if any) the lane is running.
     # One reading, shared with `get_spot_policy`.
     @spot_starvation = SpotHoldExplanation::Starvation.read(setting: @app_setting)
-    # Which of the three ceilings is holding spot work and what lifts it, in the
+    # Which of the ceilings is holding spot work and what lifts it, in the
     # words `get_spot_policy` uses for the same decision.
     @spot_hold_explanation = SpotHoldExplanation.new(
       @spot_decision,

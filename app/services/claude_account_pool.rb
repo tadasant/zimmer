@@ -19,6 +19,14 @@
 #
 # An account with no reading contributes nothing and is not counted in the
 # denominator either — there is no number to average.
+#
+# == Averages are weighted by plan size
+#
+# Every average here, of utilization and of time remaining, weights an account by
+# the size of its plan on that window (ClaudePlanSize). A percentage is a share of
+# the account's own allowance, so a plain mean of a large account at 20% and a
+# small one at 100% says 60% of a pool that has most of its capacity left. With
+# accounts of one size the weights cancel out.
 class ClaudeAccountPool
   # How a reset time is written wherever one is shown. UTC, because the two
   # surfaces that render it disagree about who is reading: /inference rewrites it to
@@ -106,11 +114,20 @@ class ClaudeAccountPool
   # to price a window, so its denominator has to be the whole pool that produced
   # the spend, not the servable part of it. The weekly figure needs no twin of
   # either kind — a spent week reads as 100% there on its own.
+  #
+  # `weekly_accounts` is the weekly figure taken apart again, one AccountWindow
+  # per account behind it: the weekly pacing rate is a sum over accounts, each
+  # against its own reset (QuotaCapacityModel::Window). `mixed_sizes` is whether
+  # the pool holds plans of more than one size, so a surface can say that the
+  # average it prints is a weighted one.
   Measure = Data.define(:five_hour, :five_hour_uncorrected, :weekly,
                         :worst_five_hour, :worst_weekly,
                         :account_count, :read_count, :weekly_spent_count,
                         :blocked_count, :next_capacity_at, :next_weekly_reset,
-                        :five_hour_seconds_remaining, :weekly_seconds_remaining) do
+                        :five_hour_seconds_remaining, :weekly_seconds_remaining,
+                        :weekly_accounts, :mixed_sizes) do
+    def initialize(weekly_accounts: [], mixed_sizes: false, **rest) = super
+
     # True when at least one account had something to say.
     def any_readings? = read_count.positive?
 
@@ -122,6 +139,11 @@ class ClaudeAccountPool
     # there is nothing for `next_capacity_at` to name.
     def capacity_now? = servable_count.positive?
   end
+
+  # One account's part of a window: its share of the pool's capacity (0..1), how
+  # much of its own allowance it has used, and when that comes back (nil when the
+  # account could not say).
+  AccountWindow = Data.define(:share, :utilization, :seconds_remaining)
 
   class << self
     # The pool as it stands for `runtime`, loading the accounts and their latest
@@ -156,10 +178,12 @@ class ClaudeAccountPool
   def initialize(accounts:, snapshots:)
     @accounts = accounts
     @snapshots = snapshots
+    @sizes = ClaudePlanSize.for_accounts(accounts, snapshots: snapshots)
   end
 
   def measure
     now = Time.current
+    # Each sample below is a list of [value, weight] pairs.
     fives = []
     fives_servable = []
     fives_uncorrected = []
@@ -167,6 +191,7 @@ class ClaudeAccountPool
     five_hour_remaining = []
     five_hour_remaining_servable = []
     weekly_remaining = []
+    weekly_readings = []
     capacity_times = []
     weekly_resets = []
     read_count = 0
@@ -185,24 +210,28 @@ class ClaudeAccountPool
       next if five.nil? && weekly.nil?
 
       read_count += 1
+      size = @sizes[account.id]
       five_spent = snapshot.five_hour_window_spent?
       weekly_spent = snapshot.seven_day_window_spent?
 
-      weeklies << weekly if weekly
+      weeklies << [ weekly, size.weekly ] if weekly
       # `fives` is the whole pool with the old servability substitution still in
       # it, kept for one job only: it is what the 5-hour figure falls back to
       # when NO account's week has room, where it correctly reads 1.0. Every
       # other case reads `fives_servable` — see the class comment.
-      fives << five if five
-      fives_servable << five if five && !weekly_spent
+      fives << [ five, size.five_hour ] if five
+      fives_servable << [ five, size.five_hour ] if five && !weekly_spent
       weekly_room_count += 1 unless weekly_spent
       raw_five = ClaudeAccountQuotaSnapshot.effective_utilization(snapshot.utilization_5h, snapshot.reset_5h)
-      fives_uncorrected << raw_five if raw_five
+      fives_uncorrected << [ raw_five, size.five_hour ] if raw_five
       if pending?(snapshot.reset_5h)
-        five_hour_remaining << (snapshot.reset_5h - now)
-        five_hour_remaining_servable << (snapshot.reset_5h - now) unless weekly_spent
+        left = [ snapshot.reset_5h - now, size.five_hour ]
+        five_hour_remaining << left
+        five_hour_remaining_servable << left unless weekly_spent
       end
-      weekly_remaining << (snapshot.reset_7d - now) if pending?(snapshot.reset_7d)
+      week_left = snapshot.reset_7d - now if pending?(snapshot.reset_7d)
+      weekly_remaining << [ week_left, size.weekly ] if week_left
+      weekly_readings << [ weekly, size.weekly, week_left ] if weekly
 
       if weekly_spent
         weekly_spent_count += 1
@@ -233,7 +262,7 @@ class ClaudeAccountPool
       # Read as "the worst of the accounts the figure beside it averaged", so it
       # follows `five_hour` onto the same population rather than reporting a
       # 100% nothing can be served from as the worst of a servable set.
-      worst_five_hour: five_hour_sample.max, worst_weekly: weeklies.max,
+      worst_five_hour: five_hour_sample.map(&:first).max, worst_weekly: weeklies.map(&:first).max,
       account_count: @accounts.size, read_count: read_count,
       weekly_spent_count: weekly_spent_count,
       blocked_count: blocked_count,
@@ -241,7 +270,9 @@ class ClaudeAccountPool
       next_weekly_reset: weekly_resets.min,
       five_hour_seconds_remaining:
         average(servable_sample(five_hour_remaining_servable, five_hour_remaining, weekly_room_count))&.round,
-      weekly_seconds_remaining: average(weekly_remaining)&.round
+      weekly_seconds_remaining: average(weekly_remaining)&.round,
+      weekly_accounts: account_windows(weekly_readings),
+      mixed_sizes: @sizes.values.map { |size| [ size.five_hour, size.weekly ] }.uniq.many?
     )
   end
 
@@ -298,9 +329,15 @@ class ClaudeAccountPool
     !reset_time.nil? && reset_time > Time.current
   end
 
-  def average(values)
-    return nil if values.empty?
+  # @param sample [Array<Array(Float, Float)>] value and weight pairs
+  def average(sample)
+    return nil if sample.empty?
 
-    values.sum / values.size
+    sample.sum { |value, weight| value * weight } / sample.sum(&:last)
+  end
+
+  def account_windows(readings)
+    total = readings.sum { |_utilization, size, _left| size }
+    readings.map { |utilization, size, left| AccountWindow.new(share: size / total, utilization: utilization, seconds_remaining: left) }
   end
 end

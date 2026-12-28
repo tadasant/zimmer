@@ -40,6 +40,9 @@
 # Failures stop at the account they happened to. Only QuotaSnapshotService decides
 # what a reading means for account status, and it does so identically no matter
 # which caller supplied the reading.
+#
+# SmallAccountSamplerJob reads the serving account in between when it is a small
+# one, under its own trigger.
 class ClaudeUsageSamplerJob < ApplicationJob
   queue_as :default
   include SingletonSweep
@@ -47,15 +50,21 @@ class ClaudeUsageSamplerJob < ApplicationJob
   TRIGGER = "usage_sample"
 
   def perform
-    ClaudeAccount.for_runtime(ClaudeAuthProvider::RUNTIME)
-      .order(is_current: :desc, priority: :asc, id: :asc)
-      .each { |account| sample(account) }
+    accounts.each { |account| sample(account) }
   rescue StandardError => e
     Rails.logger.warn("[ClaudeUsageSamplerJob] Sampling failed: #{e.class}: #{e.message}")
     nil
   end
 
   private
+
+  # Which accounts this tick reads, and what its rows are recorded under. The two
+  # things SmallAccountSamplerJob changes.
+  def accounts
+    ClaudeAccount.for_runtime(ClaudeAuthProvider::RUNTIME).order(is_current: :desc, priority: :asc, id: :asc)
+  end
+
+  def trigger = TRIGGER
 
   # Probe one account and store what came of it. Every failure mode stops here:
   # one account with a dead token, a refused probe or a raising HTTP client must
@@ -89,7 +98,7 @@ class ClaudeUsageSamplerJob < ApplicationJob
     # The repair-once refresh and the credential verdict live in
     # QuotaSnapshotService.probe, shared with the rebalancer's candidate probe so
     # the #242 guard has one copy.
-    snapshot, result = QuotaSnapshotService.probe(account, token: token, trigger: TRIGGER)
+    snapshot, result = QuotaSnapshotService.probe(account, token: token, trigger: trigger)
     return if snapshot
 
     Rails.logger.info("[ClaudeUsageSamplerJob] Quota probe failed for account #{account.id}: #{result.error_message}")
@@ -97,7 +106,7 @@ class ClaudeUsageSamplerJob < ApplicationJob
   end
 
   def record_miss(account, reason)
-    ClaudeAccountQuotaMiss.create!(claude_account: account, reason: reason, trigger: TRIGGER)
+    ClaudeAccountQuotaMiss.create!(claude_account: account, reason: reason, trigger: trigger)
   rescue StandardError => e
     Rails.logger.warn("[ClaudeUsageSamplerJob] Could not record a missed reading for account #{account.id}: #{e.class}: #{e.message}")
   end

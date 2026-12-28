@@ -284,7 +284,8 @@ class Api::V1::InferenceController < Api::BaseController
   def account_json(account, error: nil)
     snapshot = account.latest_snapshot
     is_current = account == ClaudeAccount.current_account(account.runtime)
-    InferenceReport.account_json(account, snapshot: snapshot, is_current: is_current, error: error,
+    standing = ClaudeAccountRanking.current[account] if account.runtime == ClaudeAuthProvider::RUNTIME
+    InferenceReport.account_json(account, snapshot: snapshot, is_current: is_current, standing: standing, error: error,
       reveal_login_secrets: person_on_the_app?)
   end
 

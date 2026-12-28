@@ -94,6 +94,20 @@
 # unservable and still says so, on the weekly figure, where it is true.
 # ClaudeAccountPool has the arithmetic and the production numbers.
 #
+# **A larger plan counts for more.** Both averages weight an account by the size of
+# its plan, so a small account running low moves the figure by its small share and
+# does not hold spot work while a larger one has room.
+#
+# == When only small accounts can serve
+#
+# The windows can both have budget left on average while the only accounts able to
+# serve are small ones: the large ones are spent, or waiting for a login. A few
+# spot sessions can empty such an account in minutes, in the middle of priority
+# turns. So spot starts wait once the longest runway among the accounts that can
+# serve (ClaudeAccountRanking) would fall under SMALL_ACCOUNT_RUNWAY_MINUTES with
+# this session added, and priority work gets what is left. A runway that cannot be
+# read holds nothing.
+#
 # == "Hold" means DEFER, not refuse
 #
 # A held session stays `waiting` and AgentSessionJob re-enqueues itself to
@@ -147,7 +161,11 @@ class SpotGateService
   # design without reading the pool, which is what .with_readings keys on.
   GATING_DISABLED_REASON = "gating_disabled"
 
-  # THREE things hold spot work, and they behave differently enough that a
+  # The least runway spot starts leave for priority work when every account that
+  # can serve is a small one. Minutes.
+  SMALL_ACCOUNT_RUNWAY_MINUTES = Integer(ENV.fetch("CLAUDE_SPOT_SMALL_ACCOUNT_RUNWAY_MINUTES", "15"))
+
+  # FOUR things hold spot work, and they behave differently enough that a
   # surface which does not name which one is holding is telling the reader very
   # little. `Decision#ceiling` answers with one of these.
   #
@@ -163,11 +181,17 @@ class SpotGateService
   #                   falls, which waiting alone does not do — see
   #                   Decision#resume_outlook.
   #
-  # `:spot_budget` and `:pacing_curve` share `UTILIZATION_REASON` on the wire,
+  #   :small_account_runway — both windows have room, but only small accounts can
+  #                   serve and this session would leave them under
+  #                   SMALL_ACCOUNT_RUNWAY_MINUTES. Running work is never
+  #                   interrupted for this. It clears when a larger account or a
+  #                   window comes back, or when the fleet slows.
+  #
+  # All but `:fleet_cap` share `UTILIZATION_REASON` on the wire,
   # because that string is persisted on sessions and cannot be split without
   # breaking the banners on the ones already carrying it. So the distinction is
   # derived here rather than encoded in the reason.
-  CEILINGS = %i[fleet_cap spot_budget pacing_curve].freeze
+  CEILINGS = %i[fleet_cap spot_budget pacing_curve small_account_runway].freeze
 
   # One quota window's capacity model, plus what this decision made of it.
   # Wraps QuotaCapacityModel::Window so a Decision is a value that can be
@@ -288,7 +312,7 @@ class SpotGateService
 
   # Both windows as this decision read them, how the average was taken, and when
   # the pool underneath them comes back.
-  PoolReading = Data.define(:five_hour, :weekly, :account_count, :read_count, :capacity) do
+  PoolReading = Data.define(:five_hour, :weekly, :account_count, :read_count, :capacity, :mixed_sizes) do
     # Window label => reading, skipping a window with no usable number. Labelled
     # rather than positional because two windows can hold equal values and Data
     # compares by value — telling them apart by identity would occasionally name
@@ -309,6 +333,7 @@ class SpotGateService
     def accounts_phrase
       counted = read_count == account_count ? "all #{account_count}" : "#{read_count} of #{account_count}"
       phrase = "averaged across #{counted} #{'account'.pluralize(account_count)}"
+      phrase += " by plan size" if mixed_sizes
       # The 5-hour figure is over a smaller set than the weekly one whenever an
       # account's week is spent, and a sentence that reported one denominator for
       # both would misstate the number a reader is looking at.
@@ -326,7 +351,10 @@ class SpotGateService
   Decision = Data.define(:allowed, :reason, :detail, :five_hour, :weekly,
                          :active_sessions, :awaiting_sessions, :fleet_cap, :accounts_read, :pool_size,
                          :fleet_burn_usd_per_minute, :candidate_burn_usd_per_minute,
-                         :pool_capacity) do
+                         :pool_capacity, :small_account_runway_minutes) do
+    # `small_account_runway_minutes` is set only on the hold it caused.
+    def initialize(small_account_runway_minutes: nil, **rest) = super
+
     def allowed? = allowed
     def held? = !allowed
 
@@ -349,11 +377,12 @@ class SpotGateService
       fleet_burn_usd_per_minute.to_f + candidate_burn_usd_per_minute.to_f
     end
 
-    # Which of the three CEILINGS is holding spot work, or nil when none is.
+    # Which of the CEILINGS is holding spot work, or nil when none is.
     def ceiling
       return nil if allowed?
       return :fleet_cap if reason == FLEET_CAP_REASON
       return nil unless reason == UTILIZATION_REASON
+      return :small_account_runway if small_account_runway_minutes
 
       stops_running_work? ? :spot_budget : :pacing_curve
     end
@@ -421,6 +450,10 @@ class SpotGateService
     #                    and refills the budget. So the seconds here are an upper
     #                    bound on the wait, not a forecast of it.
     #
+    #   :small_account_runway — a larger account coming back, a small one's window
+    #                    rolling over or the fleet slowing each lift it, so there
+    #                    is no one clock to name.
+    #
     # Each kind draws its rollover from the windows that kind is actually about —
     # see #budget_spent_windows for why the two sets differ.
     def resume_outlook
@@ -428,6 +461,7 @@ class SpotGateService
       when :fleet_cap then [ :fleet_cap, nil ]
       when :spot_budget then [ :spot_budget, latest_rollover(budget_spent_windows) ]
       when :pacing_curve then [ :burn_must_fall, latest_rollover(held_windows) ]
+      when :small_account_runway then [ :small_account_runway, nil ]
       else [ nil, nil ]
       end
     end
@@ -447,6 +481,7 @@ class SpotGateService
         candidate_burn_usd_per_minute: candidate_burn_usd_per_minute,
         five_hour: five_hour&.to_h,
         weekly: weekly&.to_h,
+        small_account_runway_minutes: small_account_runway_minutes,
         pool_capacity: pool_capacity&.to_h
       }
     end
@@ -593,6 +628,8 @@ class SpotGateService
 
     if pool.at_limit?
       at_limit(pool, fleet_cap)
+    elsif (minutes = short_small_account_runway(pool))
+      at_small_account_runway(pool, fleet_cap, minutes)
     elsif active_sessions >= fleet_cap
       at_fleet_cap(pool, fleet_cap)
     else
@@ -761,6 +798,42 @@ class SpotGateService
     )
   end
 
+  # The runway the small accounts would be left with, when they are all that can
+  # serve and it is under SMALL_ACCOUNT_RUNWAY_MINUTES. Nil otherwise, including
+  # whenever it cannot be read: an account with no reading may well be a large one
+  # with room.
+  #
+  # The longest runway rather than the sum, because the pool serves from one
+  # account at a time and a turn that starts on one stays there.
+  def short_small_account_runway(pool)
+    return nil unless pool.mixed_sizes
+
+    serving = ClaudeAccountRanking.current.entries.select(&:can_serve?)
+    return nil if serving.empty? || !serving.all?(&:smaller?)
+    return nil if serving.any? { |entry| entry.runway_minutes.nil? }
+
+    minutes = serving.map(&:runway_minutes).max * pace_dilution
+    minutes if minutes < SMALL_ACCOUNT_RUNWAY_MINUTES
+  end
+
+  # What adding the candidate does to a runway measured at the present pace: the
+  # fleet's burn over the fleet's burn plus the candidate's. 1 when either burn is
+  # unknown, which leaves the runway as measured.
+  def pace_dilution
+    fleet, candidate = fleet_burn_usd_per_minute.to_f, candidate_burn_usd_per_minute.to_f
+    fleet.positive? ? fleet / (fleet + candidate) : 1.0
+  end
+
+  def at_small_account_runway(pool, fleet_cap, minutes)
+    decision(
+      allowed: false, reason: UTILIZATION_REASON,
+      detail: "Holding spot sessions: only the smaller accounts can serve right now, and one more session " \
+              "would leave them about #{minutes.floor} minutes at the present pace, under the " \
+              "#{SMALL_ACCOUNT_RUNWAY_MINUTES} kept for priority work. Priority sessions are unaffected.",
+      pool: pool, fleet_cap: fleet_cap, small_account_runway_minutes: minutes
+    )
+  end
+
   # Every slot is taken. Priority sessions occupy slots and are never held by
   # this — a fleet of priority work crowding spot work out is the intent.
   def at_fleet_cap(pool, fleet_cap)
@@ -773,7 +846,7 @@ class SpotGateService
     )
   end
 
-  def decision(allowed:, reason:, detail:, pool:, fleet_cap:)
+  def decision(allowed:, reason:, detail:, pool:, fleet_cap:, small_account_runway_minutes: nil)
     Decision.new(
       allowed: allowed, reason: reason, detail: detail.squish,
       five_hour: pool.five_hour, weekly: pool.weekly,
@@ -781,7 +854,8 @@ class SpotGateService
       accounts_read: pool.read_count, pool_size: pool.account_count,
       fleet_burn_usd_per_minute: fleet_burn_usd_per_minute,
       candidate_burn_usd_per_minute: candidate_burn_usd_per_minute,
-      pool_capacity: pool.capacity
+      pool_capacity: pool.capacity,
+      small_account_runway_minutes: small_account_runway_minutes
     )
   end
 
@@ -870,7 +944,7 @@ class SpotGateService
       five_hour: reading(windows[QuotaCapacityEstimate::FIVE_HOUR], burn, waived),
       weekly: reading(windows[QuotaCapacityEstimate::WEEKLY], burn, waived),
       account_count: measure.account_count, read_count: measure.read_count,
-      capacity: PoolCapacity.from(measure)
+      capacity: PoolCapacity.from(measure), mixed_sizes: measure.mixed_sizes
     )
   end
 

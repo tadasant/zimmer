@@ -11,10 +11,15 @@
 # spend", which is the unit the request asked for and the only one that means
 # anything here — over 99% of this fleet's spend is Opus already.
 #
-# The numerator is TOTAL spend across the pool and the denominator is the MEAN
-# utilization across it, which is what makes the ratio the pool's whole capacity
-# rather than one account's. With N accounts of capacity C, spend is
-# `sum(C * u_i) = C * N * mean(u)`, so `spend / mean(u) = N * C`.
+# The numerator is TOTAL spend across the pool and the denominator is the
+# utilization of it averaged BY PLAN SIZE (ClaudeAccountPool), which is what makes
+# the ratio the pool's whole capacity rather than one account's. With accounts of
+# size s_i and C the capacity of a full-size one, spend is
+# `sum(C * s_i * u_i) = C * sum(s) * weighted_mean(u)`, so
+# `spend / weighted_mean(u) = C * sum(s)`: the same answer whichever account did
+# the work. Dividing by a plain mean only gives that when every size is equal, and
+# otherwise moves with where the spend happened to land. The gate multiplies this
+# capacity by the same weighted average, so the two have to change together.
 #
 # == Why it is only ever an estimate
 #

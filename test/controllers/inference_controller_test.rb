@@ -893,7 +893,21 @@ class InferenceControllerTest < ActionDispatch::IntegrationTest
 
     get inference_path
 
-    assert_select "#account-rebalance-sentence", text: /quiet for about 1 hour/
+    assert_select "#account-rebalance-sentence", text: /counts as idle after about 1 hour/
+  end
+
+  test "the Claude tab lists the order with each account's size, runway and rank, and names a size it does not know" do
+    account = claude_accounts(:secondary)
+    account.quota_snapshots.delete_all
+    account.quota_snapshots.create!(utilization_5h: 0.1, utilization_7d: 0.1, rate_limit_tier: "default_claude_max_5x",
+      reset_7d: 5.days.from_now, trigger: "usage_sample")
+
+    get inference_path
+
+    assert_select "#account-rebalance-ranking li", ClaudeAccount.for_runtime("claude_code").count
+    assert_select "#account-rebalance-ranking li[data-account-rank='2']", text: /#{account.email}.*Size 0\.25.*Runway unknown/m
+    assert_select "[data-size-caveat]", text: /plan tier tier_4 has no known size, counted as full size/
+    assert_select "[data-size-caveat]", text: /no plan tier reported yet, counted as full size/
   end
 
   test "the Codex tab has no rebalancing line" do

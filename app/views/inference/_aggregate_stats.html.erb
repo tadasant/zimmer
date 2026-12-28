@@ -31,7 +31,7 @@
     <div class="bg-white shadow-sm rounded-lg border border-gray-200 mb-6">
       <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
         <h2 class="text-lg font-medium text-gray-900">Account Pool</h2>
-        <p class="mt-1 text-sm text-gray-500">Aggregate usage across all accounts</p>
+        <p class="mt-1 text-sm text-gray-500">Aggregate usage across all accounts<%= ", weighted by plan size" if pool.mixed_sizes %></p>
       </div>
       <div class="px-4 py-5 sm:px-6">
         <%# "When does work get unblocked?" — the pool's own answer, first thing

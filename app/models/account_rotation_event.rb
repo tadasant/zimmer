@@ -19,6 +19,10 @@
 # table to one runtime, and it could only do that by joining to an account that
 # still exists — so an event whose target was deleted would drop off the page it
 # exists to inform.
+#
+# `rotated_from_rank` / `rotated_to_rank` are the ClaudeAccountRanking ranks an
+# automatic switch chose between. Nil on a switch the ranking did not decide (a
+# manual one, an `auth_recovery`), and for an account with no fresh reading.
 class AccountRotationEvent < ApplicationRecord
   belongs_to :rotated_from, class_name: "ClaudeAccount", optional: true
   belongs_to :rotated_to, class_name: "ClaudeAccount", optional: true
@@ -48,6 +52,13 @@ class AccountRotationEvent < ApplicationRecord
   # The account the pool moved to, whether or not it still exists.
   def to_email
     rotated_to&.email || rotated_to_email
+  end
+
+  # "rank 3 → 2", or nil when neither rank was recorded.
+  def rank_move
+    return nil if rotated_from_rank.nil? && rotated_to_rank.nil?
+
+    "rank #{rotated_from_rank || 'none'} → #{rotated_to_rank || 'none'}"
   end
 
   # The source account existed and has since been deleted — as opposed to there

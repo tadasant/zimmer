@@ -26,7 +26,7 @@
 #
 # == On "held until"
 #
-# Two of the three ceilings have no forecast in them, and this class says so
+# All but one of the ceilings have no forecast in them, and this class says so
 # rather than inventing one.
 #
 # The pacing curve is the case worth being blunt about. The sustainable rate is
@@ -243,6 +243,7 @@ class SpotHoldExplanation
     when :fleet_cap then fleet_cap_why
     when :spot_budget then spot_budget_why
     when :pacing_curve then pacing_curve_why
+    when :small_account_runway then small_account_runway_why
     else @decision.detail
     end
   end
@@ -256,6 +257,9 @@ class SpotHoldExplanation
         "priority session, which does not wait for one: it preempts a running spot session instead."
     when :spot_budget then spot_budget_until(seconds)
     when :burn_must_fall then burn_must_fall_until(seconds)
+    when :small_account_runway
+      "When a larger account can serve again, a smaller one's window resets, or the fleet slows. Nothing " \
+        "here predicts which comes first."
     else @decision.detail
     end
   end
@@ -281,6 +285,13 @@ class SpotHoldExplanation
     "The #{windows_phrase(@decision.held_windows)} spot budget still has #{remaining_phrase} left, but " \
       "#{pace_comparison}. New spot turns wait at the door so what is left is spread over the rest of " \
       "the window. Spot sessions already running are not paused for this; only a spent budget does that."
+  end
+
+  def small_account_runway_why
+    "Only the smaller accounts can serve right now, and one more spot session would leave them about " \
+      "#{@decision.small_account_runway_minutes.floor} minutes at the fleet's present pace. The last " \
+      "#{SpotGateService::SMALL_ACCOUNT_RUNWAY_MINUTES} minutes are kept for priority work. Spot sessions " \
+      "already running are not paused for this; only a spent budget does that."
   end
 
   # The comparison the gate actually made: the fleet PLUS the session being

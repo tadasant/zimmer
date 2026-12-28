@@ -192,8 +192,8 @@
         <strong><%= @spot_decision.allowed? ? "started" : "held" %></strong>.
       </p>
 
-      <%# Which of the three ceilings is holding, and what lifts it. Three
-          different things hold spot work and they clear in three different ways,
+      <%# Which of the ceilings is holding, and what lifts it. Several
+          different things hold spot work and each clears in its own way,
           so a card that only prints the reason string leaves the reader guessing
           which one they are looking at. SpotHoldExplanation derives it, and
           `get_spot_policy` prints the same two lines from the same object. %>

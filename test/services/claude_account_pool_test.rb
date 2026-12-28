@@ -408,4 +408,69 @@ class ClaudeAccountPoolTest < ActiveSupport::TestCase
     assert_not measure.capacity_now?
     assert_not measure.any_readings?
   end
+
+  # --- Plan sizes -----------------------------------------------------------------
+
+  LARGE = "default_claude_max_20x"
+  SMALL = "default_claude_max_5x"
+
+  def sized(email, tier, **reading)
+    account(email).tap { |record| seed(record, **reading).update_columns(rate_limit_tier: tier) }
+  end
+
+  # The issue's worked example: sizes 4, 4, 1, 1, the large accounts at 20% and the
+  # small ones at 100%.
+  test "a pool of large accounts at 20% and small ones at 100% is 36% used, not 60%" do
+    %w[a b].each { |name| sized("#{name}@example.com", LARGE, five_hour: 0.20, weekly: 0.20) }
+    %w[c d].each { |name| sized("#{name}@example.com", SMALL, five_hour: 1.0, weekly: 1.0) }
+
+    measure = ClaudeAccountPool.measure
+
+    assert_in_delta 0.36, measure.weekly, 0.0001
+    assert_in_delta 0.36, measure.five_hour_uncorrected, 0.0001
+    assert_in_delta 0.20, measure.five_hour, 0.0001, "the small ones' week is spent, so they are not in it"
+    assert measure.mixed_sizes
+  end
+
+  test "the 5-hour figure is weighted over the servable accounts" do
+    %w[a b].each { |name| sized("#{name}@example.com", LARGE, five_hour: 0.20, weekly: 0.20) }
+    %w[c d].each { |name| sized("#{name}@example.com", SMALL, five_hour: 1.0, weekly: 0.20) }
+
+    assert_in_delta 0.36, ClaudeAccountPool.measure.five_hour, 0.0001
+  end
+
+  test "time remaining is weighted by size too" do
+    sized("a@example.com", LARGE, five_hour: 0.2, weekly: 0.2, reset_5h: 1.hour.from_now, reset_7d: 5.days.from_now)
+    sized("b@example.com", SMALL, five_hour: 0.2, weekly: 0.2, reset_5h: 4.hours.from_now, reset_7d: 10.hours.from_now)
+
+    measure = ClaudeAccountPool.measure
+
+    assert_in_delta (1.hour * 0.8 + 4.hours * 0.2).to_i, measure.five_hour_seconds_remaining, 5
+    assert_in_delta (5.days * 0.8 + 10.hours * 0.2).to_i, measure.weekly_seconds_remaining, 5
+  end
+
+  test "a pool of one size reads as a plain average, whatever the size" do
+    [ LARGE, SMALL, "unlisted", nil ].each do |tier|
+      ClaudeAccountQuotaSnapshot.delete_all
+      ClaudeAccount.delete_all
+      sized("a@example.com", tier, five_hour: 0.90, weekly: 0.40)
+      sized("b@example.com", tier, five_hour: 0.10, weekly: 0.20)
+
+      measure = ClaudeAccountPool.measure
+      assert_in_delta 0.50, measure.five_hour, 0.0001, tier.inspect
+      assert_in_delta 0.30, measure.weekly, 0.0001, tier.inspect
+      refute measure.mixed_sizes
+    end
+  end
+
+  test "the weekly figure comes apart into each account's share, usage and own reset" do
+    sized("a@example.com", LARGE, five_hour: 0.1, weekly: 0.20, reset_7d: 5.days.from_now)
+    sized("b@example.com", SMALL, five_hour: 0.1, weekly: 0.60, reset_7d: nil)
+
+    large, small = ClaudeAccountPool.measure.weekly_accounts.sort_by { |part| -part.share }
+
+    assert_in_delta 0.8, large.share, 0.0001
+    assert_in_delta 5.days.to_i, large.seconds_remaining, 5
+    assert_equal [ 0.60, nil ], [ small.utilization, small.seconds_remaining ]
+  end
 end
