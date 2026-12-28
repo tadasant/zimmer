@@ -46,6 +46,18 @@
 # rate rises steeply, which is the correct behavior for a use-it-or-lose-it
 # allowance; condition 1 is what stops that from eating the reserve.
 #
+# == The weekly rate is a sum over accounts
+#
+# Accounts reset at different moments, and "budget left over time left" taken on
+# the pool's averages hides that. One account that resets in six hours with half
+# its week unspent is worth sprinting on; averaged with others that reset in five
+# days it reads as a pool with days to go. So the weekly rate adds up each
+# account's own remaining budget over its own time to reset. When every account
+# resets together that is the same number as the pool's.
+#
+# The 5-hour rate stays on the averages: those resets are never more than five
+# hours apart, and a sprint on one would be over before the next decision.
+#
 # == "SOME work at all times of day"
 #
 # There is one exception to condition 2, and it exists because a session is not
@@ -107,8 +119,10 @@ class QuotaCapacityModel
     # @param margin_pct [Numeric] percentage points of the window to hold back
     #   on top of the reserve. Non-zero only for resume decisions.
     # @param estimate [QuotaCapacityEstimate, nil] provenance, for display
+    # @param accounts [Array<ClaudeAccountPool::AccountWindow>] the accounts
+    #   behind `utilization`, when the rate is to be summed over them
     def initialize(key:, utilization:, reserve_pct:, seconds_remaining:,
-                   capacity_usd: nil, margin_pct: 0, estimate: nil)
+                   capacity_usd: nil, margin_pct: 0, estimate: nil, accounts: [])
       @key = key
       @utilization = utilization.to_f.clamp(0.0, 1.0)
       @reserve_pct = reserve_pct.to_i.clamp(0, 100)
@@ -116,6 +130,7 @@ class QuotaCapacityModel
       @capacity_usd = capacity_usd
       @margin_pct = margin_pct.to_f.clamp(0.0, 100.0)
       @estimate = estimate
+      @accounts = accounts
     end
 
     def label = QuotaCapacityEstimate.label(key)
@@ -164,6 +179,7 @@ class QuotaCapacityModel
     # unknown; Float::INFINITY in the last moments, which condition 1 bounds.
     def sustainable_units_per_minute
       return nil if seconds_remaining.nil?
+      return sustainable_across_accounts if @accounts.any?
       return Float::INFINITY if seconds_remaining.zero?
 
       remaining_spot_units / (seconds_remaining / 60.0)
@@ -213,6 +229,30 @@ class QuotaCapacityModel
         sustainable_usd_per_minute: dollars? ? sustainable_units_per_minute : nil
       }
     end
+
+    private
+
+    # Each account's remaining spot budget over its own time to reset.
+    #
+    # Scaled so the parts add up to the pool's remaining budget: an account past
+    # its own share of the budget has nothing left rather than a negative amount,
+    # and the others have to make up for what it overspent.
+    #
+    # An account with no reset time to pace against is given the pool's average, and
+    # no account is given less than LOOKAHEAD, because a decision stands that long
+    # and cannot spend an account's budget faster than once.
+    def sustainable_across_accounts
+      budget = spot_budget_units / capacity_units
+      parts = @accounts.map do |account|
+        left = [ budget - account.utilization, 0.0 ].max * account.share * capacity_units
+        [ left, [ account.seconds_remaining || seconds_remaining, LOOKAHEAD.to_i ].max / 60.0 ]
+      end
+
+      total = parts.sum(&:first)
+      return 0.0 unless total.positive?
+
+      parts.sum { |left, minutes| left / minutes } * (remaining_spot_units / total)
+    end
   end
 
   class << self
@@ -237,7 +277,8 @@ class QuotaCapacityModel
           key: key, utilization: utilization, reserve_pct: reserve_pct,
           seconds_remaining: seconds_remaining,
           capacity_usd: estimate&.usable? ? estimate.capacity_usd : nil,
-          margin_pct: margin_pct, estimate: estimate
+          margin_pct: margin_pct, estimate: estimate,
+          accounts: key == QuotaCapacityEstimate::WEEKLY ? measure.weekly_accounts : []
         ) ]
       end.to_h
     end

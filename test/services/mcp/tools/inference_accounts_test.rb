@@ -217,6 +217,19 @@ class Mcp::Tools::InferenceAccountsTest < ActiveSupport::TestCase
     assert_match(/out of quota/, assert_refused(account))
   end
 
+  test "lists where each Claude account stands in the order, as the page does" do
+    account = claude_accounts(:secondary)
+    account.quota_snapshots.delete_all
+    account.quota_snapshots.create!(utilization_5h: 0.1, utilization_7d: 0.1, rate_limit_tier: "default_claude_max_5x",
+      reset_7d: 5.days.from_now, trigger: "usage_sample")
+
+    text = list("runtime" => "claude_code")
+
+    line = text.lines.find { |candidate| candidate.include?("account_id #{account.id}") }
+    assert_match(/rank 2 \(smaller account with room\); size 0\.25; runway/, line)
+    assert_match(/counted as full size/, text, "a fixture tier is not in the table, and the list says so")
+  end
+
   private
 
   def names(groups) = Mcp::Registry.tools_for(groups).map(&:tool_name)

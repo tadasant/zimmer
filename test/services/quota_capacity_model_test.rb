@@ -220,6 +220,54 @@ class QuotaCapacityModelTest < ActiveSupport::TestCase
     refute windows.fetch(FIVE_HOUR).dollars?
   end
 
+  # --- the weekly rate, summed over accounts ------------------------------------
+
+  def part(share:, used:, left:)
+    ClaudeAccountPool::AccountWindow.new(share: share, utilization: used, seconds_remaining: left&.to_i)
+  end
+
+  def weekly_window(parts, seconds_remaining:, reserve_pct: 0)
+    QuotaCapacityModel::Window.new(
+      key: WEEKLY, utilization: parts.sum { |p| p.share * p.utilization }, reserve_pct: reserve_pct,
+      seconds_remaining: seconds_remaining.to_i, capacity_usd: 1000.0, accounts: parts
+    )
+  end
+
+  test "an account about to reset raises the weekly rate instead of being averaged away" do
+    parts = [ part(share: 0.5, used: 0.5, left: 6.hours), part(share: 0.5, used: 0.5, left: 5.days) ]
+    w = weekly_window(parts, seconds_remaining: 63.hours)
+
+    assert_in_delta 250.0 / (6 * 60) + 250.0 / (5 * 24 * 60), w.sustainable_units_per_minute, 0.0001
+    assert_operator w.sustainable_units_per_minute, :>, 5 * (500.0 / (63 * 60)), "the averaged rate"
+  end
+
+  test "accounts that reset together give the pool's own rate, reserve and overspend included" do
+    parts = [ part(share: 0.8, used: 0.2, left: 2.days), part(share: 0.2, used: 1.0, left: 2.days) ]
+    summed = weekly_window(parts, seconds_remaining: 2.days, reserve_pct: 20)
+
+    assert_in_delta summed.remaining_spot_units / (2 * 24 * 60), summed.sustainable_units_per_minute, 0.0001
+  end
+
+  test "an account with no reset time is paced on the pool's average" do
+    parts = [ part(share: 0.5, used: 0.0, left: 1.day), part(share: 0.5, used: 0.0, left: nil) ]
+    w = weekly_window(parts, seconds_remaining: 1.day)
+
+    assert_in_delta 1000.0 / (24 * 60), w.sustainable_units_per_minute, 0.0001
+  end
+
+  test "a reset seconds away does not make the rate unbounded" do
+    parts = [ part(share: 0.5, used: 0.0, left: 1.second), part(share: 0.5, used: 0.0, left: 5.days) ]
+    w = weekly_window(parts, seconds_remaining: 60.hours)
+
+    assert_in_delta 500.0 / 10 + 500.0 / (5 * 24 * 60), w.sustainable_units_per_minute, 0.0001
+  end
+
+  test "a spent pool sustains nothing" do
+    w = weekly_window([ part(share: 1.0, used: 1.0, left: 1.day) ], seconds_remaining: 1.day)
+
+    assert_equal 0.0, w.sustainable_units_per_minute
+  end
+
   def measure(five_hour:, weekly:, five_hour_seconds_remaining: 2.hours.to_i,
               weekly_seconds_remaining: 2.days.to_i)
     ClaudeAccountPool::Measure.new(

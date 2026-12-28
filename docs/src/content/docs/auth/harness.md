@@ -389,10 +389,9 @@ When an account hits its rate limit, Zimmer rotates to the next one by priority:
 
 1. Snapshot the outgoing account's quota state.
 2. Label the outgoing account **on evidence** — see [A rotation is not evidence about quota](#a-rotation-is-not-evidence-about-quota).
-3. On a quota rotation, re-rank every account's `priority` by its `ClaudeAccountScore`, best first
-   (see [Proactive rebalancing](#proactive-rebalancing)), so the accounts with the most weekly usage
-   sink to the bottom before a successor is chosen. An account with a spent window that has not reset
-   ranks last whatever its score.
+3. On a quota rotation, rewrite every account's `priority` from
+   [the order accounts are used in](#the-order-accounts-are-used-in), so the successor is the account a
+   rebalance would have picked. An account with a spent window that has not reset ranks last.
 4. `activate_next_account` — which skips a candidate whose latest snapshot says its weekly window is
    spent, then validates the survivor by calling `refresh_token!` before activating it. A broken or
    capped account is skipped before it can be handed to a session.
@@ -416,13 +415,63 @@ collapsing stops the serialized racers from each burning one more account.
 See [#242](https://github.com/tadasant/zimmer/issues/242).
 :::
 
-### Proactive rebalancing
+### A wall is charged to the account the turn ran on
 
-Rotation on quota only leaves an account once it is exhausted, so on its own it would keep the pool
-on an account at 81% of its week while untouched accounts idle. `AccountRebalanceJob` runs every five
-minutes and moves an **idle** pool onto its best account before anyone needs it.
+A Claude Code process holds one account's token until it exits, so a turn that was running when the
+pool moved goes on spending the old account's quota. The session's recorded identity
+(`auth_identity_email`, written each time a process is spawned) names that account, and a quota wall is
+charged to it however long ago the pool moved. The old account is marked `quota_exceeded` once, whatever
+number of turns were left on it, the pool stays where it is, and the session resumes on the current
+account. No rotation is recorded, so a manual switch keeps its hold.
 
-Every account is scored by `ClaudeAccountScore`, a number from 0 to 1:
+If the current account's latest reading says it is spent too, the pool rotates as usual, and only that
+account's own reading can mark it.
+
+Codex shares one credential file between sessions, so there the record cannot be trusted that way. See
+[the limitation](/limitations/#a-codex-turn-left-on-the-old-account-can-undo-a-manual-switch).
+
+### The order accounts are used in
+
+`ClaudeAccountRanking` puts the pool in one order, and both paths follow it: the rebalance below, and
+the rotation above when an account hits a wall.
+
+| Rank | Account | Within the rank |
+| --- | --- | --- |
+| 1 | its week resets within 24 hours, at least 10% of it is unspent, and it has room | most unspent capacity first |
+| 2 | a smaller account with room | earliest weekly reset first |
+| 3 | the other accounts with room | highest `ClaudeAccountScore` first |
+| 4 | can serve, with less room than that | longest runway first |
+| none | no reading from the last two hours | by its last score |
+| 5 | spent | by score |
+
+Small accounts go first while they have room because a large one is the flexible fallback: it can take a
+burst that would empty a small one in minutes. "Smaller" is relative to the pool, so a pool of equal
+accounts has no rank 2. An account in `needs_reauth` is not one the others are small beside. Ties keep
+their existing `priority` order.
+
+**Size** (`ClaudePlanSize`) comes from the `rate_limit_tier` on the account's last reading that has one,
+relative to the largest Max plan, with a separate number for each window:
+
+| Tier | 5-hour | Weekly |
+| --- | --- | --- |
+| `default_claude_max_20x` | 1.0 | 1.0 |
+| `default_claude_max_5x` | 0.25 | 0.25 |
+| missing, or anything else | 1.0 | 1.0 |
+
+A size that fell back to 1.0 is labelled on /inference and in `get_inference_accounts`. The numbers are
+[nominal](/limitations/#plan-sizes-are-nominal). `CLAUDE_PLAN_SIZES` corrects or adds to them:
+`{"default_claude_max_5x": {"five_hour": 0.25, "weekly": 0.3}}`.
+
+**Runway** is how many minutes an account would last carrying the whole fleet at its present pace, on
+whichever window empties first. A window that resets before it empties is counted as refilled once. The
+pace (`ClaudeFleetPace`) is the current account's own movement over the last 30 minutes times its size,
+so it needs no dollar estimate and includes use from outside Zimmer. In the first ten minutes or so after
+a switch it is the pace of the last account that carried the fleet for that long.
+
+**Room** is 45 minutes of runway. When a window's counter has not moved, there is no pace to read, and
+that window is judged on being at most 90% used.
+
+**Score** is a number from 0 to 1 about the account's own percentages:
 
 ```text
 score            = 0.8 × headroom(7d) + 0.2 × headroom(5h)
@@ -431,43 +480,81 @@ relief           = clamp(1 − time_to_reset / horizon, 0, 1)    # horizon: 24h 
 ```
 
 `u` is the window's effective utilization. The weekly window carries most of the weight because a
-point of it is gone for days. Usage that will come back soon counts partly as headroom, so an account
-whose week resets in six hours is worth spending down and one with a day and a half left is not.
+point of it is gone for days. Usage that will come back soon counts partly as headroom.
 
-The job switches only when all of these hold, and `AccountRebalanceService.plan` reports the first
-one that does not:
+Each quota rotation and each rebalance rewrites `priority` from this order. A priority typed into the
+add-account form is therefore only a starting position.
 
-| Condition | Why |
-| --- | --- |
-| no turn is on a worker or queued for one (`Session.running_turns`, any runtime) | a switch must not land between two turns of a live session |
-| no Claude Code session has shown transcript activity for 60 minutes (`CLAUDE_REBALANCE_IDLE_MINUTES`) | Anthropic's prompt cache is per account and lives an hour; after that a switch throws nothing away |
-| nobody switched accounts on purpose in the last 24 hours, with **Switch** on /inference, the iOS app or a session's [`switch_inference_account`](/extend/mcp-server/#get_inference_accounts-and-switch_inference_account) | a deliberate pick had a reason the score cannot see |
-| the current account has a reading less than two hours old | the comparison needs two numbers |
-| another account is eligible: active, credentialed, read in the last two hours, under 90% of both windows | anything else could wall the next busy stretch mid-turn |
-| the best one beats the current account by at least 0.15 (`CLAUDE_REBALANCE_MIN_SCORE_GAIN`) | hysteresis, so near-equal accounts do not swap every hour |
+### Proactive rebalancing
 
-A current account that cannot serve at all (not `active`, or its credential refused) scores 0 and
-skips the manual hold and the freshness check. A fleet whose running turns cannot be read holds.
+Rotation on quota only leaves an account once it is exhausted, in the middle of somebody's turn.
+`AccountRebalanceJob` runs every five minutes and moves the pool before that. New turns go to the new
+account, and running turns finish where they started. Every switch costs each live session its prompt
+cache, which Anthropic keeps per account, so there are three switches with different conditions:
 
-`CLAUDE_REBALANCE_ENABLED=false` turns it off. The switch holds the pool lock, probes the candidate once
-(which also proves its credential), re-checks for a turn in flight, and records an
-`AccountRotationEvent` with reason `rebalance`. It never marks the outgoing account: a rebalance says
-nothing about its quota.
+| Switch | When | Rotation log reason |
+| --- | --- | --- |
+| Leave early | the current account has under 15 minutes of runway and a better one exists, busy or not | `leave_early` |
+| Idle | nothing is running or queued (any runtime), no Claude Code transcript has moved for 60 minutes (the cache's lifetime), and another account has a better rank, or the same rank 3 and a score at least 0.15 higher | `rebalance` |
+| Step up | the pool is busy, and an account of rank 1 or 2 beats the current one's rank. At most once every 5 hours | `step_up` |
+
+"Better" means active, credentialed, read in the last two hours, and with room. Leaving early also takes
+an account without that much room if it would last 15 minutes longer than the current one.
+
+- **A deliberate switch holds for 24 hours** against the idle switch and the step up, but not against
+  leaving early: the account somebody picked is about to stop working. That covers **Switch** on
+  /inference, the iOS app and a session's
+  [`switch_inference_account`](/extend/mcp-server/#get_inference_accounts-and-switch_inference_account).
+- **Without a fresh reading of the current account** nothing moves, and without a pace nothing leaves
+  early. The current account is read every 5 minutes while it is on a smaller plan and every 15
+  otherwise.
+- **A current account that cannot serve at all** (not `active`, or its credential refused) skips the
+  hold and the freshness check. A fleet whose running turns cannot be read makes neither the idle switch
+  nor the step up.
+- **The spot gate is not consulted.** The order is the same with spot gating off.
+
+Leaving early, stepping up and rank 1 apply to a pool of equal accounts too. Such a pool leaves an
+account that is about to run out, and steps up onto one whose week is about to end with quota unspent.
+Otherwise it stays put while it is busy. `CLAUDE_REBALANCE_BUSY_SWITCHES=false` turns off leaving early
+and stepping up, so that a busy pool moves only on a wall.
+
+The switch holds the pool lock, probes the candidate once (which also proves its credential), and decides
+again on that reading and on the fleet as it is by then. When leaving early, a candidate that cannot be
+probed is passed over for one more. It never marks the outgoing account: a rebalance
+says nothing about its quota. The `AccountRotationEvent` carries the rank the pool left and the one it
+moved to.
 
 **A starting session never waits on a rebalance.** `mark_current!` flips `is_current` in one
 transaction, so a spawn reading `current_account` sees the old account or the new one, both valid,
 and never neither. A session that reads the old one just before the commit runs on it; the next spawn
 gets the new one.
 
-Each quota rotation and each rebalance re-ranks `priority` by the same score, so the reactive path falls back to the
-account the proactive path would have chosen. A priority typed into the add-account form is therefore
-only a starting position.
+/inference shows the decision under **Accounts**: a sentence naming what is holding the switch, or the
+switch that is due, and every account in order with its rank, size, runway and score.
+`get_inference_accounts` and `GET /api/v1/inference` have the same figures, and the rotation log has the
+ranks.
 
-/inference shows the decision under **Accounts**: a sentence naming the condition that is holding the
-switch, or the switch that is due, and every account's score.
+The thresholds are environment variables. `config/deploy.yml` holds the defaults and takes an override
+from the environment the deploy command runs in; no workflow in this repo sets one, so either set it there
+or change the default in that file:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `CLAUDE_REBALANCE_ENABLED` | `true` | `false` leaves only rotation on a wall |
+| `CLAUDE_REBALANCE_BUSY_SWITCHES` | `true` | `false` turns off leaving early and stepping up |
+| `CLAUDE_REBALANCE_IDLE_MINUTES` | 60 | how quiet the pool must be for the idle switch |
+| `CLAUDE_REBALANCE_MIN_SCORE_GAIN` | 0.15 | the score lead an idle switch needs within rank 3 |
+| `CLAUDE_REBALANCE_MIN_RUNWAY_MINUTES` | 45 | the runway that counts as room |
+| `CLAUDE_REBALANCE_LEAVE_EARLY_MINUTES` | 15 | the runway at which the pool leaves early |
+| `CLAUDE_REBALANCE_STEP_UP_HOURS` | 5 | the spacing between steps up |
+| `CLAUDE_REBALANCE_WEEK_ENDING_HOURS` | 24 | how near a weekly reset puts an account in rank 1 |
+| `CLAUDE_REBALANCE_WEEK_ENDING_MIN_UNSPENT` | 0.10 | how much of the week must be unspent for that |
+| `CLAUDE_REBALANCE_PACE_MINUTES` | 30 | how far back the pace is read |
+| `CLAUDE_PLAN_SIZES` | empty | corrections to the size table, as JSON |
+| `CLAUDE_SPOT_SMALL_ACCOUNT_RUNWAY_MINUTES` | 15 | the runway [spot starts leave for priority work](/sessions/spot-and-priority/#when-only-small-accounts-can-serve) |
 
 Codex is not rebalanced and its priorities are not re-ranked: a Codex account has no periodic quota
-reading to score. Pi has no account pool.
+reading to rank on. Pi has no account pool.
 
 ### A rotation is not evidence about quota
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "mocha/minitest"
 
 class SpotGateServiceTest < ActiveSupport::TestCase
   setup do
@@ -1302,6 +1303,110 @@ class SpotGateServiceTest < ActiveSupport::TestCase
     refute_nil serialized
     assert_equal false, serialized[:capacity_now]
     assert_in_delta 30.minutes.from_now.to_f, serialized[:next_capacity_at].to_f, 5
+  end
+
+  # --- plan sizes ----------------------------------------------------------------
+
+  LARGE = "default_claude_max_20x"
+  SMALL = "default_claude_max_5x"
+
+  def sized(name, tier, u5:, u7: 0.10, current: false, reset_5h: 4.hours.from_now, spent_in_20_minutes: nil)
+    account = ClaudeAccount.create!(email: "#{name}@example.com", runtime: "claude_code", is_current: current,
+      oauth_config: { "credentials_json" => { "claudeAiOauth" => { "accessToken" => "t-#{name}", "refreshToken" => "r" } } })
+    readings = { Time.current => u5 }
+    readings[20.minutes.ago] = u5 - spent_in_20_minutes if spent_in_20_minutes
+    readings.each do |at, used|
+      account.quota_snapshots.create!(utilization_5h: used, utilization_7d: u7, rate_limit_tier: tier,
+        reset_5h: reset_5h, reset_7d: 2.days.from_now, trigger: "usage_sample", created_at: at)
+    end
+    account
+  end
+
+  test "a small account running low does not hold spot work while a larger one has room" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    sized("small", SMALL, u5: 0.98, current: true, spent_in_20_minutes: 0.5)
+    sized("large", LARGE, u5: 0.10)
+
+    decision = SpotGateService.evaluate
+
+    assert decision.allowed?, decision.detail
+    assert_match(/averaged across .* by plan size/, decision.detail)
+  end
+
+  test "spot starts wait when only small accounts can serve and are nearly out" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    # The large account is waiting for a login, so its headroom is on the average
+    # and nothing can use it.
+    sized("large", LARGE, u5: 0.0).update!(status: :needs_reauth)
+    sized("other", LARGE, u5: 1.0)
+    sized("small", SMALL, u5: 0.60, current: true, spent_in_20_minutes: 0.59)
+    @setting.update!(spot_reserve_five_hour_pct: 0)
+
+    decision = SpotGateService.evaluate
+
+    assert decision.held?
+    assert_equal :small_account_runway, decision.ceiling
+    assert_equal SpotGateService::UTILIZATION_REASON, decision.reason
+    assert_in_delta 13.5, decision.small_account_runway_minutes, 0.2
+    refute decision.stops_running_work?, "running work is not interrupted for it"
+    assert SpotGateService.start_decision(Session.new(scheduling_class: "priority")).allowed?, "priority gets the rest"
+
+    lines = SpotHoldExplanation.new(decision, paused_count: 0).lines.map(&:sentence)
+    assert_match(/Only the smaller accounts can serve/, lines.first)
+    assert_match(/larger account can serve again/, lines.last)
+
+    @setting.update!(spot_gating_enabled: false)
+    assert SpotGateService.evaluate.allowed?, "and with gating off nothing is held"
+  end
+
+  test "small accounts with runway to spare, or none that can be read, hold nothing" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    sized("large", LARGE, u5: 1.0)
+    small = sized("small", SMALL, u5: 0.40, current: true, spent_in_20_minutes: 0.2)
+    @setting.update!(spot_reserve_five_hour_pct: 0)
+    sized("idle-large", LARGE, u5: 0.0).update!(status: :needs_reauth)
+
+    assert SpotGateService.evaluate.allowed?, "60 minutes"
+
+    small.quota_snapshots.where(created_at: ..10.minutes.ago).delete_all
+    small.quota_snapshots.update_all(utilization_5h: 0.95)
+    assert SpotGateService.evaluate.allowed?, "no pace to read a runway from"
+  end
+
+  test "it holds when the only larger account is waiting for a login" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    sized("large", LARGE, u5: 0.0).update!(status: :needs_reauth)
+    sized("small", SMALL, u5: 0.60, current: true, spent_in_20_minutes: 0.59)
+    @setting.update!(spot_reserve_five_hour_pct: 0)
+
+    assert_equal :small_account_runway, SpotGateService.evaluate.ceiling
+  end
+
+  test "an account nobody has read is not taken for one that cannot serve" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    sized("small", SMALL, u5: 0.60, current: true, spent_in_20_minutes: 0.59)
+    sized("spent", LARGE, u5: 1.0)
+    @setting.update!(spot_reserve_five_hour_pct: 0)
+    assert_equal :small_account_runway, SpotGateService.evaluate.ceiling
+
+    sized("unread", LARGE, u5: 0.0).quota_snapshots.delete_all
+    assert SpotGateService.evaluate.allowed?
+  end
+
+  test "the session being admitted shortens the runway it is tested against" do
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    sized("small", SMALL, u5: 0.50, current: true, spent_in_20_minutes: 0.49) # 20 minutes as it stands
+    sized("spent", LARGE, u5: 1.0)
+    @setting.update!(spot_reserve_five_hour_pct: 0)
+    assert SpotGateService.evaluate.allowed?
+
+    HarnessModelBurnRate.stubs(:table).returns({})
+    HarnessModelBurnRate.stubs(:fleet_default_usd_per_minute).returns(1.0)
+    running_session(1, genesis: SessionGenesis::WEB_UI)
+    decision = SpotGateService.evaluate
+
+    assert_equal :small_account_runway, decision.ceiling, decision.detail
+    assert_in_delta 10.2, decision.small_account_runway_minutes, 0.2
   end
 
   private

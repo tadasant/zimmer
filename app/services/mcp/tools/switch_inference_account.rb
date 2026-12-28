@@ -31,13 +31,13 @@ module Mcp
         **What it does not do**
         - It does not pin the account. If the account runs out of quota or its login fails, Zimmer
           rotates to another as usual.
-        - It does not stop turns still running on the old account. If one of them hits that account's quota
-          limit more than #{AccountRotationService::COLLAPSE_WINDOW.in_seconds.to_i} seconds after the switch, Zimmer reads it as the new account's limit and
-          rotates off the new one. When the old account was nearly spent, list the accounts again later
-          and switch back if that happened.
+        - It does not stop turns still running on the old account. A Claude Code turn that hits that
+          account's quota limit marks the old account and resumes on the new one. A Codex turn that does so
+          more than #{AccountRotationService::COLLAPSE_WINDOW.in_seconds.to_i} seconds after the switch is read as the new account's limit, and Zimmer rotates
+          off the new one: list the accounts again later and switch back if that happened.
         - Automatic rebalancing (Claude Code only) leaves a switch alone for #{HOLD_HOURS} hours, unless the
-          account stops working or another rotation happens first. After that, `AccountRebalanceJob` may
-          move an idle fleet to a better-scoring account.
+          account stops working, has under #{AccountRebalanceService::LEAVE_EARLY_MINUTES} minutes of runway left, or another rotation happens
+          first. After that, `AccountRebalanceJob` may move the fleet to a better-ranked account.
         - Choosing the account that is already current adds no history and starts no #{HOLD_HOURS}-hour hold. For
           Codex it rewrites the shared credential file.
         - It cannot add, delete or log in an account. Those need a person on the Inference page.
@@ -127,7 +127,7 @@ module Mcp
           lines << "⚠️ #{doubt}"
         elsif !account.codex?
           lines << "Automatic rebalancing leaves it alone until #{AccountRebalanceService::MANUAL_HOLD.from_now.iso8601}, " \
-                   "unless it stops working or another rotation happens first."
+                   "unless it stops working, is about to run out, or another rotation happens first."
         end
         lines.join("\n")
       end

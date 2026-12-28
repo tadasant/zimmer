@@ -137,6 +137,7 @@
                       </td>
                       <td class="px-4 py-2 whitespace-nowrap text-xs text-gray-500">
                         <%= event.reason || "—" %>
+                        <% if event.rank_move %><div class="text-gray-400"><%= event.rank_move %></div><% end %>
                       </td>
                       <td class="px-4 py-2 whitespace-nowrap text-xs">
                         <% if event.source == "automatic" %>

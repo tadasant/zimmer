@@ -2,12 +2,10 @@
 
 # How good a Claude Code account is to be serving from, as one number in [0, 1].
 #
-# The one formula the pool ranks accounts by. AccountRebalanceService reads it
-# to decide whether an idle pool should move to a better account, and
-# AccountRotationService reads it to reorder `priority` when an account hits a
-# quota wall — so the account the reactive path falls through to next is the one
-# the proactive path would have picked. Two rules written side by side would
-# drift and the two paths would pull the pool in opposite directions.
+# It is about percentages of the account's own allowance and nothing else. What
+# order the pool is used in is ClaudeAccountRanking's question, which also knows
+# how big the account is and how fast the fleet is spending; this number orders
+# the accounts that ranking puts level.
 #
 # == The formula
 #
@@ -38,7 +36,7 @@
 #
 # A spent window is not special-cased: utilization at or past the cap is
 # headroom 0 on that window. Whether the pool may move onto an account is
-# #eligible?'s question, not this one's — a 5h-spent account still has a meaningful score,
+# ClaudeAccountRanking's question, not this one's — a 5h-spent account still has a meaningful score,
 # which is exactly what the priority reshuffle needs to rank it by.
 class ClaudeAccountScore
   WEIGHT_7D = 0.8
@@ -54,22 +52,14 @@ class ClaudeAccountScore
   FRESHNESS = 2.hours
 
   # The most of either window an account may have used and still be switched
-  # onto. Relief makes an account about to reset rank well, which is right for
-  # ordering — but an account with 2% of its week left for twelve more hours
-  # would hit its wall in the next busy stretch, mid-turn, costing exactly the
-  # cache the switch was timed to protect. So the bar for moving the pool onto an
-  # account is headroom it has NOW, not headroom it is about to get back.
+  # onto, for a window whose pace cannot be read (ClaudeFleetPace). With a pace,
+  # ClaudeAccountRanking asks for minutes of runway instead. Either way the bar is
+  # headroom the account has NOW, not headroom it is about to get back: relief
+  # makes an account about to reset score well, and one with 2% of its week left
+  # for twelve more hours would still hit its wall in the next busy stretch.
   SWITCH_ONTO_MAX_UTILIZATION = 0.9
 
   attr_reader :account, :snapshot, :now
-
-  # Score every account in one pass, loading their latest readings in one query.
-  #
-  # @return [Hash{Integer => ClaudeAccountScore}] keyed by account id
-  def self.for_accounts(accounts, snapshots: nil, now: Time.current)
-    snapshots ||= ClaudeAccountPool.latest_snapshots(accounts)
-    accounts.to_h { |account| [ account.id, new(account, snapshots[account.id], now: now) ] }
-  end
 
   def initialize(account, snapshot, now: Time.current)
     @account = account
@@ -89,15 +79,6 @@ class ClaudeAccountScore
     snapshot.present? && snapshot.created_at >= now - FRESHNESS
   end
 
-  # Whether a proactive switch may move the pool ONTO this account: it is
-  # active, holds a credential Anthropic has not refused, carries a fresh
-  # reading, and neither window of that reading is spent or above
-  # SWITCH_ONTO_MAX_UTILIZATION. Every condition is a
-  # way an account could be handed to the next session and fail it.
-  def eligible?
-    ineligible_reason.nil?
-  end
-
   # Whether the latest reading says a window is spent and has not reset yet —
   # an account the pool cannot serve from right now, whatever its score says
   # about how much it will have once it resets.
@@ -105,8 +86,10 @@ class ClaudeAccountScore
     snapshot.present? && (snapshot.seven_day_window_spent? || snapshot.five_hour_window_spent?)
   end
 
-  # Why #eligible? said no, in words /inference can print, or nil.
-  def ineligible_reason
+  # What stops a proactive switch from moving the pool onto this account whatever
+  # room it has, in words /inference can print, or nil. Every one is a way it
+  # could be handed to the next session and fail it.
+  def unusable_reason
     return "not active (#{account.status.humanize.downcase})" unless account.active?
     return "no stored credential" if account.oauth_config.blank?
     return "credential refused by Anthropic" if account.credential_rejected?
@@ -114,11 +97,23 @@ class ClaudeAccountScore
     return "quota reading is older than #{FRESHNESS.inspect}" unless fresh?
     return "7-day window spent" if snapshot.seven_day_window_spent?
     return "5-hour window spent" if snapshot.five_hour_window_spent?
-    return "7-day window above #{(SWITCH_ONTO_MAX_UTILIZATION * 100).round}%" if used(snapshot.utilization_7d, snapshot.reset_7d) > SWITCH_ONTO_MAX_UTILIZATION
-    return "5-hour window above #{(SWITCH_ONTO_MAX_UTILIZATION * 100).round}%" if used(snapshot.utilization_5h, snapshot.reset_5h) > SWITCH_ONTO_MAX_UTILIZATION
 
     nil
   end
+
+  # Which window is past SWITCH_ONTO_MAX_UTILIZATION, or nil.
+  def over_limit_reason
+    limit = "above #{(SWITCH_ONTO_MAX_UTILIZATION * 100).round}%"
+    return "7-day window #{limit}" if used_7d > SWITCH_ONTO_MAX_UTILIZATION
+    return "5-hour window #{limit}" if used_5h > SWITCH_ONTO_MAX_UTILIZATION
+
+    nil
+  end
+
+  # How much of each window is used, 0 once its reset has passed or when the
+  # reading does not say.
+  def used_5h = used(snapshot&.utilization_5h, snapshot&.reset_5h)
+  def used_7d = used(snapshot&.utilization_7d, snapshot&.reset_7d)
 
   private
 

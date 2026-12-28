@@ -791,4 +791,93 @@ class AccountRotationServiceTest < ActiveSupport::TestCase
     assert_equal account, @service.ensure_active_account!
     assert account.reload.is_current?
   end
+
+  # --- A wall hit by a turn left on an account the pool has moved off -------------
+
+  def move_pool_to(account, at: 2.hours.ago)
+    account.mark_current!
+    account.update_columns(last_rotated_to_at: at)
+    account.quota_snapshots.delete_all
+    account.quota_snapshots.create!(utilization_5h: 0.1, utilization_7d: 0.1, reset_7d: 5.days.from_now, trigger: "usage_sample")
+  end
+
+  test "a left-behind wall marks the account the turn ran on and leaves the pool where it is" do
+    old, current = claude_accounts(:primary), claude_accounts(:secondary)
+    move_pool_to(current)
+
+    result = nil
+    assert_no_difference -> { AccountRotationEvent.count } do
+      result = @service.rotate!(reason: "quota_exceeded", expected_current_email: old.email)
+    end
+
+    assert_equal [ current, old, true ], result.values_at(:account, :charged, :collapsed)
+    assert old.reload.quota_exceeded?
+    assert_equal 1, old.quota_hit_count
+    assert current.reload.active?
+    assert_equal 0, current.quota_hit_count
+  end
+
+  test "every other turn left behind neither probes nor counts the wall again" do
+    old, current = claude_accounts(:primary), claude_accounts(:secondary)
+    move_pool_to(current)
+    @service.rotate!(reason: "quota_exceeded", expected_current_email: old.email)
+    QuotaCheckService.expects(:check_with_token).never
+
+    3.times { @service.rotate!(reason: "quota_exceeded", expected_current_email: old.email) }
+
+    assert_equal 1, old.reload.quota_hit_count
+    assert current.reload.is_current?
+  end
+
+  test "a left-behind wall does not end a manual hold" do
+    old, current = claude_accounts(:primary), claude_accounts(:secondary)
+    move_pool_to(current)
+    AccountRotationEvent.create!(rotated_from: old, rotated_to: current, source: "manual", created_at: 2.hours.ago)
+
+    @service.rotate!(reason: "quota_exceeded", expected_current_email: old.email)
+
+    assert_equal "manual", AccountRotationEvent.for_runtime("claude_code").order(:created_at).last.source
+  end
+
+  test "a left-behind wall moves a pool whose current account is spent, without charging it the wall" do
+    old, current = claude_accounts(:primary), claude_accounts(:secondary)
+    move_pool_to(current)
+    current.quota_snapshots.create!(utilization_5h: 1.0, utilization_7d: 0.1, status_5h: "allowed",
+      reset_5h: 1.hour.from_now, reset_7d: 5.days.from_now, trigger: "usage_sample")
+
+    result = @service.rotate!(reason: "quota_exceeded", expected_current_email: old.email)
+
+    assert result[:success]
+    refute_includes [ old, current ], result[:account]
+    assert old.reload.quota_exceeded?
+    assert current.reload.active?, "the live reading the rotation took says it has room"
+  end
+
+  test "a left-behind wall for a deleted account resumes on the current one" do
+    move_pool_to(claude_accounts(:secondary))
+
+    result = @service.rotate!(reason: "quota_exceeded", expected_current_email: "gone@example.com")
+
+    assert_equal claude_accounts(:secondary), result[:account]
+    assert_not result.key?(:charged)
+  end
+
+  test "a wall on the current account records the ranks it moved between" do
+    @service.rotate!(reason: "quota_exceeded")
+
+    event = AccountRotationEvent.order(:id).last
+    assert_equal ClaudeAccountRanking::REGULAR, event.rotated_from_rank
+    assert_match(/\Arank 3 → /, event.rank_move)
+  end
+
+  test "a wall falls through to a smaller account with room before a large one with more" do
+    ClaudeAccountQuotaSnapshot.where(claude_account: ClaudeAccount.for_runtime("claude_code")).delete_all
+    { claude_accounts(:secondary) => [ "default_claude_max_20x", 0.0 ], claude_accounts(:tertiary) => [ "default_claude_max_5x", 0.5 ] }
+      .each do |account, (tier, u7)|
+        account.quota_snapshots.create!(utilization_5h: 0.0, utilization_7d: u7, rate_limit_tier: tier,
+          reset_7d: 5.days.from_now, trigger: "usage_sample")
+      end
+
+    assert_equal claude_accounts(:tertiary), @service.rotate!(reason: "quota_exceeded")[:account]
+  end
 end

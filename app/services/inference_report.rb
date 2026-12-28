@@ -25,10 +25,12 @@ class InferenceReport
   #
   # @param snapshot [ClaudeAccountQuotaSnapshot, nil] the account's latest reading
   # @param is_current [Boolean]
+  # @param standing [ClaudeAccountRanking::Entry, nil] its place in the order the
+  #   pool is used in; nil for a runtime that is not ranked
   # @param error [String, nil] a probe's failure, on a refresh response only
   # @param reveal_login_secrets [Boolean] whether the caller is a person, who may
   #   see an in-flight login's verification URL and device code
-  def self.account_json(account, snapshot:, is_current:, error: nil, reveal_login_secrets: false)
+  def self.account_json(account, snapshot:, is_current:, standing: nil, error: nil, reveal_login_secrets: false)
     api_key_account = account.codex? && account.codex_api_key_account?
 
     {
@@ -54,6 +56,7 @@ class InferenceReport
       probe_error: error,
       # Codex has no usage-quota probe, so its card renders no windows.
       quota: account.codex? ? nil : quota_json(snapshot),
+      ranking: standing && ranking_json(standing),
       login: login_json(account, api_key_account: api_key_account, reveal_secrets: reveal_login_secrets)
     }
   end
@@ -92,6 +95,23 @@ class InferenceReport
       # The 5-hour bar reads as headroom the account cannot spend once its
       # weekly allowance is gone — the card names the gap, so does this.
       five_hour_headroom_unusable: five_hour_headroom_unusable?(snapshot)
+    }
+  end
+
+  # The account's row in the Rebalancing card. `runway_minutes` is null when it
+  # could not be read, which is not the same as none left.
+  def self.ranking_json(entry)
+    {
+      rank: entry.rank,
+      label: entry.label,
+      score: entry.value,
+      runway_minutes: entry.runway_minutes&.floor,
+      eligible: entry.eligible?,
+      ineligible_reason: entry.ineligible_reason,
+      size: {
+        five_hour: entry.size.five_hour, weekly: entry.size.weekly,
+        tier: entry.size.tier, known: entry.size.known?, caveat: entry.size.caveat
+      }
     }
   end
 
@@ -160,7 +180,7 @@ class InferenceReport
   end
 
   def accounts
-    @accounts ||= ClaudeAccount.for_runtime(runtime).order(:priority).to_a
+    @accounts ||= ClaudeAccount.for_runtime(runtime).order(:priority, :id).to_a
   end
 
   def current_account
@@ -172,9 +192,16 @@ class InferenceReport
     @snapshots ||= ClaudeAccountPool.latest_snapshots(accounts)
   end
 
+  # The order the Claude Code pool is used in, nil for a runtime that has none.
+  def ranking
+    return nil unless runtime == ClaudeAuthProvider::RUNTIME
+
+    @ranking ||= ClaudeAccountRanking.new(accounts: accounts, snapshots: snapshots)
+  end
+
   def account_json(account, error: nil)
     self.class.account_json(account, snapshot: snapshots[account.id], is_current: account == current_account,
-      error: error, reveal_login_secrets: reveal_login_secrets)
+      standing: ranking&.[](account), error: error, reveal_login_secrets: reveal_login_secrets)
   end
 
   # The Account Pool card: the four counts, the averaged windows, when held work
@@ -194,6 +221,7 @@ class InferenceReport
       weekly_utilization: measure.weekly,
       worst_five_hour_utilization: measure.worst_five_hour,
       worst_weekly_utilization: measure.worst_weekly,
+      weighted_by_plan_size: measure.mixed_sizes,
       read_count: measure.read_count,
       servable_count: measure.servable_count,
       weekly_spent_count: measure.weekly_spent_count,
@@ -218,6 +246,8 @@ class InferenceReport
         to: { email: event.to_email, deleted: event.to_deleted? },
         reason: event.reason,
         source: event.source,
+        from_rank: event.rotated_from_rank,
+        to_rank: event.rotated_to_rank,
         triggered_by: event.triggered_by,
         session_id: session_id&.to_i
       }

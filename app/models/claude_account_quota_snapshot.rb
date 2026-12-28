@@ -7,14 +7,16 @@
 # - When bootstrap validates a candidate before making it current
 # - On Inference page load (live probe of current account)
 # - By periodic cron: QuotaResetCheckerJob on every exceeded account, and
-#   ClaudeUsageSamplerJob on every account
+#   ClaudeUsageSamplerJob on every account, with SmallAccountSamplerJob in
+#   between for a current account on a smaller plan
 #
 # - When a Codex session hits its account's usage limit: the rate-limit windows
 #   Codex recorded with the refusal (CodexTurnError#quota_reading), which is
 #   what QuotaResetCheckerJob restores a Codex account on
 #
 # The trigger field records why the snapshot was taken: "rotation", "bootstrap",
-# "manual_refresh", "page_view", "scheduled", "usage_sample", "usage_limit", or
+# "manual_refresh", "page_view", "scheduled", "usage_sample",
+# "small_account_sample", "usage_limit", or
 # "rebalance" (AccountRebalanceService re-reading its candidate before a switch).
 #
 # Every row is a real reading: a scheduled one that could not be taken is a

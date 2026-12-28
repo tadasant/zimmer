@@ -7,6 +7,8 @@ class AccountRotationEventDashboard < Administrate::BaseDashboard
     rotated_to: Field::BelongsTo.with_options(class_name: "ClaudeAccount"),
     rotated_from_email: Field::String,
     rotated_to_email: Field::String,
+    rotated_from_rank: Field::Number,
+    rotated_to_rank: Field::Number,
     runtime: Field::String,
     reason: Field::String,
     source: Field::String,
@@ -31,6 +33,8 @@ class AccountRotationEventDashboard < Administrate::BaseDashboard
     rotated_to
     rotated_from_email
     rotated_to_email
+    rotated_from_rank
+    rotated_to_rank
     runtime
     reason
     source

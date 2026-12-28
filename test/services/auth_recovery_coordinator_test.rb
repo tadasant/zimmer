@@ -736,11 +736,8 @@ class AuthRecoveryCoordinatorTest < ActiveSupport::TestCase
     assert_equal 1, AccountRotationEvent.count
   end
 
-  # The collapse must be gated on recency, not just on inequality. A caller's
-  # recorded identity goes stale whenever the pool moves without telling it, so a
-  # long-running session that has since been using account B would otherwise
-  # collapse on its own genuine complaint about B and be re-spawned onto it.
-  test "a rotation onto the current account long ago does not collapse a later genuine complaint" do
+  # A turn keeps the account it was spawned with, however long ago the pool moved.
+  test "a wall hit by a turn left on the old account is charged to the old account" do
     @secondary.mark_current!
     @secondary.update!(last_rotated_to_at: (AccountRotationService::COLLAPSE_WINDOW + 5.minutes).ago)
 
@@ -751,9 +748,25 @@ class AuthRecoveryCoordinatorTest < ActiveSupport::TestCase
     )
 
     assert result[:success]
-    assert_nil result[:collapsed], "A rotation this old is the account the caller has been using, not a stampede"
-    assert_equal "quota_exceeded", @secondary.reload.status,
-      "The genuine complaint must actually move the pool"
+    assert_equal @secondary.email, result[:account].email, "the session resumes on the current account"
+    assert_equal @primary, result[:charged]
+    assert_equal "quota_exceeded", @primary.reload.status
+    assert_equal "active", @secondary.reload.status
+    assert @secondary.is_current?
+    assert_equal 0, AccountRotationEvent.count, "the pool did not move"
+  end
+
+  # Without a wall to charge, "the pool is not where I expected" is only a reason
+  # to ride somebody else's rotation when that rotation has just happened.
+  test "a rotation for another reason does not collapse onto a switch made long ago" do
+    @secondary.mark_current!
+    @secondary.update!(last_rotated_to_at: (AccountRotationService::COLLAPSE_WINDOW + 5.minutes).ago)
+
+    result = AccountRotationService.new.rotate!(reason: "auth_recovery", expected_current_email: @primary.email)
+
+    assert result[:success]
+    assert_nil result[:collapsed]
+    assert_equal "active", @primary.reload.status
   end
 
   test "rotate! reports rotation_in_flight rather than racing a rotation another process holds" do

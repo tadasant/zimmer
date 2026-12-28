@@ -2313,7 +2313,8 @@ class ProcessLifecycleManager
       # The identity this session's process was actually running as. A quota
       # stampede has N sessions arrive here about the SAME account; passing it
       # lets everyone after the first collapse onto that rotation instead of
-      # burning one more account each (#242).
+      # burning one more account each (#242), and charges the wall to the account
+      # that hit it when the pool has moved since.
       expected_current_email: @session&.metadata&.dig(AuthRecoveryCoordinator::IDENTITY_KEY)
     )
 
@@ -2335,7 +2336,13 @@ class ProcessLifecycleManager
     AuthRecoveryCoordinator.record_identity!(@session, result[:account])
 
     add_log(
-      result[:collapsed] ? "Account quota hit — another session had already rotated to #{result[:account].email}" : "Account quota hit — rotated to #{result[:account].email}",
+      if result[:charged]
+        "Account quota hit on #{result[:charged].email}, which the pool had already left — resuming on #{result[:account].email}"
+      elsif result[:collapsed]
+        "Account quota hit — another session had already rotated to #{result[:account].email}"
+      else
+        "Account quota hit — rotated to #{result[:account].email}"
+      end,
       level: "warning"
     )
     @log_buffer&.flush

@@ -56,40 +56,38 @@ class ClaudeAccountScoreTest < ActiveSupport::TestCase
     assert_in_delta after, before, 0.001
   end
 
-  test "an account above 90% of either window is not eligible, whatever its relief" do
-    assert_match(/7-day window above 90%/, score(reading(u7: 0.95, reset_7d: 1.hour.from_now)).ineligible_reason)
-    assert_match(/5-hour window above 90%/, score(reading(u5: 0.95)).ineligible_reason)
-    assert score(reading(u7: 0.9)).eligible?
+  test "an account above 90% of either window is over the limit, whatever its relief" do
+    assert_match(/7-day window above 90%/, score(reading(u7: 0.95, reset_7d: 1.hour.from_now)).over_limit_reason)
+    assert_match(/5-hour window above 90%/, score(reading(u5: 0.95)).over_limit_reason)
+    assert_nil score(reading(u7: 0.9)).over_limit_reason
   end
 
   test "a window with no reset time gets no relief" do
     assert_in_delta 0.6, score(reading(u7: 0.5, reset_7d: nil)).value, 0.0001
   end
 
-  test "an account with no reading has no score and is not eligible" do
+  test "an account with no reading has no score and is not usable" do
     s = score(nil)
 
     assert_nil s.value
-    assert_not s.eligible?
-    assert_equal "no quota reading yet", s.ineligible_reason
+    assert_equal "no quota reading yet", s.unusable_reason
   end
 
-  test "a stale reading is not eligible" do
+  test "a stale reading is not usable" do
     s = score(reading(at: 3.hours.ago))
 
-    assert_not s.eligible?
-    assert_match(/older than/, s.ineligible_reason)
+    assert_match(/older than/, s.unusable_reason)
   end
 
-  test "a spent window is not eligible" do
-    assert_equal "5-hour window spent", score(reading(u5: 1.0)).ineligible_reason
-    assert_equal "7-day window spent", score(reading(u7: 1.0)).ineligible_reason
+  test "a spent window is not usable" do
+    assert_equal "5-hour window spent", score(reading(u5: 1.0)).unusable_reason
+    assert_equal "7-day window spent", score(reading(u7: 1.0)).unusable_reason
   end
 
-  test "an account that is not active is not eligible" do
+  test "an account that is not active is not usable" do
     snapshot = reading
     @account.update!(status: :needs_reauth)
 
-    assert_not score(snapshot).eligible?
+    assert_match(/not active/, score(snapshot).unusable_reason)
   end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_28_130100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -38,6 +38,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
     t.string "rotated_from_email"
     t.string "rotated_to_email"
     t.string "runtime"
+    t.integer "rotated_from_rank"
+    t.integer "rotated_to_rank"
     t.index ["created_at"], name: "index_account_rotation_events_on_created_at", order: :desc
     t.index ["runtime", "created_at"], name: "index_account_rotation_events_on_runtime_and_created_at"
     t.index ["source"], name: "index_account_rotation_events_on_source"
@@ -333,6 +335,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_28_120000) do
     t.integer "active_session_count"
     t.string "account_email"
     t.string "account_runtime"
+    t.index ["claude_account_id", "created_at"], name: "idx_quota_snapshots_account_tier_time", where: "(rate_limit_tier IS NOT NULL)"
     t.index ["claude_account_id", "created_at"], name: "idx_quota_snapshots_account_time"
     t.index ["claude_account_id"], name: "index_claude_account_quota_snapshots_on_claude_account_id"
     t.index ["created_at"], name: "index_claude_account_quota_snapshots_on_created_at"

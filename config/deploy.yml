@@ -192,12 +192,25 @@ env:
     ZIMMER_GIT_USER_NAME: <%= ENV.fetch("ZIMMER_GIT_USER_NAME", "").to_json %>
     ZIMMER_GIT_USER_EMAIL: <%= ENV.fetch("ZIMMER_GIT_USER_EMAIL", "").to_json %>
     # AccountRebalanceJob's knobs: how long the Claude Code pool must be quiet
-    # before a proactive switch (the prompt-cache lifetime), how much better the
-    # best account must score, and an off switch. Set here rather than on the
+    # before an idle switch (the prompt-cache lifetime), how much better the best
+    # account must score, and an off switch. Then the ones that involve plan size:
+    # the runway an account needs to be switched onto, the runway at which a busy
+    # pool leaves one, how far apart steps up a rank are, and an off switch for
+    # those two busy moves. CLAUDE_PLAN_SIZES corrects the size table as JSON
+    # (see ClaudePlanSize). Set here rather than on the
     # box, because there is no box shell to export them from.
     CLAUDE_REBALANCE_IDLE_MINUTES: "<%= ENV.fetch("CLAUDE_REBALANCE_IDLE_MINUTES", "60") %>"
     CLAUDE_REBALANCE_MIN_SCORE_GAIN: "<%= ENV.fetch("CLAUDE_REBALANCE_MIN_SCORE_GAIN", "0.15") %>"
     CLAUDE_REBALANCE_ENABLED: "<%= ENV.fetch("CLAUDE_REBALANCE_ENABLED", "true") %>"
+    CLAUDE_REBALANCE_BUSY_SWITCHES: "<%= ENV.fetch("CLAUDE_REBALANCE_BUSY_SWITCHES", "true") %>"
+    CLAUDE_REBALANCE_MIN_RUNWAY_MINUTES: "<%= ENV.fetch("CLAUDE_REBALANCE_MIN_RUNWAY_MINUTES", "45") %>"
+    CLAUDE_REBALANCE_LEAVE_EARLY_MINUTES: "<%= ENV.fetch("CLAUDE_REBALANCE_LEAVE_EARLY_MINUTES", "15") %>"
+    CLAUDE_REBALANCE_STEP_UP_HOURS: "<%= ENV.fetch("CLAUDE_REBALANCE_STEP_UP_HOURS", "5") %>"
+    CLAUDE_REBALANCE_WEEK_ENDING_HOURS: "<%= ENV.fetch("CLAUDE_REBALANCE_WEEK_ENDING_HOURS", "24") %>"
+    CLAUDE_REBALANCE_WEEK_ENDING_MIN_UNSPENT: "<%= ENV.fetch("CLAUDE_REBALANCE_WEEK_ENDING_MIN_UNSPENT", "0.10") %>"
+    CLAUDE_REBALANCE_PACE_MINUTES: "<%= ENV.fetch("CLAUDE_REBALANCE_PACE_MINUTES", "30") %>"
+    CLAUDE_SPOT_SMALL_ACCOUNT_RUNWAY_MINUTES: "<%= ENV.fetch("CLAUDE_SPOT_SMALL_ACCOUNT_RUNWAY_MINUTES", "15") %>"
+    CLAUDE_PLAN_SIZES: <%= ENV.fetch("CLAUDE_PLAN_SIZES", "").to_json %>
 
 aliases:
   console: app exec --interactive --reuse "bin/rails console"

@@ -276,4 +276,25 @@ class QuotaCapacityCalibratorTest < ActiveSupport::TestCase
   def stub_pool(five_hour:, weekly:, &block)
     ClaudeAccountPool.stub(:measure, measure(five_hour: five_hour, weekly: weekly), &block)
   end
+
+  # Two pools with the same capacity and the same spend, which only differ in
+  # whether a large or a small account did the work, are worth the same.
+  test "in a mixed pool the estimate does not depend on which account did the work" do
+    full = 1000.0 # a full-size account's 5-hour window; the pool is 1.0 + 0.25 of one
+    estimates = { "large" => [ 0.2, 0.0 ], "small" => [ 0.0, 0.8 ] }.map do |_name, (large, small)|
+      ClaudeAccountQuotaSnapshot.delete_all
+      ClaudeAccount.delete_all
+      { "default_claude_max_20x" => large, "default_claude_max_5x" => small }.each do |tier, used|
+        account = ClaudeAccount.create!(email: "#{tier}@example.com", runtime: "claude_code", oauth_config: { "x" => 1 })
+        account.quota_snapshots.create!(utilization_5h: used, utilization_7d: used, rate_limit_tier: tier,
+          reset_5h: 2.hours.from_now, reset_7d: 2.days.from_now, trigger: "usage_sample")
+      end
+      SessionTokenUsage.delete_all
+      spend(usd: full * (large * 1.0 + small * 0.25))
+
+      QuotaCapacityCalibrator.observe(FIVE_HOUR, ClaudeAccountPool.measure).capacity_usd
+    end
+
+    estimates.each { |capacity| assert_in_delta 1250.0, capacity, 0.01 }
+  end
 end

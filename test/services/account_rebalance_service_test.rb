@@ -138,7 +138,7 @@ class AccountRebalanceServiceTest < ActiveSupport::TestCase
   test "stays put when the candidate's fresh reading no longer clears the bar" do
     probe_returns(u5: 0.0, u7: 0.85)
 
-    assert_stayed_on(@primary) { assert_equal :current_is_best, @service.rebalance![:state] }
+    assert_stayed_on(@primary) { assert_equal :candidate_overtaken, @service.rebalance![:state] }
   end
 
   test "skips candidates with a stale reading" do
@@ -170,12 +170,13 @@ class AccountRebalanceServiceTest < ActiveSupport::TestCase
     assert_stayed_on(@primary) { assert_equal :disabled, service.rebalance![:state] }
   end
 
-  test "the plan ranks every scored account, best first" do
+  test "the plan ranks every account, best first" do
     plan = @service.plan
 
     assert_equal :due, plan.state
-    assert_equal @secondary, plan.best
-    assert_equal [ @secondary, @tertiary, @primary ], plan.ranking.map(&:account)
+    assert_equal "rebalance", plan.switch
+    assert_equal @secondary, plan.best.account
+    assert_equal [ @secondary, @tertiary, @primary ], plan.ranking.accounts.first(3)
   end
 
   test "does not switch onto an account nearly out of its week, however soon it resets" do
@@ -202,7 +203,7 @@ class AccountRebalanceServiceTest < ActiveSupport::TestCase
 
     travel 22.hours do
       quiet_since(2.hours.ago)
-      read(@primary, u5: 0.05, u7: 0.81, reset_7d: 14.hours.from_now)
+      read(@primary, u5: 0.05, u7: 0.81, reset_7d: 3.days.from_now)
       read(@secondary)
       assert @service.rebalance![:rebalanced]
     end
@@ -261,5 +262,234 @@ class AccountRebalanceServiceTest < ActiveSupport::TestCase
     AccountRebalanceJob.perform_now
 
     assert @secondary.reload.is_current?
+  end
+
+  # --- Plan sizes and the two busy switches ------------------------------------
+
+  LARGE = "default_claude_max_20x"
+  SMALL = "default_claude_max_5x"
+
+  # `account` at `from` half an hour ago and `to` now, on the 5-hour window: a pace.
+  def spending(account, from:, to:, tier: LARGE, u7: 0.3, reset_5h: 4.hours.from_now, reset_7d: 4.days.from_now)
+    account.quota_snapshots.delete_all
+    { 29.minutes.ago => from, Time.current => to }.each do |at, u5|
+      account.quota_snapshots.create!(
+        utilization_5h: u5, utilization_7d: u7, status_5h: "allowed", status_7d: "allowed", rate_limit_tier: tier,
+        reset_5h: reset_5h, reset_7d: reset_7d, trigger: "usage_sample", created_at: at
+      )
+    end
+  end
+
+  def idle(account, tier: LARGE, u5: 0.0, u7: 0.3, reset_7d: 4.days.from_now)
+    account.quota_snapshots.delete_all
+    account.quota_snapshots.create!(
+      utilization_5h: u5, utilization_7d: u7, status_5h: "allowed", status_7d: "allowed", rate_limit_tier: tier,
+      reset_7d: reset_7d, trigger: "usage_sample", created_at: 1.minute.ago
+    )
+  end
+
+  # The probe answers with the reading already on file, so a switch is decided on
+  # the figures the test set up.
+  def probe_echoes(account)
+    snapshot = account.latest_snapshot
+    QuotaCheckService.stubs(:check_with_token).returns(
+      QuotaCheckService::Result.new(
+        success: true, rate_limit_tier: snapshot.rate_limit_tier, utilization_5h: snapshot.utilization_5h,
+        utilization_7d: snapshot.utilization_7d, status_5h: "allowed", status_7d: "allowed",
+        reset_5h: snapshot.reset_5h, reset_7d: snapshot.reset_7d
+      )
+    )
+  end
+
+  def busy! = Session.stubs(:running_turns).returns(BUSY)
+
+  def last_event = AccountRotationEvent.order(:id).last
+
+  test "a busy pool leaves an account that is about to run out, and running turns are not touched" do
+    busy!
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary)
+    idle(@tertiary, u7: 0.8)
+    probe_echoes(@secondary)
+
+    assert @service.rebalance![:rebalanced]
+    assert @secondary.reload.is_current?
+    assert @primary.reload.active?, "leaving early says nothing about its quota"
+    assert_equal [ "leave_early", 4, 3 ], [ last_event.reason, last_event.rotated_from_rank, last_event.rotated_to_rank ]
+    assert_match(/\A\d min of runway left\z/, last_event.triggered_by)
+  end
+
+  test "leaving early overrides a manual pick" do
+    busy!
+    AccountRotationEvent.create!(rotated_from: @secondary, rotated_to: @primary, source: "manual", created_at: 1.hour.ago)
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary)
+    probe_echoes(@secondary)
+
+    assert @service.rebalance![:rebalanced]
+    assert_equal "leave_early", last_event.reason
+  end
+
+  test "a busy pool stays on an account with more than 15 minutes of runway" do
+    busy!
+    spending(@primary, from: 0.30, to: 0.60) # 1%/min, 40 minutes left
+    idle(@secondary)
+    idle(@tertiary)
+
+    assert_stayed_on(@primary) { assert_equal :busy, @service.rebalance![:state] }
+  end
+
+  test "leaving early needs somewhere clearly better to go" do
+    busy!
+    ClaudeAccount.for_runtime("claude_code").where.not(id: [ @primary.id, @secondary.id ])
+      .update_all(status: ClaudeAccount.statuses[:needs_reauth])
+    spending(@primary, from: 0.30, to: 0.90) # about 5 minutes left
+    idle(@secondary, u5: 0.75) # about 12
+
+    assert_stayed_on(@primary) { assert_equal :busy, @service.rebalance![:state] }
+
+    idle(@secondary, u5: 0.40) # about 29
+    probe_echoes(@secondary)
+    assert @service.rebalance![:rebalanced], "short of 45 minutes, and still 15 longer than staying"
+    assert_equal 4, last_event.rotated_to_rank
+  end
+
+  test "nothing leaves early when the pace cannot be read" do
+    busy!
+    idle(@primary, u5: 0.97)
+    idle(@secondary)
+
+    assert_stayed_on(@primary) { assert_equal :busy, @service.rebalance![:state] }
+  end
+
+  test "a busy pool steps up onto a smaller account" do
+    busy!
+    spending(@primary, from: 0.10, to: 0.15)
+    idle(@secondary, tier: SMALL)
+    idle(@tertiary)
+    probe_echoes(@secondary)
+
+    assert @service.rebalance![:rebalanced]
+    assert @secondary.reload.is_current?
+    assert_equal [ "step_up", 3, 2 ], [ last_event.reason, last_event.rotated_from_rank, last_event.rotated_to_rank ]
+  end
+
+  test "a busy pool steps up at most once every 5 hours" do
+    busy!
+    spending(@primary, from: 0.10, to: 0.15)
+    idle(@secondary, tier: SMALL)
+    step = AccountRotationEvent.create!(rotated_from: @primary, rotated_to: @secondary, source: "automatic",
+      reason: "step_up", created_at: 5.hours.ago + 2.minutes)
+
+    assert_stayed_on(@primary) { assert_equal :busy, @service.rebalance![:state] }
+    assert_in_delta 2.minutes.from_now, @service.plan.step_up_from, 2.seconds
+
+    step.update_columns(created_at: 5.hours.ago - 1.second)
+    probe_echoes(@secondary)
+    assert @service.rebalance![:rebalanced]
+  end
+
+  test "an idle pool is not held to the 5-hour spacing" do
+    AccountRotationEvent.create!(rotated_from: @primary, rotated_to: @secondary, source: "automatic",
+      reason: "step_up", created_at: 1.hour.ago)
+    idle(@primary)
+    idle(@secondary, tier: SMALL)
+    probe_echoes(@secondary)
+
+    assert @service.rebalance![:rebalanced]
+    assert_equal "rebalance", last_event.reason
+  end
+
+  test "a manual switch holds off a step up" do
+    busy!
+    AccountRotationEvent.create!(rotated_from: @secondary, rotated_to: @primary, source: "manual", created_at: 3.hours.ago)
+    spending(@primary, from: 0.10, to: 0.15)
+    idle(@secondary, tier: SMALL)
+
+    assert_stayed_on(@primary) { assert_equal :busy, @service.rebalance![:state] }
+  end
+
+  test "a busy pool of equal accounts with no week ending stays put" do
+    busy!
+    [ LARGE, SMALL, nil ].each do |tier|
+      spending(@primary, from: 0.50, to: 0.55, tier: tier, u7: 0.7)
+      idle(@secondary, tier: tier, u7: 0.0)
+      idle(@tertiary, tier: tier, u7: 0.1)
+      # Every other account in the pool on the same plan, or it would not be one.
+      ClaudeAccount.for_runtime("claude_code").where.not(id: [ @primary.id, @secondary.id, @tertiary.id ])
+        .update_all(status: ClaudeAccount.statuses[:needs_reauth])
+
+      assert_stayed_on(@primary) { assert_equal :busy, @service.rebalance![:state], "tier #{tier.inspect}" }
+    end
+  end
+
+  test "a busy pool of equal accounts steps up onto one whose week is ending unspent" do
+    busy!
+    spending(@primary, from: 0.10, to: 0.15)
+    idle(@secondary, u7: 0.4, reset_7d: 10.hours.from_now)
+    idle(@tertiary)
+    probe_echoes(@secondary)
+
+    assert @service.rebalance![:rebalanced]
+    assert_equal [ "step_up", 3, 1 ], [ last_event.reason, last_event.rotated_from_rank, last_event.rotated_to_rank ]
+  end
+
+  test "with the busy switches off a busy pool never moves" do
+    busy!
+    service = AccountRebalanceService.new(enabled: true, busy_switches: false, idle_window: 60.minutes, min_gain: 0.15)
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary, tier: SMALL)
+
+    assert_stayed_on(@primary) { assert_equal :busy, service.rebalance![:state] }
+  end
+
+  test "both busy switches work the same with spot gating off and on" do
+    busy!
+    [ false, true ].each do |gating|
+      AppSetting.editable.update!(spot_gating_enabled: gating)
+      AccountRotationEvent.where(reason: "step_up").delete_all
+
+      spending(@primary, from: 0.10, to: 0.15)
+      idle(@secondary, tier: SMALL)
+      assert_equal "step_up", @service.plan.switch, "gating #{gating}"
+
+      spending(@primary, from: 0.30, to: 0.90)
+      idle(@secondary)
+      assert_equal "leave_early", @service.plan.switch, "gating #{gating}"
+    end
+  end
+
+  test "a step up is called off when the candidate's fresh reading has no room" do
+    busy!
+    spending(@primary, from: 0.10, to: 0.15)
+    idle(@secondary, tier: SMALL)
+    probe_returns(u5: 0.99, u7: 0.3)
+
+    assert_stayed_on(@primary) { assert_not @service.rebalance![:rebalanced] }
+  end
+
+  test "leaving early tries the next account when the first cannot be probed" do
+    busy!
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary, u7: 0.0)
+    idle(@tertiary)
+    healthy = QuotaCheckService::Result.new(success: true, rate_limit_tier: LARGE, utilization_5h: 0.0, utilization_7d: 0.3,
+      reset_7d: 4.days.from_now)
+    QuotaCheckService.stubs(:check_with_token)
+      .returns(QuotaCheckService::Result.new(success: false, unreachable: true, error_message: "overloaded")).then.returns(healthy)
+
+    assert @service.rebalance![:rebalanced]
+    assert @tertiary.reload.is_current?
+  end
+
+  test "leaving early gives up for this sweep after two accounts that cannot be probed" do
+    busy!
+    spending(@primary, from: 0.30, to: 0.90)
+    idle(@secondary)
+    idle(@tertiary)
+    QuotaCheckService.expects(:check_with_token).twice
+      .returns(QuotaCheckService::Result.new(success: false, unreachable: true, error_message: "overloaded"))
+
+    assert_stayed_on(@primary) { assert_equal :candidate_unprobeable, @service.rebalance![:state] }
   end
 end

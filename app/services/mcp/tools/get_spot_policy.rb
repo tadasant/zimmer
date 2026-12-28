@@ -54,11 +54,15 @@ module Mcp
           because the sustainable rate is the budget left over the time left and keeps falling while the
           fleet outruns it.
 
-        `spot_budget` and `pacing_curve` share the reason string `at_utilization_limit` on the wire; it
+        - `small_account_runway` — the windows have room, but only accounts on a smaller plan can serve,
+          and one more session would leave them under #{SpotGateService::SMALL_ACCOUNT_RUNWAY_MINUTES} minutes at the present pace. Those
+          minutes are kept for priority work; running work is never interrupted for this.
+
+        `spot_budget`, `pacing_curve` and `small_account_runway` share the reason string `at_utilization_limit` on the wire; it
         is persisted on sessions and cannot be split without breaking their banners, so read `ceiling`
         rather than the reason when you need to tell them apart.
 
-        Windows are read ON AVERAGE across every account, including ones in needs_reauth. When a window
+        Windows are read ON AVERAGE across every account, weighted by plan size, including ones in needs_reauth. When a window
         has no usable dollar estimate yet, the same curve is applied to percentages instead and the
         output says so — an estimate is never presented as a measurement.
         Every session a WORKER IS RUNNING counts toward the concurrency limit, priority included. A
@@ -92,7 +96,7 @@ module Mcp
           ways
         - the current decision: running or held, the reason, which ceiling is holding, and how many
           sessions are running
-        - when the hold lifts, as far as the model can honestly say — for two of the three ceilings that
+        - when the hold lifts, as far as the model can honestly say — for all but one of the ceilings that
           is a condition rather than a time, and it is stated as one instead of being dressed up as an ETA
         - when the ACCOUNT POOL comes back: whether any account has room on both its windows right now
           and, when none does, the first moment one does — as a countdown and a UTC wall clock. This is a

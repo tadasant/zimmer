@@ -249,6 +249,13 @@ its denominator is the time *left to spend it in*. Spend below the curve and the
 rises, releasing more work; run ahead of it and the rate falls, holding work back until the window
 catches up. No cliff at either end.
 
+The **weekly** rate is added up account by account: each one's remaining budget over its own time to
+reset. An average would hide one account that resets in six hours with half its week unspent behind
+others that reset in five days, and that is the one worth sprinting on. When every account resets
+together the sum is the same number as the pool's. An account waiting for a login is paced on the pool's
+average, because nothing can be spent on it before its reset. Without a dollar estimate there is no rate to
+add up, and the window is paced on the averages.
+
 ### There is always room for one session
 
 A session is not infinitely divisible. If the sustainable rate were below what a single session
@@ -504,9 +511,25 @@ Two things worth knowing about the line:
 writes these columns that way — the pollers use them only for their own state columns — but a
 console session reaching for either would move the policy without a record.
 
+### When only small accounts can serve
+
+A pool can have budget left on average while the only accounts able to serve are on a
+[smaller plan](/auth/harness/#the-order-accounts-are-used-in), because the larger ones are spent or
+waiting for a login. A few spot sessions can empty such an account within minutes, in the middle of
+priority turns. So spot starts wait once the longest runway among the accounts that can serve would fall
+under 15 minutes with one more session, and priority work gets the rest. Running spot sessions are not
+paused for it.
+
+A runway that cannot be read holds nothing, and a pool of equal accounts never meets this. A small
+account running low while a larger one has room holds nothing either:
+[the pool moves on](/auth/harness/#proactive-rebalancing) instead.
+
 ### Read across the whole pool, not one account
 
-Utilization is the **pool average** — every Claude Code account's latest reading, averaged. It is the
+Utilization is the **pool average** — every Claude Code account's latest reading, averaged, with each
+account weighted by the size of its plan. Two large accounts at 20% and two a quarter of their size at
+100% read as 36% used, which is the share of the pool's capacity that is gone. A plain average would say
+60%. Time remaining is weighted the same way, and so is the average the dollar estimate is derived from. It is the
 same number `/inference` prints as **Avg 5-Hour Utilization (servable accounts)** and **Avg 7-Day
 Utilization**
 in its Account Pool section, computed once in `ClaudeAccountPool` and read by both, so the page's
@@ -636,14 +659,14 @@ Every uncertain condition **allows** the session, and the reason is named so the
 | `no_snapshot` | No Claude Code quota reading to decide on. |
 | `unavailable` | The gate could not be evaluated at all. |
 | `within_limits` | Both windows have room and are inside their curves, with a slot free. |
-| `at_utilization_limit` | **Held.** A window's non-reserved budget is spent, or the fleet is running ahead of that window's pacing curve. |
+| `at_utilization_limit` | **Held.** A window's non-reserved budget is spent, the fleet is running ahead of that window's pacing curve, or only small accounts can serve and they are nearly out. |
 | `fleet_at_cap` | **Held.** Every session slot is taken — by spot work, priority work, or both. |
 
 A monitoring gap must not become an outage of all automated work.
 
-### Three ceilings, two reason strings
+### Four ceilings, two reason strings
 
-`at_utilization_limit` covers **two** ceilings that behave differently, and the difference matters:
+`at_utilization_limit` covers **three** ceilings that behave differently, and the difference matters:
 only one of them stops work that is already running.
 
 | `Decision#ceiling` | What it means | Does it pause running spot sessions? | What lifts it |
@@ -651,8 +674,9 @@ only one of them stops work that is already running.
 | `fleet_cap` | Every session slot is taken. No window is involved. | No | A running session finishes |
 | `spot_budget` | A window's non-reserved budget is spent. | **Yes** | The window rolls over |
 | `pacing_curve` | The budget has room, but the fleet is spending it faster than the window can carry. | No | The fleet's burn falls |
+| `small_account_runway` | [Only small accounts can serve](#when-only-small-accounts-can-serve), and one more session would leave them under 15 minutes. | No | A larger account or a window comes back, or the fleet slows |
 
-The two window ceilings share one reason string because `at_utilization_limit` is **persisted** on
+The quota ceilings share one reason string because `at_utilization_limit` is **persisted** on
 sessions — it is written into `spot_pause_reason` and read back by the banner on every session
 carrying it, so splitting the string would make those banners unreadable. `Decision#ceiling` derives
 the distinction instead, and `/inference` and `get_spot_policy` both report it.
@@ -662,7 +686,7 @@ the distinction instead, and `/inference` and `get_spot_policy` both report it.
 
 ### "Held until" is a condition, not a clock
 
-Only `spot_budget` has a time in it. The other two are conditions, and Zimmer states them as
+Only `spot_budget` has a time in it. The others are conditions, and Zimmer states them as
 conditions rather than reaching for the nearest plausible number.
 
 The pacing curve is the case worth spelling out. The sustainable rate is *the budget left divided by
@@ -1075,6 +1099,7 @@ sessions:
 | --- | --- |
 | `at_utilization_limit`, ceiling `spot_budget` | Every running spot session is **paused**. |
 | `at_utilization_limit`, ceiling `pacing_curve` | Nothing. The pace is an admission device: killing a running turn to enforce a curve spends a lost tool call protecting nothing, since the same money is spent either way, just later. It is also what keeps the idle-fleet waiver coherent — otherwise the sweep would pause the session the waiver had just admitted, and the two would flap. |
+| `at_utilization_limit`, ceiling `small_account_runway` | Nothing. It keeps the last minutes of a small account for priority work by not adding to it. |
 | `fleet_at_cap` | Nothing. A running session already holds its slot; pausing it would free that slot only for another spot session the same cap would hold. A **priority** session arriving at a full fleet is the one case that does take a slot — see [A priority session takes a slot](#a-priority-session-takes-a-slot), which is a different trigger on a different path. |
 | anything else | Sessions dormant in the queue are **resumed**, highest precedence first (oldest pause first within a tie). |
 
@@ -1267,7 +1292,8 @@ the sweep: utilization comes from quota snapshots, which land when `ClaudeUsageS
 
 `ClaudeUsageSamplerJob` stores one reading per Claude account every 15 minutes, whether or not the
 account is serving, was used, or was just read by something else. When it cannot take one, it stores a
-`ClaudeAccountQuotaMiss` with the kind of reason instead.
+`ClaudeAccountQuotaMiss` with the kind of reason instead. `SmallAccountSamplerJob` adds readings of the
+serving account in between while it is on a smaller plan, so that one is read every 5 minutes.
 
 A miss is in a table of its own, so it is never an account's latest reading. The gate, rotation, the
 reset checker and `/inference` keep deciding on the last figures Anthropic gave.
@@ -1763,7 +1789,7 @@ control that combines with the others, and each persists exactly as pressing **A
 | Read each window's estimated capacity, dollars remaining, dollars reserved, and spot budget left | Account Pool section and spot gate card on `/inference` | `get_spot_policy` |
 | Read the fleet's burn rate and the sustainable rate the curve allows | Spot gate card on `/inference` | `get_spot_policy` |
 | Read the $/min of each harness + model combination | Burn rate table on `/token-spend` | `get_costs` |
-| Read which of the three ceilings is holding spot work, and what lifts it | Spot gate card on `/inference` | `get_spot_policy` |
+| Read which of the ceilings is holding spot work, and what lifts it | Spot gate card on `/inference` | `get_spot_policy` |
 | Read how many spot sessions are asleep in the spot queue | Spot gate card on `/inference` | `get_spot_policy` |
 | Read when the account pool regains capacity, and the soonest 7-day rollover behind it | Account Pool section on `/inference` | `get_spot_policy` |
 | Read why one session was paused mid-run, and what resumes it | Banner on the session page | `get_session` |

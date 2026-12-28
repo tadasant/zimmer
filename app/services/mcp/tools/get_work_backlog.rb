@@ -24,7 +24,7 @@ module Mcp
         **`spot_held` at or near `in_flight` means the ceiling is full of work the gate has never started — and you cannot tell from this number alone whether that is healthy, because the gate refuses for two opposite reasons.** Call `get_spot_policy` and read which ceiling is holding:
 
         - `fleet_cap` — every session slot is taken. The fleet is BUSY, work is finishing, and a pull of zero is correct and healthy.
-        - `spot_budget` or `pacing_curve` — a Claude quota window is spent or ahead of its curve. The fleet is IDLE behind a budget window with capacity to spare, and a pull of zero, while still the right action, is NOT evidence of a healthy fleet and must not be reported as one.
+        - `spot_budget`, `pacing_curve` or `small_account_runway` — a Claude quota window is spent or ahead of its curve, or only nearly empty small accounts can serve. The fleet is IDLE behind a budget window with capacity to spare, and a pull of zero, while still the right action, is NOT evidence of a healthy fleet and must not be reported as one.
 
         Either way a pull of zero is the correct action — pulling more into a held fleet only grows the pile, so it all resumes at once when the gate opens and blows the same pacing curve. What changes is what you SAY. Give the number and the reason: "pulled 0 — 20 in flight against a ceiling of 20, but 14 of those are held at the spot gate on `pacing_curve`, so the fleet is idle behind quota rather than busy".
 
