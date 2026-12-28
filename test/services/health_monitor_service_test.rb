@@ -317,6 +317,16 @@ class HealthMonitorServiceTest < ActiveSupport::TestCase
     assert_equal 20.gigabytes, database[:largest_tables].first[:reusable_bytes]
   end
 
+  test "database_size_health counts summary fork trims, and survives not being able to" do
+    assert_equal({ trimmed: 0, trimmed_bytes: 0, waiting: 0, kept: 0, failed: 0 }, database_sizes(1.gigabyte)[:summary_fork_trim])
+
+    SummaryForkTranscriptTrimJob.stubs(:counts).raises(ActiveRecord::StatementTimeout, "slow")
+    Rails.cache.clear
+    database = database_sizes(1.gigabyte)
+    assert_nil database[:summary_fork_trim]
+    assert_equal 1.gigabyte, database[:total_bytes]
+  end
+
   test "database_size_health warns at its share of capacity in use, and on disk" do
     with_database_capacity("100") do
       assert database_sizes(64.9.gigabytes.to_i)[:status].healthy?

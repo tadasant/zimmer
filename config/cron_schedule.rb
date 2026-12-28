@@ -413,6 +413,15 @@ module CronSchedule
       description: "Purge transcripts verifiably stored in object storage when the database passes 60% of capacity, after a restore drill; off unless TRANSCRIPT_PURGE_ENABLED is true",
       environments: %i[production staging development]
     },
+    # Every 10 minutes because the first runs meet every fork ever archived and take them a
+    # slice at a time; after that a tick is the few forks archived an hour ago, or one query.
+    # Offset from transcript_copy and transcript_purge.
+    summary_fork_transcript_trim: {
+      cron: "30 1-59/10 * * * *",
+      class: "SummaryForkTranscriptTrimJob",
+      description: "Remove the conversation a finished status-summary fork copied from its source, once the source is checked to hold it",
+      environments: %i[production staging]
+    },
     # Every 5 minutes: a confirmed removal whose job was lost is waiting on nothing else.
     text_removal_sweep: {
       cron: "30 3-59/5 * * * *",

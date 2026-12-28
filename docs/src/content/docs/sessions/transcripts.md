@@ -44,7 +44,7 @@ Writing through the chunk table costs what was added instead:
 | --- | --- |
 | The incoming value **extends** what is stored (every ordinary poll) | The open tail chunk, plus new chunks for the overflow. Nothing already closed is rewritten. |
 | The incoming value is **byte-identical** (a poll with nothing new) | Nothing. |
-| The incoming value **diverges** (a rotation carryover, a recovery merge, a fork's truncation) | The whole chunk set is replaced, and the byte counts on both sides are logged. |
+| The incoming value **diverges** (a rotation carryover, a recovery merge, a fork's truncation, [a finished summary fork's trim](/sessions/status-summary/#a-finished-fork-does-not-keep-its-copy)) | The whole chunk set is replaced, and the byte counts on both sides are logged. |
 
 "Extends" is decided without reading the transcript back. `sessions.transcript_byte_size` and
 `sessions.transcript_digest` (SHA-256 of the whole document) live on the session row, so the check

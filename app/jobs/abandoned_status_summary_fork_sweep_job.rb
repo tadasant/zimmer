@@ -157,7 +157,7 @@ class AbandonedStatusSummaryForkSweepJob < ApplicationJob
     return false unless fork_point.is_a?(Integer)
     return false if fork.awaiting_scheduled_wake?
 
-    fork.transcript_line_count <= fork_point + 1
+    fork.transcript_line_count <= fork.inherited_transcript_message_count
   end
 
   # True when the fork ended up archived, which is what the log line counts.

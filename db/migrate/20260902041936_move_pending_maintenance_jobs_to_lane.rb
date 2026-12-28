@@ -28,6 +28,7 @@ class MovePendingMaintenanceJobsToLane < ActiveRecord::Migration[8.1]
     OrphanCloneFilesystemCleanupJob
     OrphanTranscriptDirectoryCleanupJob
     StaleCloneCleanupJob
+    SummaryForkTranscriptTrimJob
     TokenUsageBackfillJob
     TranscriptArchiveJob
     TranscriptCopyJob

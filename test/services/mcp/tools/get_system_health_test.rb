@@ -48,6 +48,7 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
             { name: "session_transcript_chunks", total_bytes: 40.gigabytes, reusable_bytes: 10.gigabytes },
             { name: "logs", total_bytes: 14.gigabytes, reusable_bytes: 0 }
           ],
+          summary_fork_trim: { trimmed: 40, trimmed_bytes: 3.gigabytes, waiting: 5, kept: 2, failed: 1 },
           status: HealthMonitorService::HealthStatus.new(status: :healthy, message: "Database is 60 GB on disk")
         } }
     )
@@ -56,6 +57,7 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
     assert_includes result, "- **Database size:** Database is 60 GB on disk"
     assert_includes result, "`session_transcript_chunks`: 40 GB, about 10 GB of it reusable"
     assert_match(/`logs`: 14 GB$/, result)
+    assert_includes result, "Status-summary forks: copied conversation removed from 40 (3 GB), 5 waiting, 2 kept (could not be checked against its source), 1 failed"
   end
 
   test "names transcript storage once it is configured, and is silent while it is off" do

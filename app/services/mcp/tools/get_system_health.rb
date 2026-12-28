@@ -286,6 +286,10 @@ module Mcp
             reusable = table[:reusable_bytes].to_i
             "  - `#{table[:name]}`: #{human.call(table[:total_bytes])}" \
               "#{", about #{human.call(reusable)} of it reusable" if reusable.positive?}"
+          end,
+          *Array.wrap(database[:summary_fork_trim]).map do |trim|
+            "  - Status-summary forks: copied conversation removed from #{trim[:trimmed]} " \
+              "(#{human.call(trim[:trimmed_bytes])}), #{trim[:waiting]} waiting, #{trim[:kept]} kept (could not be checked against its source), #{trim[:failed]} failed"
           end
         ]
       end

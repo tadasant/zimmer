@@ -1195,8 +1195,13 @@ class Session < ApplicationRecord
   # reads the same field for the same reason — the fork's answer starts one past
   # the fork point.
   #
+  # Zero too for a status-summary fork whose copied prefix has been removed
+  # (SummaryForkTranscriptTrimmer): all it holds is its own.
+  #
   # @return [Integer]
   def inherited_transcript_message_count
+    return 0 if metadata&.dig(SummaryForkTranscriptTrimmer::TRIM_KEY).present?
+
     index = metadata&.dig("forked_at_message_index")
     return 0 unless index.is_a?(Integer) && index >= 0
 
