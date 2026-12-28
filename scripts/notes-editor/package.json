@@ -6,15 +6,15 @@
     "build": "node build.mjs"
   },
   "devDependencies": {
-    "@tiptap/core": "3.35.2",
-    "@tiptap/extension-link": "3.35.2",
-    "@tiptap/extension-list": "3.35.2",
-    "@tiptap/extension-placeholder": "3.35.2",
-    "@tiptap/extension-table": "3.35.2",
-    "@tiptap/markdown": "3.35.2",
-    "@tiptap/pm": "3.35.2",
-    "@tiptap/starter-kit": "3.35.2",
-    "esbuild": "^0.25.0",
+    "@tiptap/core": "3.35.3",
+    "@tiptap/extension-link": "3.35.3",
+    "@tiptap/extension-list": "3.35.3",
+    "@tiptap/extension-placeholder": "3.35.3",
+    "@tiptap/extension-table": "3.35.3",
+    "@tiptap/markdown": "3.35.3",
+    "@tiptap/pm": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "esbuild": "^0.28.2",
     "marked": "18.4.2"
   },
   "overrides": {
