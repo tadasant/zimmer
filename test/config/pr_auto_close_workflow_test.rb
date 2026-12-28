@@ -5,7 +5,7 @@ require "json"
 require "open3"
 require "yaml"
 
-# pr-auto-close.yml closes outsiders' pull requests on a schedule. This runs the script in
+# pr-auto-close.yml closes outsiders' pull requests. This runs the script in
 # the workflow file, as it stands, under Node against a stand-in for GitHub that records
 # every write (test/javascript/pr_auto_close.mjs).
 #
@@ -154,17 +154,24 @@ class PrAutoCloseWorkflowTest < ActiveSupport::TestCase
     assert_equal "12 open, 12 would be closed.", run_script(prs, close: false)["log"].last
   end
 
+  test "two runs never handle PRs at once, whatever started them" do
+    assert_equal({ "group" => "pr-auto-close", "cancel-in-progress" => false }, workflow["concurrency"])
+    assert_nil workflow.dig("jobs", "close", "concurrency")
+    assert_nil workflow.dig("jobs", "close", "if"), "no trigger is skipped"
+  end
+
   test "listing closes nothing, and never prints a title" do
     did = assert_left_open([ pr(title: "::error::x"), pr(8, head: REPO) ], close: false)
     assert_equal [ "Would close #7 by a-stranger (NONE)", "2 open, 1 would be closed." ], did["log"]
     assert_no_match(/\.title/, step.dig("with", "script"))
   end
 
-  test "it runs from main on a schedule, lists by default when run by hand, and touches no code" do
+  test "it runs from main on a push and a schedule, lists by default when run by hand, and touches no code" do
     triggers = workflow[true]
-    assert_equal %w[schedule workflow_dispatch], triggers.keys, "pull_request_target is blocked by default"
+    assert_equal %w[push schedule workflow_dispatch], triggers.keys, "pull_request_target is blocked by default"
+    assert_equal({ "branches" => [ "main" ] }, triggers["push"], "never from the branch of a PR")
     assert_equal false, triggers.dig("workflow_dispatch", "inputs", "close", "default")
-    assert_equal "${{ github.event_name == 'schedule' || inputs.close }}", step.dig("env", "CLOSE")
+    assert_equal "${{ github.event_name != 'workflow_dispatch' || inputs.close }}", step.dig("env", "CLOSE")
     assert_equal({ "pull-requests" => "write" }, workflow["permissions"])
     assert_equal 3, step.dig("with", "retries"), "one bad answer from GitHub should not page"
     assert_match(%r{\Aactions/github-script@}, step["uses"], "the only step, so no checkout")

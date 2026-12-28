@@ -1097,7 +1097,7 @@ Two things in Zimmer depend on knowing that name, and they need to be ready befo
   an outsider and withholds its comment bodies from sessions' thread context. Whether it is set or
   not, the bot never wakes a session; see
   [What the PR comment poller acts on](/operate/background-jobs/#the-allowlist-covers-quoted-context-too-not-just-the-trigger).
-- `.github/workflows/pr-auto-close.yml` [closes outsiders' PRs](/operate/deploying/#outside-pull-requests-are-closed-on-a-schedule).
+- `.github/workflows/pr-auto-close.yml` [closes outsiders' PRs](/operate/deploying/#outside-pull-requests-are-closed).
   A PR from a branch of the repository is never one of them. A bot that opens a PR from a fork looks like
   an outsider to GitHub, so the workflow exempts `tadasant-zimmer-agent[bot]` by name. Further agent App bots go in the
   `AGENT_APP_BOT_LOGINS` repository variable, a JSON array of exact logins such as
