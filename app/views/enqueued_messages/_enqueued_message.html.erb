@@ -1,5 +1,8 @@
 <%# Individual enqueued message in accordion format with edit and copy support %>
+<% parts = message.message_parts %>
 <%= turbo_frame_tag dom_id(message) do %>
+  <%# How the page knows a message it just queued is in this row (lib/optimistic_queue.js). %>
+  <% parts.each do |part| %><span hidden id="<%= dom_id(message) %>_part_<%= part["id"] %>"></span><% end %>
   <div class="bg-gray-50 border border-gray-200 rounded-md mb-2 transition-all"
        data-controller="enqueued-message-accordion enqueued-message-edit"
        data-enqueued-message-accordion-expanded-value="false"
@@ -50,9 +53,15 @@
               <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
             </svg>
             <p class="text-sm text-gray-700 truncate">
-              <%= truncate(message.content, length: 100) %>
+              <%= truncate(parts.first["content"], length: 100) %>
             </p>
           </div>
+          <% if message.combined? %>
+            <% parts.drop(1).each do |part| %>
+              <p class="mt-1 pl-6 text-sm text-gray-700 truncate"><%= truncate(part["content"], length: 100) %></p>
+            <% end %>
+            <p class="mt-1 pl-6 text-xs text-gray-500"><%= parts.size %> messages, sent together</p>
+          <% end %>
         </button>
 
         <!-- Full content (expanded) - View Mode -->
@@ -61,7 +70,22 @@
           <div data-enqueued-message-edit-target="viewMode">
             <div class="prose prose-sm max-w-none">
               <div class="bg-white rounded border border-gray-200 p-3 mb-3 relative group">
-                <p class="text-sm text-gray-900 whitespace-pre-wrap pr-8"><%= message.content %></p>
+                <% if message.combined? %>
+                  <div class="space-y-3 pr-8">
+                    <% parts.each do |part| %>
+                      <% source = TurnSource.from_h(part["source_context"]) %>
+                      <% attached = Array(part["files"]).filter_map { |file| file["original_filename"] } %>
+                      <% images = Array(part["images"]).size %>
+                      <% attached.unshift(pluralize(images, "image")) if images.positive? %>
+                      <div>
+                        <p class="text-xs text-gray-500"><%= source ? source.label : "No recorded source" %><%= " · #{attached.join(", ")}" if attached.any? %></p>
+                        <p class="text-sm text-gray-900 whitespace-pre-wrap break-words"><%= part["content"] %></p>
+                      </div>
+                    <% end %>
+                  </div>
+                <% else %>
+                  <p class="text-sm text-gray-900 whitespace-pre-wrap pr-8"><%= message.content %></p>
+                <% end %>
                 <!-- Copy button in top right corner -->
                 <button type="button"
                         class="absolute top-2 right-2 p-1.5 text-gray-400 hover:text-gray-600 rounded hover:bg-gray-100 transition-colors"
@@ -103,14 +127,20 @@
           <!-- Edit Mode -->
           <div class="hidden" data-enqueued-message-edit-target="editMode">
             <div class="space-y-3">
-              <div>
-                <label class="block text-xs font-medium text-gray-700 mb-1">Message Content</label>
-                <textarea
-                  class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-                  rows="4"
-                  data-enqueued-message-edit-target="contentTextarea"
-                ><%= message.content %></textarea>
-              </div>
+              <% parts.each.with_index(1) do |part, number| %>
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Message Content<%= " (#{number} of #{parts.size})" if message.combined? %></label>
+                  <textarea
+                    class="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                    rows="<%= message.combined? ? 2 : 4 %>"
+                    data-part-id="<%= part["id"] %>"
+                    data-enqueued-message-edit-target="contentTextarea"
+                  ><%= part["content"] %></textarea>
+                </div>
+              <% end %>
+              <% if message.combined? %>
+                <p class="text-xs text-gray-500">Empty a message to take it out of the queue.</p>
+              <% end %>
               <div>
                 <label class="block text-xs font-medium text-gray-700 mb-1">Goal (optional)</label>
                 <textarea
@@ -144,7 +174,7 @@
               method: :post,
               form: { data: { turbo_frame: "_top" } },
               class: "inline-flex items-center px-2.5 py-1.5 border border-transparent text-xs font-medium rounded text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500",
-              title: "Send this message now (pauses agent)" do %>
+              title: message.combined? ? "Send these messages now (pauses agent)" : "Send this message now (pauses agent)" do %>
           <svg class="h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
             <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
           </svg>
@@ -154,7 +184,9 @@
         <!-- Delete button -->
         <%= button_to session_enqueued_message_path(message.session, message),
               method: :delete,
-              form: { data: { turbo_confirm: "Delete this enqueued message?", turbo_frame: "_top" } },
+              # The messages this card shows, so one that joins after it was drawn is not deleted unseen.
+              params: { part_ids: parts.map { |part| part["id"] } },
+              form: { data: { turbo_confirm: message.combined? ? "Delete these #{parts.size} enqueued messages?" : "Delete this enqueued message?", turbo_frame: "_top" } },
               class: "inline-flex items-center p-1.5 border border-gray-300 rounded text-gray-700 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500",
               title: "Delete message" do %>
           <svg class="h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">

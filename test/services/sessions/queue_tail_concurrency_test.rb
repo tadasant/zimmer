@@ -31,11 +31,13 @@ class Sessions::QueueTailConcurrencyTest < ActiveSupport::TestCase
     @session&.destroy
   end
 
-  test "an MCP App widget message waits for an open append and queues behind it" do
+  test "an MCP App widget message waits for an open append and joins it" do
     second = race { |session| McpApps::WidgetMessage.deliver(session: session, server_name: "notion", tool: "open_panel", text: "second", kind: "context") }
 
     assert_equal :queued, second.status
-    assert_queued_in_order(2)
+    parts = @session.enqueued_messages.sole.message_parts.pluck("content")
+    assert_equal "first", parts.first
+    assert_equal 2, parts.size
   end
 
   test "a skipped job's prompt waits for an open append and queues behind it" do
@@ -43,6 +45,53 @@ class Sessions::QueueTailConcurrencyTest < ActiveSupport::TestCase
 
     assert_equal :queued, second
     assert_queued_in_order(2)
+  end
+
+  test "two messages queued at once both land in one row" do
+    append = ->(session) { Sessions::AddToQueue.call(session: session, content: "second") }
+    assert_equal %w[first second], race(&append).message_parts.pluck("content")
+  end
+
+  # The append's other rival. Delivery claims, removes and hands off the row in one
+  # transaction; a message queued meanwhile must neither be written to the row being
+  # delivered nor lost with it.
+  test "a message queued while the first is being delivered gets a row of its own" do
+    Sessions::AddToQueue.call(session: @session, content: "first")
+    delivering = Queue.new
+    release = Queue.new
+    finished = Queue.new
+    delivered = nil
+    enqueue = lambda do |_id, prompt, **|
+      delivered = prompt
+      delivering << true
+      release.pop
+      nil
+    end
+    deliverer = appender = nil
+
+    AgentSessionJob.stub(:enqueue_with_prompt, enqueue) do
+      deliverer = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          EnqueuedMessageProcessorService.new(Session.find(@session.id), revalidate: false).process_next_message
+        end
+      end
+      delivering.pop
+      appender = Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          finished << Sessions::AddToQueue.call(session: Session.find(@session.id), content: "second")
+        end
+      end
+      sleep 0.3
+      assert finished.empty?, "the append must wait for the delivery to commit"
+    ensure
+      release << true
+      deliverer&.join(10)
+      appender&.join(10)
+    end
+
+    assert_not finished.pop(true).appended?
+    assert_equal "first", delivered
+    assert_equal [ "second" ], @session.enqueued_messages.pending.pluck(:content)
   end
 
   private

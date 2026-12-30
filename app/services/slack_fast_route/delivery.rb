@@ -9,10 +9,9 @@ module SlackFastRoute
     # Queue +message+ into +target+, naming the router checking the choice. The caller holds
     # +target+'s row lock, inside the fire's transaction, so the message commits with the router.
     def enqueue!(target, message, router:)
-      target.enqueued_messages.create!(
+      Sessions::AddToQueue.call!(
+        session: target,
         content: target_note(message, router),
-        position: Sessions::QueueTail.next_position!(target),
-        status: "pending",
         source_context: TurnSource.for_genesis(SessionGenesis::SLACK).to_h
       )
 

@@ -73,8 +73,10 @@
     .call .buttons button.allow { background: #4f46e5; border-color: #4f46e5; color: #fff; }
     .call .buttons button.deny { color: #991b1b; border-color: #fecaca; }
 
-    footer { flex: none; border-top: 1px solid #e5e7eb; background: #fff; padding: 8px; display: flex; gap: 8px; align-items: flex-end; }
+    footer { flex: none; border-top: 1px solid #e5e7eb; background: #fff; padding: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
     footer textarea { flex: 1; resize: none; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; font: inherit; min-height: 38px; max-height: 160px; outline: none; }
+    #separateRow { flex-basis: 100%; font-size: 12px; color: #6b7280; }
+    #separateRow[hidden] { display: none; }
     footer textarea:focus { border-color: #6366f1; }
     footer button { flex: none; background: #4f46e5; color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 600; }
     footer button[disabled] { opacity: 0.5; cursor: default; }
@@ -99,6 +101,7 @@
   <footer id="footer" hidden>
     <textarea id="input" rows="1" placeholder="Reply…"></textarea>
     <button id="send" type="button">Send</button>
+    <label id="separateRow" hidden><input id="separate" type="checkbox"> Send as a separate message, not added to the one queued</label>
   </footer>
   <script src="settings.js"></script>
   <script src="api.js"></script>

@@ -5017,6 +5017,13 @@ equally unguarded against a session in `needs_input`, but that case is now handl
 refused: an `after_create_commit` hook schedules the delivery, because an idle session is exactly
 the condition the message is waiting for.
 
+### An older iOS app cannot edit a queued message that holds several
+
+Messages queued during a turn share one row. An app build from before that sends an edit as the row's
+whole text, which would drop any message that joined since and lose who wrote what, so the server
+answers `409` and the app shows the error. Updating the app fixes it. Reading, deleting and sending
+such a message work in the older build.
+
 ### Seven states still hold a queued message on an idle session
 
 A session no longer comes to rest with a message queued for it, in **either** resting state — the

@@ -2,7 +2,7 @@ import SwiftUI
 import ZimmerKit
 
 /// The web UI's queued-messages panel: what is waiting for the turn in flight to end, in
-/// delivery order. Each message can be sent now (ending the turn), edited or deleted;
+/// delivery order. A row can hold several messages that arrive together. Each row can be sent now (ending the turn), edited or deleted;
 /// *Manage* opens the whole queue to drag into a new order.
 struct QueueCard: View {
     @ObservedObject var model: SessionDetailModel
@@ -27,7 +27,7 @@ struct QueueCard: View {
                     Text(message.content)
                         .font(.subheadline)
                         .foregroundStyle(Theme.ink)
-                        .lineLimit(4)
+                        .lineLimit(message.isCombined ? 10 : 4)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("queue.message.\(message.id)")
                     Menu {
@@ -57,7 +57,7 @@ struct QueueCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("detail.queue")
         .confirmationDialog(
-            "Delete this queued message?",
+            deleting?.isCombined == true ? "Delete these \(deleting?.parts?.count ?? 0) queued messages?" : "Delete this queued message?",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible
         ) {
@@ -66,8 +66,8 @@ struct QueueCard: View {
             }
         }
         .sheet(item: $editing) { message in
-            QueuedMessageEditor(message: message) { text in
-                Task { await model.editQueued(message, content: text) }
+            QueuedMessageEditor(message: message) { texts in
+                Task { await model.editQueued(message, contents: texts) }
             }
         }
         .sheet(isPresented: $managing) { QueueManager(model: model) }
@@ -121,25 +121,29 @@ private struct QueueManager: View {
     }
 }
 
-/// One queued message's words, for editing. Save closes the editor at once; the queue behind
+/// One queued message's words, for editing: a field for each message in it. Save closes the editor at once; the queue behind
 /// shows the new words, and a refusal over the page with the old ones back.
 private struct QueuedMessageEditor: View {
     let message: QueuedMessage
-    /// Saves the text. The editor closes at once; the queue behind shows the new words, and a
+    /// Saves the texts, one per message in the row. The editor closes at once; the queue behind shows the new words, and a
     /// refusal over the page with the old ones back.
-    let save: (String) -> Void
+    let save: ([String]) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
+    @State private var texts: [String] = []
+
+    private var trimmed: [String] { texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TextEditor(text: $text)
-                    .scrollContentBackground(.hidden)
-                    .padding(12)
-                    .themeCard(radius: Theme.smallRadius)
-                    .padding()
-                    .accessibilityIdentifier("queue.edit.text")
+                ForEach(texts.indices, id: \.self) { index in
+                    TextEditor(text: $texts[index])
+                        .scrollContentBackground(.hidden)
+                        .padding(12)
+                        .themeCard(radius: Theme.smallRadius)
+                        .padding()
+                        .accessibilityIdentifier(index == 0 ? "queue.edit.text" : "queue.edit.text.\(index)")
+                }
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Theme.ground)
@@ -149,14 +153,14 @@ private struct QueuedMessageEditor: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
-                            save(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            save(trimmed)
                             dismiss()
                         }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(trimmed.contains(where: \.isEmpty))
                         .accessibilityIdentifier("queue.edit.save")
                     }
                 }
-                .onAppear { text = message.content }
+                .onAppear { texts = message.parts?.map(\.content) ?? [message.content] }
         }
         .presentationDetents([.medium, .large])
     }
@@ -174,7 +178,13 @@ extension SessionDetailModel {
     }
 
     func deleteQueued(_ message: QueuedMessage) async {
-        await changeQueue("Removed from the queue", removing: message) { try await $0.deleteQueued(self.id, message: message.id) }
+        await changeQueue("Removed from the queue", removing: message) {
+            if let parts = message.parts {
+                try await $0.deleteQueued(self.id, message: message.id, parts: parts.map(\.id))
+            } else {
+                try await $0.deleteQueued(self.id, message: message.id)
+            }
+        }
     }
 
     /// The caller has already moved the row; the server is told where.
@@ -184,10 +194,20 @@ extension SessionDetailModel {
 
     /// The row reads the new words at the tap. Whether the server took the edit.
     @discardableResult
-    func editQueued(_ message: QueuedMessage, content: String) async -> Bool {
+    func editQueued(_ message: QueuedMessage, contents: [String]) async -> Bool {
         var edited = message
-        edited.content = content
-        return await changeQueue("Queued message updated", replacing: edited) { _ = try await $0.editQueued(self.id, message: message.id, content: content) }
+        edited.content = contents.joined(separator: QueuedMessage.partSeparator)
+        guard let parts = message.parts, parts.count == contents.count else {
+            return await changeQueue("Queued message updated", replacing: edited) { _ = try await $0.editQueued(self.id, message: message.id, content: edited.content) }
+        }
+        edited.parts = zip(parts, contents).map { QueuedMessage.Part(id: $0.id, content: $1) }
+        // By part, so a message that joined the row since it was read is left alone.
+        let changes = zip(parts, contents).filter { $0.content != $1 }
+        return await changeQueue("Queued message updated", replacing: edited) {
+            for (part, content) in changes {
+                _ = try await $0.editQueued(self.id, message: message.id, part: part.id, content: content)
+            }
+        }
     }
 
     /// Remove an "also senior" edge from the hierarchy, then show the hierarchy as it now is.

@@ -14,7 +14,7 @@ class Mcp::Tools::ManageEnqueuedMessagesTest < ActiveSupport::TestCase
   test "create appends a message to the end of the queue" do
     @session.enqueued_messages.create!(content: "First", position: 1, status: "pending")
 
-    output = @tool.call("session_id" => @session.id, "action" => "create", "content" => "Second", "goal" => "ship it")
+    output = @tool.call("session_id" => @session.id, "action" => "create", "content" => "Second", "goal" => "ship it", "separate" => true)
 
     message = @session.enqueued_messages.order(:position).last
     assert_equal 2, message.position
@@ -24,13 +24,34 @@ class Mcp::Tools::ManageEnqueuedMessagesTest < ActiveSupport::TestCase
     assert_includes output, "- **Status:** pending"
   end
 
+  test "create joins the message waiting by default, and each keeps its place when read, edited and deleted" do
+    @tool.call("session_id" => @session.id, "action" => "create", "content" => "First")
+    output = @tool.call("session_id" => @session.id, "action" => "create", "content" => "Second")
+
+    row = @session.enqueued_messages.sole
+    part = row.message_parts.last["id"]
+    assert_includes output, "Message added to the message already queued"
+    assert_includes output, "- **Part ID:** #{part}"
+    assert_includes output, "- **Content:** Second"
+
+    message = { "session_id" => @session.id, "message_id" => row.id }
+    assert_includes @tool.call(message.merge("action" => "get")), "`#{part}` (mcp · unknown): Second"
+    assert_match(/Name one with part_id/, assert_raises(Mcp::ToolError) { @tool.call(message.merge("action" => "delete")) }.message)
+    assert_raises(Mcp::ToolError) { @tool.call(message.merge("action" => "update", "content" => "All mine")) }
+
+    @tool.call(message.merge("action" => "update", "content" => "Second, edited", "part_id" => part))
+    assert_equal [ "First", "Second, edited" ], row.reload.message_parts.pluck("content")
+    @tool.call(message.merge("action" => "delete", "part_id" => "first"))
+    assert_equal "Second, edited", row.reload.content
+  end
+
   test "create reports the pending depth its message landed in" do
     @session.enqueued_messages.create!(content: "Ahead of you", position: 1, status: "pending")
     # A retired row holds a position but is not going to be delivered, which is
     # why the receipt's position line is not a depth.
     @session.enqueued_messages.create!(content: "Never delivered", position: 2, status: "undelivered")
 
-    output = @tool.call("session_id" => @session.id, "action" => "create", "content" => "Third position, second in line")
+    output = @tool.call("session_id" => @session.id, "action" => "create", "content" => "Third position, second in line", "separate" => true)
 
     assert_includes output, "- **Position:** 3"
     assert_includes output, "- **Queue depth:** 2 messages now pending delivery to this session, yours last at position 3."
@@ -39,8 +60,8 @@ class Mcp::Tools::ManageEnqueuedMessagesTest < ActiveSupport::TestCase
 
   test "create writes through Sessions::EnqueueMessage with the MCP turn source" do
     queued = @session.enqueued_messages.create!(content: "Via service", position: 1, status: "pending")
-    Sessions::EnqueueMessage.expects(:call).with do |session:, content:, goal:, source_context:|
-      session == @session && content == "Via service" && goal == "ship it" && source_context == @tool.context.turn_source.to_h
+    Sessions::EnqueueMessage.expects(:call).with do |session:, content:, goal:, source_context:, separate:|
+      separate == false && session == @session && content == "Via service" && goal == "ship it" && source_context == @tool.context.turn_source.to_h
     end.returns(queued)
 
     output = @tool.call("session_id" => @session.id, "action" => "create", "content" => " Via service ", "goal" => "ship it")

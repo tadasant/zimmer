@@ -193,21 +193,67 @@ the job rows. `test/contracts/idle_contract_test.rb` fails on a new `needs_input
 under `app/` or `lib/`. Wider chains pass, such as `DeploymentRecoveryJob`'s
 `needs_input? || waiting? || failed?`.
 
-The three follow-up routes share one queue writer, `Sessions::QueueFollowUp`. It reads the tail of
-the queue under a row lock on the session, so two follow-ups sent at once through these routes land
-at consecutive positions rather than colliding on the queue's unique position. It also writes the one timeline row all three leave
-behind, *"Message queued at position N (a turn is already underway)"*. Each route still writes its
-own response.
+### Messages queued during a turn arrive together
 
-Adding a message to the queue on purpose — the web queue form, `POST /api/v1/sessions/:id/enqueued_messages`
-and `manage_enqueued_messages` `create` — has its own writer, `Sessions::EnqueueMessage`. It differs
-from `QueueFollowUp` in why it queues: it does not ask whether a turn is underway, and its
-timeline row is the plain *"Enqueued message added at position N"*. It reads the tail through the
-same locked `Sessions::QueueTail`, so it is ordered against the follow-up and send-now writers too, and
-commits the message and its log row together. An invalid message comes back with its errors instead
-of raising, which REST answers as `422` and MCP as a `Validation failed` error. The web route wraps the
-write, the human-message record and the activity stamp in one transaction, so an attempt that
-`with_db_retry` retries after a failed write starts clean rather than queueing the message twice.
+By default a new message joins the one already
+waiting, so three messages queued while the agent works start one turn when it ends, not three. A
+caller that wants a turn of its own asks for one: the *Send as a separate message* box in the web
+composer and the browser extension's panel, touch and hold on send in the iOS app, or `separate: true`
+on REST and on the MCP tools. `Sessions::AddToQueue` is where this is decided, under the session's
+queue lock (`Sessions::QueueTail.lock!`).
+
+The queued row keeps every message it holds as a part (`EnqueuedMessage#message_parts`), with its own
+words, source and attachments. The turn it starts carries them in order, separated by `---`, each
+followed by its own [turn-source note](/sessions/turn-sources/), so the agent can tell a person's
+message from another agent's. A message with attachments names them beside its words, since the turn
+carries every message's images and files together. Any one of the messages coming from a person makes
+it a person's turn for the worker queue.
+
+With several rows waiting, the new message joins the **last** one. Joining an earlier row would
+deliver it ahead of something queued before it.
+
+A message gets a row of its own, whatever was asked, when sharing a turn would lose something:
+
+- it carries a goal and the waiting message carries a different one;
+- either of them is a slash command, which is only one when it is the whole turn;
+- the last row is a notice Zimmer wrote to the session (a merge, a conflict), which is re-checked and
+  retired as a whole;
+- the last row is being sent now, ahead of the turn this message waits for;
+- together they would not fit in one prompt.
+
+Which writers join, by kind:
+
+| Writer | Joins by default |
+| --- | --- |
+| Web, iOS, browser extension, REST and MCP queueing and follow-ups | yes, with `separate` to opt out |
+| A child's `message_parent` | yes, with `separate` to opt out |
+| Trigger fires and wake-ups, Slack and MCP event bursts, the Slack fast route, a reply to an operator DM, GitHub comments, MCP App widgets | yes |
+| Merge and conflict notices, and a merge authorization (`AutomatedSessionMessage`) | no: each is found, re-checked or retired as its own row |
+| "Send now" (`Sessions::InterruptWithFollowUp`) | no: it is withdrawn whole if the interrupt fails |
+| A prompt put back in the queue (a spot hold, a skipped job, a displaced prompt) | no: it was already accepted as a turn. Later messages can join it |
+
+An append and a delivery take the same lock on the session. The append either lands first and is
+delivered with the rest, or finds the row gone and starts a new one. It never writes to a message
+being delivered.
+
+Two services put a message in the queue through it. The three follow-up routes use
+`Sessions::QueueFollowUp`, whose one timeline row says why it queued: *"Message queued at position N
+(a turn is already underway)"*, or *"Message added to the one queued at position N (…)"*. Queueing on
+purpose — the web queue form, `POST /api/v1/sessions/:id/enqueued_messages` and
+`manage_enqueued_messages` `create` — uses `Sessions::EnqueueMessage`, which does not ask whether a
+turn is underway and logs *"Enqueued message added at position N"* or *"New message added to the
+enqueued message at position N"*. Both commit the message and its log row together. An invalid message
+comes back from `EnqueueMessage` with its errors instead of raising, which REST answers as `422` and
+MCP as a `Validation failed` error. The web route wraps the write, the human-message record and the
+activity stamp in one transaction, so an attempt that `with_db_retry` retries after a failed write
+starts clean rather than queueing the message twice.
+
+**A queued message's id can come to hold other callers' messages.** Moving it and sending it now act
+on all of them. Editing and deleting do not: `Sessions::ReviseQueuedMessage` and
+`Sessions::RemoveQueuedMessage` take the parts the caller names. The web card and the iOS app name the
+ones they showed, so a message that joined since stays queued. An API key or an MCP caller that names
+none is refused, with the part ids in the error. An edit is recorded as a person's words only for a
+part that person's surface wrote; rewriting an agent's part records nothing.
 
 Moving a queued message — the web drag, `PATCH /api/v1/sessions/:id/enqueued_messages/:mid/reorder`,
 `manage_enqueued_messages` `reorder`, and the promotion to position 1 that "Send Now" does — goes
@@ -222,7 +268,7 @@ Deleting a queued message — the web delete, `DELETE /api/v1/sessions/:id/enque
 `manage_enqueued_messages` `delete` — goes through `Sessions::RemoveQueuedMessage`, which takes the same
 queue lock and re-reads the message's position under it before closing the gap behind it. A delete and
 a move on one queue at once therefore apply one after the other, and a delete made from a stale copy
-closes the gap where the row really was. A message already gone when the delete gets the lock removes
+closes the gap where the row really was. A message already gone, or every named part of it, when the delete gets the lock removes
 nothing and logs nothing: REST answers `404`, MCP a not-found error, and the web page treats it as
 removed.
 

@@ -175,7 +175,13 @@ class EnqueuedMessageProcessorService
         # recorded when the row was queued (EnqueuedMessage), not here: a row
         # Zimmer put back in the queue is delivered through this path too, and
         # nobody engaged the session when that happened.
-        message_content, source_updates = session.tag_turn(message_content, message.turn_source, record_engagement: false)
+        # A row holding several messages has a note on each.
+        message_content, source_updates =
+          if message.combined?
+            [ message.combined_prompt, { Session::LAST_TURN_SOURCE_KEY => message.primary_source&.to_h }.compact ]
+          else
+            session.tag_turn(message_content, message.turn_source, record_engagement: false)
+          end
         # Capture attachments before deletion. Both columns default to [].
         message_images = Sessions::AttachmentDescriptors.for_a_job(
           message.images, keys: Sessions::AttachmentDescriptors::IMAGE_KEYS
@@ -477,7 +483,7 @@ class EnqueuedMessageProcessorService
 
     ActiveRecord::Base.transaction(requires_new: true) do
       if held != message_content && !AutomatedPrompts.nudge?(held) &&
-         !session.enqueued_messages.pending.exists?(content: EnqueuedMessage.contents_matching(held))
+         !session.enqueued_messages.pending.holding(held).exists?
         position = Sessions::QueueTail.next_position!(session)
         session.enqueued_messages.create!(
           **EnqueuedMessage.attributes_for_prompt(held),

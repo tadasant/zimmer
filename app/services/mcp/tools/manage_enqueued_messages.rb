@@ -26,7 +26,7 @@ module Mcp
 
         **Quick guide — two ways to send a message:**
         - **send_now**: Interrupt the session and deliver a message immediately, even if the session is running. One step — just provide "content".
-        - **create**: Add a message to the queue for delivery when the session finishes its current work. Does NOT send immediately.
+        - **create**: Add a message to the queue for delivery when the session finishes its current work. Does NOT send immediately. By default it is **appended to the message already queued**, if there is one, so everything arrives together as one turn; pass "separate": true to give it a turn of its own.
 
         Use "send_now" when you need the agent to act on something urgently. Use "create" when the message can wait until the session is idle.
 
@@ -34,13 +34,13 @@ module Mcp
 
         **All actions:**
         - **send_now**: Interrupt the session and deliver a message immediately (requires "content"). The session is paused, the message is sent, and the session resumes with this message. Works regardless of session state.
-        - **create**: Add a new message to the end of the queue for later delivery (requires "content"). The message waits until the session becomes idle.
+        - **create**: Queue a message for later delivery (requires "content"; optional "separate"). It waits until the session becomes idle. By default it joins the last message still queued, keeping its own source, so the agent can tell the messages apart. It gets its own turn anyway when it could not be combined faithfully: a different goal, a slash command, or too long.
         - **list**: List all enqueued messages for a session (supports pagination with "page" and "per_page")
         - **get**: Get a specific enqueued message by ID (requires "message_id")
-        - **update**: Update an existing queued message's content or goal (requires "message_id")
-        - **delete**: Remove a message from the queue (requires "message_id")
+        - **update**: Update an existing queued message's content or goal (requires "message_id", and "part_id" with "content" when it holds several messages)
+        - **delete**: Remove a message from the queue (requires "message_id"; when it holds several messages, "part_id" for one of them or "all": true for every one)
         - **reorder**: Change a message's position in the queue (requires "message_id" and "position")
-        - **interrupt**: Pause the session and send an existing queued message immediately (requires "message_id"). Prefer "send_now" for new messages — "interrupt" is for promoting an already-queued message.
+        - **interrupt**: Pause the session and send an existing queued message immediately, with every message it holds (requires "message_id"). Prefer "send_now" for new messages — "interrupt" is for promoting an already-queued message.
       DESC
 
       input_schema({
@@ -66,6 +66,18 @@ module Mcp
           goal: {
             type: "string",
             description: "Goal for this message. Optional for create, send_now, and update."
+          },
+          separate: {
+            type: "boolean",
+            description: 'Optional for "create". True gives the message a turn of its own. Default false: it is appended to the message already queued and they are delivered together.'
+          },
+          part_id: {
+            type: "string",
+            description: 'For "update" and "delete" on a queued message that holds several: which one. "create" returns it, and "get" and "list" show it.'
+          },
+          all: {
+            type: "boolean",
+            description: 'For "delete" on a queued message that holds several: remove every one of them, including messages other callers queued.'
           },
           position: {
             type: "number",
@@ -123,7 +135,7 @@ module Mcp
           lines << "### Position #{message.position} (ID: #{message.id})"
           lines << "- **Status:** #{message.status}"
           lines << "- **Origin:** #{message.origin}"
-          lines << "- **Content:** #{preview(message.content)}"
+          lines.concat(message.combined? ? part_lines(message) : [ "- **Content:** #{preview(message.content)}" ])
           lines << "- **Goal:** #{message.goal}" if message.goal.present?
           lines << ""
         end
@@ -140,7 +152,7 @@ module Mcp
           "- **Position:** #{message.position}",
           "- **Status:** #{message.status}",
           "- **Origin:** #{message.origin}",
-          "- **Content:** #{message.content}"
+          *(message.combined? ? part_lines(message, full: true) : [ "- **Content:** #{message.content}" ])
         ]
         lines << "- **Goal:** #{message.goal}" if message.goal.present?
         lines << "- **Source:** #{message.turn_source.surface} · #{message.turn_source.modality} (#{message.turn_source.label})" if message.turn_source
@@ -156,7 +168,8 @@ module Mcp
           session: session,
           content: content,
           goal: args["goal"].to_s.strip.presence,
-          source_context: context.turn_source.to_h
+          source_context: context.turn_source.to_h,
+          separate: boolean(args["separate"])
         )
 
         raise ToolError, "Validation failed: #{message.errors.full_messages.join(', ')}" unless message.persisted?
@@ -167,12 +180,13 @@ module Mcp
         [
           "## Message Queued",
           "",
-          "Message added to queue — it will be delivered when the session becomes idle.",
+          "Message added to #{message.appended? ? 'the message already queued' : 'queue'} — it will be delivered when the session becomes idle.",
           "",
           "- **ID:** #{message.id}",
           "- **Position:** #{message.position}",
           "- **Status:** #{message.status}",
-          "- **Content:** #{preview(message.content)}",
+          *([ "- **Part ID:** #{message.added_part_id}" ] if message.appended?),
+          "- **Content:** #{preview(content)}",
           # Position is not depth: a retired `undelivered` row holds a position
           # too. Say how many messages are actually still going to be delivered.
           *EnqueuedMessageSections.queue_depth_lines(session, queued_message: message)
@@ -188,10 +202,16 @@ module Mcp
 
         raise ToolError, "Validation failed: Content can't be blank" if attrs.key?(:content) && attrs[:content].blank?
 
-        raise ToolError, "Validation failed: #{message.errors.full_messages.join(', ')}" unless message.update(attrs)
+        attrs[:parts] = { args["part_id"].to_s => attrs.delete(:content) } if attrs.key?(:content) && args["part_id"].present?
+        revised = begin
+          Sessions::ReviseQueuedMessage.call(message, **attrs)
+        rescue Sessions::ReviseQueuedMessage::PartRequired, Sessions::ReviseQueuedMessage::PartGone => e
+          raise ToolError, e.message
+        end
+        message = revised.message
+        raise ToolError, "Validation failed: #{message.errors.full_messages.join(', ')}" unless revised.ok?
 
-        session.logs.create!(content: "Enqueued message at position #{message.position} updated", level: "info")
-        context.capture_assistant_message(session, attrs[:content], "oauth.enqueued_message_edited") if attrs.key?(:content)
+        revised.typed.each { |words| context.capture_assistant_message(session, words, "oauth.enqueued_message_edited") }
 
         [
           "## Message Updated",
@@ -204,8 +224,14 @@ module Mcp
 
       def destroy(session, args)
         message = find_message(session, args)
-        removed = Sessions::RemoveQueuedMessage.call(message)
-        raise ToolError, "Enqueued message not found: #{message.id}" if removed.nil?
+        part_id = args["part_id"].presence&.to_s
+        if part_id.nil? && message.combined? && !boolean(args["all"])
+          raise ToolError, "#{Sessions::ReviseQueuedMessage.part_required(message)} Or pass \"all\": true to delete every one of them."
+        end
+
+        removed = Sessions::RemoveQueuedMessage.call(message, part_ids: part_id && [ part_id ])
+        raise ToolError, "Enqueued message not found: #{message.id}#{" (part #{part_id})" if part_id}" if removed.nil?
+        return "## Message Deleted\n\nMessage #{part_id} has been removed from enqueued message #{message.id}." if part_id
 
         "## Message Deleted\n\nEnqueued message #{message.id} has been removed from the queue."
       end
@@ -303,6 +329,20 @@ module Mcp
         message = session.enqueued_messages.find_by(id: message_id.to_i)
         raise ToolError, "Enqueued message not found: #{message_id}" unless message
         message
+      end
+
+      # Each message in a row that holds several, with who it came from.
+      def part_lines(message, full: false)
+        parts = message.message_parts
+        [ "- **Holds #{parts.size} messages, delivered together:**" ] + parts.map do |part|
+          source = TurnSource.from_h(part["source_context"])
+          "  - `#{part["id"]}` (#{source ? "#{source.surface} · #{source.modality}" : 'no recorded source'}): " \
+            "#{full ? part["content"] : preview(part["content"])}"
+        end
+      end
+
+      def boolean(value)
+        ActiveModel::Type::Boolean.new.cast(value) || false
       end
 
       def preview(content)

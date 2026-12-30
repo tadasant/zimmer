@@ -362,8 +362,9 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     assert_equal 1, spawned.count
     session = spawned.sole
     assert_equal first, session.metadata["slack_message_ts"]
-    assert_equal 2, session.enqueued_messages.count
-    assert_includes session.enqueued_messages.order(:position).last.content, "third"
+    folded = session.enqueued_messages.sole.message_parts
+    assert_equal 2, folded.size
+    assert_includes folded.last["content"], "third"
     assert_equal [ session.id ] * 3, TriggerEventClaim.order(:event_key).pluck(:session_id)
   end
 

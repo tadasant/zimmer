@@ -272,11 +272,11 @@ class Webhooks::SlackControllerTest < ActionDispatch::IntegrationTest
     end
 
     session = Session.order(:id).last
-    folded = session.enqueued_messages.order(:position)
+    folded = session.enqueued_messages.sole.message_parts.pluck("content")
     assert_equal 2, folded.size
-    assert_includes folded.first.content, "[production] alert 2"
-    assert_includes folded.last.content, "[production] alert 3"
-    assert_includes folded.first.content, "folded it into this session"
+    assert_includes folded.first, "[production] alert 2"
+    assert_includes folded.last, "[production] alert 3"
+    assert_includes folded.first, "folded it into this session"
 
     assert_equal [ session.id ], TriggerEventClaim.distinct.pluck(:session_id)
     assert_equal 3, TriggerEventClaim.count

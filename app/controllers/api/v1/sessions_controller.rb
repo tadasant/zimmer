@@ -514,6 +514,8 @@ class Api::V1::SessionsController < Api::BaseController
   #     branch; a blank or absent one preserves whatever goal the session already has
   #     (use PATCH /api/v1/sessions/:id to clear a goal).
   #   - force_immediate: When true, sends immediately even if session is running (default: false)
+  #   - separate: When the message is queued, give it a turn of its own instead of adding
+  #     it to the message already waiting (default: false). See Sessions::AddToQueue.
   #   - attachments: Optional. Images and files the message carries, inline:
   #     `[{ filename:, media_type:, data: <base64> }]`, at most
   #     FOLLOW_UP_ATTACHMENT_LIMIT. An image type ImageStorageService takes goes to
@@ -625,6 +627,7 @@ class Api::V1::SessionsController < Api::BaseController
         prompt: prompt,
         goal: goal,
         source_context: api_turn_source.to_h,
+        separate: ActiveModel::Type::Boolean.new.cast(params[:separate]) || false,
         **attachments_for_the_record(attachments)
       )
       @follow_up_attachments_held = true
@@ -636,9 +639,11 @@ class Api::V1::SessionsController < Api::BaseController
         enqueued_message: {
           id: enqueued_message.id,
           position: enqueued_message.position,
-          status: enqueued_message.status
+          status: enqueued_message.status,
+          appended: enqueued_message.appended?,
+          part_id: enqueued_message.added_part_id
         },
-        message: "Message queued (session is running). It will be sent when the agent completes its current task."
+        message: queued_receipt(enqueued_message)
       }.merge(preserved_wake_json(@session)), status: :accepted
       return
     end
@@ -708,6 +713,8 @@ class Api::V1::SessionsController < Api::BaseController
   #     ("wrong_scope", "missing_tools", "done", "update", "question", "other"). Required, because the value is
   #     what a parent branches on.
   #   - force_immediate: Interrupt a running parent instead of queuing (default: false)
+  #   - separate: When the report is queued, give it a turn of its own instead of adding it to
+  #     the message already waiting for the parent (default: false).
   #   - unarchive_parent: Restore an archived parent and deliver to it (default: false).
   #     Without it, an archived parent is refused: nothing delivers a message to a
   #     session in the trash, so accepting one would throw it away silently.
@@ -722,6 +729,7 @@ class Api::V1::SessionsController < Api::BaseController
       reason: params[:reason].to_s,
       force_immediate: params[:force_immediate] == true || params[:force_immediate] == "true",
       unarchive_parent: params[:unarchive_parent] == true || params[:unarchive_parent] == "true",
+      separate: ActiveModel::Type::Boolean.new.cast(params[:separate]) || false,
       source: "api_v1:sessions.message_parent"
     )
 
@@ -747,7 +755,9 @@ class Api::V1::SessionsController < Api::BaseController
       payload[:enqueued_message] = {
         id: result.enqueued_message.id,
         position: result.enqueued_message.position,
-        status: result.enqueued_message.status
+        status: result.enqueued_message.status,
+        appended: result.enqueued_message.appended?,
+        part_id: result.enqueued_message.added_part_id
       }
     end
 
@@ -1521,6 +1531,11 @@ class Api::V1::SessionsController < Api::BaseController
   end
 
   private
+
+  def queued_receipt(message)
+    where = message.appended? ? "Message added to the one already queued" : "Message queued"
+    "#{where} (session is running). It will be sent when the agent completes its current task."
+  end
 
   # `view=ranked`: Sessions::RankedOrder's rows, in one page. One more than the
   # cap is fetched, so `truncated` says a row was actually cut rather than that

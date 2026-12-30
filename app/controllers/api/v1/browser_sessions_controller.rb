@@ -101,6 +101,8 @@ class Api::V1::BrowserSessionsController < Api::BaseController
   #
   # `prompt`: the human's follow-up. Queued behind a turn that is underway,
   # delivered at once otherwise — the same rule as POST /api/v1/sessions/:id/follow_up.
+  # `separate`: when it is queued, give it a turn of its own rather than adding it to
+  # the message already waiting (default: false).
   def messages
     prompt = params[:prompt].to_s.strip
     if prompt.blank?
@@ -113,7 +115,8 @@ class Api::V1::BrowserSessionsController < Api::BaseController
 
     session = @link.session
     if Sessions::LiveTurn.underway?(session)
-      Sessions::QueueFollowUp.call(session: session, prompt: prompt, goal: nil, source_context: turn_source.to_h)
+      Sessions::QueueFollowUp.call(session: session, prompt: prompt, goal: nil, source_context: turn_source.to_h,
+        separate: ActiveModel::Type::Boolean.new.cast(params[:separate]) || false)
       record_human_message(session, prompt)
       return render json: { delivered: "queued" }, status: :accepted
     end

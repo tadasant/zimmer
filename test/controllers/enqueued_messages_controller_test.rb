@@ -50,7 +50,7 @@ class EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Test with content param", message.content
   end
 
-  test "should assign incremental position to enqueued messages" do
+  test "should assign incremental position to separate enqueued messages" do
     # Create first message
     post session_enqueued_messages_url(@session), params: {
       content: "First message"
@@ -60,14 +60,14 @@ class EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
 
     # Create second message
     post session_enqueued_messages_url(@session), params: {
-      content: "Second message"
+      content: "Second message", separate: "1"
     }
     second_message = @session.enqueued_messages.last
     assert_equal 2, second_message.position
 
     # Create third message
     post session_enqueued_messages_url(@session), params: {
-      content: "Third message"
+      content: "Third message", separate: "1"
     }
     third_message = @session.enqueued_messages.last
     assert_equal 3, third_message.position
@@ -86,8 +86,8 @@ class EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
 
   test "create writes through Sessions::EnqueueMessage with the web turn source and attachments" do
     queued = @session.enqueued_messages.create!(content: "Queued", position: 1, status: "pending")
-    Sessions::EnqueueMessage.expects(:call).with do |session:, content:, goal:, source_context:, images:, files:|
-      session == @session && content == "Queued" && goal.nil? &&
+    Sessions::EnqueueMessage.expects(:call).with do |session:, content:, goal:, source_context:, images:, files:, separate:|
+      !separate && session == @session && content == "Queued" && goal.nil? &&
         source_context["surface"] == "web" && images == [] && files == []
     end.returns(queued)
 
@@ -291,6 +291,51 @@ class EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to session_path(@session)
     assert_equal "Message content cannot be empty", flash[:alert]
+  end
+
+  test "a second message joins the one waiting, and separate queues it on its own" do
+    stream = { "Accept" => "text/vnd.turbo-stream.html" }
+    post session_enqueued_messages_url(@session), params: { content: "one" }, headers: stream
+    post session_enqueued_messages_url(@session), params: { content: "two" }, headers: stream
+
+    row = @session.enqueued_messages.pending.sole
+    assert_equal %w[one two], row.message_parts.pluck("content")
+    assert_equal row.id.to_s, response.headers["X-Enqueued-Message-Id"]
+    assert_equal row.message_parts.last["id"], response.headers["X-Enqueued-Part-Id"]
+    assert_includes response.body, "2 messages, sent together"
+
+    post session_enqueued_messages_url(@session), params: { content: "three", separate: "1" }, headers: stream
+    assert_equal 2, @session.enqueued_messages.pending.count
+    assert_equal %w[one two three], @session.human_messages.where(channel: "web_ui").order(:id).last(3).map(&:content)
+  end
+
+  test "editing a shared row records only the person's own words as theirs" do
+    row = Sessions::AddToQueue.call(session: @session, content: "mine", source_context: { "surface" => "web", "modality" => "text" })
+    agent = Sessions::AddToQueue.call(session: @session, content: "an agent's", source_context: { "surface" => "agent" })
+
+    assert_difference -> { @session.human_messages.count }, 1 do
+      patch session_enqueued_message_url(@session, row), headers: { "Accept" => "text/vnd.turbo-stream.html" },
+        params: { parts: { "first" => "mine, fixed", agent.added_part_id => "an agent's, fixed" }, goal: "" }
+    end
+    assert_response :success
+    assert_equal "mine, fixed", @session.human_messages.order(:id).last.content
+    assert_equal [ "mine, fixed", "an agent's, fixed" ], row.reload.message_parts.pluck("content")
+  end
+
+  test "a card drawn before another message joined edits and deletes only what it showed" do
+    row = Sessions::AddToQueue.call(session: @session, content: "one")
+    Sessions::AddToQueue.call(session: @session, content: "two")
+
+    patch session_enqueued_message_url(@session, row), params: { parts: { "first" => "one, edited" }, goal: "" }
+    assert_equal [ "one, edited", "two" ], row.reload.message_parts.pluck("content")
+
+    delete session_enqueued_message_url(@session, row), params: { part_ids: [ "first" ] }
+    assert_equal "two", row.reload.content
+
+    patch session_enqueued_message_url(@session, row), params: { parts: { "first" => "too late" }, goal: "" },
+      headers: { "Accept" => "text/vnd.turbo-stream.html" }
+    assert_response :unprocessable_entity
+    assert_equal "two", row.reload.content
   end
 
   # Test destroy action

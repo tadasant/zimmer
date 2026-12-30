@@ -51,6 +51,25 @@ final class SessionExtrasTests: XCTestCase {
         XCTAssertEqual(try body(transport.sent[2])["position"] as? Int, 1)
     }
 
+    func testAQueuedMessageHoldingSeveralIsReadAndChangedByPart() async throws {
+        let combined: [String: Any] = ["id": 5, "content": "One.\n\n---\n\nTwo.", "position": 1,
+                                       "parts": [["id": "first", "content": "One."], ["id": "ab12", "content": "Two."]]]
+        let (api, transport) = client([
+            { _ in Fixtures.json(200, ["enqueued_messages": [combined]]) },
+            { _ in Fixtures.json(200, ["enqueued_message": combined]) },
+            { _ in HTTPResponse(statusCode: 204, headers: ["x-request-id": "r"], body: Data()) },
+        ])
+
+        let queue = try await api.queue(9)
+        XCTAssertTrue(queue[0].isCombined)
+        XCTAssertEqual(queue[0].parts?.map(\.content), ["One.", "Two."])
+        _ = try await api.editQueued(9, message: 5, part: "ab12", content: "Two, please.")
+        try await api.deleteQueued(9, message: 5, parts: ["first", "ab12"])
+
+        XCTAssertEqual(try body(transport.sent[1]) as? [String: String], ["content": "Two, please.", "part_id": "ab12"])
+        XCTAssertEqual(URLComponents(url: transport.sent[2].url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, "first,ab12")
+    }
+
     func testLogsPageNewestFirstAndSayWhetherThereIsMore() async throws {
         let (api, transport) = client([{ _ in Fixtures.json(200, [
             "logs": [["id": 3, "content": "Turn started", "level": "info", "created_at": "2026-10-11T01:00:00Z"]],

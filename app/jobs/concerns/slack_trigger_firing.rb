@@ -952,10 +952,9 @@ module SlackTriggerFiring
     return nil if won.empty?
 
     session.lock!
-    session.enqueued_messages.create!(
+    Sessions::AddToQueue.call!(
+      session: session,
       content: note,
-      position: Sessions::QueueTail.next_position!(session),
-      status: "pending",
       source_context: TurnSource.for_genesis(SessionGenesis::SLACK).to_h
     )
 

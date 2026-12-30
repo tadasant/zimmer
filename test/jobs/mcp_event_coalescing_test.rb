@@ -172,7 +172,7 @@ class McpEventCoalescingTest < ActiveJob::TestCase
     deliveries.each { |raw| McpEventWebhookJob.perform_now(row.id, raw) }
 
     session = spawned.sole
-    assert_equal 2, session.enqueued_messages.count
+    assert_equal 2, session.enqueued_messages.sole.message_parts.size
     assert_equal %w[mcp_event_webhook] * 3, TriggerEventClaim.order(:id).pluck(:claimed_via)
     assert_equal [ session.id ] * 3, TriggerEventClaim.pluck(:session_id)
 

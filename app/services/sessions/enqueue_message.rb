@@ -12,17 +12,15 @@ module Sessions
   # in flight, and says so in its log row. This one writes the plain row,
   # "Enqueued message added at position N".
   #
-  # The position is read through Sessions::QueueTail, under a row lock on the
-  # session, in the same transaction as the insert and the log row, so it is
-  # ordered against QueueFollowUp and Sessions::InterruptWithFollowUp as well as
-  # against itself. A collision with a writer that still computes its own
-  # `maximum + 1` surfaces as `ActiveRecord::RecordNotUnique`.
+  # Sessions::AddToQueue decides whether the message joins the one already waiting,
+  # which is the default, or gets a row of its own, and takes the queue lock for both.
+  # This adds the log row, in the same transaction.
   #
   # A message that fails validation is not raised: it comes back unpersisted,
   # with its `errors`, and nothing is written — REST and MCP report those errors
   # in their own words. Callers that want an exception check `persisted?`.
   #
-  # Scope: one EnqueuedMessage and one Log row, committed together. It does not
+  # Scope: one queued message and one Log row, committed together. It does not
   # check the session's status, record the human or assistant message, the
   # uncle edge or user activity, and renders nothing. Not idempotent: a second
   # call queues a second message.
@@ -33,35 +31,18 @@ module Sessions
     # @param source_context [Hash] the surface's turn source (`TurnSource#to_h`)
     # @param images [Array<Hash>, nil] attachment descriptors; the column default when nil
     # @param files [Array<Hash>, nil] attachment descriptors; the column default when nil
-    # @return [EnqueuedMessage] persisted, or unpersisted with `errors` when invalid
-    # @raise [ActiveRecord::RecordNotUnique] when a writer outside Sessions::QueueTail took the position
-    def self.call(session:, content:, goal:, source_context:, images: nil, files: nil)
-      new(session:, content:, goal:, source_context:, images:, files:).call
-    end
-
-    def initialize(session:, content:, goal:, source_context:, images: nil, files: nil)
-      @session = session
-      @attributes = {
-        content: content,
-        goal: goal,
-        status: "pending",
-        source_context: source_context,
-        **{ images: images, files: files }.compact
-      }
-    end
-
-    def call
+    # @param separate [Boolean] a turn of its own rather than joining the last one waiting
+    # @return [EnqueuedMessage] the row holding the message (see Sessions::AddToQueue),
+    #   or unpersisted with `errors` when invalid
+    def self.call(session:, content:, goal:, source_context:, images: nil, files: nil, separate: false)
       session.transaction do
-        message = session.enqueued_messages.new(attributes.merge(position: QueueTail.next_position!(session)))
-        next message unless message.save
+        message = AddToQueue.call(session:, content:, goal:, source_context:, images:, files:, separate:)
+        next message unless message.persisted?
 
-        session.logs.create!(content: "Enqueued message added at position #{message.position}", level: "info")
+        what = message.appended? ? "New message added to the enqueued message" : "Enqueued message added"
+        session.logs.create!(content: "#{what} at position #{message.position}", level: "info")
         message
       end
     end
-
-    private
-
-    attr_reader :session, :attributes
   end
 end

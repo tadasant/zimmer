@@ -263,6 +263,8 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   names starting with what you typed first, ten at a time; a tap puts `/name ` in the box. A
   follow-up to a session mid-turn is queued, and the app says so; touch and hold the button to
   *Send Now* instead, which ends the turn in flight (`force_immediate`, the web UI's Send Now).
+  A second message queued during a turn joins the first and they arrive together; *Queue as a
+  Separate Message*, in the same menu, gives it a turn of its own.
   It is recorded as your message if the app's connection acts on your behalf (below).
   What you type and do not send is kept per session for seven days, across leaving the screen and
   relaunching, as the web UI keeps a composer's draft.

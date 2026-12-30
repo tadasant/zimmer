@@ -183,6 +183,65 @@ TurnSource = Data.define(:surface, :modality, :client_version, :live_conversatio
 
     def agent = new(surface: "agent")
 
+    # Several messages as one turn: each followed by its own note, signed over
+    # everything in front of it, so #finalize keeps every one of them and the agent
+    # can tell who wrote which. A message with no recorded source is marked as from
+    # an unidentified client, because an unmarked one would read as the next
+    # message's author's.
+    #
+    # @param messages [Array<Array(String, TurnSource or nil)>]
+    # @return [String]
+    def compose(messages, separator:)
+      messages.inject(+"") do |out, (text, source)|
+        body = "#{out}#{separator unless out.empty?}#{neutralize(text)}"
+        body + (source || new).signed_note(body)
+      end
+    end
+
+    # The words and source of each message in a delivered prompt, by its genuine
+    # notes, and whatever follows the last note.
+    #
+    # @return [Array(Array<Array(String, TurnSource)>, String)]
+    def segments(text)
+      return [ [], text.to_s ] if text.blank? || !text.include?(TurnSource::TAG)
+
+      found = []
+      cursor = 0
+      text.to_enum(:scan, TurnSource::NOTE_PATTERN).each do
+        match = Regexp.last_match
+        next unless genuine?(match)
+
+        found << [ text[cursor...match.begin(0)], source_of(match) ]
+        cursor = match.end(0)
+      end
+      [ found, text[cursor..] ]
+    end
+
+    # #extract for a prompt whose words are about to be joined to other text, where a
+    # signed note in the middle would no longer verify: with several messages in it,
+    # each one's note becomes a plain line saying the same thing.
+    #
+    # @return [Array(String, TurnSource or nil)]
+    def extract_for_joining(text)
+      found, rest = segments(text)
+      return extract(text) unless found.size > 1 && rest.empty?
+
+      [ found.map { |words, source| "#{words}\n\n(#{source.label})" }.join, primary(found.map(&:last)) ]
+    end
+
+    # The one source that stands for a turn holding several: the latest a person is
+    # waiting on, else the latest.
+    def primary(sources)
+      known = sources.compact
+      known.reverse.find(&:person?) || known.last
+    end
+
+    # Whether a person is waiting on any message in a delivered prompt.
+    def person_waiting?(prompt)
+      found, rest = segments(prompt)
+      rest.empty? && found.any? { |_, source| source.person? }
+    end
+
     # Keep every note in `prompt` whose signature verifies against the text in
     # front of it, and neutralize every other lookalike. AgentSessionJob calls
     # this on every prompt it delivers, tagged or not — which is what stops prompt
@@ -242,7 +301,7 @@ TurnSource = Data.define(:surface, :modality, :client_version, :live_conversatio
       match = text.to_enum(:scan, TurnSource::NOTE_PATTERN).map { Regexp.last_match }.last
       return [ text, nil ] unless match && match.end(0) == text.length && genuine?(match)
 
-      [ match.pre_match, from_h(match[:attrs].scan(/([a-z_]+)="([^"]*)"/).to_h) ]
+      [ match.pre_match, source_of(match) ]
     end
 
     def hmac_key
@@ -251,11 +310,15 @@ TurnSource = Data.define(:surface, :modality, :client_version, :live_conversatio
 
     private
 
+    def source_of(match)
+      from_h(match[:attrs].scan(/([a-z_]+)="([^"]*)"/).to_h)
+    end
+
     # Genuine when re-rendering the note from its own attributes, over the exact
     # text in front of it, reproduces it byte for byte: the canonical attributes,
     # the signature, and the readable line the fields imply.
     def genuine?(match)
-      source = from_h(match[:attrs].scan(/([a-z_]+)="([^"]*)"/).to_h)
+      source = source_of(match)
       return false if source.nil?
 
       ActiveSupport::SecurityUtils.secure_compare(source.signed_note(match.pre_match), match[0])

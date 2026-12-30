@@ -41,6 +41,13 @@ final class AttachmentsTests: XCTestCase {
         XCTAssertFalse(result.queued)
     }
 
+    func testASeparateFollowUpAsksForATurnOfItsOwn() async throws {
+        let (api, transport) = client([{ _ in Fixtures.json(202, ["message": "Message queued", "enqueued_message": ["id": 1, "position": 2]]) }])
+        let result = try await api.followUpSeparately(9, prompt: "Later", attachments: [])
+        XCTAssertEqual(try body(transport.sent[0])["separate"] as? Bool, true)
+        XCTAssertTrue(result.queued)
+    }
+
     func testAQueuedFollowUpSaysSo() async throws {
         let (api, _) = client([{ _ in Fixtures.json(202, ["message": "Message queued", "enqueued_message": ["id": 1, "position": 1]]) }])
         let result = try await api.followUp(9, prompt: "Later", attachments: [log], now: false)

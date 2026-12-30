@@ -55,16 +55,16 @@ class Sessions::EnqueueMessageTest < ActiveSupport::TestCase
     session.enqueued_messages.create!(content: "first", position: 1, status: "pending")
     session.enqueued_messages.create!(content: "parked", position: 4, status: "undelivered")
 
-    assert_equal 5, enqueue(session).position
-    assert_equal 6, enqueue(session).position
+    assert_equal 5, enqueue(session, separate: true).position
+    assert_equal 6, enqueue(session, separate: true).position
   end
 
   test "lands after a follow-up queued through Sessions::QueueFollowUp, and before the next one" do
     session = make_session
 
     first = enqueue(session)
-    follow_up = Sessions::QueueFollowUp.call(session: session, prompt: "f", goal: nil, source_context: {})
-    last = enqueue(session)
+    follow_up = Sessions::QueueFollowUp.call(session: session, prompt: "f", goal: nil, source_context: {}, separate: true)
+    last = enqueue(session, separate: true)
 
     assert_equal [ 1, 2, 3 ], [ first, follow_up, last ].map(&:position)
   end
@@ -74,7 +74,7 @@ class Sessions::EnqueueMessageTest < ActiveSupport::TestCase
     session.enqueued_messages.create!(content: "ahead", position: 1, status: "pending")
 
     assert_difference -> { session.logs.count }, 1 do
-      enqueue(session)
+      enqueue(session, separate: true)
     end
 
     log = session.logs.order(:id).last
@@ -82,12 +82,23 @@ class Sessions::EnqueueMessageTest < ActiveSupport::TestCase
     assert_equal "info", log.level
   end
 
+  test "joins the message already waiting, and says so in the log" do
+    session = make_session
+    first = enqueue(session)
+    second = enqueue(session)
+
+    assert_equal first.id, second.id
+    assert second.appended?
+    assert_equal 1, session.enqueued_messages.count
+    assert_equal "New message added to the enqueued message at position 1", session.logs.order(:id).last.content
+  end
+
   test "records attachment descriptors when given and leaves the defaults when not" do
     session = make_session
     image = { "path" => "/tmp/x.png", "filename" => "x.png" }
 
     with = enqueue(session, images: [ image ], files: [])
-    without = enqueue(session)
+    without = enqueue(session, separate: true)
 
     assert_equal [ image ], with.images
     assert_equal [], with.files

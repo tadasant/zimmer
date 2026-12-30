@@ -252,14 +252,15 @@ final class SessionDetailModel: ObservableObject {
     /// turn instead — the web UI's "Send Now". The composer empties and the message shows under
     /// the conversation at the tap; the server is asked after. One it refuses stays there as
     /// *Not sent*, with the words kept for *Try again* or *Edit*.
-    func send(now: Bool = false) async {
+    /// `separate` gives a queued message a turn of its own, instead of joining the one waiting.
+    func send(now: Bool = false, separate: Bool = false) async {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
         let sending = attachments
         draft = ""
         // Only what went: anything added while it was sending stays for the next message.
         attachments.removeAll { attached in sending.contains { $0.id == attached.id } }
-        let message = OutgoingMessage(content: prompt, attachmentCount: sending.count, now: now, conversationTotal: shownConversation?.total ?? 0)
+        let message = OutgoingMessage(content: prompt, attachmentCount: sending.count, now: now, separate: separate, conversationTotal: shownConversation?.total ?? 0)
         outgoing.add(message)
         if !sending.isEmpty { outgoingAttachments[message.id] = sending }
         error = nil
@@ -290,7 +291,9 @@ final class SessionDetailModel: ObservableObject {
     private func deliver(_ message: OutgoingMessage, attachments sending: [MessageAttachment]) async {
         do {
             let result: FollowUpResult
-            if !sending.isEmpty {
+            if message.separate {
+                result = try await api.followUpSeparately(id, prompt: message.content, attachments: sending)
+            } else if !sending.isEmpty {
                 result = try await api.followUp(id, prompt: message.content, attachments: sending, now: message.now)
             } else if message.now {
                 result = try await api.sendNow(id, prompt: message.content)
@@ -1632,6 +1635,11 @@ struct SessionDetailView: View {
                             Task { await model.send(now: true) }
                         } label: {
                             Label("Send Now — ends the current turn", systemImage: "bolt.fill")
+                        }
+                        Button {
+                            Task { await model.send(separate: true) }
+                        } label: {
+                            Label("Queue as a Separate Message", systemImage: "text.append")
                         }
                     }
                 }

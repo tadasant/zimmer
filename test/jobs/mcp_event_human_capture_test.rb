@@ -374,7 +374,7 @@ class McpEventHumanCaptureTest < ActiveJob::TestCase
     tick
     session = Session.find(session.id)
     assert_equal %w[one two four], session.human_messages.chronological.map(&:content)
-    assert_equal "slack", session.enqueued_messages.order(:id).last.turn_source.surface
+    assert_equal %w[trigger slack], session.enqueued_messages.sole.message_parts.map { |part| part["source_context"]["surface"] }
     assert_not session.human_message_record.capture_complete?
   end
 

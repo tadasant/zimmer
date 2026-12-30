@@ -14,10 +14,11 @@
 // so the server gives them positions in the order the user wrote them. The
 // server answers a queued message with a stream that redraws the queue and the
 // new row's id in `X-Enqueued-Message-Id`; the placeholder leaves once that row
-// is on the page.
+// is on the page. The message usually joins the row already waiting, so what the
+// page waits for is this message's part of it (`X-Enqueued-Part-Id`), not the row.
 //
 // A Send Now clicked on a placeholder is remembered and carried out the moment
-// the id arrives. A message the server refuses, or that never reaches it, is not
+// the id arrives; it sends the whole row, with anything the message joined. A message the server refuses, or that never reaches it, is not
 // lost: when the composer is still empty the words go back into it (with a toast
 // saying so); otherwise — the user has started the next message, or the message
 // carried attachments the composer can no longer hold — the placeholder stays as
@@ -33,6 +34,7 @@ import { clearDraft, followUpDraftKey } from "lib/draft_storage"
 import { showAlert, showNotice } from "lib/toast"
 
 const ID_HEADER = "X-Enqueued-Message-Id"
+const PART_HEADER = "X-Enqueued-Part-Id"
 const STREAM_ACCEPT = "text/vnd.turbo-stream.html, text/html, application/xhtml+xml"
 
 // sessionId -> { chain: Promise, entries: Array<Entry> }
@@ -92,6 +94,7 @@ async function send(entry) {
 
   const body = await response.text().catch(() => "")
   const id = response.headers.get(ID_HEADER)
+  entry.partId = response.headers.get(PART_HEADER)
   if (!response.ok || !id) {
     // The server's own reason (an error above the composer) says more than a
     // status code; render it when it sent one.
@@ -158,7 +161,7 @@ async function sendNow(entry, id, createBody) {
 function settle(entry, id) {
   const deadline = Date.now() + 2000
   const check = () => {
-    if (document.getElementById(`enqueued_message_${id}`) || Date.now() >= deadline) {
+    if (document.getElementById(`enqueued_message_${id}_part_${entry.partId}`) || Date.now() >= deadline) {
       remove(entry)
     } else {
       setTimeout(check, 50)
