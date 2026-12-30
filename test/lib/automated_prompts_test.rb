@@ -256,4 +256,15 @@ class AutomatedPromptsTest < ActiveSupport::TestCase
       AutomatedPrompts.lost_clone_recovery(git_root: "https://example.com/r.git", branch: "main")
     )
   end
+
+  test "compaction_thrashing names both windows and quotes the interrupted prompt only when there is one" do
+    bare = AutomatedPrompts.compaction_thrashing(old_window: 200_000, new_window: 400_000)
+    quoted = AutomatedPrompts.compaction_thrashing(old_window: 200_000, new_window: 400_000, interrupted_prompt: "Audit it.")
+
+    assert_match(/from 200,000 to 400,000 tokens/, bare)
+    assert_no_match(/turn was answering/, bare)
+    assert quoted.start_with?(bare)
+    assert quoted.end_with?("It is not a new request:\n\nAudit it.")
+    assert_not AutomatedPrompts.nudge?(quoted)
+  end
 end

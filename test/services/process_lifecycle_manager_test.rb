@@ -3901,6 +3901,180 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
   end
 
   # ===========================================================================
+  # Compaction thrashing: raise the window and resume, or fail loudly at the top.
+  # ===========================================================================
+
+  COMPACTION_THRASHING_MESSAGE = "Autocompact is thrashing: the context refilled to the limit within 3 turns " \
+    "of the previous compact, 3 times in a row. A file being read or a tool output is likely too large for the context window."
+
+  # @param earlier_lines [Integer] entries before the error, so each one lands on its own line number
+  def setup_transcript_ending_with_compaction_thrashing(earlier_lines: 1)
+    transcript_dir = calculate_test_transcript_dir
+    @mock_file_system.mkdir_p(transcript_dir)
+    work = { type: "assistant", message: { content: [ { type: "text", text: "Reading files." } ] } }.to_json
+    error = api_error_json(COMPACTION_THRASHING_MESSAGE, error_type: "invalid_request")
+    @mock_file_system.write(File.join(transcript_dir, "#{@session.session_id}.jsonl"), ([ work ] * earlier_lines + [ error ]).join("\n") + "\n")
+  end
+
+  def spawned_manager
+    @mock_cli_adapter.execute_hook = ->(_opts) { { pid: 12345, stderr_log_path: "/tmp/stderr.log" } }
+    @mock_cli_adapter.resume_hook = ->(_opts) { { pid: 12346, stderr_log_path: "/tmp/stderr.log" } }
+    create_manager.tap do |manager|
+      manager.stubs(:sleep)
+      manager.spawn(prompt: "Hello", working_dir: "/tmp/test-clone")
+    end
+  end
+
+  def exit_turn(manager) = manager.handle_exit(MockProcessManager::MockStatus.new(1), working_dir: "/tmp/test-clone")
+
+  test "compaction thrashing raises the window, resumes the interrupted prompt, and logs nothing at ERROR" do
+    @session.merge_metadata!("active_follow_up_prompt" => "Audit every controller.")
+    setup_transcript_ending_with_compaction_thrashing
+    UnclassifiedFailureReporter.expects(:report).never
+    ErrorReporter.expects(:report_message).never
+    StructuredLogger.any_instance.expects(:error).never
+
+    decision = exit_turn(spawned_manager)
+
+    assert_equal :continue, decision.action
+    assert_equal 400_000, @session.reload.auto_compact_window
+    resumed = @mock_cli_adapter.resumed_sessions
+    assert_equal 1, resumed.length
+    assert_equal 400_000, resumed.last[:auto_compact_window]
+    assert_match(/from 200,000 to 400,000 tokens/, resumed.last[:prompt])
+    assert_match(/Audit every controller\./, resumed.last[:prompt])
+
+    @log_buffer.flush
+    entry = @session.logs.find_by("content LIKE ?", "%Raised the context window (200000 → 400000)%")
+    assert_equal "warning", entry&.level
+    assert_empty @session.logs.where(level: "error")
+  end
+
+  test "compaction thrashing recovery retries a write the database dropped, and raises the window once" do
+    setup_transcript_ending_with_compaction_thrashing
+    manager = spawned_manager
+    original = @session.method(:merge_metadata!)
+    failed = false
+    @session.define_singleton_method(:merge_metadata!) do |updates = {}, remove = []|
+      if updates.key?(ProcessLifecycleManager::COMPACTION_THRASHING_LINE_KEY) && !failed
+        failed = true
+        raise ActiveRecord::ConnectionFailed, "server closed the connection"
+      end
+      original.call(updates, remove)
+    end
+
+    assert_equal :continue, exit_turn(manager).action
+    assert failed
+    assert_equal 400_000, @session.reload.auto_compact_window
+  end
+
+  test "compaction thrashing on a first turn resumes with the session's own prompt" do
+    setup_transcript_ending_with_compaction_thrashing
+
+    exit_turn(spawned_manager)
+
+    assert_match(/Test prompt/, @mock_cli_adapter.resumed_sessions.last[:prompt])
+  end
+
+  test "compaction thrashing on a nudge does not quote the nudge back" do
+    @session.merge_metadata!("active_follow_up_prompt" => AutomatedPrompts::SYSTEM_RECOVERY)
+    setup_transcript_ending_with_compaction_thrashing
+
+    exit_turn(spawned_manager)
+
+    prompt = @mock_cli_adapter.resumed_sessions.last[:prompt]
+    assert_no_match(/turn was answering/, prompt)
+    assert_no_match(/interrupted by a system event/, prompt)
+  end
+
+  test "a session that keeps thrashing climbs to the maximum window, then fails at ERROR with the reason" do
+    manager = spawned_manager
+    windows = 3.times.map do |i|
+      setup_transcript_ending_with_compaction_thrashing(earlier_lines: i + 1)
+      assert_equal :continue, exit_turn(manager).action
+      @session.reload.auto_compact_window
+    end
+    assert_equal [ 400_000, 800_000, 1_000_000 ], windows
+
+    UnclassifiedFailureReporter.expects(:report).never
+    StructuredLogger.any_instance.expects(:error).once.with do |message, **|
+      message.include?("Compaction thrashing was not recovered") && message.include?("at its maximum (1000000 tokens)")
+    end
+    setup_transcript_ending_with_compaction_thrashing(earlier_lines: 4)
+    decision = exit_turn(manager)
+
+    assert_equal :failed, decision.action
+    assert_equal 3, @mock_cli_adapter.resumed_sessions.length, "nothing resumes at the maximum"
+    assert_match(/at its maximum \(1000000 tokens\)/, decision.error_message)
+    assert_equal "compaction_thrashing", AgentSessionJob.new.send(:failure_reason_for, decision.error_message)
+    @log_buffer.flush
+    assert_match(/at its maximum/, @session.logs.where(level: "error").last.content)
+  end
+
+  test "a resume that added nothing fails at ERROR instead of raising the window again" do
+    setup_transcript_ending_with_compaction_thrashing
+    manager = spawned_manager
+    assert_equal :continue, exit_turn(manager).action
+
+    StructuredLogger.any_instance.expects(:error).once.with { |message, **| message.include?("added nothing to the conversation") }
+    decision = exit_turn(manager)
+
+    assert_equal :failed, decision.action
+    assert_equal 400_000, @session.reload.auto_compact_window
+  end
+
+  test "a recovery whose resume cannot start fails at ERROR" do
+    setup_transcript_ending_with_compaction_thrashing
+    manager = spawned_manager
+    @mock_cli_adapter.resume_hook = ->(_opts) { raise "no process for you" }
+
+    StructuredLogger.any_instance.expects(:error).once.with("Compaction thrashing continuation failed", error: "no process for you")
+    decision = exit_turn(manager)
+
+    assert_equal :failed, decision.action
+    assert_match(/Failed to continue after compaction thrashing/, decision.error_message)
+  end
+
+  test "compaction thrashing leaves a session paused in the meantime alone" do
+    setup_transcript_ending_with_compaction_thrashing
+    manager = spawned_manager
+    Session.where(id: @session.id).update_all(status: Session.statuses[:needs_input])
+
+    assert_equal :aborted, exit_turn(manager).action
+    assert_equal 200_000, @session.reload.auto_compact_window
+    assert_empty @mock_cli_adapter.resumed_sessions
+  end
+
+  test "compaction thrashing in a status-summary fork is not resumed and does not raise its window" do
+    setup_transcript_ending_with_compaction_thrashing
+    manager = spawned_manager
+    make_fork
+
+    assert_equal :aborted, exit_turn(manager).action
+    assert_equal 200_000, @session.reload.auto_compact_window
+    assert_empty @mock_cli_adapter.resumed_sessions
+  end
+
+  test "a new turn's process starts with a window sized to its instruction files" do
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, ".git"))
+      File.write(File.join(dir, "CLAUDE.md"), "x" * 359_000)
+      @mock_cli_adapter.execute_hook = ->(_opts) { { pid: 12345, stderr_log_path: "/tmp/stderr.log" } }
+
+      create_manager.spawn(prompt: "Hello", working_dir: dir)
+
+      assert_equal 300_000, @mock_cli_adapter.executed_commands.last[:auto_compact_window]
+      assert_equal 300_000, @session.reload.auto_compact_window
+    end
+  end
+
+  test "a new turn's process for an ordinary session starts at 200K" do
+    spawned_manager
+
+    assert_equal 200_000, @mock_cli_adapter.executed_commands.last[:auto_compact_window]
+  end
+
+  # ===========================================================================
   # Invalid replayed tool name (#1603, production sessions 29929/29937/29941):
   # a known wording, failed deliberately, never retried, never paged.
   # ===========================================================================

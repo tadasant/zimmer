@@ -155,6 +155,22 @@ class WarmProcessPoolTest < ActiveSupport::TestCase
     end
   end
 
+  test "a build boots with the window its clone's instruction files need, and keeps the signature a session claims by" do
+    commit_upstream("CLAUDE.md" => "x" * 359_000)
+    AirPrepareService.stubs(:new).returns(stub(prepare!: nil, ensure_baseline_mcp_config!: nil, injected_mcp_servers: []))
+    template = WarmProcessPool.template_session.tap { |session| session.assign_attributes(git_root: @origin, branch: "main", subdirectory: nil) }
+    fake = method(:spawn_fake_cli)
+    window = nil
+    ClaudeCliAdapter.stubs(:new).returns(Struct.new(:zimmer_session_id) { define_method(:spawn_warm) { |**options| window = options[:auto_compact_window]; fake.call(options) } }.new)
+
+    entry = WarmProcessPool.build!(template)
+    @processes << entry
+
+    assert_equal 300_000, window
+    assert_equal WarmProcessPool.config_signature(template), entry.config_signature
+    assert_equal 200_000, entry.config_signature["auto_compact_window"]
+  end
+
   test "only router sessions are served" do
     assert WarmProcessPool.serves?(router_session)
     assert WarmProcessPool.serves?(router_session(root: "zimmer-router"))

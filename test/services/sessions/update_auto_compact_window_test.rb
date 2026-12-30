@@ -14,6 +14,23 @@ class Sessions::UpdateAutoCompactWindowTest < ActiveSupport::TestCase
       @session.logs.order(:created_at).last.content
   end
 
+  test "a session set back to the default by hand is not sized to its instruction files again" do
+    Sessions::UpdateAutoCompactWindow.call(session: @session, auto_compact_window: 200_000, actor: :web)
+
+    assert_equal "web", @session.reload.metadata[Sessions::SizeAutoCompactWindow::SET_BY_KEY]
+    assert_not Sessions::SizeAutoCompactWindow.applies_to?(@session)
+  end
+
+  test "confirming the default on a session already at it stops it being sized, with nothing logged" do
+    @session.update!(auto_compact_window: 200_000)
+
+    assert_no_difference -> { @session.logs.count } do
+      Sessions::UpdateAutoCompactWindow.call(session: @session, auto_compact_window: 200_000, actor: :mcp)
+    end
+    assert_equal 200_000, @session.reload.auto_compact_window
+    assert_not Sessions::SizeAutoCompactWindow.applies_to?(@session)
+  end
+
   test "accepts a string of digits and labels the MCP log row" do
     Sessions::UpdateAutoCompactWindow.call(session: @session, auto_compact_window: "250000", actor: :mcp)
 
@@ -22,7 +39,7 @@ class Sessions::UpdateAutoCompactWindowTest < ActiveSupport::TestCase
       @session.logs.order(:created_at).last.content
   end
 
-  test "the window the session already has is a no-op" do
+  test "the window the session already has logs nothing" do
     assert_no_difference -> { @session.logs.count } do
       Sessions::UpdateAutoCompactWindow.call(session: @session, auto_compact_window: 400_000, actor: :web)
     end

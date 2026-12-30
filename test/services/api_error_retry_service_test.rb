@@ -339,6 +339,14 @@ class ApiErrorRetryServiceTest < ActiveSupport::TestCase
     )
   end
 
+  test "compaction_thrashing? matches the wording whatever advice follows it" do
+    opening = "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row."
+    assert ApiErrorRetryService.compaction_thrashing?("#{opening} Instruction files such as CLAUDE.md take up more than half.")
+    assert ApiErrorRetryService.compaction_thrashing?("invalid_request: #{opening} A tool output is likely too large.")
+    assert_not ApiErrorRetryService.compaction_thrashing?("Prompt is too long")
+    assert_not ApiErrorRetryService.compaction_thrashing?(nil)
+  end
+
   test "safeguards_flagged? does not match ordinary API errors" do
     assert_not ApiErrorRetryService.safeguards_flagged?("500 Internal Server Error")
     assert_not ApiErrorRetryService.safeguards_flagged?("You've hit your session limit · resets 5:50pm (UTC)")

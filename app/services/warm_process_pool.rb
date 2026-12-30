@@ -492,7 +492,10 @@ module WarmProcessPool
         model: template.config&.dig("model"),
         stdout_path: stdout_path,
         env_file: env_file,
-        auto_compact_window: template.auto_compact_window,
+        # What Sessions::SizeAutoCompactWindow will record on the session that claims
+        # this process. The signature below keeps the template's own window, because
+        # that is what an unclaimed session still has.
+        auto_compact_window: sized_auto_compact_window(template, working_directory),
         template: template
       )
 
@@ -592,6 +595,12 @@ module WarmProcessPool
         outcome_window_hours: (OUTCOME_WINDOW / 1.hour).to_i,
         outcomes: outcome_counts
       }
+    end
+
+    def sized_auto_compact_window(template, working_directory)
+      return template.auto_compact_window unless Sessions::SizeAutoCompactWindow.applies_to?(template)
+
+      Sessions::SizeAutoCompactWindow.window_for(working_directory)
     end
 
     # Router session starts in OUTCOME_WINDOW by `warm_process` outcome:

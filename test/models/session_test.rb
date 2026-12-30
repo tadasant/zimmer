@@ -3668,6 +3668,16 @@ class SessionTest < ActiveSupport::TestCase
     assert_no_match(/\ASafeguards flagged\z/, summary)
   end
 
+  test "failure_summary says a larger window did not help for compaction_thrashing" do
+    session = Session.create!(
+      git_root: "https://github.com/test/repo.git", prompt: "Test", status: :failed,
+      metadata: { "failure_reason" => "compaction_thrashing" }
+    )
+
+    assert_match(/larger context window did not fix it/, session.failure_summary)
+    assert_match(/shorten its instruction files/, session.failure_summary)
+  end
+
   # #127: the variable names were already persisted by AgentSessionJob and had
   # zero readers, so the user saw "Air secret unresolvable" and nothing else.
   test "failure_summary names the missing secrets for air_secret_unresolvable" do

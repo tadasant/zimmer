@@ -225,6 +225,7 @@ class ProcessLifecycleManager
       @effort = effort
 
       renew_session_id_held_by_a_stub!(working_dir) unless resume
+      Sessions::SizeAutoCompactWindow.call(session: session, working_directory: working_dir)
 
       spawn_result = if resume
         @cli_adapter.resume(
@@ -532,7 +533,7 @@ class ProcessLifecycleManager
       # named, but not an unknown failure mode worth a page. Asked only of those
       # runtimes, so a Claude non-zero exit keeps the unclassified path below.
       if RecordedTurnError.supported?(session) && (terminal_error = unhandled_terminal_api_error(working_dir))
-        return handle_terminal_api_error(terminal_error)
+        return handle_terminal_api_error(terminal_error, working_dir)
       end
 
       # General failure case — the unclassified branch.
@@ -791,7 +792,7 @@ class ProcessLifecycleManager
     # with "Process exited successfully", leaving a human's message unanswered
     # and nothing in the logs to find it by.
     if (terminal_error = unhandled_terminal_api_error(working_dir))
-      return handle_terminal_api_error(terminal_error)
+      return handle_terminal_api_error(terminal_error, working_dir)
     end
 
     nil
@@ -1817,7 +1818,8 @@ class ProcessLifecycleManager
   # happen, and the human's prompt is sitting unanswered in the transcript. A
   # failed session says all three on the homepage and stays resumable, where
   # `needs_input` said the opposite of all three.
-  def handle_terminal_api_error(terminal)
+  def handle_terminal_api_error(terminal, working_dir)
+    return handle_compaction_thrashing(terminal, working_dir) if ApiErrorRetryService.compaction_thrashing?(terminal.text)
     return handle_safeguards_rejection(terminal) if ApiErrorRetryService.safeguards_flagged?(terminal.text)
     return handle_invalid_tool_name_rejection(terminal) if ApiErrorRetryService.invalid_tool_name?(terminal.text)
 
@@ -1938,6 +1940,109 @@ class ProcessLifecycleManager
 
     @mutex.synchronize { @state = :idle }
     ExitDecision.new(action: :failed, error_message: guidance + TranscriptRedactor.redact(terminal.text).truncate(300))
+  end
+
+  # The prefix every unrecovered compaction-thrashing failure's exit_status starts
+  # with. AgentSessionJob buckets on it (`compaction_thrashing`).
+  COMPACTION_THRASHING_PREFIX = "Claude Code kept refilling its context right after compacting"
+
+  # Session metadata key holding the transcript line of the last thrashing error a
+  # raised window answered. The same line ending the next process means the resume
+  # wrote nothing, and raising the window again would not change that.
+  COMPACTION_THRASHING_LINE_KEY = "compaction_thrashing_recovered_line"
+
+  # The smallest window a recovery resumes in.
+  COMPACTION_THRASHING_MIN_WINDOW = Session::DEFAULT_AUTO_COMPACT_WINDOW * 2
+
+  # A turn Claude Code ended because its context refilled within a few turns of a
+  # compaction, three times in a row
+  # (ApiErrorRetryService::COMPACTION_THRASHING_PATTERNS). The window is too small for
+  # what the session loads and reads, so give it a larger one and resume the turn.
+  #
+  # Each recovery at least doubles the window, up to Session::MAX_AUTO_COMPACT_WINDOW:
+  # from the default that is 400K, 800K, 1M. The window only goes up here, so that is
+  # also the bound, and no RetryBudget is needed. Doubling, rather than going straight
+  # to the maximum, keeps the cost of every later turn near what the session needs.
+  #
+  # A recovered turn logs below ERROR, because an ERROR record pages. A turn that
+  # cannot be recovered is a real failure and logs at ERROR.
+  def handle_compaction_thrashing(terminal, working_dir)
+    return refuse_summary_fork_continuation("compaction thrashing") if session.status_summary_fork?
+
+    # Reloads the session, so the window below is the current one, and a person's
+    # pause or archive wins.
+    unless wait_and_confirm_still_running
+      add_log("Session status changed while handling compaction thrashing, aborting resume", level: "info")
+      @mutex.synchronize { @state = :idle }
+      return ExitDecision.new(action: :aborted)
+    end
+
+    old_window = session.auto_compact_window
+    if old_window >= Session::MAX_AUTO_COMPACT_WINDOW
+      return fail_compaction_thrashing(terminal,
+        "with the context window at its maximum (#{old_window} tokens). Shorten the instruction files, attach " \
+        "fewer MCP servers and skills, or split the work into smaller sessions")
+    end
+    if terminal.line == session.metadata&.dig(COMPACTION_THRASHING_LINE_KEY)
+      return fail_compaction_thrashing(terminal,
+        "and resuming with a larger context window (#{old_window} tokens) added nothing to the conversation. " \
+        "Restart the session to try again")
+    end
+
+    new_window = nil
+    with_db_retry do
+      # An attempt that failed leaves its window on the record, and with_lock refuses
+      # a record with unsaved changes.
+      session.restore_attributes([ "auto_compact_window" ])
+      session.with_lock do
+        # Read again under the lock: a person may have just set it.
+        old_window = session.auto_compact_window
+        new_window = [ [ old_window * 2, COMPACTION_THRASHING_MIN_WINDOW ].max, Session::MAX_AUTO_COMPACT_WINDOW ].min
+        session.update!(auto_compact_window: new_window)
+        session.merge_metadata!(
+          COMPACTION_THRASHING_LINE_KEY => terminal.line,
+          Sessions::SizeAutoCompactWindow::SET_BY_KEY => "compaction_thrashing"
+        )
+      end
+    end
+    add_log(
+      "The turn stopped because its context kept refilling right after each compaction. Raised the context " \
+        "window (#{old_window} → #{new_window}) and resuming the turn. The runtime said: #{terminal.text}",
+      level: "warning"
+    )
+    @log_buffer&.flush
+    @logger.warn("Recovering from compaction thrashing with a larger window", old_window: old_window, new_window: new_window)
+
+    spawn_continuation(
+      working_dir: working_dir,
+      prompt: compaction_thrashing_prompt(old_window, new_window),
+      reason: "compaction thrashing"
+    )
+  end
+
+  # The interrupted prompt goes back with the resume: the compactions before the
+  # failure may have summarized it away. A nudge names no task, so it is left out.
+  def compaction_thrashing_prompt(old_window, new_window)
+    interrupted = TurnSource.strip(recovery_prompt)
+    interrupted = nil if AutomatedPrompts.nudge?(interrupted)
+    TurnSource.finalize(
+      AutomatedPrompts.compaction_thrashing(old_window: old_window, new_window: new_window, interrupted_prompt: interrupted)
+    )
+  end
+
+  # @param detail [String] what made it unrecoverable and what to do, completing
+  #   COMPACTION_THRASHING_PREFIX's sentence
+  def fail_compaction_thrashing(terminal, detail)
+    reason = "#{COMPACTION_THRASHING_PREFIX}, #{detail}. The runtime said: "
+    add_log(reason + terminal.text, level: "error")
+    @log_buffer&.flush
+    @logger.error("Compaction thrashing was not recovered: #{COMPACTION_THRASHING_PREFIX}, #{detail}",
+      auto_compact_window: session.auto_compact_window, runtime_output: TranscriptRedactor.redact(terminal.text))
+
+    remember_terminal_api_error_line(terminal.line)
+
+    @mutex.synchronize { @state = :idle }
+    ExitDecision.new(action: :failed, error_message: reason + TranscriptRedactor.redact(terminal.text).truncate(300))
   end
 
   def report_terminal_api_error(error_text)

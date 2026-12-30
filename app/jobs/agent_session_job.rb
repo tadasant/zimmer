@@ -3317,13 +3317,17 @@ class AgentSessionJob < ApplicationJob
       "no new process was spawned",
       level: "info"
     )
-    lifecycle_manager.adopt(
+    adopted = lifecycle_manager.adopt(
       pid: entry.pid,
       stderr_log_path: entry.stderr_log_path,
       append_system_prompt: append_system_prompt,
       model: session.config&.dig("model"),
       effort: session.effort_override
     )
+    # The process was booted with the window its clone's instruction files need
+    # (WarmProcessPool.build!). This records the same window on the session.
+    Sessions::SizeAutoCompactWindow.call(session: session, working_directory: working_directory)
+    adopted
   rescue StandardError => e
     raise if entry&.delivered?
 
@@ -5207,6 +5211,10 @@ class AgentSessionJob < ApplicationJob
       # ProcessLifecycleManager#handle_invalid_tool_name_rejection: the API refused
       # a tool name the transcript replays, so a resume cannot clear it (#1603).
       "invalid_tool_name"
+    when /\A#{Regexp.escape(ProcessLifecycleManager::COMPACTION_THRASHING_PREFIX)}/i
+      # ProcessLifecycleManager#handle_compaction_thrashing: raising the context
+      # window did not stop the context refilling, or there was no room to raise it.
+      "compaction_thrashing"
     when /Clone directory no longer exists/i
       # Benign terminal case: the clone was GC'd after the session was torn down,
       # so a continuation re-spawn is impossible (not a system fault).

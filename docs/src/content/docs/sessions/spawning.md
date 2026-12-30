@@ -1584,10 +1584,35 @@ compaction itself. At 200K that is around 167K. What a session starts with (syst
 tool schemas) comes out of the same budget and comes back after every compaction, so one that starts
 at 99K has about 68K to work in.
 
-If that is too little, the session compacts over and over. Claude Code gives up when the context
-refills within three turns of a compaction three times in a row. Raise the window for that session:
-the *Context window* editor on its page, `change_auto_compact_window` over MCP, or
-`auto_compact_window` when creating it. A change applies from the next turn or restart.
+If that is too little, the session compacts over and over. Claude Code ends the turn with
+"Autocompact is thrashing" when the context refills within three turns of a compaction three times
+in a row. Zimmer does two things about it.
+
+**It sizes the window to the instruction files.** Before each new turn's process starts,
+`Sessions::SizeAutoCompactWindow` measures the instruction files Claude Code will load from the
+clone (`ClaudeInstructionFiles`: `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, unscoped
+`.claude/rules`, and what they import, from the working directory up to the repository root), at
+four bytes a token. Up to 25,000 tokens fit the default. Past that, the window grows by what they
+take over it, rounded up to the next 50,000:
+
+| Instruction files | Window |
+| --- | --- |
+| up to 100 KB | 200,000 |
+| 165 KB | 250,000 |
+| 359 KB | 300,000 |
+
+The timeline says when it raises one. It changes only a window that is still exactly 200,000 and
+that nothing has set before, and `metadata["auto_compact_window_set_by"]` records what did:
+`instruction_files`, `compaction_thrashing`, or the surface a person or agent used. So a session put
+back to 200,000 by hand stays there. A 200,000 passed when the session is created is the exception:
+it looks the same as the default, so it is sized too.
+
+**It recovers a turn that thrashes anyway**, by raising the window and resuming the turn. See
+[Compaction thrashing](/auth/harness/#compaction-thrashing-raises-the-window-and-resumes).
+
+To set a window yourself, use the *Context window* editor on the session's page,
+`change_auto_compact_window` over MCP, or `auto_compact_window` when creating the session. A change
+applies from the next turn or restart.
 
 A fork takes its source's window, since it resumes the same conversation. Codex and Pi manage their
 own compaction and ignore the value.
@@ -1864,6 +1889,9 @@ door, and fails any turn whose last conversational entry is an API error. One wo
 deliberately rather than as an unknown: Anthropic's safeguards refusing the request, which is
 never retried and never paged — see
 [A safeguards rejection fails on purpose](/auth/harness/#a-safeguards-rejection-fails-on-purpose-and-does-not-page).
+One it does not fail at first: compaction thrashing, which it answers with a larger context window
+and a resume — see
+[Compaction thrashing](/auth/harness/#compaction-thrashing-raises-the-window-and-resumes).
 
 **Two doors onto the same ladder.** The monitoring loop notices a dead agent process two ways.
 Normally `wait_nonblock` reaps a status and everything above follows from it. When something else
@@ -2244,6 +2272,10 @@ of those is declared, once:
 | `RetryBudget::SILENT_RECOVERY` | `silent_recovery_count` | 3 | `last_silent_recovery_at` | `Sessions::SilentRecoveryGuard`, from `SessionRecoveryService` and `SessionContinuation` |
 | `RetryBudget::LOST_CLONE` | `lost_clone_recovery_count` | 2 | `last_lost_clone_recovery_at` | `Sessions::RecoverLostClone` |
 | `RetryBudget::DATABASE_OUTAGE` | `database_outage_recovery_count` | 3 | `last_database_outage_recovery_at` | `Sessions::ResumeAfterDatabaseOutage`, from `CleanupOrphanedSessionsJob` |
+
+Compaction-thrashing recovery is bounded too, without a budget here: it only raises the context
+window, so it ends at the maximum. See
+[Compaction thrashing](/auth/harness/#compaction-thrashing-raises-the-window-and-resumes).
 
 None of this retrying is visible in Slack by itself. A session a Slack trigger spawned that has
 hit API errors and not reached the model gets :hourglass_flowing_sand: on its source message after

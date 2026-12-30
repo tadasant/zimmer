@@ -9820,6 +9820,18 @@ it — no row is current yet on a fresh deployment, or the current row's stored 
 `/health` Agent Authentication card reports, so the two surfaces agree; `/inference` is the page
 that shows the whole pool.
 
+## The auto-compact window is sized from instruction files only
+
+[Sizing the window](/sessions/spawning/#the-auto-compact-window) counts the instruction files in the
+clone at four bytes a token. It does not count MCP tool schemas, skill descriptions or Zimmer's own
+system prompt, and it cannot know how much a turn will read. A session heavy in those starts at
+200,000 and is caught by
+[thrash recovery](/auth/harness/#compaction-thrashing-raises-the-window-and-resumes) instead, after
+the turn has already compacted three times.
+
+Neither helps on a model whose own context is smaller than the window. A session that thrashes there
+is resumed with larger windows that change nothing, and then fails.
+
 ## An empty-turn restart is bounded per incident, not per lifetime
 
 `RetryBudget::EMPTY_TURN` bounds the two vantage points that restart a turn the runtime ended

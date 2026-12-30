@@ -1280,6 +1280,29 @@ to disk repairs marker-bearing tool names
 ([Writing a transcript back to disk](/sessions/transcripts/#writing-a-transcript-back-to-disk)).
 If failures keep arriving in the `invalid_tool_name` bucket, the cause is a new one.
 
+### Compaction thrashing raises the window and resumes
+
+Claude Code ends a turn, with exit 1, when its context refills right after compacting, three times in
+a row:
+
+```text
+Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.
+```
+
+The [auto-compact window](/sessions/spawning/#the-auto-compact-window) is too small for what the
+session loads and reads. `ApiErrorRetryService::COMPACTION_THRASHING_PATTERNS` recognises the
+wording, and `ProcessLifecycleManager#handle_compaction_thrashing` doubles the session's window (to
+400,000 at least), records it on the timeline, and resumes the conversation. The resume carries the
+prompt the turn was answering, because a compaction may have dropped it.
+
+From the default that is 400,000, then 800,000, then 1,000,000. The window only goes up, so three
+recoveries is the most a session gets. It then fails, under `failure_reason: compaction_thrashing`,
+with the reason in `exit_status` and on the timeline. It fails sooner if the resume added nothing to
+the conversation, since a larger window would not change that.
+
+A recovered turn logs a warning. One that is not recovered logs at ERROR, which
+[pages](/operate/observability/#a-failure-the-code-recovered-from-is-logged-at-warn-not-error).
+
 ### The recovery decision tree
 
 Everything below runs under a pool-wide advisory lock (`ClaudeAccount.with_pool_lock`, namespace
