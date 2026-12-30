@@ -463,25 +463,27 @@ recorder=$!
 touch "$artifacts/.started"
 
 # What Zimmer and CarPlay's host are doing while a tap in the drill goes unanswered, which neither
-# one's log says: three one-second samples of each, a few seconds apart, in `carplay-samples`. The
-# drill asks for them (`askForSamples`). A runner may need root to sample a simulator's processes.
+# one's log says: a one-second sample of each, in `carplay-samples`. The drill asks for them
+# (`askForSamples`). `sample` writes its report one to four minutes later on a loaded CI Mac, so
+# there is one of each per stall, and the run waits for them at its end. A runner may need root to
+# sample a simulator's processes.
 if [ -n "$carplay" ]; then
   rm -rf "$artifacts/carplay-stalled" "$artifacts/carplay-samples"
   (
     while :; do
       if [ -e "$artifacts/carplay-stalled" ]; then
         mkdir -p "$artifacts/carplay-samples"
-        for _ in 1 2 3; do
-          for name in Zimmer CarPlayTemplateUIHost; do
-            pid="$(pgrep -x "$name" | head -1)" || true
-            [ -n "$pid" ] || continue
-            kept="$artifacts/carplay-samples/$(date -u +%H%M%S)-$name.txt"
+        for name in Zimmer CarPlayTemplateUIHost; do
+          pid="$(pgrep -x "$name" | head -1)" || true
+          [ -n "$pid" ] || continue
+          kept="$artifacts/carplay-samples/$(date -u +%H%M%S)-$name.txt"
+          {
             sudo -n sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 \
               || sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 || true
             sudo -n chmod a+r "$kept" 2>/dev/null || true
-          done
-          /bin/sleep 5
+          } &
         done
+        wait
         # After the samples, so a second tap unanswered meanwhile is covered by these.
         rm -f "$artifacts/carplay-stalled"
       fi
@@ -730,6 +732,11 @@ rm -f "$artifacts/.started"
 # the host dropped the tap before Zimmer heard it. `carplay-drill-record.txt` in the artifacts is
 # the app's side alone, untimed, which the drill reads as it goes (`CarPlayDrillRecord`).
 if [ -n "$carplay" ]; then
+  # The samples of a stalled drill, up to five minutes from here.
+  for _ in $(seq 300); do
+    [ -e "$artifacts/carplay-stalled" ] || break
+    /bin/sleep 1
+  done
   xcrun simctl spawn "$udid" log show --last 30m --info --predicate 'subsystem == "com.tadasant.zimmer"' \
     >"$artifacts/app-log.txt" 2>/dev/null || true
   xcrun simctl spawn "$udid" log show --last 30m --info --predicate \
