@@ -93,7 +93,7 @@ jobs:
     steps:
       # workflow_run checks out the default branch, never the failed run's code, so this
       # executes only what is already on main.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'dynamic'
         with:
           sparse-checkout: .github/scripts
