@@ -30,7 +30,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -84,7 +84,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -97,7 +97,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -143,7 +143,7 @@ jobs:
       SHARD_TOTAL: ${{ strategy.job-total }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Start Postgres and Redis
         run: .github/scripts/start-test-services.sh postgres redis
       - uses: ruby/setup-ruby@v1
@@ -201,7 +201,7 @@ jobs:
       SHARD_TOTAL: ${{ strategy.job-total }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Start Postgres and Redis
         run: .github/scripts/start-test-services.sh postgres redis
       - uses: ruby/setup-ruby@v1
@@ -272,7 +272,7 @@ jobs:
       DATABASE_PASSWORD: postgres
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The script fails rather than write an empty DATABASE_PORT. That matters most here:
       # config/database.yml would then default to 5432, and this is the only job in the file
       # that runs an unconditional `db:drop`, against whatever answers there.
@@ -297,7 +297,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -327,7 +327,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Pull the audit's base image
         run: .github/scripts/pull-official-image.sh busybox:stable
       - name: Assert the docs site is absent from the image build context
@@ -346,7 +346,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Pull the audit's base image
         run: .github/scripts/pull-official-image.sh busybox:stable
       - name: Assert the extension tree is present in the image build context
@@ -367,7 +367,7 @@ jobs:
     outputs:
       image: ${{ steps.filter.outputs.image }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Look for changes to what the images are built from
         id: filter
         env:
@@ -397,7 +397,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Free disk space for the image build
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
@@ -416,7 +416,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -430,7 +430,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Detect a hung filesystem without piling up probes
         run: |
           sudo modprobe fuse || true
@@ -442,7 +442,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Restart a frozen web process and keep its stacks
         run: |
           command -v gdb >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
@@ -484,7 +484,7 @@ jobs:
     env:
       SHELLCHECK_VERSION: "0.10.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install shellcheck
         run: |
           set -euo pipefail
@@ -662,7 +662,7 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Report the toolchain
         # Which Xcode a hosted runner ships changes without notice, and a Swift-version
@@ -727,7 +727,7 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Report the toolchain
         run: |
@@ -801,7 +801,7 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Drive Zimmer in the Simulator's CarPlay window
         run: |
@@ -829,7 +829,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The pinned toolchain from ios/bin/install-swift-toolchain, not whatever Swift the
       # hosted image happens to ship: the image updates its tools without notice. About
       # 1 GB, so it is kept in the Actions cache, keyed on the script that pins it.
