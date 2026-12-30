@@ -36,7 +36,9 @@ class LowerDefaultAutoCompactWindows < PostDeployTask
   end
 
   def up
-    sweep(self.class.candidates.select(:id), batch_size: 500) do |batch|
+    # Small batches: each one reads every log row of its sessions, and the time
+    # budget is only checked between batches.
+    sweep(self.class.candidates.select(:id), batch_size: 100) do |batch|
       ids = batch.map(&:id)
       raised = Log.where(session_id: ids).where("content LIKE ?", RAISED_LOG_PATTERN).distinct.pluck(:session_id)
       # Through `candidates` again, so a window changed since the batch was read is left alone.

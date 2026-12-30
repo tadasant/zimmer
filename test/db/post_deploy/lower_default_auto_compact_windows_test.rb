@@ -29,6 +29,8 @@ class LowerDefaultAutoCompactWindowsTest < ActiveSupport::TestCase
   test "keeps a 1M window somebody chose" do
     raised = a_session(200_000)
     Sessions::UpdateAutoCompactWindow.call(session: raised, auto_compact_window: 1_000_000, actor: :mcp)
+    raised_on_web = a_session(200_000)
+    Sessions::UpdateAutoCompactWindow.call(session: raised_on_web, auto_compact_window: 1_000_000, actor: :web)
     before_the_default = a_session(1_000_000, created_at: Time.utc(2026, 6, 1))
     # Set to something else at some point, but not to 1M.
     mentions_another = a_session(1_000_000)
@@ -37,9 +39,10 @@ class LowerDefaultAutoCompactWindowsTest < ActiveSupport::TestCase
     run, = run_task
 
     assert_equal 1_000_000, raised.reload.auto_compact_window
+    assert_equal 1_000_000, raised_on_web.reload.auto_compact_window
     assert_equal 1_000_000, before_the_default.reload.auto_compact_window
     assert_equal 200_000, mentions_another.reload.auto_compact_window
-    assert_equal 1, run.stats["kept_as_chosen"]
+    assert_equal 2, run.stats["kept_as_chosen"]
   end
 
   private
