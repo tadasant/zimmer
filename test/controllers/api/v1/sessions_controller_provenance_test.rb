@@ -184,6 +184,19 @@ class Api::V1::SessionsControllerProvenanceTest < ActionDispatch::IntegrationTes
     assert_equal "2026-08-02T04:05:06Z", entry["occurred_at"]
   end
 
+  test "show says whether the DM a Slack reply answers had been edited, and nothing on any other message" do
+    add_message(@session, content: "Refactor the billing service", at: Time.utc(2026, 8, 2, 4, 5, 6))
+    [ "edited", nil ].each_with_index do |state, i|
+      @session.human_messages.create!(author: "tadasant", channel: HumanMessage::SLACK, content: "yes", occurred_at: Time.utc(2026, 8, 2, 5, i),
+        provenance: { "entry_point" => "slack.operator_dm_reply", "replying_to" => "May I?", "replying_to_edit_state" => state }.compact)
+    end
+
+    get "/api/v1/sessions/#{@session.id}", headers: @headers
+
+    entries = JSON.parse(response.body)["human_messages"].sort_by { |entry| entry["occurred_at"] }
+    assert_equal [ nil, "edited", "unknown" ], entries.map { |entry| entry.fetch("replying_to_edit_state") }
+  end
+
   test "show marks a message said elsewhere and names its session" do
     router = spawn_session(title: "Route it", agent_root: "zimmer-router")
     worker = spawn_session(parent: router)

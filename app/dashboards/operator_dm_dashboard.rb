@@ -9,6 +9,7 @@ class OperatorDmDashboard < Administrate::BaseDashboard
     status: Field::String,
     error: Field::String,
     slack_messages: Field::String.with_options(searchable: false),
+    slack_message_digests: Field::String.with_options(searchable: false),
     attempted_at: Field::DateTime,
     sent_at: Field::DateTime,
     created_at: Field::DateTime,

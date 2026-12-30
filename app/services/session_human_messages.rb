@@ -46,6 +46,7 @@ class SessionHumanMessages
     def entry_point = message.entry_point
     def relayed_message = message.relayed_message
     def replying_to = message.replying_to
+    def replying_to_edit_state = message.replying_to_edit_state
     def slack_permalink = message.slack_permalink
     def slack_message_ts = message.slack_message_ts
     def slack_thread_ts = message.slack_thread_ts

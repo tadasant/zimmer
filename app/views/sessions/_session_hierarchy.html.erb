@@ -338,10 +338,15 @@
                     <p class="text-xs text-gray-500 break-words">Yes to merging <%= entry.confirmed_pr_url %>, the PR the conversation had open.</p>
                   <% end %>
                 </div>
-              <% elsif entry.replying_to.present? %>
+              <% elsif entry.replying_to_edit_state || entry.replying_to.present? %>
+                <% if entry.replying_to_edit_state %>
+                  <p class="mt-1.5 text-xs text-gray-500" data-operator-dm-edit-state="<%= entry.replying_to_edit_state %>"><%= OperatorDmEditCheck.statement(entry.replying_to_edit_state) %></p>
+                <% end %>
                 <div class="mt-1.5 border-l-2 border-gray-200 pl-3" data-live-mode-replying-to>
-                  <p class="text-xs text-gray-500"><%= entry.channel == HumanMessage::SLACK ? "Answering a session's Slack DM:" : "Answering the Live Mode assistant:" %></p>
-                  <p class="mt-0.5 text-sm text-gray-600 whitespace-pre-wrap break-words"><%= entry.replying_to %></p>
+                  <p class="text-xs text-gray-500"><%= entry.replying_to_edit_state ? "Answering a session's Slack DM#{entry.replying_to.present? ? ':' : ', whose text Zimmer has no record of.'}" : "Answering the Live Mode assistant:" %></p>
+                  <% if entry.replying_to.present? %>
+                    <p class="mt-0.5 text-sm text-gray-600 whitespace-pre-wrap break-words"><%= entry.replying_to %></p>
+                  <% end %>
                 </div>
               <% end %>
               <% if entry.relayed_message.present? %>

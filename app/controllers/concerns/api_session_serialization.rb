@@ -237,6 +237,7 @@ module ApiSessionSerialization
         content: entry.content,
         relayed_message: entry.relayed_message,
         replying_to: entry.replying_to,
+        replying_to_edit_state: entry.replying_to_edit_state,
         slack_permalink: entry.slack_permalink,
         confirmed_pr_url: entry.confirmed_pr_url,
         read_back: entry.read_back,

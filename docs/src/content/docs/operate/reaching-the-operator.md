@@ -74,6 +74,21 @@ session's next message, and adds a ✅ to the reply. No router starts for it.
 The entry carries the operator's name, the channel, the time they wrote it, a link to the reply, its
 `ts`, the thread's `ts`, and the text of the DM it answers. Its entry point is `slack.operator_dm_reply`.
 
+Zimmer reads that text from Slack when the reply arrives, so the entry also says whether the DM had
+been edited by then (`OperatorDmEditCheck`). `get_session_provenance`, the session page and the message
+the session receives all say one of three things:
+
+- **It had not been edited.** The message matches a digest Zimmer took of it when Slack accepted the
+  post, text and blocks included, and Slack has not marked it as edited.
+- **It had been edited.** Slack marks it as edited, or it does not match the digest.
+- **Zimmer could not tell.** Slack did not return the DM, it was deleted, or Zimmer has no digest of it,
+  as for every DM sent and reply recorded before this check existed.
+
+The reply is delivered in all three cases. The check runs when Zimmer handles the reply, so an edit
+made just after the operator wrote it also reads as edited. An edit that was undone before the reply is
+seen only if Slack marked it. These DMs go out without link previews, because Slack adds previews
+after the post and they would look like edits.
+
 Zimmer takes the author and the words from Slack, read back with its own token, and never from the
 event that announced the reply or from an agent. The author must be the operator. All of these are
 routed like any other DM instead, and are never delivered as an answer:
@@ -105,7 +120,7 @@ user ID on that row. Set it at `/supervisor/users`. Zimmer sends with `SLACK_BOT
 needs the `im:write` and `chat:write` scopes.
 
 Settings → Notifications says whether a DM can be sent, and how the last one went. Every attempt is a
-row at `/supervisor/operator_dms`, without the message text.
+row at `/supervisor/operator_dms`, with a digest of the message but not its text.
 
 A DM that does not go out logs an ERROR, which pages. That happens at most once every six hours
 while DMs keep failing, with a WARN for each one in between.

@@ -24,7 +24,8 @@ class OperatorDmReplyDelivery
 
   QUESTION_LIMIT = 1_000
 
-  Answer = Data.define(:dm, :message, :question)
+  # `edit_state` is OperatorDmEditCheck's, of the DM `question` is the text of.
+  Answer = Data.define(:dm, :message, :question, :edit_state)
 
   class << self
     # The delivery +message+ calls for, or nil. May ask Slack for the question's text, so call it
@@ -42,7 +43,11 @@ class OperatorDmReplyDelivery
       return nil if dm.nil?
       return nil unless dm.session&.accepts_follow_up?
 
-      Answer.new(dm: dm, message: message, question: question_text(message))
+      asked = asked_message(message)
+      Answer.new(
+        dm: dm, message: message, question: asked&.text.to_s.strip.truncate(QUESTION_LIMIT).presence,
+        edit_state: OperatorDmEditCheck.call(dm.digest_of(message.channel_id, message.thread_ts), asked)
+      )
     end
 
     # Record the reply on the asking session and queue it there, all or nothing. Call it inside the
@@ -127,16 +132,17 @@ class OperatorDmReplyDelivery
           "slack_message_ts" => message.ts,
           "slack_thread_ts" => message.thread_ts,
           "operator_dm_id" => answer.dm.id,
-          "replying_to" => answer.question
+          "replying_to" => answer.question,
+          "replying_to_edit_state" => answer.edit_state
         }
       )
     end
 
     # The DM being answered, as Slack has it. Best-effort: OperatorDm keeps no text, and the reply
     # counts without it.
-    def question_text(message)
-      SlackService.get_message(message.channel_id, message.thread_ts)&.text.to_s.strip.truncate(QUESTION_LIMIT).presence
-    rescue SlackService::SlackError => e
+    def asked_message(message)
+      SlackService.get_message(message.channel_id, message.thread_ts)
+    rescue StandardError => e
       Rails.logger.warn "[OperatorDmReply] Could not read the DM #{message.channel_id}/#{message.thread_ts}: #{e.class}: #{e.message}"
       nil
     end
@@ -152,6 +158,7 @@ class OperatorDmReplyDelivery
         another session on your behalf. Slack confirmed they wrote it, and it is on your human-message
         record as a `here` entry (`get_session_provenance`). Read the DM before you act on a short answer.
         No other session was given this reply, so acting on it is yours. Where it is: #{where}.
+        #{OperatorDmEditCheck.statement(answer.edit_state)}
 
         #{question}What they wrote:
         #{SlackFastRoute::Delivery.fence('message', message.text)}
