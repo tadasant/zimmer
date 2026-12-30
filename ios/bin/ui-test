@@ -465,26 +465,27 @@ touch "$artifacts/.started"
 # What Zimmer and CarPlay's host are doing while a tap in the drill goes unanswered, which neither
 # one's log says: a one-second sample of each, in `carplay-samples`. The drill asks for them
 # (`askForSamples`). `sample` writes its report one to four minutes later on a loaded CI Mac, so
-# there is one of each per stall, and the run waits for them at its end. A runner may need root to
-# sample a simulator's processes.
+# each stall gets its own without waiting for the last one's, and the run waits for them at its end.
+# A runner may need root to sample a simulator's processes.
 if [ -n "$carplay" ]; then
-  rm -rf "$artifacts/carplay-stalled" "$artifacts/carplay-samples"
+  rm -rf "$artifacts/carplay-stalled" "$artifacts/carplay-samples" "$artifacts"/.sampling-*
   (
     while :; do
       if [ -e "$artifacts/carplay-stalled" ]; then
         mkdir -p "$artifacts/carplay-samples"
+        at="$(date -u +%H%M%S)"
         for name in Zimmer CarPlayTemplateUIHost; do
           pid="$(pgrep -x "$name" | head -1)" || true
           [ -n "$pid" ] || continue
-          kept="$artifacts/carplay-samples/$(date -u +%H%M%S)-$name.txt"
+          kept="$artifacts/carplay-samples/$at-$name.txt"
+          touch "$artifacts/.sampling-$at-$name"
           {
             sudo -n sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 \
               || sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 || true
             sudo -n chmod a+r "$kept" 2>/dev/null || true
+            rm -f "$artifacts/.sampling-$at-$name"
           } &
         done
-        wait
-        # After the samples, so a second tap unanswered meanwhile is covered by these.
         rm -f "$artifacts/carplay-stalled"
       fi
       /bin/sleep 0.5
@@ -734,7 +735,8 @@ rm -f "$artifacts/.started"
 if [ -n "$carplay" ]; then
   # The samples of a stalled drill, up to five minutes from here.
   for _ in $(seq 300); do
-    [ -e "$artifacts/carplay-stalled" ] || break
+    kill -0 "$sampler" 2>/dev/null || break
+    [ -e "$artifacts/carplay-stalled" ] || compgen -G "$artifacts/.sampling-*" >/dev/null || break
     /bin/sleep 1
   done
   xcrun simctl spawn "$udid" log show --last 30m --info --predicate 'subsystem == "com.tadasant.zimmer"' \

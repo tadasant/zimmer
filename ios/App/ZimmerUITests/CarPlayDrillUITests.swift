@@ -548,8 +548,8 @@ final class CarPlayDrillUITests: XCTestCase {
     }
 
     /// Has `ios/bin/ui-test` sample Zimmer and CarPlay's host, for what each is doing while a tap goes
-    /// unanswered, and leaves Zimmer alone for the first of them: a question from the drill could be
-    /// what wakes it.
+    /// unanswered, and leaves Zimmer alone for 2 seconds so that they can start: a question from the
+    /// drill could be what wakes it.
     private func askForSamples() {
         try? Data().write(to: zimmerRecord.deletingLastPathComponent().appendingPathComponent("carplay-stalled"))
         Thread.sleep(forTimeInterval: 2)
