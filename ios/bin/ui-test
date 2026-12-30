@@ -513,6 +513,8 @@ status=0
 test_allowance=480
 # The drill is one ordered test that spends a minute and a half reaching the car before it starts.
 if [ -n "$carplay" ]; then test_allowance=600; fi
+# Kept in a file as well, for the crash check below. `tee` hangs off a process substitution and not
+# a pipe, so a helper xcodebuild leaves holding the output cannot keep this script waiting.
 xcodebuild test-without-building \
   -project App/Zimmer.xcodeproj \
   -scheme ZimmerUITests \
@@ -524,7 +526,7 @@ xcodebuild test-without-building \
   -resultBundlePath "$artifacts/ZimmerUITests.xcresult" \
   -test-timeouts-enabled YES \
   -maximum-test-execution-time-allowance "$test_allowance" \
-  "${signing[@]}" || status=$?
+  "${signing[@]}" > >(tee "$artifacts/.xcodebuild.log") || status=$?
 report_load
 
 # The drill's photographs of the CarPlay window as plain files, beside the result bundle, so
@@ -696,14 +698,17 @@ fi
 # the crashed thread's frames are printed here, so a test that failed because the app died
 # says where it died rather than only which assertion stopped waiting.
 mkdir -p "$artifacts/crashes"
+# `rerun-unacquired-jobs.sh` reads this title: a job that failed on `main` with a crash in it
+# pages rather than being re-run.
+mark_crash() {
+  [ -z "${GITHUB_ACTIONS:-}" ] || printf '::error title=The app crashed::%s\n' "$1"
+}
 find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 2 -name 'Zimmer-*.ips' -newer "$artifacts/.started" \
   -exec cp {} "$artifacts/crashes/" \; 2>/dev/null || true
 for report in "$artifacts"/crashes/*.ips; do
   [ -e "$report" ] || continue
   printf '\n\033[1;31m==> the app crashed: %s\033[0m\n' "$(basename "$report")"
-  # `rerun-unacquired-jobs.sh` reads this title: a job that failed on `main` with a crash in it
-  # pages rather than being re-run.
-  [ -z "${GITHUB_ACTIONS:-}" ] || printf '::error title=The app crashed::%s\n' "$(basename "$report")"
+  mark_crash "$(basename "$report")"
   python3 - "$report" <<'PY' 2>&1 || sed -n '1,80p' "$report"
 import json, sys
 text = open(sys.argv[1]).read()
@@ -723,7 +728,14 @@ for thread in body.get("threads", []):
         print(f"  {image:<28} {where}")
 PY
 done
-rm -f "$artifacts/.started"
+# macOS does not write a report for every crash: run 52765782217's app ended in a `fatalError` and
+# left none. XCTest notices the app going, and says so in a line of its own, but not every time
+# either (run 46912769363 has two reports and no such line), so each is looked for.
+if grep -qF "unexpected termination of $BUNDLE_ID" "$artifacts/.xcodebuild.log" 2>/dev/null; then
+  printf '\n\033[1;31m==> XCTest saw the app end unexpectedly\033[0m\n'
+  mark_crash "XCTest saw the app end unexpectedly"
+fi
+rm -f "$artifacts/.started" "$artifacts/.xcodebuild.log"
 
 # The app's own log and CarPlay's, for the drill: the CarPlay scene's connects, disconnects and
 # refusals, which no screenshot shows, and how far each tap on the car got. The job log gets the

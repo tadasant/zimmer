@@ -2049,7 +2049,8 @@ for a minute just after it boots, and then whichever test is running fails
 gets another Mac. It stays quiet if that passes, and pages, naming the job, if it fails. Two or more
 failed jobs in one run page at once, unless a lost runner beside them earns the run its re-run. A job that
 failed with an app crash always pages at once: `ios/bin/ui-test` marks one with an error annotation titled
-"The app crashed", which the script reads. The step's `RETRY_LONE_FAILURE` names the workflow. The bullets
+"The app crashed", which the script reads. It looks for a crash report and for XCTest's line that the app
+ended unexpectedly, because either can be missing. The step's `RETRY_LONE_FAILURE` names the workflow. The bullets
 below apply to this re-run as well, and a superseded run pages if the same job also failed on the first
 attempt of the newest run.
 
