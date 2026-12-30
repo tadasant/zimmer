@@ -214,7 +214,11 @@ class EnqueuedMessage < ApplicationRecord
 
   # Text written straight to `content` (the supervisor form) replaces every message the
   # row held, so the parts it replaced must not be what is delivered.
-  before_save -> { self.parts = [] }, if: -> { content_changed? && !parts_changed? && parts.any? }
+  # A browser sends a form's text back with CRLF line endings; that alone is no change.
+  before_save :keep_parts_and_content_together, if: -> { content_changed? && !parts_changed? && parts.any? }
+
+  # A prompt put back in the queue brings its attachments beside the parts, not in them.
+  before_create :give_attachments_to_parts, if: -> { parts.any? && (images.any? || files.any?) }
 
   # The messages in this row, oldest first. A row that has only ever held one has an
   # empty `parts` column and is its own single part.
@@ -496,15 +500,47 @@ class EnqueuedMessage < ApplicationRecord
 
   private
 
+  ATTACHED_NOTE = /\n\n\[Attached to this message: (.*)\]\z/
+
+  def keep_parts_and_content_together
+    if content.to_s.gsub("\r\n", "\n") == content_was
+      self.content = content_was
+    else
+      self.parts = []
+    end
+  end
+
+  # Each part takes the attachments its own "[Attached to this message: …]" line names,
+  # in the order the turn carried them. Whatever no line accounts for goes to the last
+  # part, so none is lost when the row is next rewritten from its parts.
+  def give_attachments_to_parts
+    return if parts.any? { |part| Array(part["images"]).any? || Array(part["files"]).any? }
+
+    left_images = images.dup
+    left_files = files.dup
+    self.parts = parts.map do |part|
+      named = part["content"].to_s[ATTACHED_NOTE, 1].to_s
+      took_files = left_files.take_while { |file| named.include?(attachment_name(file)) }
+      left_files = left_files.drop(took_files.size)
+      part.merge("images" => left_images.shift(named[/\A(\d+) images?\b/, 1].to_i), "files" => took_files)
+    end
+    last = parts.last
+    self.parts = parts[0...-1] + [ last.merge("images" => last["images"] + left_images, "files" => last["files"] + left_files) ]
+  end
+
+  def attachment_name(file) = file["original_filename"].to_s.gsub(/[<>\r\n]/, " ")
+
   # One message's text for a turn it shares, naming its attachments: the turn carries
   # every message's together.
   def part_text(part)
     images = Array(part["images"]).size
-    names = Array(part["files"]).filter_map { |file| file["original_filename"] }
+    names = Array(part["files"]).map { |file| attachment_name(file) }.compact_blank
     attached = [ ("#{images} #{"image".pluralize(images)}" if images.positive?), *names ].compact
     return part["content"] if attached.empty?
 
-    "#{part["content"]}\n\n[Attached to this message: #{attached.join(", ").gsub(/[<>\r\n]/, " ")}]"
+    # Text that came back from a delivery already carries its line.
+    note = "\n\n[Attached to this message: #{attached.join(", ")}]"
+    part["content"].end_with?(note) ? part["content"] : "#{part["content"]}#{note}"
   end
 
   # What a create does for a row (see the create callbacks above), for a message that

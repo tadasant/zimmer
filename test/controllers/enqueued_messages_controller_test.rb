@@ -324,9 +324,10 @@ class EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
 
   test "a card drawn before another message joined edits and deletes only what it showed" do
     row = Sessions::AddToQueue.call(session: @session, content: "one")
-    Sessions::AddToQueue.call(session: @session, content: "two")
+    Sessions::AddToQueue.call(session: @session, content: "two", goal: "Ship the thing")
 
-    patch session_enqueued_message_url(@session, row), params: { parts: { "first" => "one, edited" }, goal: "" }
+    patch session_enqueued_message_url(@session, row), params: { parts: { "first" => "one, edited" } }
+    assert_equal "Ship the thing", row.reload.goal
     assert_equal [ "one, edited", "two" ], row.reload.message_parts.pluck("content")
 
     delete session_enqueued_message_url(@session, row), params: { part_ids: [ "first" ] }

@@ -130,6 +130,8 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
         "Or pass all=true to delete every one of them.", status: :conflict)
     end
 
+    # The ones this request saw, unless it asked for all: another can join meanwhile.
+    part_ids ||= @enqueued_message.message_parts.pluck("id") unless ActiveModel::Type::Boolean.new.cast(params[:all])
     if Sessions::RemoveQueuedMessage.call(@enqueued_message, part_ids: part_ids).nil?
       raise ActiveRecord::RecordNotFound, "Enqueued message #{@enqueued_message.id} no longer exists"
     end

@@ -1139,6 +1139,8 @@ function dropPendingUser(text) {
 function addMessage(message) {
   if (message.role === "user") {
     dropPendingUser(message.text.trim());
+    // Messages queued during a turn arrive as one, separated by a rule.
+    for (const part of message.text.split("\n\n---\n\n")) dropPendingUser(part.trim());
     append(el("div", "msg user", message.text));
     return;
   }

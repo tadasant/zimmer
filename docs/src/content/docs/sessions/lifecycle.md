@@ -216,6 +216,8 @@ A message gets a row of its own, whatever was asked, when sharing a turn would l
 
 - it carries a goal and the waiting message carries a different one;
 - either of them is a slash command, which is only one when it is the whole turn;
+- either of them is a nudge (a heartbeat, a recovery nudge), which is dropped when something real is
+  waiting;
 - the last row is a notice Zimmer wrote to the session (a merge, a conflict), which is re-checked and
   retired as a whole;
 - the last row is being sent now, ahead of the turn this message waits for;
@@ -252,8 +254,8 @@ starts clean rather than queueing the message twice.
 on all of them. Editing and deleting do not: `Sessions::ReviseQueuedMessage` and
 `Sessions::RemoveQueuedMessage` take the parts the caller names. The web card and the iOS app name the
 ones they showed, so a message that joined since stays queued. An API key or an MCP caller that names
-none is refused, with the part ids in the error. An edit is recorded as a person's words only for a
-part that person's surface wrote; rewriting an agent's part records nothing.
+none is refused, with the part ids in the error. An edit of a shared row is recorded as a person's words only for a
+part a person typed. Text the edit left alone, or that an agent or a trigger wrote, records nothing.
 
 Moving a queued message — the web drag, `PATCH /api/v1/sessions/:id/enqueued_messages/:mid/reorder`,
 `manage_enqueued_messages` `reorder`, and the promotion to position 1 that "Send Now" does — goes

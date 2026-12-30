@@ -155,6 +155,39 @@ class Sessions::AddToQueueTest < ActiveSupport::TestCase
     assert_equal prompt, again
   end
 
+  test "a combined turn put back in the queue keeps its attachments through another append" do
+    add("one", images: [ { "path" => "/a.png", "media_type" => "image/png" } ])
+    add("two", files: [ { "path" => "/b.csv", "original_filename" => "b.csv", "size" => 3 } ])
+    prompt, options = deliver
+    @session.update_columns(status: "running")
+    Sessions::RequeueSkippedPrompt.call(@session, prompt: prompt, images: options[:images], files: options[:files])
+
+    row = queue.sole
+    assert_equal [ [ "/a.png" ], [] ], row.message_parts.map { |part| part["images"].pluck("path") }
+    assert_equal [ [], [ "/b.csv" ] ], row.message_parts.map { |part| part["files"].pluck("path") }
+
+    add("three")
+    again, options = deliver
+    assert_equal [ "/a.png" ], options[:images].pluck(:path)
+    assert_equal [ "/b.csv" ], options[:files].pluck(:path)
+    assert_equal 2, again.scan("[Attached to this message:").size
+  end
+
+  test "a nudge and a real message never share a turn" do
+    add(AutomatedPrompts::HEARTBEAT)
+    add("a person's words")
+    add(AutomatedPrompts::HEARTBEAT)
+    assert_equal 3, queue.size
+  end
+
+  test "a form's CRLF line endings alone leave the messages apart" do
+    add("one")
+    add("two")
+    row = queue.sole
+    row.update!(content: row.content.gsub("\n", "\r\n"), position: 1)
+    assert_equal %w[one two], row.reload.message_parts.pluck("content")
+  end
+
   test "joining a prompt to other text says who wrote each message in plain words" do
     add("one")
     add("two", source_context: AGENT)

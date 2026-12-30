@@ -17,8 +17,8 @@ module Sessions
     KEEP = Object.new.freeze
 
     # `message` is the revised row, with `errors` when it was refused. `typed` is the
-    # words an edit can be recorded under the editor's name: never a rewrite of a part
-    # somebody else wrote into a shared row.
+    # words an edit can be recorded under the editor's name: never text that did not
+    # change, and never a rewrite of what an agent or a trigger wrote.
     Result = Data.define(:message, :typed) do
       def ok? = message.errors.empty?
     end
@@ -62,8 +62,12 @@ module Sessions
 
       unless row.combined?
         text = texts.values.first
+        original = current.first
         row.parts.any? ? row.message_parts = [ current.first.merge("content" => text) ] : row.content = text
-        return [ text ]
+        # An unattributed row stays recordable: here the row is all one sender's, and
+        # the ones a person writes are not all from a surface that names a person.
+        theirs = row.origin == "caller" && !TurnSource.from_h(original["source_context"])&.machine?
+        return text != original["content"] && theirs ? [ text ] : []
       end
 
       typed = current.filter_map do |part|

@@ -30,6 +30,15 @@ class Sessions::ReviseQueuedMessageTest < ActiveSupport::TestCase
     assert_raises(Sessions::ReviseQueuedMessage::PartGone) { Sessions::ReviseQueuedMessage.call(@person, parts: { "nope" => "x" }) }
   end
 
+  test "an agent's words, or words left alone, are never the editor's" do
+    Sessions::RemoveQueuedMessage.call(@person, part_ids: [ "first" ])
+    assert_empty Sessions::ReviseQueuedMessage.call(row, content: "theirs, fixed").typed
+    @session.enqueued_messages.delete_all
+    mine = Sessions::AddToQueue.call(session: @session, content: "mine", source_context: { "surface" => "web", "modality" => "text" })
+    assert_empty Sessions::ReviseQueuedMessage.call(mine, content: "mine", goal: "Ship the thing").typed
+    assert_equal [ "mine, fixed" ], Sessions::ReviseQueuedMessage.call(mine, content: "mine, fixed").typed
+  end
+
   test "a goal alone can be changed" do
     assert Sessions::ReviseQueuedMessage.call(@person, goal: "Ship the thing").ok?
     assert_equal "Ship the thing", row.goal

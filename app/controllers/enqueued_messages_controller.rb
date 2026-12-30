@@ -152,6 +152,8 @@ class EnqueuedMessagesController < ApplicationController
   # PATCH /sessions/:session_id/enqueued_messages/:id
   # Updates an enqueued message's content and/or goal. The card sends `parts`, each
   # message's text by its id; an emptied one is taken out (Sessions::ReviseQueuedMessage).
+  # Without `goal` the row's own is kept: a goal that joined the row after the card was
+  # drawn is not one its editor cleared.
   def update
     parts = params[:parts].respond_to?(:to_unsafe_h) ? params[:parts].to_unsafe_h.transform_values { |text| text.to_s.strip } : nil
     content = parts ? parts.values.compact_blank.join(EnqueuedMessage::PART_SEPARATOR) : params[:content].to_s.strip
@@ -209,7 +211,7 @@ class EnqueuedMessagesController < ApplicationController
     result = with_db_retry do
       @session.transaction do
         revised = Sessions::ReviseQueuedMessage.call(
-          @enqueued_message, goal: goal, **(parts ? { parts: parts } : { content: content })
+          @enqueued_message, **(params.key?(:goal) ? { goal: goal } : {}), **(parts ? { parts: parts } : { content: content })
         )
         @enqueued_message = revised.message
 

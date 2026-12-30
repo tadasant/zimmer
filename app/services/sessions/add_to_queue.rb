@@ -15,6 +15,8 @@ module Sessions
   #
   # * the two carry different goals, and a session has one goal at a time;
   # * either is a slash command, which is one only when it is the whole turn;
+  # * either is a nudge ("carry on if you were interrupted", a heartbeat), which is
+  #   recognised by how a prompt starts and dropped when something real is waiting;
   # * the last row is a notice Zimmer addressed to the session (`automated_*`), which
   #   is re-checked and retired as a whole (EnqueuedMessage#stale?);
   # * the last row is being sent now, ahead of the turn this message waits for;
@@ -71,7 +73,7 @@ module Sessions
 
     # @return [EnqueuedMessage, nil] nil when the message needs a row of its own
     def append
-      return if separate || content.blank? || content.match?(EnqueuedMessage::SLASH_COMMAND)
+      return if separate || content.blank? || stands_alone?(content)
 
       # Locked as well as read under the queue lock: a notice is retired on its row
       # lock alone (EnqueuedMessage#retire_as_stale!).
@@ -94,11 +96,15 @@ module Sessions
       tail if tail.save
     end
 
+    def stands_alone?(text)
+      text.match?(EnqueuedMessage::SLASH_COMMAND) || AutomatedPrompts.nudge?(text)
+    end
+
     def joinable?(tail)
       tail.accepts_appends? &&
         tail.origin == "caller" &&
         tail.interrupt_requested_at.nil? &&
-        !tail.content.match?(EnqueuedMessage::SLASH_COMMAND) &&
+        !stands_alone?(tail.content) &&
         (goal.nil? || tail.goal.blank? || tail.goal == goal)
     end
 

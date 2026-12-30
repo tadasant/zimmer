@@ -127,7 +127,8 @@ export default class extends Controller {
         // By id, so a message that joined the row since is left alone.
         body: new URLSearchParams([
           ...this.contentTextareaTargets.map((textarea) => [`parts[${textarea.dataset.partId}]`, textarea.value]),
-          ["goal", goal]
+          // Only a goal changed here: one that joined with a later message stays.
+          ...(goal === this.parsedGoal ? [] : [["goal", goal]])
         ])
       })
 

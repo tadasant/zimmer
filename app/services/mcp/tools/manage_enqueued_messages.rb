@@ -229,7 +229,9 @@ module Mcp
           raise ToolError, "#{Sessions::ReviseQueuedMessage.part_required(message)} Or pass \"all\": true to delete every one of them."
         end
 
-        removed = Sessions::RemoveQueuedMessage.call(message, part_ids: part_id && [ part_id ])
+        # The parts read above, unless every one was asked for: another can join meanwhile.
+        part_ids = part_id ? [ part_id ] : (message.message_parts.pluck("id") unless boolean(args["all"]))
+        removed = Sessions::RemoveQueuedMessage.call(message, part_ids: part_ids)
         raise ToolError, "Enqueued message not found: #{message.id}#{" (part #{part_id})" if part_id}" if removed.nil?
         return "## Message Deleted\n\nMessage #{part_id} has been removed from enqueued message #{message.id}." if part_id
 
