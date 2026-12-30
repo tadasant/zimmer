@@ -185,4 +185,36 @@ class McpServerPredictionTest < ActiveSupport::TestCase
 
     assert_equal [ 1, 0 ], McpServerPrediction.summary[:models].sole.values_at(:given, :beyond_defaults)
   end
+
+  test "with no agent root to compare with, no given server is called beyond its defaults" do
+    turn_on
+    Session.any_instance.stubs(:resolved_agent_root).returns(nil)
+    prediction = McpServerPrediction.record!(@session)
+    stub_answers("notion" => 0.9, "gmail-ro" => 0.1, "grafana" => 0.1)
+    prediction.predict!(servers: SERVERS)
+
+    assert_equal [ 1, 1, 0 ], McpServerPrediction.summary[:models].sole.values_at(:given, :named, :beyond_defaults)
+  end
+
+  test "a given server the model gave no usable answer on is not a miss" do
+    turn_on
+    prediction = McpServerPrediction.record!(@session)
+    DecisionModelCall.create!(feature: "mcp_server_prediction", subject: prediction, role: "primary", provider: "typesafe", model: "m",
+      questions: { "notion" => {}, "gmail-ro" => {} }, answers: { "gmail-ro" => { "noul" => 0.1 } })
+
+    assert_equal [ 1, 0, {} ], McpServerPrediction.summary[:models].sole.values_at(:scored, :given, :top_missed)
+  end
+
+  test "a challenger is scored against the same given servers" do
+    turn_on
+    prediction = McpServerPrediction.record!(@session)
+    answered = ->(role, score, **rest) do
+      DecisionModelCall.create!(feature: "mcp_server_prediction", subject: prediction, role: role, provider: "typesafe", model: role,
+        questions: { "notion" => {} }, answers: { "notion" => { "noul" => score } }, **rest)
+    end
+    primary = answered.("primary", 0.1)
+    answered.("challenger", 0.9, primary_call: primary)
+
+    assert_equal [ [ 1, 0, 0 ], [ 1, 1, 1 ] ], McpServerPrediction.summary[:models].map { |row| row.values_at(:given, :named, :exact) }
+  end
 end

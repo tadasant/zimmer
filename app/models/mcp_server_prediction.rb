@@ -72,7 +72,7 @@ class McpServerPrediction < ApplicationRecord
   # named, and how many it named that they were not given. A model that has been
   # compared counts only sessions its challenger answered for too, so neither is scored on easier ones.
   def self.summarize(window:)
-    predictions = where(created_at: window.ago..).includes(:session).index_by(&:id)
+    predictions = where(created_at: window.ago..).index_by(&:id)
     defaults = default_servers(predictions.values)
     setting = DecisionModelSetting.for(FEATURE)
     primaries = DecisionModelCall.primary.where(feature: FEATURE, subject_type: name, subject_id: predictions.keys).to_a
@@ -113,24 +113,27 @@ class McpServerPrediction < ApplicationRecord
   def self.top(names) = names.tally.sort_by { |name, count| [ -count, name ] }.first(TOP_SERVERS).to_h
   private_class_method :top
 
-  # Prediction id => the servers its agent root attaches by default, plugins included. Read from the
-  # catalog of the moment: what the defaults were when the session started is not recorded.
+  # Prediction id => the servers its agent root attaches by default, plugins included, or nil when the root
+  # is not in the catalog. Read from the catalog of the moment: what the defaults were when the session
+  # started is not recorded.
   def self.default_servers(predictions)
     roots = AgentRootsConfig.all
+    sessions = Session.where(id: predictions.map(&:session_id)).select(:id, :metadata, :git_root, :subdirectory).index_by(&:id)
     predictions.to_h do |prediction|
-      root = prediction.session.resolved_agent_root(roots: roots)
+      root = sessions[prediction.session_id]&.resolved_agent_root(roots: roots)
       plugins = Array(root&.default_plugins).filter_map { |id| PluginsConfig.find(id) }
-      [ prediction.id, Array(root&.default_mcp_servers) | plugins.flat_map { |plugin| Array(plugin.mcp_servers) } ]
+      [ prediction.id, root && (Array(root.default_mcp_servers) | plugins.flat_map { |plugin| Array(plugin.mcp_servers) }) ]
     end
   end
   private_class_method :default_servers
 
-  # A server the model was not asked about is one it could not have named, and is left out.
+  # A server the model was not asked about, or gave no usable answer on, is left out. With no +defaults+ to
+  # compare with, none of the given servers is said to be beyond them.
   def tally(call, floor:, defaults:)
-    asked = call.questions.keys
-    picked = asked.select { |name| call.answer(name).to_h["noul"].to_f >= floor }
-    given = given_servers & asked
-    { given: given, named: given & picked, missed: given - picked, extra: picked - given_servers, beyond: given - defaults }
+    scores = call.questions.keys.index_with { |name| call.answer(name).to_h["noul"] }.compact
+    picked = scores.select { |_name, score| score.to_f >= floor }.keys
+    given = given_servers & scores.keys
+    { given: given, named: given & picked, missed: given - picked, extra: picked - given_servers, beyond: defaults ? given - defaults : [] }
   end
 
   private

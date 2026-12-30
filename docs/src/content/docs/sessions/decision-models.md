@@ -96,6 +96,11 @@ servers included, over the last 30 days:
   would find every given server, so read this with the first column.
 - **Exactly right:** sessions where the model named every server given and no other.
 
+A session counts only once the model has answered for it, and with a challenger only when both have. Servers
+the model was not asked about (Zimmer's own, and any that could not be attached at the time) or gave no usable
+answer on are left out. A session whose agent root is no longer in the catalog is left out of **Beyond root
+defaults** only.
+
 Below the table are the servers it most often missed or named as extras. `get_system_health` prints the same numbers.
 
 A server added later is recorded on the prediction's row but does not change the score. It is usually added

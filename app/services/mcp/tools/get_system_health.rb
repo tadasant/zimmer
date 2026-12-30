@@ -444,7 +444,7 @@ module Mcp
             "#{server_counts('most missed', row[:top_missed])}#{server_counts('most often extra', row[:top_extra])}"
         end
         [ "- **MCP server prediction:** #{summary[:enabled] ? 'On' : 'Off'}; #{summary[:sessions]} sessions in " \
-          "#{summary[:window_days]} days, scored against the servers each was given at the start.", *models ]
+          "#{summary[:window_days]} days. Each one a model answered for is scored against the servers it was given at the start.", *models ]
       end
 
       def server_counts(label, counts)
