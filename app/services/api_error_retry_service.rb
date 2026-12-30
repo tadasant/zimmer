@@ -242,6 +242,19 @@ class ApiErrorRetryService
     /tools\.\d+\.(?:custom\.)?name:? String should match pattern/i
   ].freeze
 
+  # Claude Code giving up on a context that refills as fast as it compacts:
+  #
+  #   "Autocompact is thrashing: the context refilled to the limit within 3 turns
+  #    of the previous compact, 3 times in a row. ..."
+  #
+  # The advice after the first sentence depends on what filled the context, so only
+  # the opening is matched. Not retryable as it stands: a resume in the same window
+  # refills it again. ProcessLifecycleManager#handle_compaction_thrashing raises the
+  # window and resumes.
+  COMPACTION_THRASHING_PATTERNS = [
+    /autocompact is thrashing/i
+  ].freeze
+
   # The prompt a retry resumes with: the recovery nudge, naming what sent it.
   #
   # The bare nudge offers two readings, "carry on" and "you were done, wait",
@@ -327,6 +340,16 @@ class ApiErrorRetryService
   # @return [Boolean] true if the request was rejected for an invalid tool name
   def self.invalid_tool_name?(message_text)
     INVALID_TOOL_NAME_PATTERNS.any? { |pattern| message_text.to_s.match?(pattern) }
+  end
+
+  # Whether some error text is Claude Code giving up on repeated compactions (see
+  # COMPACTION_THRASHING_PATTERNS). A class method for the same reason as
+  # .safeguards_flagged?.
+  #
+  # @param message_text [String] the message text from a transcript entry
+  # @return [Boolean] true if the turn ended on compaction thrashing
+  def self.compaction_thrashing?(message_text)
+    COMPACTION_THRASHING_PATTERNS.any? { |pattern| message_text.to_s.match?(pattern) }
   end
 
   # Whether some error text is an edge/WAF block page rather than the API (see
@@ -755,6 +778,9 @@ class ApiErrorRetryService
     # Owned by ProcessLifecycleManager#handle_invalid_tool_name_rejection, for the
     # same reason: a resume replays the same name.
     return true if self.class.invalid_tool_name?(message_text)
+    # Owned by ProcessLifecycleManager#handle_compaction_thrashing, which raises the
+    # session's window and resumes it.
+    return true if self.class.compaction_thrashing?(message_text)
 
     false
   end

@@ -2419,6 +2419,11 @@ class Session < ApplicationRecord
       # not work.
       "The API rejected a tool name this conversation replays, so the turn did not run. Resuming " \
         "sends the same name again — fork it, or start a new session"
+    when "compaction_thrashing"
+      # ProcessLifecycleManager#handle_compaction_thrashing. exit_status says which
+      # limit it hit.
+      "This session's context kept refilling right after each compaction, and a larger context window did " \
+        "not fix it — shorten its instruction files, attach fewer MCP servers and skills, or split the work"
     when Sessions::SilentRecoveryGuard::FAILURE_REASON
       # `humanize` would render "Recovery produced no output", which states the
       # symptom and hides the two facts a reader needs: Zimmer already tried this

@@ -14,6 +14,13 @@ class Sessions::UpdateAutoCompactWindowTest < ActiveSupport::TestCase
       @session.logs.order(:created_at).last.content
   end
 
+  test "a session set back to the default by hand is not sized to its instruction files again" do
+    Sessions::UpdateAutoCompactWindow.call(session: @session, auto_compact_window: 200_000, actor: :web)
+
+    assert_equal "web", @session.reload.metadata[Sessions::SizeAutoCompactWindow::SET_BY_KEY]
+    assert_not Sessions::SizeAutoCompactWindow.applies_to?(@session)
+  end
+
   test "accepts a string of digits and labels the MCP log row" do
     Sessions::UpdateAutoCompactWindow.call(session: @session, auto_compact_window: "250000", actor: :mcp)
 

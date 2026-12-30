@@ -132,7 +132,7 @@ On a connection restricted to specific agent roots this parameter is rejected ou
       TEXT
 
       AUTO_COMPACT_WINDOW_DESC = <<~TEXT.strip
-        Optional per-session auto-compact (context) window override, in tokens. **You should generally rely on the default of #{Session::DEFAULT_AUTO_COMPACT_WINDOW.to_fs(:delimited)}** — omit this parameter and the API default applies. Only override in the rare situation where the spawned session is suffering from compaction thrashing because it doesn't have enough space to work — in that case, retry with a larger window, up to `#{Session::MAX_AUTO_COMPACT_WINDOW}`. Compaction thrashing is currently the only known reason to set this preemptively.
+        Optional per-session auto-compact (context) window override, in tokens. **You should generally rely on the default of #{Session::DEFAULT_AUTO_COMPACT_WINDOW.to_fs(:delimited)}** — omit this parameter and the default applies. Zimmer adjusts the default by itself: a Claude Code session with large instruction files (CLAUDE.md and what it imports) starts with a larger window, and one that stops on compaction thrashing is given a larger window and resumed. Set this only when you already know the session needs more room, up to `#{Session::MAX_AUTO_COMPACT_WINDOW}`: any value other than the default is used as given, until thrash recovery raises it.
       TEXT
 
       description <<~DESC

@@ -17,8 +17,9 @@ module Sessions
   #   Session validates at creation.
   # - The window the session already has is a no-op: no write, no log.
   #
-  # It touches only `auto_compact_window` and one log row, written together in one
-  # transaction. It does not restart the session or signal the running process.
+  # It touches only `auto_compact_window`, the metadata key that says who set it, which
+  # stops Sessions::SizeAutoCompactWindow resizing it, and one log row, written together
+  # in one transaction. It does not restart the session or signal the running process.
   class UpdateAutoCompactWindow
     class Error < StandardError; end
     # The value is missing or is not an integer.
@@ -63,6 +64,7 @@ module Sessions
 
       session.transaction do
         session.update!(auto_compact_window: new_window)
+        session.merge_metadata!(SizeAutoCompactWindow::SET_BY_KEY => actor.to_s)
         session.logs.create!(
           content: "Context window updated#{ACTOR_LABELS.fetch(actor, '')} (#{old_window} → #{new_window}); applies on next turn or restart",
           level: "info"

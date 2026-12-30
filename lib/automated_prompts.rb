@@ -267,6 +267,27 @@ module AutomatedPrompts
     system_recovery?(prompt) || prompt.start_with?(HEARTBEAT)
   end
 
+  # Sent when Claude Code ended a turn because its context kept refilling right after
+  # each compaction, and Zimmer resumed it with a larger context window
+  # (ProcessLifecycleManager#handle_compaction_thrashing).
+  #
+  # @param old_window [Integer] tokens
+  # @param new_window [Integer] tokens
+  # @param interrupted_prompt [String, nil] the message the stopped turn was answering
+  # @return [String]
+  def self.compaction_thrashing(old_window:, new_window:, interrupted_prompt: nil)
+    message = <<~PROMPT.strip
+      [AUTOMATED SYSTEM MESSAGE - NOT USER INPUT]
+
+      Your last turn stopped before it finished: your context kept filling up right after each compaction. Zimmer raised this session's context window from #{old_window.to_fs(:delimited)} to #{new_window.to_fs(:delimited)} tokens and resumed the session.
+
+      Continue the work from where it stopped. Check what is already done before you repeat a step, and keep large tool outputs out of the conversation where you can.
+    PROMPT
+    return message if interrupted_prompt.blank?
+
+    "#{message}\n\nThis is the message that turn was answering, in case a compaction dropped it. It is not a new request:\n\n#{interrupted_prompt}"
+  end
+
   # Reads the PR URL back out of a merge-conflict message.
   #
   # The pattern lives next to the template it parses on purpose. A conflict
