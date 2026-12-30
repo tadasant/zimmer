@@ -41,7 +41,7 @@ class CiGateCoverageTest < ActiveSupport::TestCase
       "zero in CI, and a db/schema.rb that disagrees with db/migrate/ is green until someone " \
       "migrates an empty database."
 
-    assert runners.all? { |job| job.dig("services", "postgres") },
-      "the job running db:schema:verify has no Postgres service container to drop and recreate."
+    assert runners.all? { |job| job["steps"].any? { |step| step["run"].to_s.match?(/start-test-services\.sh .*postgres/) } },
+      "the job running db:schema:verify starts no Postgres of its own to drop and recreate."
   end
 end

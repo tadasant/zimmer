@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # check=error=true
 
 # A throwaway image whose only purpose is to materialize the REAL Docker build context --
@@ -12,6 +11,9 @@
 # context carries the tree, NOT that the image does. A later Dockerfile step could still
 # remove or shadow it, and closing that is the `Dockerfile`-side assertion's job, not
 # this one's. See docs/operate/deploying.md, "Extensions do ship in the image".
+#
+# No `# syntax=` line: it would fetch the Dockerfile frontend from Docker Hub on every run,
+# where a refused pull fails the job, and Docker's built-in one does everything here.
 #
 # .dockerignore's existing `/Dockerfile*` rule keeps this file itself out of the context.
 #

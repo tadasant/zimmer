@@ -36,7 +36,7 @@ CI runs on GitHub-hosted runners (`.github/workflows/ci.yml`):
 - **Lint:** `bin/rubocop`
 - **Security:** `bin/brakeman`
 - **Lockfile:** `bundle lock` must leave `Gemfile.lock` unchanged
-- **Tests:** `bin/rails test` (Postgres + Redis service containers)
+- **Tests:** `bin/rails test` (Postgres + Redis containers)
 - **Retention logic:** `ruby scripts/ghcr_retention_test.rb`
 
 Run targeted tests locally rather than the whole suite:

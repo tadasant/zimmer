@@ -1883,7 +1883,7 @@ means for a job.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis services) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `image_builds` (see [A PR that touches the images builds them](#a-pr-that-touches-the-images-builds-them)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
+| `ci.yml` | PR + push to main | rubocop · brakeman · `Gemfile.lock` freshness · `test-unit` (Postgres + Redis containers) · `test-system` (Chrome browser suite) · `schema_verify` (round-trips `db/schema.rb` against `db/migrate/` on its own scratch Postgres) · GHCR-retention logic · docs site build · `shellcheck` over every tracked `*.sh` · `image_excludes_docs` (see [The docs never ship in the image](#the-docs-never-ship-in-the-image)) · `image_includes_extensions` (see [Extensions do ship in the image](#extensions-do-ship-in-the-image)) · `image_builds` (see [A PR that touches the images builds them](#a-pr-that-touches-the-images-builds-them)) · `all-checks-pass` (the aggregate gate). Every job except the gate is guarded to run only on `push` and on same-repo PRs, so a fork PR never checks out or executes fork code with this repository's tokens and caches. The gate itself is unguarded — it must never skip, or it would block branch protection — but it has no checkout step and only reads the other jobs' results. |
 | `pr-auto-close.yml` | push to main + schedule + manual | Zimmer does not accept pull requests: this comments on and closes open PRs from outsiders, pointing them at the issue tracker. See [Outside pull requests are closed](#outside-pull-requests-are-closed) |
 | `alert-ci-failure.yml` | any other workflow completing + manual | posts to #alerts in Slack when a workflow **fails on `main`**. See [CI failure alerts](#ci-failure-alerts) |
 | `release-image.yml` | push to main (ignores `**/*.md`, `docs/**`) | rebuilds `zimmer-base:content-<key>` first when any of the base inputs changed, then builds and pushes `zimmer:{version, latest, sha-…}`, [retrying up to three times](#the-release-build-retries-ghcr-on-the-way-in-and-on-the-way-out) at three of the four points it touches GHCR — the login, the base manifest read, and the app build's pull and push (the base build itself is still single-shot) |
@@ -2113,9 +2113,10 @@ needs in-job:
   Ruby 3.4.13 (the `ruby-version` pin) and restores the bundle from the Actions cache keyed
   on `Gemfile.lock`.
   `verify_lockfile` alone sets `bundler-cache: false`, because it only runs `bundle lock`.
-- **Postgres and Redis are service containers on dynamic host ports.** They declare
-  `- 5432/tcp` / `- 6379/tcp`, and a step resolves the assigned port via
-  `${{ job.services.postgres.ports[5432] }}` into `DATABASE_PORT` / `REDIS_URL`.
+- **Postgres and Redis are containers on dynamic host ports.**
+  `.github/scripts/start-test-services.sh` starts them and writes the assigned ports into
+  `DATABASE_PORT` / `REDIS_URL`. They are not `services:` entries, so that a pull Docker Hub refuses
+  can [come from a mirror](/operate/testing/#a-refused-image-pull-does-not-fail-ci).
 - **`test-unit` is four matrix shards, each `PARALLEL_WORKERS=4`**, the vCPU count of a
   standard hosted Linux runner, and **`test-system` is five, each `PARALLEL_WORKERS=1`**,
   which keeps it to one Chrome per runner. How a shard picks its tests is on

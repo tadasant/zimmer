@@ -16,7 +16,7 @@
 # - Dockerfile, Dockerfile.base, .github/nested-docker: the base is a build argument.
 #   Dockerfile.base's Codex, Pi CLI and AIR CLI pins are in shell lines, and AIR's must match
 #   AirPrepareService::AIR_CLI_VERSION.
-# - Postgres and Redis images (compose file, workflows, config/deploy*.yml): floating
+# - Postgres and Redis images (compose file, workflows, .github/scripts, config/deploy*.yml): floating
 #   major tags, kept on the major production runs.
 # - vendor/javascript/sortablejs.js: downloaded by hand (config/importmap.rb).
 # - ios/Package.swift and browser-extension/: no third-party dependencies.
