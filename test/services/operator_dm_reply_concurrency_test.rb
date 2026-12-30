@@ -26,7 +26,7 @@ class OperatorDmReplyConcurrencyTest < ActiveSupport::TestCase
         trigger_conditions_attributes: [ { condition_type: "slack", configuration: { "event_type" => "dm_message" } } ])
     end
     raw = Slack::Messages::Message.new(ts: REPLY, thread_ts: THREAD, user: OPERATOR, text: "yes")
-    @answer = OperatorDmReplyDelivery::Answer.new(dm: dm, message: McpEvents::SlackMessage.new(channel_id: DM, raw: raw), question: nil)
+    @answer = OperatorDmReplyDelivery::Answer.new(dm: dm, message: McpEvents::SlackMessage.new(channel_id: DM, raw: raw), question: nil, edit_state: OperatorDmEditCheck::UNKNOWN)
   end
 
   teardown do

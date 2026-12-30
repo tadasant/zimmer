@@ -309,6 +309,13 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
       provenance: { "entry_point" => "live_mode.authorize_merge", "surface" => "carplay", "heard" => "spoken",
                     "confirmed_pr_url" => pr, "relayed_message" => "Merge #{pr}" }
     )
+    { "unedited" => "#{LONG_TOKEN_TITLE}: may I merge it?", "edited" => "May I merge #{pr}?", "unknown" => nil }.each_with_index do |(state, question), i|
+      session.human_messages.create!(
+        author: "tadasant", channel: HumanMessage::SLACK, content: "yes", occurred_at: Time.utc(2026, 11, 13, 7, i),
+        provenance: { "entry_point" => "slack.operator_dm_reply", "slack_channel" => "DM", "replying_to" => question,
+                      "replying_to_edit_state" => state }.compact
+      )
+    end
 
     visit session_path(session)
     open_provenance_panels
@@ -319,6 +326,12 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
     assert_no_horizontal_overflow("session detail with a Live Mode merge sign-off")
     page.execute_script("document.querySelector('[data-live-mode-read-back]').scrollIntoView({ block: 'center' })")
     page.save_screenshot(Rails.root.join("tmp/screenshots/proof-live-mode-read-back-375.png").to_s)
+
+    OperatorDmEditCheck::STATEMENTS.each do |state, statement|
+      assert_selector "[data-operator-dm-edit-state=#{state}]", text: statement, count: 1
+    end
+    page.execute_script("document.querySelector('[data-operator-dm-edit-state=edited]').scrollIntoView({ block: 'center' })")
+    page.save_screenshot(Rails.root.join("tmp/screenshots/proof-operator-dm-edit-state-375.png").to_s)
   end
 
   # The goal check panel's details carry PR references — owner/repo#N, one

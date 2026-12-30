@@ -144,6 +144,14 @@ class HumanMessage < ApplicationRecord
     provenance["replying_to"].presence if [ LIVE_MODE, SLACK ].include?(channel)
   end
 
+  # On a reply to a session's Slack DM, whether that DM was still what Zimmer sent
+  # (OperatorDmEditCheck), and "unknown" when the record does not say. nil on anything else.
+  def replying_to_edit_state
+    return unless channel == SLACK && entry_point == OperatorDmReplyDelivery::ENTRY_POINT
+
+    provenance["replying_to_edit_state"].presence_in(OperatorDmEditCheck::STATEMENTS.keys) || OperatorDmEditCheck::UNKNOWN
+  end
+
   # On a `live_mode.authorize_merge` sign-off: the PR Zimmer named, and the
   # question Zimmer composed for the assistant to ask (nil when the person had
   # already said yes to the PR the conversation had open). On an `attested`

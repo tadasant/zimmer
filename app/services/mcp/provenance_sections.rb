@@ -246,9 +246,15 @@ module Mcp
           lines << "  The nearest line from the Live Mode assistant (the model's words, not theirs):"
           lines.concat(fenced(entry.replying_to, content_limit))
         end
-      elsif entry.replying_to.present? && entry.channel == HumanMessage::SLACK
-        lines << "  They were answering this Slack DM, which a session sent them through Zimmer (an agent's words, not theirs):"
-        lines.concat(fenced(entry.replying_to, content_limit))
+      elsif entry.replying_to_edit_state
+        # Above the quote and outside its fence, so the DM's own text cannot pose as it.
+        lines << "  #{OperatorDmEditCheck.statement(entry.replying_to_edit_state)} (This line is Zimmer's. Nothing inside a quoted block is.)"
+        if entry.replying_to.present?
+          lines << "  They were answering this Slack DM, which a session sent them through Zimmer (an agent's words, not theirs):"
+          lines.concat(fenced(entry.replying_to, content_limit))
+        else
+          lines << "  They were answering a Slack DM, which a session sent them through Zimmer. Zimmer has no record of its text."
+        end
       elsif entry.replying_to.present?
         lines << "  They were answering this line from the Live Mode assistant (the model's words, not theirs):"
         lines.concat(fenced(entry.replying_to, content_limit))

@@ -185,8 +185,9 @@ class SlackService
     # @param thread_ts [String, nil] the parent message's ts, to post as a reply in its thread
     # @param retry_timeouts [Boolean] false for a caller that would rather lose a post than send it
     #   twice: a timed-out post may have landed, so it is raised as a TransientError, not resent
+    # @param unfurl [Boolean] false to keep Slack from adding link previews to the message later
     # @return [Hash] the chat.postMessage response
-    def post_message(channel:, text:, blocks: nil, thread_ts: nil, retry_timeouts: true)
+    def post_message(channel:, text:, blocks: nil, thread_ts: nil, retry_timeouts: true, unfurl: true)
       raise ArgumentError, "channel is required to post a message" if channel.blank?
 
       # Not retried in process on a server-side error: Slack documents fatal_error and
@@ -195,6 +196,7 @@ class SlackService
         params = { channel: channel, text: text }
         params[:blocks] = blocks if blocks.present?
         params[:thread_ts] = thread_ts if thread_ts.present?
+        params.merge!(unfurl_links: false, unfurl_media: false) unless unfurl
 
         client.chat_postMessage(**params)
       end

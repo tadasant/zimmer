@@ -79,8 +79,10 @@ class FakeSlackApi
     when "conversations.open" then { ok: true, channel: { id: "D0DM" } }
     when "chat.postMessage"
       ts = format("1792990000.%06d", @calls.size)
-      post(params["channel"], ts, user: "UBOT", bot_id: "BBOT", text: params["text"], **params.slice("thread_ts").symbolize_keys)
-      { ok: true, channel: params["channel"], ts: ts }
+      # Slack makes a block of plain text itself, and names it.
+      blocks = [ { "type" => "rich_text", "block_id" => "sent", "elements" => [ { "type" => "text", "text" => params["text"] } ] } ]
+      post(params["channel"], ts, user: "UBOT", bot_id: "BBOT", text: params["text"], blocks: blocks, **params.slice("thread_ts").symbolize_keys)
+      { ok: true, channel: params["channel"], ts: ts, message: @messages[params["channel"]].last }
     when "reactions.add" then { ok: true }
     when "chat.getPermalink" then { ok: true, permalink: "https://example.slack.com/real/#{params['message_ts']}" }
     when "conversations.info" then { ok: true, channel: { id: params["channel"], name: "general" } }

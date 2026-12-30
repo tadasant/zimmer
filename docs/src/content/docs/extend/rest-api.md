@@ -975,7 +975,9 @@ per card:
   are set on a voice Merge sign-off (`entry_point` `live_mode.authorize_merge`): the PR Zimmer named
   and the question it composed (`read_back` is null when the person had already said yes to the PR the
   conversation had open). All three are null otherwise, except that on an operator's reply to a session's
-  Slack DM (`entry_point` `slack.operator_dm_reply`) `replying_to` is that DM's text. `slack_permalink`
+  Slack DM (`entry_point` `slack.operator_dm_reply`) `replying_to` is that DM's text. On such a reply
+  `replying_to_edit_state` says whether [the DM had been edited](/operate/reaching-the-operator/#answering-a-dm-in-slack)
+  when they replied: `unedited`, `edited` or `unknown`. It is null on every other message. `slack_permalink`
   links a `slack` message, and is null when Slack gave none.
 - `human_message_capture_gaps` — the input channels this hierarchy came in through that capture
   cannot write for, each with `channel`, `channel_label`, `genesis`, `session_ids`, `reason` and

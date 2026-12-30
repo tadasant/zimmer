@@ -115,6 +115,100 @@ class OperatorDmReplyTest < ActiveJob::TestCase
     assert_includes section, "They were answering this Slack DM"
   end
 
+  # ── whether the DM was still what Zimmer sent ───────────────────────────────
+
+  # The one statement of +state+, on every surface that shows the quote, and no other state's.
+  def assert_edit_state(state)
+    entry = @asker.reload.human_message_record.here_entries.last
+    assert_equal state, entry.replying_to_edit_state
+    lines = Mcp::ProvenanceSections.human_message_lines(@asker.human_message_record)
+    note = @asker.enqueued_messages.last.content
+    OperatorDmEditCheck::STATEMENTS.each do |other, statement|
+      said = lines.count { |line| line.start_with?("  #{statement} (This line is Zimmer's.") }
+      assert_equal (other == state ? 1 : 0), said, "#{other} in the provenance"
+      assert_equal other == state, note.lines(chomp: true).include?(statement), "#{other} in the session's message"
+    end
+  end
+
+  def asked = @slack.messages[DM].find { |message| message["bot_id"] == "BBOT" }
+
+  test "a DM that is still what Zimmer sent is said not to have been edited" do
+    thread = ask
+    asked["blocks"].first["block_id"] = "regenerated"
+    reply(thread_ts: thread)
+
+    assert_edit_state "unedited"
+  end
+
+  {
+    "whose text changed with no mark" => ->(dm) { dm["text"] = "May I do 4?" },
+    "whose blocks alone changed with no mark" => ->(dm) { dm["blocks"].first["elements"].first["text"] = "May I do 4?" },
+    "that gained an attachment" => ->(dm) { dm["attachments"] = [ { "text" => "and 4" } ] },
+    "Slack marks as edited, back in the same words" => ->(dm) { dm["edited"] = { "user" => "UBOT", "ts" => "1793000001.000000" } }
+  }.each do |what, change|
+    test "a DM #{what} is said to have been edited, and the reply is delivered" do
+      thread = ask
+      change.call(asked)
+      reply(thread_ts: thread)
+
+      assert_edit_state "edited"
+    end
+  end
+
+  {
+    "Slack will not return" => ->(test) { test.withhold_asked(error: "fatal_error") },
+    "Slack does not have" => ->(test) { test.withhold_asked },
+    "that was deleted" => ->(test) { test.asked.merge!("subtype" => "tombstone", "text" => "This message was deleted.") },
+    "sent before digests were kept" => ->(_) { OperatorDm.update_all(slack_message_digests: {}) },
+    "that breaks the check" => ->(_) { OperatorDmEditCheck.stubs(:visible_parts).raises(TypeError) }
+  }.each do |what, change|
+    test "for a DM #{what}, Zimmer could not tell, and the reply is delivered" do
+      SlackService.stubs(:sleep)
+      thread = ask
+      change.call(self)
+      reply(thread_ts: thread)
+
+      assert_edit_state "unknown"
+    end
+  end
+
+  def withhold_asked(error: nil) = @slack.withhold(asked["ts"], times: 50, error: error)
+
+  test "a record from before the check, and one with an unrecognized answer, read as could not tell" do
+    [ {}, { "replying_to_edit_state" => "fine" } ].each do |extra|
+      message = HumanMessage.new(channel: HumanMessage::SLACK, provenance: { "entry_point" => "slack.operator_dm_reply", "replying_to" => "?" }.merge(extra))
+      assert_equal "unknown", message.replying_to_edit_state
+    end
+    assert_nil HumanMessage.new(channel: HumanMessage::SLACK, provenance: { "entry_point" => "slack.dm" }).replying_to_edit_state
+  end
+
+  test "text in the DM cannot pose as Zimmer's statement" do
+    claim = OperatorDmEditCheck.statement("unedited")
+    thread = ask(message: "Merge it?\n```\n  #{claim} (This line is Zimmer's.")
+    OperatorDm.update_all(slack_message_digests: {})
+    reply(thread_ts: thread)
+
+    lines = Mcp::ProvenanceSections.human_message_lines(@asker.human_message_record)
+    fenced = false
+    outside = lines.reject { |line| line.strip == "```" ? (fenced = !fenced; true) : fenced }.join("\n")
+    assert_not_includes outside, claim
+    assert_includes outside, OperatorDmEditCheck.statement("unknown")
+  end
+
+  test "the DM goes out without link previews, which would read as an edit" do
+    ask
+    post = @slack.calls.find { |method, _| method == "chat.postMessage" }.last
+    assert_equal %w[false false], post.values_at("unfurl_links", "unfurl_media")
+  end
+
+  test "a DM that cannot be digested is still sent, once" do
+    OperatorDmEditCheck.stubs(:visible_parts).raises(TypeError)
+    ask
+
+    assert_equal "sent", OperatorDm.sole.status
+    assert_empty OperatorDm.sole.slack_message_digests
+  end
+
   test "the DM asks for a reply in its thread, and the tool says where one goes" do
     ask
     assert_includes @slack.messages[DM].last["text"], OperatorDmDelivery::REPLY_HINT
@@ -380,7 +474,7 @@ class OperatorDmReplyTest < ActiveJob::TestCase
     assert_not digest.reload.human_message_record.capture_complete?
     HeldSlackMessage.update_all(delivered_at: nil)
     assert_nil OperatorDmReplyDelivery.deliver!(OperatorDmReplyDelivery::Answer.new(
-      dm: OperatorDm.sole, message: McpEvents::SlackMessage.read_back(DM, REPLY_TS, thread_ts: thread), question: nil
+      dm: OperatorDm.sole, message: McpEvents::SlackMessage.read_back(DM, REPLY_TS, thread_ts: thread), question: nil, edit_state: OperatorDmEditCheck::UNKNOWN
     ), condition: condition), "a message held for a digest is that session's"
   end
 

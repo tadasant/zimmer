@@ -96,9 +96,10 @@ class OperatorDmDelivery
   private
 
   def post(record, channel, text)
-    ts = SlackService.post_message(channel: channel, text: text, retry_timeouts: false)["ts"].presence
-    posted = ts ? [ OperatorDm.slack_message_key(channel, ts) ] : []
-    record.update!(status: "sent", sent_at: Time.current, error: nil, slack_messages: record.slack_messages | posted)
+    # No link previews: Slack adds them after the post, which OperatorDmEditCheck would read as an edit.
+    response = SlackService.post_message(channel: channel, text: text, retry_timeouts: false, unfurl: false)
+    record.posted_as(channel, response["ts"], response["message"])
+    record.update!(status: "sent", sent_at: Time.current, error: nil)
     Rails.cache.delete(PAGED_CACHE_KEY)
     Rails.logger.info("[OperatorDm] Sent #{@kind} DM#{about}")
     result("sent")
