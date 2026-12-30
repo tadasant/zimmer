@@ -77,8 +77,7 @@ default model by name goes back to following it.
 
 ## MCP server prediction
 
-A router chooses a session's MCP servers when it starts it. Sometimes it misses one, and somebody has to add
-it later. With **Settings → Experimental → MCP server prediction** on, Zimmer also asks a model, for every
+A router chooses a session's MCP servers when it starts it. With **Settings → Experimental → MCP server prediction** on, Zimmer also asks a model, for every
 server it could attach, whether the new session will need it.
 
 **It only measures.** The prediction attaches nothing and no session sees it. It runs after the session has
@@ -87,11 +86,20 @@ started, behind Zimmer's other model calls, so it adds no wait, and only for ses
 It can run on either provider, or on one with the other as challenger. Each of them gets the new session's
 title and prompt.
 
-The card on `/health` compares each prediction with what happened over the last 30 days:
+The card on `/health` compares each prediction with the servers the session was **given at the start**, plugin
+servers included, over the last 30 days:
 
-- **Named, of those added:** servers added after the session started, and how many the model had named.
-- **Extra per session:** servers it named that the session never held, plugin and injected servers included. A model that names everything would
-  catch every miss, so read the two together.
+- **Named, of those given:** servers the session started with, and how many the model had named.
+- **Beyond root defaults:** the same, for servers the agent root does not attach by default. These are the
+  ones a router had to think of.
+- **Extra per session:** servers the model named that the session was not given. A model that names everything
+  would find every given server, so read this with the first column.
+- **Exactly right:** sessions where the model named every server given and no other.
+
+Below the table are the servers it most often missed or named as extras. `get_system_health` prints the same numbers.
+
+A server added later is recorded on the prediction's row but does not change the score. It is usually added
+because of a later message, which the model never saw.
 
 A prediction row is at `/supervisor/mcp_server_predictions`. It records server names, not the prompt.
 

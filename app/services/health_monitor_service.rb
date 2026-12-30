@@ -808,7 +808,7 @@ class HealthMonitorService
     }
   end
 
-  # Whether a model could have named the servers sessions were missing (McpServerPrediction). A
+  # Whether a model picks the servers sessions are given at the start (McpServerPrediction). A
   # measurement, so never part of `overall_status`.
   def mcp_server_prediction_health
     McpServerPrediction.summary
