@@ -227,12 +227,14 @@ printf '    simulator %s (iOS Simulator SDK %s)\n' "$picked" "$sdk"
 
 recorder=""
 plug=""
+sampler=""
 cleanup() {
   # INT rather than TERM: `simctl io recordVideo` finalises the container on SIGINT and
   # leaves an unplayable file on SIGTERM, which is the difference between an artifact and
   # a zero-byte one.
   if [ -n "$recorder" ]; then kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true; fi
   if [ -n "$plug" ]; then kill "$plug" 2>/dev/null || true; fi
+  if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi
   xcrun simctl shutdown "$udid" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
@@ -460,6 +462,38 @@ recorder=$!
 # Crash reports newer than this are the run's own.
 touch "$artifacts/.started"
 
+# What Zimmer and CarPlay's host are doing while a tap in the drill goes unanswered, which neither
+# one's log says: a one-second sample of each, in `carplay-samples`. The drill asks for them
+# (`askForSamples`). `sample` writes its report one to four minutes later on a loaded CI Mac, so
+# each stall gets its own without waiting for the last one's, and the run waits for them at its end.
+# A runner may need root to sample a simulator's processes.
+if [ -n "$carplay" ]; then
+  rm -rf "$artifacts/carplay-stalled" "$artifacts/carplay-samples" "$artifacts"/.sampling-*
+  (
+    while :; do
+      if [ -e "$artifacts/carplay-stalled" ]; then
+        mkdir -p "$artifacts/carplay-samples"
+        at="$(date -u +%H%M%S)"
+        for name in Zimmer CarPlayTemplateUIHost; do
+          pid="$(pgrep -x "$name" | head -1)" || true
+          [ -n "$pid" ] || continue
+          kept="$artifacts/carplay-samples/$at-$name.txt"
+          touch "$artifacts/.sampling-$at-$name"
+          {
+            sudo -n sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 \
+              || sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 || true
+            sudo -n chmod a+r "$kept" 2>/dev/null || true
+            rm -f "$artifacts/.sampling-$at-$name"
+          } &
+        done
+        rm -f "$artifacts/carplay-stalled"
+      fi
+      /bin/sleep 0.5
+    done
+  ) &
+  sampler=$!
+fi
+
 # How busy the Mac is, before the tests and after: a tap lost, or a query nothing answers, is
 # otherwise a guess about load. A figure for the log and never a reason to wait or fail: in run
 # 51070202068 the one-minute load average was 322 after the boot and still 118 five idle minutes later.
@@ -473,7 +507,9 @@ printf '==> running the UI tests\n'
 report_load
 status=0
 # Five minutes for a test, and three more for a launch that `launchApp` rides out: XCTest took 86
-# seconds to give up on one in run 51761694426, and the app then has 90 to arrive.
+# seconds to give up on one in run 51761694426, and the app then has 90 to arrive. It took 76 to give
+# up on ending the last app in run 52385517317, which then has 60 to be gone.
+# Both in one launch can outlast it, and then the test fails.
 test_allowance=480
 # The drill is one ordered test that spends a minute and a half reaching the car before it starts.
 if [ -n "$carplay" ]; then test_allowance=600; fi
@@ -697,11 +733,23 @@ rm -f "$artifacts/.started"
 # the host dropped the tap before Zimmer heard it. `carplay-drill-record.txt` in the artifacts is
 # the app's side alone, untimed, which the drill reads as it goes (`CarPlayDrillRecord`).
 if [ -n "$carplay" ]; then
+  # The samples of a stalled drill, up to five minutes from here.
+  for _ in $(seq 300); do
+    kill -0 "$sampler" 2>/dev/null || break
+    [ -e "$artifacts/carplay-stalled" ] || compgen -G "$artifacts/.sampling-*" >/dev/null || break
+    /bin/sleep 1
+  done
   xcrun simctl spawn "$udid" log show --last 30m --info --predicate 'subsystem == "com.tadasant.zimmer"' \
     >"$artifacts/app-log.txt" 2>/dev/null || true
   xcrun simctl spawn "$udid" log show --last 30m --info --predicate \
     'process == "CarPlayTemplateUIHost" AND (subsystem == "com.apple.carplaysupport" OR eventMessage CONTAINS "Sending UIEvent")' \
     >"$artifacts/carplay-host-log.txt" 2>/dev/null || true
+  # Everything Zimmer's process logged, the system's frameworks included, only for a drill that stalled.
+  if [ -d "$artifacts/carplay-samples" ]; then
+    printf '==> a tap on the car went unanswered for a while: see carplay-samples and zimmer-process-log.txt\n'
+    xcrun simctl spawn "$udid" log show --last 30m --info --debug --predicate 'process == "Zimmer"' \
+      >"$artifacts/zimmer-process-log.txt" 2>/dev/null || true
+  fi
   printf '==> the CarPlay log: the app and the host, in time order (%s host lines kept)\n' \
     "$(wc -l <"$artifacts/carplay-host-log.txt" | tr -d ' ')"
   sort "$artifacts/app-log.txt" "$artifacts/carplay-host-log.txt" 2>/dev/null \

@@ -158,7 +158,7 @@ extension XCTestCase {
 
 /// Set by the test, or from the issue matcher, which XCTest calls on the thread that records the
 /// issue: the test's own, inside `XCTExpectFailure`'s block. So nothing reads it concurrently.
-private final class Flag: @unchecked Sendable {
+final class Flag: @unchecked Sendable {
     var raised = false
 }
 
