@@ -8,7 +8,8 @@ name: iOS UI tests
 # photographs. Every other UI test and every screenshot runs here, after the merge, because
 # the whole of it — some 110 tests driven one at a time and some 90 photographs — is well
 # over an hour, which is too long to gate every iOS pull request on.
-# A failure on `main` reaches `#alerts` through `alert-ci-failure.yml`, like any other.
+# A failure on `main` reaches `#alerts` through `alert-ci-failure.yml`, which first re-runs a lone
+# failed job once on another Mac, unless the app crashed.
 #
 # FOUR SIMULATORS, A QUARTER OF THE SUITE EACH. On one runner the whole suite outgrew its
 # 100-minute job: the last green single run took 89 minutes on 2026-10-18, and the four
