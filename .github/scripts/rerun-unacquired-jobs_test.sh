@@ -56,10 +56,13 @@ case "$*" in
     case " ${STUB_ANN_PLAIN:-} " in *" $id "*) message="The operation was canceled." ;; esac
     case " ${STUB_ANN_DROPPED:-} " in *" $id "*) message="$dropped_message" ;; esac
     # A warning sits alongside, as one does on most real jobs; STUB_ANN_EXTRA adds a second
-    # failure-level annotation.
-    serve "$(jq -n --arg m "$message" --arg x "${STUB_ANN_EXTRA:-}" '[{annotation_level: "failure", message: $m},
+    # failure-level annotation, and STUB_ANN_CRASHED names the jobs whose app crashed.
+    crashed=0
+    case " ${STUB_ANN_CRASHED:-} " in *" $id "*) crashed=1 ;; esac
+    serve "$(jq -n --arg m "$message" --arg x "${STUB_ANN_EXTRA:-}" --argjson c "$crashed" '[{annotation_level: "failure", message: $m},
       {annotation_level: "warning", message: "Node.js 20 actions are deprecated."}]
-      + (if $x == "" then [] else [{annotation_level: "failure", message: $x}] end)')" ;;
+      + (if $x == "" then [] else [{annotation_level: "failure", message: $x}] end)
+      + (if $c == 0 then [] else [{annotation_level: "failure", title: "The app crashed", message: "Zimmer-1.ips"}] end)')" ;;
   *compare/*)
     [ "${STUB_COMPARE:-}" = fail ] && exit 1
     # Against the old commit: the script must ask how the newest run stands relative to it.
@@ -251,6 +254,38 @@ expect "dropped: superseded, newest passed" false 0 "$ops" "$gone" STUB_LATEST="
   STUB_NEWEST_JOBS="5 success ui-test (operations)"
 expect "dropped: superseded, newest skipped the shard" true 0 "$ops" "$gone" STUB_LATEST="$passed" \
   STUB_NEWEST_JOBS="5 skipped ui-test (operations)"
+
+# RETRY_LONE_FAILURE: the only failed job of an iOS UI run gets one re-run on another Mac.
+lone="RETRY_LONE_FAILURE=1"
+exit1="STUB_ANN=Process completed with exit code 1."
+shard="STUB_UNFINISHED=11 failure ui-test (board)"
+expect "lone: other workflows still page" true 0 "$shard" "$exit1"
+expect "lone: a re-run that passes is quiet" false 1 "NOTE~=ui-test (board) failed; automatic re-run 1 passed" \
+  "$lone" "$shard" "$exit1" STUB_FINAL=success
+expect "lone: a second failure pages" true 1 "NOTE~=automatic re-run 1 got a runner and then ui-test (board) failed" \
+  "$lone" "$shard" "$exit1" STUB_FINAL="failure|success" STUB_RERUN_JOBS="13 failure ui-test (board)"
+expect "lone: a human's attempt 2 pages" true 0 "$lone" "$shard" "$exit1" RUN_ATTEMPT=2
+expect "lone: a crash pages at once" true 0 "$lone" "$shard" "$exit1" STUB_ANN_CRASHED=11
+expect "lone: unreadable annotations page" true 0 "$lone" "$shard" STUB_ANN_FAIL=1
+expect "lone: two failed jobs page at once" true 0 "$lone" "$exit1" \
+  STUB_UNFINISHED="$(printf '11 failure ui-test (board)\n12 failure ui-test (carplay)')"
+expect "lone: an ordinary cancel pages" true 0 "$lone" "$exit1" STUB_UNFINISHED="11 cancelled ui-test (board)"
+expect "lone: a timed-out job beside it pages" true 0 "$lone" "$exit1" \
+  STUB_UNFINISHED="$(printf '11 failure ui-test (board)\n12 timed_out ui-test (photos)')"
+expect "lone: no runner on the re-run goes round" false 2 "$lone" "$shard" "$ann" STUB_ANN_PLAIN=11 \
+  STUB_FINAL="failure|success" STUB_RERUN_JOBS="12 cancelled ui-test (board)"
+expect "lone: a runner lost on the re-run pages" true 1 "$lone" "$shard" "$exit1" STUB_ANN_DROPPED=12 \
+  STUB_FINAL=failure STUB_RERUN_JOBS="12 failure ui-test (board)"
+expect "lone: beside an unacquired job, both re-run" false 1 "$lone" "$ann" STUB_ANN_PLAIN=11 STUB_FINAL=success \
+  STUB_UNFINISHED="$(printf '11 failure ui-test (board)\n12 cancelled ui-test (photos)')"
+expect "lone: superseded, newest passed" false 0 "$lone" "$shard" "$exit1" STUB_LATEST="$queued|$passed" \
+  STUB_NEWEST_JOBS="5 success ui-test (board)"
+expect "lone: superseded, newest cancelled pages" true 0 "$lone" "$shard" "$exit1" \
+  STUB_LATEST="20 def completed cancelled push"
+expect "lone: a dispatched run is re-run while newest" false 1 "$lone" "$shard" "$exit1" \
+  RUN_EVENT=workflow_dispatch STUB_FINAL=success
+expect "lone: re-run cancelled, newer run passed" false 1 "$lone" "$shard" "$exit1" STUB_FINAL=cancelled \
+  STUB_LATEST="$this_run|$passed" STUB_NEWEST_JOBS="5 success ui-test (board)"
 
 # The re-run itself cancelled: only a newer run can answer for it.
 expect "re-run cancelled, newer run passed"   false 1 "$ios" "$ann" STUB_FINAL=cancelled \

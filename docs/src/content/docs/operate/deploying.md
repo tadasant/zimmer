@@ -2003,7 +2003,7 @@ in the Tadasant Slack workspace. A failed Dependabot update job counts. GitHub r
 on `main` named `<ecosystem> in <dir> for <package> - Update #<n>`, with the path
 `dynamic/dependabot/…`. It still pages, under its own headline: "Dependabot could not complete an
 update on `main`". The message links to the open Dependabot alerts and carries no commit line,
-because the commit at the head of `main` did not cause it. The runner-loss re-run below skips these
+because the commit at the head of `main` did not cause it. The automatic re-run below skips these
 runs, so nothing holds the page back. A failed security update means an advisory is still
 unpatched, so it is never silenced. Any of your other repos can carry the identical
 listener under the identical secret names; if so, keep them symmetric and change them
@@ -2043,6 +2043,15 @@ same terms as a job with no runner, but a runner lost mid-job is a reason to re-
 attempt 1: one lost on any automatic re-run pages. The annotation also covers a job that starves
 its own runner of memory or CPU, and a second loss in a row points there.
 
+**A lone failed job of `ios-ui-tests.yml` gets one re-run too.** A simulator on GitHub's Mac can freeze
+for a minute just after it boots, and then whichever test is running fails
+([Limitations](/limitations/#one-failed-ios-ui-job-on-main-is-re-run-before-anyone-is-paged)). The re-run
+gets another Mac. It stays quiet if that passes, and pages, naming the job, if it fails. Two or more
+failed jobs in one run page at once, and so does a job where the app crashed: `ios/bin/ui-test` marks one
+with an error annotation titled "The app crashed", which the script reads. The step's
+`RETRY_LONE_FAILURE` names the workflow; every other workflow's real failures page at once. The
+bullets below apply to this re-run as well.
+
 - It waits in the same job rather than letting each attempt report for itself. Whether a re-run
   requested with `GITHUB_TOKEN` fires a `workflow_run` event when it completes has varied: none
   did on 2026-10-29, and one did on 2026-11-17, which paged `#alerts` twice for one run. So the
@@ -2063,8 +2072,9 @@ its own runner of memory or CPU, and a second loss in a row points there.
   one can page for a run that goes on to pass, which is the safe way round.
 - A dispatched run always pages on this path, because its inputs are its own and no other run
   answers for them.
-- A job that really failed beside the lost one pages at once on the superseded path, and gets the
-  one re-run it shares with the lost runner otherwise, paging if it fails again. `all-checks-pass`
+- A job that really failed beside the lost one, and is not a lone iOS UI failure, pages at once on the
+  superseded path. Otherwise it gets the one re-run it shares with the lost runner, and pages if it
+  fails again. `all-checks-pass`
   does not count: it fails because the lost job did not pass.
 - Any answer the script cannot reach pages.
 - `rerun-unacquired-jobs_test.sh`, in `ci.yml`'s `shellcheck` job, drives every verdict

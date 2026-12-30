@@ -41,7 +41,7 @@ jobs:
     # See the header.
     runs-on: ubuntu-latest
 
-    # Room for the runner-loss re-runs below (their step stops at 180 minutes) and then the
+    # Room for the re-runs below (their step stops at 180 minutes) and then the
     # alert, short of the 6-hour default. The Slack step carries its own 5-minute limit, so
     # a stalled connection to Slack still dies quickly.
     timeout-minutes: 195
@@ -83,7 +83,7 @@ jobs:
         github.event.workflow_run.event != 'pull_request' &&
         github.event.workflow_run.name != 'CI failure alert' )
 
-    # Only the runner-loss re-run needs these: checking out its script, reading a run's jobs
+    # Only the re-run needs these: checking out its script, reading a run's jobs
     # and their annotations, and re-running it.
     permissions:
       contents: read
@@ -99,7 +99,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - name: Re-run a job GitHub never gave a runner, or lost the runner of, and wait for it
+      - name: Re-run a lost runner's job or a lone iOS UI test failure, and wait for it
         # A hosted job no runner picks up ("not acquired by Runner of type hosted") fails the
         # run with no code at fault, which a macOS arm64 capacity shortage does to the iOS
         # jobs and to TestFlight's upload. Automatic re-runs answer it, for as long as runners
@@ -111,6 +111,9 @@ jobs:
         # A runner GitHub loses mid-job ("The hosted runner lost communication with the
         # server", the job's only failure-level annotation) gets one re-run, from attempt 1
         # only; one lost on any re-run pages.
+        # So does the only failed job of an `ios-ui-tests.yml` run, unless the app crashed: a
+        # simulator that froze just after boot fails whichever test was running, and a second
+        # Mac tells that from a broken app. RETRY_LONE_FAILURE names the workflow.
         #
         # Not for a Dependabot update job (`event: dynamic`): every one of them shares a single
         # workflow id whatever the package, so "the newest run on main" would be another
@@ -128,6 +131,7 @@ jobs:
           WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RETRY_LONE_FAILURE: ${{ github.event.workflow_run.path == '.github/workflows/ios-ui-tests.yml' && '1' || '0' }}
         run: bash .github/scripts/rerun-unacquired-jobs.sh
 
       - name: Post the failure to Slack

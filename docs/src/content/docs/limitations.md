@@ -444,6 +444,33 @@ opened the sheet. That the load is why is inferred: that run recorded no load. `
 taps Settings again, at most twice, when no sheet has opened, and keeps the app's hierarchy each time.
 A tap lost anywhere without a retry of its own still fails its test.
 
+### One failed iOS UI job on `main` is re-run before anyone is paged
+
+The simulator can stop answering for up to a minute on that Mac, mostly just after it boots. The app is
+fine, but whatever the test was doing then fails: a launch, a tap, a screenshot, ending the last app. In
+[run 52748540952](https://github.com/tadasant/zimmer/actions/runs/52748540952) it was the launch of the
+first test after the boot. XCTest gave up with "Timed out while acquiring background assertion", while
+the app was up and every later step of the same test worked. From 22 to 30 December 2026, leaving out the
+broken `xcode-27` image, every failure on `main` was in one of the first three tests after a boot.
+
+The likely cause is that everything in the simulator reads iOS's files through one Mac process,
+`diskimagesiod`, whose reads macOS slows down as background work. A sample taken during one stall showed
+the app and the home screen both waiting on it. Turning that slowdown off made the reads fast, and the
+CarPlay drill then failed more often, so it stays on. A longer settle and a higher priority for the process
+did not help either. A bigger, paid runner is untested.
+
+So `alert-ci-failure.yml` re-runs a lone failed job of `ios-ui-tests.yml` once, on another Mac, and pages
+only if it fails again ([CI failure alerts](/operate/deploying/#ci-failure-alerts)). That has a cost:
+
+- A real failure in one job pages later, by however long the job takes to run again.
+- A real bug that shows only some of the time can pass the re-run and never page. The run's first
+  attempt keeps its failure and artifacts, and a run on `main` whose attempt is above 1 is where to look.
+  An app crash is never excused this way: it pages at once.
+- It is not a guarantee. Two stalls in a row still page, as the CarPlay drill's did in
+  [run 52700937248](https://github.com/tadasant/zimmer/actions/runs/52700937248).
+
+A pull request's iOS jobs are not re-run: `gh run rerun <id> --failed`.
+
 ### Two rows in the iOS UI tests are tapped again if their page does not open
 
 A tap XCUITest reports as delivered can do nothing. On

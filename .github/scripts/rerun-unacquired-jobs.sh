@@ -20,6 +20,14 @@
 # annotation also covers a job that starves its own runner of memory or CPU, and a second loss
 # in a row is more likely that than bad luck.
 #
+# A lone failed job of a workflow that sets RETRY_LONE_FAILURE=1 gets one re-run as well.
+# `ios-ui-tests.yml` does: a simulator on GitHub's three-core Mac can freeze for a minute just
+# after it boots, and whichever test is running then fails, each time on a different step (run
+# 52748540952). The re-run is on another Mac, and it pages if any job fails again. Two failed jobs
+# at once page straight away, because a freeze hits one Mac and broken code tends to hit several.
+# So does a job whose annotations say the app crashed (`ios/bin/ui-test` writes that one), because
+# no slow Mac explains it away.
+#
 # It waits on the re-run here rather than leaving each attempt to page on its own. Whether a
 # re-run requested with GITHUB_TOKEN fires `workflow_run` when it completes has varied: none
 # did on 2026-10-29, and one did on 2026-11-17 (run 44137247444, attempt 2). So the listener
@@ -30,8 +38,8 @@
 # attempt is one GitHub gave no runner to, up to MAX_RERUNS re-runs inside the WAIT_MINUTES budget. A shortage
 # outlasts one wait for a runner: on run 44137247444 it outlasted two. `gh run rerun --failed`
 # re-runs every failed and cancelled job, so a real failure sitting beside the lost one runs
-# once more and pages if it fails again; a run where any job ran and failed is never re-run a
-# second time. A shortage that outlasts the budget or the cap pages, saying so.
+# once more and pages if it fails again; a run where any job ran and failed on a re-run is
+# never re-run again. A shortage that outlasts the budget or the cap pages, saying so.
 #
 # Only while the run is still the newest of its workflow on main. A re-run joins the
 # workflow's concurrency group like a new run, so re-running an older commit would cancel the
@@ -54,8 +62,9 @@
 # A dispatched run always pages: its inputs are its own (`signing` in `testflight.yml`, the
 # configuration in `ios-ui-tests.yml`), and no other run can answer for them.
 #
-# A job that really failed beside the lost one pages at once on both paths: with no lost
-# runner it would have paged, and a newer pass does not make it not have happened.
+# A job that really failed beside the lost one, and is not a lone failure as above, pages at
+# once on a superseded run: with no lost runner it would have paged, and a newer pass does not
+# make it not have happened.
 # `ci.yml`'s `all-checks-pass` is the exception. It fails because the lost job did not pass,
 # which says nothing new, so it is not counted as a failure of its own.
 #
@@ -96,6 +105,10 @@ MARKER="was not acquired by Runner"
 # lost communication with the server", which this does not match.
 DROPPED_MARKER="The hosted runner lost communication with the server"
 GATE_JOB="all-checks-pass"
+# 1 for a workflow whose lone failed job is worth one re-run; see the header.
+RETRY_LONE_FAILURE="${RETRY_LONE_FAILURE:-0}"
+# The title `ios/bin/ui-test` gives its error annotation when it finds a crash report.
+CRASH_TITLE="The app crashed"
 
 api() { timeout "$API_TIMEOUT" gh api "$@"; }
 
@@ -175,16 +188,18 @@ await_newest() {
 deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
 
 # Sort attempt $1's unfinished jobs into `unacquired` (no runner ever picked it up), `dropped`
-# (its runner was lost mid-job), `others` (anything else that did not pass, bar the gate job)
-# and `must_run` (every one of them).
+# (its runner was lost mid-job), `lone` (attempt 1's only real failure, where the workflow
+# retries one), `others` (anything else that did not pass, bar the gate job) and `must_run`
+# (every one of them).
 classify() {
-  local attempt="$1" unfinished id conclusion name messages
+  local attempt="$1" unfinished id conclusion name messages failed=0 excluded=0 crashed
   if ! unfinished="$(api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs" \
       --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion) \(.name)"')"; then
     verdict true "Could not list attempt ${attempt}'s jobs to check for a lost runner."
   fi
   unacquired=""
   dropped=""
+  lone=""
   others=""
   must_run=""
   while read -r id conclusion name; do
@@ -195,6 +210,7 @@ classify() {
     fi
     if [ "$conclusion" != "cancelled" ] && [ "$conclusion" != "failure" ]; then
       others="${others}${others:+, }${name}"
+      excluded=1
       continue
     fi
     # A failed job is read for failure-level annotations only: its warnings say nothing about
@@ -211,15 +227,29 @@ classify() {
       dropped="${dropped}${dropped:+, }${name}"
     else
       others="${others}${others:+, }${name}"
+      failed=$((failed + 1))
+      [ "$conclusion" = "failure" ] || excluded=1
+      if [ "$RETRY_LONE_FAILURE" = "1" ] && [ "$attempt" = "1" ]; then
+        if ! crashed="$(api --paginate "repos/${REPO}/check-runs/${id}/annotations" \
+            --jq ".[] | select(.title == \"${CRASH_TITLE}\") | .title")"; then
+          verdict true "Could not read job ${name}'s annotations to check for a crash."
+        fi
+        [ -z "$crashed" ] || excluded=1
+      fi
     fi
   done <<<"$unfinished"
+  if [ "$RETRY_LONE_FAILURE" = "1" ] && [ "$attempt" = "1" ] && [ "$failed" -eq 1 ] && [ "$excluded" -eq 0 ]; then
+    lone="$others"
+    others=""
+  fi
 }
 
-# What attempt-1-style losses the last `classify` found, as one clause.
+# What the last `classify` found that is worth a re-run, as one clause.
 describe_lost() {
   local said=""
   [ -n "$unacquired" ] && said="GitHub gave no runner to ${unacquired}"
   [ -n "$dropped" ] && said="${said}${said:+, and }GitHub lost the runner of ${dropped} mid-job"
+  [ -n "$lone" ] && said="${said}${said:+, and }${lone} failed"
   echo "$said"
 }
 
@@ -244,7 +274,7 @@ if [ "$RUN_ATTEMPT" != "1" ]; then
 fi
 
 classify 1
-if [ -z "$unacquired" ] && [ -z "$dropped" ]; then
+if [ -z "$unacquired" ] && [ -z "$dropped" ] && [ -z "$lone" ]; then
   verdict true ""
 fi
 first_lost="$(describe_lost)"
@@ -255,7 +285,7 @@ while :; do
   if [ "$reruns" -eq 0 ]; then
     lost="$first_lost"
   else
-    lost="${first_lost} on attempt 1, and gave no runner to ${unacquired} on attempt ${attempt}"
+    lost="${first_lost} on attempt 1, and GitHub gave no runner to ${unacquired} on attempt ${attempt}"
   fi
 
   # A real failure gets the one re-run it shares with the lost runner, and pages if it fails
