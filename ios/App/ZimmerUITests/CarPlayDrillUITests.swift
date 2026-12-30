@@ -40,6 +40,10 @@ final class CarPlayDrillUITests: XCTestCase {
     /// and 60 in [run 51092796047](https://github.com/tadasant/zimmer/actions/runs/51092796047),
     /// each time drawing it once the drill had given up.
     private static let panelStall: TimeInterval = 90
+    /// How long after the tap on its icon Zimmer's scene may connect. A stall that held the simulator
+    /// silent from the tap on has made it 46 seconds, in
+    /// [run 52700937248, attempt 1](https://github.com/tadasant/zimmer/actions/runs/52700937248/attempts/1).
+    private static let connectStall: TimeInterval = 90
     /// How long a tap has to change the screen before the drill asks whether Zimmer heard it. The
     /// app answers a tap it takes within a fraction of a second, though the host can stall longer
     /// before it draws the answer (`hostStall`).
@@ -336,7 +340,7 @@ final class CarPlayDrillUITests: XCTestCase {
     /// at the tap, at launch and after the plug, so with no new `the car connected` in Zimmer's
     /// record the tap is taken to be lost, and only then is it made again. The record cannot tell a
     /// lost tap from a Zimmer too stalled to run its connect: a connect that comes, but later than
-    /// `hostStall` after the tap, fails the drill, and one that is late but inside it leaves a record.
+    /// `connectStall` after the tap, fails the drill, and one that is late but inside it leaves a record.
     ///
     /// In [run 50988224580, attempt 1](https://github.com/tadasant/zimmer/actions/runs/50988224580/attempts/1)
     /// XCUITest spent 76 seconds in its check for interrupting elements before it sent the tap,
@@ -358,7 +362,7 @@ final class CarPlayDrillUITests: XCTestCase {
             if connected(since: before, within: 5) {
                 let took = Int(Date().timeIntervalSince(tapped))
                 record("tap \(number) on Zimmer's icon: a late connect", "seen \(took) seconds after the tap")
-                XCTAssertLessThan(TimeInterval(took), Self.hostStall, "Zimmer's CarPlay scene connected too long after the tap on its icon")
+                XCTAssertLessThan(TimeInterval(took), Self.connectStall, "Zimmer's CarPlay scene connected too long after the tap on its icon")
                 return
             }
         }

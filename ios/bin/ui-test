@@ -473,7 +473,8 @@ printf '==> running the UI tests\n'
 report_load
 status=0
 # Five minutes for a test, and three more for a launch that `launchApp` rides out: XCTest took 86
-# seconds to give up on one in run 51761694426, and the app then has 90 to arrive.
+# seconds to give up on one in run 51761694426, and the app then has 90 to arrive. It took 76 to give
+# up on ending the last app in run 52385517317, which then has 60 to be gone.
 test_allowance=480
 # The drill is one ordered test that spends a minute and a half reaching the car before it starts.
 if [ -n "$carplay" ]; then test_allowance=600; fi

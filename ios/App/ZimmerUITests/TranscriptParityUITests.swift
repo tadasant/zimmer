@@ -75,7 +75,6 @@ final class TranscriptParityUITests: XCTestCase {
 
         // 1048 is archived, so it has no composer: the copy is pasted into 1035's. The
         // simulator's pasteboard outlives the launch.
-        app.terminate()
         let other = launch(["-ZimmerFixtureOpenSession", "1035"])
         let field = other.descendants(matching: .any)["followup.field"]
         XCTAssertTrue(field.waitForExistence(timeout: timeout))
@@ -104,7 +103,6 @@ final class TranscriptParityUITests: XCTestCase {
         copy.tap()
 
         // 1048 is archived, so it has no composer: the copy is pasted into 1035's.
-        app.terminate()
         let other = launch(["-ZimmerFixtureOpenSession", "1035"])
         let field = other.descendants(matching: .any)["followup.field"]
         XCTAssertTrue(field.waitForExistence(timeout: timeout))
