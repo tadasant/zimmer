@@ -111,7 +111,7 @@ jobs:
       # disk before the ref it resolves can be checked out. This first one is the branch
       # the workflow was dispatched from, at checkout's default single-commit depth; it is
       # here for scripts/, and the second checkout is the one that decides what gets built.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # These scripts come from THIS workflow's commit, not the deploy ref: the second
       # checkout replaces the tree with a ref that may predate them (a PR branch cut before
@@ -140,7 +140,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/resolve-deploy-ref.sh
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.ref.outputs.ref }}
 

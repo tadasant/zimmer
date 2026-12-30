@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # No bundle: the script and the guard it loads are stdlib-only.
       - uses: ruby/setup-ruby@v1
         with:
