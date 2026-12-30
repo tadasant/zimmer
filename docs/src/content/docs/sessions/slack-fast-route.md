@@ -208,6 +208,16 @@ section (`slack_fast_route_health`).
 The table by model covers replies since what the model reads last changed, up to 60 days, because an older
 verdict says nothing about the input it gets now. The counts above it cover the last week.
 
+The **bar for deliver** is counted over replies of every kind where the model had two or more sessions to choose
+from. It is met at 50 judged picks, 95% of them right, and more right than always picking the thread's router.
+That last part matters because most messages pass through the router on their way to a worker: naming the
+router is often right, and saves less than naming the worker. It is judged on the replies where the router was
+on offer.
+
+The card also says how many right picks were a worker, how mentions and DMs did apart from passive replies,
+which deliver never acts on, and how many replies were missed or could not be judged. Those are not counted, so
+read the percentage with them. Meeting the bar switches nothing on.
+
 With a [challenger](/sessions/decision-models/#challengers) set, the card also scores each model on the same
 shadow messages. A pick counts as right when it is the session the message belonged in, or another session
 the router sent it to. The percentage covers picks only, because a pick is what deliver would act on. When a

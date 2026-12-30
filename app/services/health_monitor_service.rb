@@ -795,7 +795,7 @@ class HealthMonitorService
     summary.merge(
       mode: mode || "off", status: slack_fast_route_status(mode, summary),
       model: setting.label, challenger: setting.challenger_label,
-      models: SlackFastRoute::ModelComparison.summary,
+      **SlackFastRoute::ModelComparison.report,
       measured_since: SlackFastRouteDecision.where(input_version: SlackFastRoute::Decider::INPUT_VERSION).minimum(:created_at)
     )
   rescue StandardError => e

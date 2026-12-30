@@ -82,6 +82,19 @@
       </div>
     <% end %>
 
+    <% bar = route[:bar] %>
+    <% if bar && (bar[:judged] + bar[:unjudged] + bar[:missed]).positive? %>
+      <p class="text-sm text-gray-600 mb-4 break-words">
+        <span class="font-medium text-gray-900">Bar for deliver <%= bar[:met] ? "met" : "not met" %>.</span>
+        It takes <%= bar[:needed] %> picks with <%= bar[:needed_pct] %>% right, and more right than always picking the thread's router,
+        over replies with two or more sessions to choose from. So far <%= bar[:right] %> of <%= bar[:judged] %> are right,
+        <%= bar[:right_worker] %> of them a worker (mentions and DMs <%= bar[:addressed][:right] %> of <%= bar[:addressed][:judged] %>,
+        passive <%= bar[:passive][:right] %> of <%= bar[:passive][:judged] %>). Where the router was on offer
+        (<%= bar[:router][:replies] %>), the model got <%= bar[:router][:model_right] %> and always picking the router gets
+        <%= bar[:router][:router_right] %>. Not counted: <%= bar[:missed] %> missed, <%= bar[:unjudged] %> not judged.
+      </p>
+    <% end %>
+
     <% Array(route[:models]).select { |row| row[:last_error].present? }.each do |row| %>
       <p class="mb-4 text-sm text-red-700 break-words">
         Last error from <code class="font-mono text-xs"><%= row[:model] %></code>: <%= row[:last_error] %>

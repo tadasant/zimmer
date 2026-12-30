@@ -579,6 +579,61 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal router, SlackFastRoute.fire(SlackFastRoute.prepare(trigger: trigger, message: reply), trigger: trigger) { router }
   end
 
+  test "the bar counts replies with a choice, says when a pick was a worker, and what always picking the router would score" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    owner, worker, other = sessions(:waiting), sessions(:needs_input), sessions(:running)
+    owner.update_columns(metadata: { "agent_root_key" => "@local/zimmer-orchestrator" })
+    past = router_at_rest
+    judged = lambda do |pick, verdict, reached, offered, **attrs|
+      row = decision(outcome: "chosen", chosen: pick, router: past, candidates: offered.map(&:id))
+      row.update!(verdict: verdict, router_target_ids: reached.map(&:id), **attrs)
+      ledger(row, "s_#{pick.id}")
+    end
+
+    judged.(worker, "right", [ owner, worker ], [ owner, worker ])
+    judged.(owner, "right", [ owner, worker ], [ owner, worker, other ], event_type: "passive_listen_thread")
+    judged.(worker, "right", [ worker ], [ owner, worker ])
+    judged.(other, "wrong", [ owner, worker ], [ owner, worker, other ])
+    judged.(owner, "right", [ owner ], [ owner ]) # no choice
+    judged.(worker, "right", [ worker ], [ worker, other ]) # no router to pick
+
+    unjudged = decision(outcome: "chosen", chosen: worker, router: past, candidates: [ owner.id, worker.id ])
+    ledger(unjudged, "s_#{worker.id}")
+    missed = decision(outcome: "abstained", chosen: nil, router: past, candidates: [ owner.id, worker.id ])
+    missed.update!(verdict: "abstain_missed", router_target_ids: [ owner.id ])
+    ledger(missed, "none")
+
+    bar = SlackFastRoute::ModelComparison.report[:bar]
+    assert_equal [ 5, 4, 3, 80.0, 1, 1, false ], bar.values_at(:judged, :right, :right_worker, :right_pct, :missed, :unjudged, :met)
+    assert_equal({ replies: 4, model_right: 3, router_right: 3 }, bar[:router])
+    assert_equal [ { judged: 4, right: 3 }, { judged: 1, right: 1 } ], bar.values_at(:addressed, :passive)
+    text = Mcp::Tools::GetSystemHealth.new(context: Mcp::Context.new(base_url: "http://test.host")).call({})
+    assert_match(/bar for deliver not met .*: 4 of 5 right \(80\.0%\), 3 of them a worker\..* model 3, always the router 3\. Not counted: 1 missed, 1 not judged/, text)
+  end
+
+  test "each part of the bar has to be met, and a challenger does not hide the primary's picks" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    owner, worker, finished = sessions(:waiting), sessions(:needs_input), sessions(:archived)
+    owner.update_columns(metadata: { "agent_root_key" => "zimmer-orchestrator" })
+    past = router_at_rest
+    judged = lambda do |pick, reached, offered: [ owner, worker ], challenger: nil|
+      row = decision(outcome: "chosen", chosen: pick, router: past, candidates: offered.map(&:id))
+      row.update!(verdict: reached.include?(pick) ? "right" : "wrong", router_target_ids: reached.map(&:id), finished_ids: [ finished.id ])
+      ledger(row, "s_#{pick.id}").tap { |call| ledger(row, "s_#{challenger.id}", primary: call, provider: "typesafe", model: "jev-1.16.0") if challenger }
+    end
+    bar = -> { SlackFastRoute::ModelComparison.report[:bar] }
+
+    49.times { judged.(owner, [ owner, worker ]) }
+    judged.(worker, [ worker ], offered: [ worker, finished ])
+    assert_equal [ 50, 50, false ], bar.call.values_at(:judged, :right, :met), "never better than the router where it could be picked"
+    judged.(worker, [ worker ])
+    assert bar.call[:met]
+    2.times { judged.(worker, [ finished ], challenger: finished) }
+    assert_equal [ 53, 51, true ], bar.call.values_at(:judged, :right, :met)
+    judged.(worker, [ owner ])
+    assert_equal [ 54, 51, 94.4, false ], bar.call.values_at(:judged, :right, :right_pct, :met)
+  end
+
   test "passive replies are compared on their own row, where interrupting people is wrong" do
     picked = sessions(:needs_input)
     chatter = decision(outcome: "chosen", chosen: picked, router: router_at_rest)
