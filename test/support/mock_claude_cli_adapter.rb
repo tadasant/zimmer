@@ -46,7 +46,7 @@ class MockClaudeCliAdapter
   # Note: append_system_prompt parameter added for system prompt injection
   def execute(prompt:, session_id:, working_dir:, mcp_config_path: nil, images: nil,
               append_system_prompt: nil, model: nil, effort: nil, dangerously_skip_permissions: true, debug: false,
-              auto_compact_window: ClaudeCliAdapter::DEFAULT_AUTO_COMPACT_WINDOW)
+              auto_compact_window: Session::DEFAULT_AUTO_COMPACT_WINDOW)
     validate_working_dir!(working_dir)
 
     command_info = {
@@ -80,7 +80,7 @@ class MockClaudeCliAdapter
   # Note: append_system_prompt parameter added for system prompt injection
   def resume(session_id:, prompt: nil, working_dir:, images: nil, mcp_config_path: nil,
              append_system_prompt: nil, model: nil, effort: nil, dangerously_skip_permissions: true, debug: false,
-             auto_compact_window: ClaudeCliAdapter::DEFAULT_AUTO_COMPACT_WINDOW)
+             auto_compact_window: Session::DEFAULT_AUTO_COMPACT_WINDOW)
     validate_working_dir!(working_dir)
 
     resume_info = {

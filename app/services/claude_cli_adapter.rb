@@ -84,12 +84,6 @@ class ClaudeCliAdapter
   # blocks the tool.
   DISALLOWED_TOOLS = [ "Monitor", "ScheduleWakeup", "Skill(schedule)", "AskUserQuestion" ].freeze
 
-  # Default auto-compact window in tokens. A large window lets a big transcript
-  # load fully before Claude Code compacts, avoiding compaction thrashing on
-  # long-running sessions. Per-session overrides flow in via the
-  # auto_compact_window kwarg on execute/resume.
-  DEFAULT_AUTO_COMPACT_WINDOW = 1_000_000
-
   # The system prompt's file, in the session's own config directory. Rewritten on every
   # spawn, so a resumed turn never appends a stale one.
   SYSTEM_PROMPT_FILENAME = "zimmer-system-prompt.md"
@@ -127,7 +121,7 @@ class ClaudeCliAdapter
   # @return [Hash] { pid: Integer, stderr_log_path: String }
   def execute(prompt:, session_id:, working_dir:, mcp_config_path: nil, images: nil,
               append_system_prompt: nil, model: nil, effort: nil, dangerously_skip_permissions: true, debug: false,
-              auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
+              auto_compact_window: Session::DEFAULT_AUTO_COMPACT_WINDOW)
     raise ClaudeCliError, "Cannot spawn Claude CLI: the prompt is nil" if prompt.nil? && images.blank?
 
     flags = { session_id: session_id, mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt,
@@ -154,7 +148,7 @@ class ClaudeCliAdapter
   # @return [Hash] { pid: Integer, stderr_log_path: String }
   def resume(session_id:, working_dir:, prompt: nil, images: nil, mcp_config_path: nil,
              append_system_prompt: nil, model: nil, effort: nil, dangerously_skip_permissions: true, debug: false,
-             auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
+             auto_compact_window: Session::DEFAULT_AUTO_COMPACT_WINDOW)
     flags = { session_id: session_id, mcp_config_path: mcp_config_path, append_system_prompt: append_system_prompt,
               model: model, effort: effort, dangerously_skip_permissions: dangerously_skip_permissions, debug: debug }
     # With no prompt, the CLI just continues the conversation.
@@ -185,7 +179,7 @@ class ClaudeCliAdapter
   #   says what `zimmer_session_id` cannot: whether its root gets built-in tools
   # @return [Hash] { pid:, stdin:, stderr_log_path:, account: }
   def spawn_warm(session_id:, working_dir:, mcp_config_path:, model:, stdout_path:, env_file:,
-                 auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW, template: nil)
+                 auto_compact_window: Session::DEFAULT_AUTO_COMPACT_WINDOW, template: nil)
     @spawn_session = template
     command = build_stream_json_command(
       session_id: session_id,
@@ -489,7 +483,7 @@ class ClaudeCliAdapter
   end
 
   # @param stdin_content [String, nil] what the CLI reads, or nil for an empty stdin
-  def spawn_process(command, working_dir:, stdin_content: nil, has_mcp: false, auto_compact_window: DEFAULT_AUTO_COMPACT_WINDOW)
+  def spawn_process(command, working_dir:, stdin_content: nil, has_mcp: false, auto_compact_window: Session::DEFAULT_AUTO_COMPACT_WINDOW)
     validate_spawn_args!(command, working_dir)
     @logger.info "Spawning Claude CLI: #{command.join(' ')}"
 

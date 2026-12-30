@@ -115,7 +115,7 @@ struct NewSessionView: View {
             // The web form's field, shown for Claude Code alone, as its controller shows it.
             if runtime == "claude_code" {
                 LabeledContent("Auto-compact window") {
-                    TextField(NewSessionRequest.maxAutoCompactWindow.formatted(), text: $autoCompactWindow)
+                    TextField(NewSessionRequest.defaultAutoCompactWindow.formatted(), text: $autoCompactWindow)
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
                         .accessibilityIdentifier("newsession.autocompact")
@@ -125,7 +125,7 @@ struct NewSessionView: View {
             Text("Agent")
         } footer: {
             if runtime == "claude_code" {
-                Text("Claude Code's context-compaction threshold, in tokens. Blank is the default, 1,000,000, which is also the most it takes. Only a Claude Code session honours it.")
+                Text("Claude Code's context-compaction threshold, in tokens. Blank is the default, \(NewSessionRequest.defaultAutoCompactWindow.formatted()); the most it takes is \(NewSessionRequest.maxAutoCompactWindow.formatted()). Only a Claude Code session honours it.")
             }
         }
         .onChange(of: root) { _, name in

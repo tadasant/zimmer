@@ -803,9 +803,15 @@ class Session < ApplicationRecord
   # of a page for free.
   IDEMPOTENCY_KEY_MAX_LENGTH = 255
 
-  # Upper bound for the Claude Code auto-compact window (context window, in
-  # tokens). 1M is well above any realistic Claude Code model context (~200K)
-  # while still preventing runaway/typo values from polluting the spawn env.
+  # The Claude Code auto-compact window (in tokens) a session gets when nothing
+  # sets one: the `sessions.auto_compact_window` column default, which a test
+  # holds this to. Claude Code compacts about 33K tokens short of it. Every turn
+  # re-reads the whole context, so a larger window costs more on a long session;
+  # one that keeps compacting is raised individually.
+  DEFAULT_AUTO_COMPACT_WINDOW = 200_000
+
+  # Upper bound for the window: 1M is the largest context window a Claude Code
+  # model has, and it keeps runaway/typo values out of the spawn env.
   MAX_AUTO_COMPACT_WINDOW = 1_000_000
 
   # The four AIR-catalog selection lists a session carries, and the rules that
@@ -919,8 +925,6 @@ class Session < ApplicationRecord
   validates :goal, length: { maximum: GOAL_MAX_LENGTH, message: "is too long (maximum #{GOAL_MAX_LENGTH.to_fs(:delimited)} characters)" }, allow_nil: true
   validates :goal, goal_reference: true, if: -> { will_save_change_to_goal? && !goal_inherited }
   validates :session_notes, length: { maximum: NOTES_MAX_LENGTH, message: "is too long (maximum #{NOTES_MAX_LENGTH.to_fs(:delimited)} characters)" }, allow_nil: true
-  # Cap at 1M tokens — well above any realistic Claude Code model context (~200K)
-  # while still preventing runaway/typo values from polluting the spawn env.
   # This budget is runtime-scoped: the runtime adapter decides whether to surface
   # and honor it (Claude does; runtimes without a token-budget knob ignore it).
   validates :auto_compact_window, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_AUTO_COMPACT_WINDOW }

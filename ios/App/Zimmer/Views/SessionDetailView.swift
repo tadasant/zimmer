@@ -1238,7 +1238,7 @@ struct SessionDetailView: View {
         if let effort = session.effort?.level { parts.append("effort \(effort)") }
         // The web metadata block's "Context window", read-only here (no route edits it), and
         // only when it was set: the column default on every Claude Code session is not news.
-        if session.agentRuntime == "claude_code", let window = session.autoCompactWindow, window != NewSessionRequest.maxAutoCompactWindow {
+        if session.agentRuntime == "claude_code", let window = session.autoCompactWindow, window != NewSessionRequest.defaultAutoCompactWindow {
             parts.append("compacts at \(window.formatted()) tokens")
         }
         return parts

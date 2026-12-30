@@ -56,6 +56,7 @@ final class BoardReadParityTests: XCTestCase {
         let sent = NewSessionRequest(agentRoot: "zimmer", prompt: "x").body
         XCTAssertNil(sent["precedence"], "blank is the server's 0, as the web form leaves it")
         XCTAssertNil(sent["auto_compact_window"], "blank is the column default")
+        XCTAssertEqual(NewSessionRequest.defaultAutoCompactWindow, 200_000, "the form names the server's default")
         XCTAssertNil(sent["clone_only"])
         XCTAssertNil(sent["scheduling_class"], "none sent: the server classes the app's create priority")
     }

@@ -1428,7 +1428,7 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
       "CLAUDE_CODE_DISABLE_CRON" => "1",
       "DISABLE_AUTOUPDATER" => "1",
       "CLAUDE_CODE_DISABLE_AUTO_MEMORY" => "1",
-      "CLAUDE_CODE_AUTO_COMPACT_WINDOW" => "1000000",
+      "CLAUDE_CODE_AUTO_COMPACT_WINDOW" => "200000",
       "CLAUDE_CONFIG_DIR" => File.join(@config_base, "886"),
       "CLAUDE_CODE_OAUTH_TOKEN" => claude_accounts(:primary).claude_access_token,
       "AO_SESSION_SCRATCH_DIR" => SessionScratchDirectory.path_for(886),
@@ -2259,14 +2259,14 @@ class ClaudeCliAdapterTest < ActiveSupport::TestCase
   # ===== CLAUDE_CODE_AUTO_COMPACT_WINDOW TESTS =====
   # Set auto-compact window to reduce context-length errors
 
-  test "spawn_process sets CLAUDE_CODE_AUTO_COMPACT_WINDOW to 1000000" do
+  test "spawn_process sets CLAUDE_CODE_AUTO_COMPACT_WINDOW to 200000" do
     command = [ "claude", "test" ]
     @adapter.send(:spawn_process, command, working_dir: @test_dir)
 
     spawned = @mock_process_manager.spawned_processes.first
     env_vars = spawned[:env]
 
-    assert_equal "1000000", env_vars["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
+    assert_equal "200000", env_vars["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
   end
 
   test "spawn_process honors auto_compact_window override" do

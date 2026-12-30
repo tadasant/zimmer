@@ -20,6 +20,13 @@ class SessionsControllerAutoCompactWindowTest < ActionDispatch::IntegrationTest
     assert_equal 350_000, Session.last.auto_compact_window
   end
 
+  test "the new-session form shows the default window and the cap" do
+    get new_session_url
+
+    assert_select "input[name='session[auto_compact_window]'][value='200000'][max='1000000']"
+    assert_includes response.body, "Defaults to 200,000 tokens; max 1,000,000."
+  end
+
   test "create defaults auto_compact_window to the column default when blank" do
     post sessions_url, params: {
       session: {
@@ -32,7 +39,7 @@ class SessionsControllerAutoCompactWindowTest < ActionDispatch::IntegrationTest
       agent_runtime: "claude_code"
     }
 
-    assert_equal 1_000_000, Session.last.auto_compact_window
+    assert_equal 200_000, Session.last.auto_compact_window
   end
 
   test "create defaults auto_compact_window when the param is omitted entirely" do
@@ -45,7 +52,7 @@ class SessionsControllerAutoCompactWindowTest < ActionDispatch::IntegrationTest
       agent_root_name: "zimmer"
     }
 
-    assert_equal 1_000_000, Session.last.auto_compact_window
+    assert_equal 200_000, Session.last.auto_compact_window
   end
 
   test "create rejects an out-of-range auto_compact_window" do
