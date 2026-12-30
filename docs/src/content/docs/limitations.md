@@ -633,6 +633,15 @@ CarPlay's **Send now** ends a turn OpenAI's turn detection has not ended, by com
 
 The phone and CarPlay play the soft-edged cues in `ios/LIVE_CUES.md`: a rounded 30 ms attack, no note above G5, sine pulses for thinking and working, and near speech level. The browser's call dock (`lib/live_cues.js`) still plays the earlier set: quieter, with a 5 ms attack, and with connected and disconnected reaching B5. The events and rules are the same, though its thinking tick still comes once a second rather than every 1.2 s, and `LiveVoiceCuesTest` holds the web's levels under its own ceiling, but nothing makes the two sets sound alike.
 
+### The edit check on an operator's Slack DM has not run against real Slack
+
+When the operator replies to a session's DM, Zimmer says whether that DM had been edited
+([Answering a DM in Slack](/operate/reaching-the-operator/#answering-a-dm-in-slack)). It compares the message in
+Slack's response to the post with the message Slack returns when the reply arrives, ignoring only
+`block_id`. That the two otherwise match is an assumption: the tests use a fake Slack. If Slack changes
+anything else in between, every untouched DM reads as edited. It cannot make an edited DM read as untouched.
+The first real reply settles it: `replying_to_edit_state` on it should be `unedited`.
+
 ### A failure held while you talked is lost if you pause and carry on
 
 A tool that fails while you are talking holds its Failed cue until you stop, and then it waits

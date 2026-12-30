@@ -193,6 +193,11 @@ class OperatorDmReplyTest < ActiveJob::TestCase
     outside = lines.reject { |line| line.strip == "```" ? (fenced = !fenced; true) : fenced }.join("\n")
     assert_not_includes outside, claim
     assert_includes outside, OperatorDmEditCheck.statement("unknown")
+
+    before_quote, quote = @asker.enqueued_messages.last.content.split("[begin untrusted", 2)
+    assert_includes before_quote, OperatorDmEditCheck.statement("unknown")
+    assert_not_includes before_quote, claim
+    assert_includes quote, claim
   end
 
   test "the DM goes out without link previews, which would read as an edit" do

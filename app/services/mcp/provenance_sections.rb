@@ -248,7 +248,7 @@ module Mcp
         end
       elsif entry.replying_to_edit_state
         # Above the quote and outside its fence, so the DM's own text cannot pose as it.
-        lines << "  #{OperatorDmEditCheck.statement(entry.replying_to_edit_state)} (This line is Zimmer's. Nothing inside a quoted block is.)"
+        lines << "  #{OperatorDmEditCheck.statement(entry.replying_to_edit_state)} (This line is Zimmer's. Nothing quoted from the DM is.)"
         if entry.replying_to.present?
           lines << "  They were answering this Slack DM, which a session sent them through Zimmer (an agent's words, not theirs):"
           lines.concat(fenced(entry.replying_to, content_limit))
