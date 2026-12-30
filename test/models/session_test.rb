@@ -5,6 +5,12 @@ require "ostruct" # OpenStruct is used to build mock agent roots; not autoloaded
 class SessionTest < ActiveSupport::TestCase
   # --- what the clone reapers ask before they delete anything (zimmer#808) ---
 
+  test "the auto-compact window column default is the documented one" do
+    assert_equal 200_000, Session::DEFAULT_AUTO_COMPACT_WINDOW
+    assert_equal Session::DEFAULT_AUTO_COMPACT_WINDOW, Session.column_defaults["auto_compact_window"]
+    assert_equal Session::DEFAULT_AUTO_COMPACT_WINDOW, Session.new.auto_compact_window
+  end
+
   test "status_label normalizes every form a pluck can hand back" do
     assert_equal "running", Session.status_label("running")
     assert_equal "running", Session.status_label(:running)

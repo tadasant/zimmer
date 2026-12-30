@@ -1534,7 +1534,7 @@ Shared scrubbing (`CliSpawnEnv`):
 
 Claude adds (`ClaudeSpawnEnv`): `ENABLE_TOOL_SEARCH` (see below),
 `CLAUDE_CODE_DISABLE_CRON=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`,
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` (default 1,000,000), `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (the
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` (default 200,000 — [see below](#the-auto-compact-window)), `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (the
 elicitation window plus five minutes, so an approval-gated tool call is not aborted while its
 prompt is still open — [elicitation](/sessions/elicitation/#a-silent-tool-call-outlives-the-prompt);
 a value in the clone's `.env` wins), and when MCP is on: `MCP_TIMEOUT=180000` —
@@ -1570,6 +1570,27 @@ authorizes spend and the other two runtimes have no use for it. It is resolved f
 only and would never carry a Parameter Store value. A store Zimmer cannot reach is logged and the
 session still spawns — Pi's own `not_ready` is a better failure than one that never starts. A
 value already in the clone's `.env` wins in every case. See [Runtimes](/sessions/runtimes/).
+
+### The auto-compact window
+
+`sessions.auto_compact_window` is the context size, in tokens, that a Claude Code session is held
+to. It reaches the CLI as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. The default is 200,000
+(`Session::DEFAULT_AUTO_COMPACT_WINDOW`, and the column default) and the most it takes is 1,000,000.
+Every turn re-reads the whole context, so a session left to grow towards 1M costs several times what
+it costs held at 200K.
+
+Claude Code compacts before it reaches the window, because it keeps about 33K tokens back for the
+compaction itself. At 200K that is around 167K. What a session starts with (system prompt, skills,
+tool schemas) comes out of the same budget and comes back after every compaction, so one that starts
+at 99K has about 68K to work in.
+
+If that is too little, the session compacts over and over. Claude Code gives up when the context
+refills within three turns of a compaction three times in a row. Raise the window for that session:
+the *Context window* editor on its page, `change_auto_compact_window` over MCP, or
+`auto_compact_window` when creating it. A change applies from the next turn or restart.
+
+A fork takes its source's window, since it resumes the same conversation. Codex and Pi manage their
+own compaction and ignore the value.
 
 ### MCP tool search
 

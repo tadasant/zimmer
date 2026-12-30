@@ -492,6 +492,9 @@ Permitted params: `agent_root`, `agent_runtime`, `prompt`, `git_root`, `branch`,
 `scheduling_class`, `precedence`, `place`, `idempotency_key`, `mcp_servers[]`, `catalog_skills[]`,
 `catalog_hooks[]`, `catalog_plugins[]`, `config{}`, `custom_metadata{}`.
 
+`auto_compact_window` defaults to 200,000 tokens and takes up to 1,000,000; it only affects
+[Claude Code sessions](/sessions/spawning/#the-auto-compact-window).
+
 `branch` defaults to the root's `default_branch`, or `main`. `show_archived` and `search_contents`
 default to false wherever they appear.
 

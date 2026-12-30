@@ -780,6 +780,10 @@ class ForkSessionService
           catalog_plugins: selection[:catalog_plugins],
           custom_metadata: dropped.empty? ? {} : { Session::DROPPED_UNKNOWN_CATALOG_IDS_KEY => dropped },
           config: source_session.config,
+          # The fork resumes a copy of the source's conversation, so it needs the
+          # room the source has: at a smaller window its first turn would be spent
+          # compacting.
+          auto_compact_window: source_session.auto_compact_window,
           goal: source_session.goal,
           goal_inherited: true,
           is_autonomous: source_session.is_autonomous,

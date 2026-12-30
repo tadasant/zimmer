@@ -318,7 +318,9 @@ public struct NewSessionRequest: Hashable, Sendable {
     /// Names this create attempt, so a retry after a lost response returns the same session.
     public var idempotencyKey: String
 
-    /// The column default and the most the server takes (`Session::MAX_AUTO_COMPACT_WINDOW`).
+    /// The column default (`Session::DEFAULT_AUTO_COMPACT_WINDOW`), which a blank field gets.
+    public static let defaultAutoCompactWindow = 200_000
+    /// The most the server takes (`Session::MAX_AUTO_COMPACT_WINDOW`).
     public static let maxAutoCompactWindow = 1_000_000
 
     public init(agentRoot: String, prompt: String, runtime: String? = nil, model: String? = nil, effort: String? = nil,

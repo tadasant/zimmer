@@ -132,7 +132,7 @@ On a connection restricted to specific agent roots this parameter is rejected ou
       TEXT
 
       AUTO_COMPACT_WINDOW_DESC = <<~TEXT.strip
-        Optional per-session auto-compact (context) window override, in tokens. **You should generally rely on the default of 200,000** — omit this parameter and the API default applies. Only override in the rare situation where the spawned session is suffering from compaction thrashing because it doesn't have enough space to work — in that case, retry with `1000000` (1 million tokens). Compaction thrashing is currently the only known reason to set this preemptively.
+        Optional per-session auto-compact (context) window override, in tokens. **You should generally rely on the default of #{Session::DEFAULT_AUTO_COMPACT_WINDOW.to_fs(:delimited)}** — omit this parameter and the API default applies. Only override in the rare situation where the spawned session is suffering from compaction thrashing because it doesn't have enough space to work — in that case, retry with a larger window, up to `#{Session::MAX_AUTO_COMPACT_WINDOW}`. Compaction thrashing is currently the only known reason to set this preemptively.
       TEXT
 
       description <<~DESC

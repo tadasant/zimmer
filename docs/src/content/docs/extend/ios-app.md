@@ -393,7 +393,7 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   of it goes to `POST /api/v1/quick_router`. **Or from the full form** (the
   pencil in the Sessions toolbar): the web UI's new-session form, with agent root, runtime,
   model, reasoning effort, the auto-compact window (for Claude Code alone, as the web shows it;
-  blank is the default, 1,000,000), prompt, title, goal (a predefined one or your own words),
+  blank is the default, 200,000), prompt, title, goal (a predefined one or your own words),
   scheduling class, precedence (blank is 0; a value that is not a whole number is refused in the
   form), the MCP servers, skills, hooks and plugins, each starting at the root's defaults, and
   *Clone Only*, which sets the clone up with no first turn (`clone_only: true`; the prompt is

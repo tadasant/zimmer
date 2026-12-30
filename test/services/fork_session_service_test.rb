@@ -163,6 +163,14 @@ class ForkSessionServiceTest < ActiveSupport::TestCase
     assert File.basename(forked_clone).start_with?("repo-claude-fix-x-"), File.basename(forked_clone)
   end
 
+  test "a fork keeps the source's auto-compact window" do
+    @source_session.update!(auto_compact_window: 750_000)
+
+    result = ForkSessionService.call(source_session: @source_session, message_index: 1, file_system: @mock_fs)
+
+    assert_equal 750_000, result.forked_session.auto_compact_window
+  end
+
   test "forks at first message (index 0)" do
     result = ForkSessionService.call(
       source_session: @source_session,
