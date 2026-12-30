@@ -159,6 +159,9 @@ jobs:
       # stylesheet every rendered page links.
       - name: Run this shard's tests (unit + integration; system tests excluded)
         run: bin/rails test --profile 40
+      - name: Show the database logs
+        if: failure()
+        run: for name in $(docker ps -aq --filter name=ci-); do docker logs --tail 200 "$name"; done
 
   # Chrome-driven system tests (test/system/*.rb), the browser suite `bin/rails test`
   # never descends into. Ported from the AO parent's `test-system` job. Kept a SEPARATE
@@ -213,6 +216,9 @@ jobs:
         run: bin/rails tailwindcss:build
       - name: Run this shard's system tests
         run: bin/rails test:system --profile 40
+      - name: Show the database logs
+        if: failure()
+        run: for name in $(docker ps -aq --filter name=ci-); do docker logs --tail 200 "$name"; done
       # Rails writes a PNG per failing system test to `Capybara.save_path`, which
       # `capybara/rails` points at tmp/capybara (it falls back to tmp/screenshots only
       # when save_path is unset, which `require "capybara/rails"` never leaves it).
@@ -244,7 +250,7 @@ jobs:
   #
   # A separate job rather than a step in test-unit: it drops and recreates the
   # databases several times, which would destroy the suite's own. Its Postgres
-  # service is therefore its own scratch container, on a dynamic host port like
+  # is therefore its own scratch container, on a dynamic host port like
   # every other job here. No Redis — the test environment does not
   # use it (config/environments/test.rb), and nothing here boots a cache store.
   #
@@ -278,6 +284,9 @@ jobs:
           bundler-cache: true
       - name: Round-trip db/schema.rb against db/migrate
         run: bin/rails db:schema:verify
+      - name: Show the database logs
+        if: failure()
+        run: for name in $(docker ps -aq --filter name=ci-); do docker logs --tail 200 "$name"; done
 
   # Builds the Astro Starlight documentation site in docs/. Keeps the site from
   # silently rotting: a broken link, bad frontmatter, or a page missing from the
@@ -563,6 +572,9 @@ jobs:
 
       - name: Test the image pull's fallback, retry and failure
         run: bash .github/scripts/pull-official-image_test.sh
+
+      - name: Test that the databases' start fails loudly
+        run: bash .github/scripts/start-test-services_test.sh
 
   ios-changes:
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}

@@ -13,7 +13,7 @@ require "tempfile"
 # `db:schema:verify` is that missing check: migrate a scratch database from zero
 # and dump it, load the committed schema into a scratch database and dump that,
 # then compare the two dumps. The `schema_verify` job in .github/workflows/ci.yml
-# runs it on every PR against a throwaway Postgres service container.
+# runs it on every PR against a throwaway Postgres container.
 #
 # Comparing dumps alone is blind to anything the dumper does not write down, and
 # the Ruby dumper does not write down most of what a migration can install with

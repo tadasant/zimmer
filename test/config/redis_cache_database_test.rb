@@ -45,10 +45,10 @@ class RedisCacheDatabaseTest < ActiveSupport::TestCase
     Rails.root.join(path).read.scan(ASSIGNMENT).flatten.map { |url| url.gsub(/\A["']|["']\z/, "") }
   end
 
-  # The database a URL names, or nil for none. GitHub Actions expressions stand in for
-  # the port they interpolate so `ci.yml`'s value parses like any other.
+  # The database a URL names, or nil for none. A shell variable stands in for the
+  # port CI's script interpolates, so its value parses like any other.
   def database_index(url)
-    path = URI.parse(url.gsub(/\$\{\{[^}]*\}\}/, "0")).path
+    path = URI.parse(url.gsub(/\$\w+/, "0")).path
     path.presence&.delete_prefix("/").presence
   end
 
@@ -88,11 +88,11 @@ class RedisCacheDatabaseTest < ActiveSupport::TestCase
   end
 
   test "CI exports a REDIS_URL without a database" do
-    workflow = Rails.root.join(".github/workflows/ci.yml").read
-    exports = workflow.scan(/REDIS_URL=([^"]+)"/).flatten
+    path = ".github/scripts/start-test-services.sh"
+    exports = Rails.root.join(path).read.scan(/REDIS_URL=([^"]+)"/).flatten
 
-    assert_predicate exports, :any?, "ci.yml was expected to export REDIS_URL — has it moved?"
-    exports.each { |url| assert_names_no_database(url, "ci.yml") }
+    assert_predicate exports, :any?, "#{path} was expected to export REDIS_URL — has it moved?"
+    exports.each { |url| assert_names_no_database(url, path) }
   end
 
   test "development selects the cache database explicitly rather than appending to the URL" do

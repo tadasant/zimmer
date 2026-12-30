@@ -136,8 +136,9 @@ and once more. Then it fails the job, because a job without its image has tested
 `Image … came from …`.
 
 Postgres and Redis are started by `.github/scripts/start-test-services.sh` rather than a `services:`
-block, which can name only one registry per image. `pull-official-image_test.sh` runs in the
-`shellcheck` job and covers the fallback, the retry and the failure.
+block, which can name only one registry per image. `pull-official-image_test.sh` and
+`start-test-services_test.sh` run in the `shellcheck` job and cover the fallback, the retry and
+the failures.
 
 These pulls still depend on Docker Hub alone:
 

@@ -35,7 +35,7 @@ default: &default
   sslmode: <%= ENV.fetch("DATABASE_SSLMODE", "require") %>
 
 # Development and test. Local Postgres -- the Homebrew/Postgres.app one, the
-# GitHub Actions `postgres:` service container, the compose `db` -- ships with
+# GitHub Actions `postgres:16` container, the compose `db` -- ships with
 # `ssl = off`, so "require" here would refuse to connect at all. These databases
 # hold fixtures on loopback, not credentials over a network, so "prefer" is the
 # honest default and DATABASE_SSLMODE still overrides it.

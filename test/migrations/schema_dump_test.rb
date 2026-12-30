@@ -18,7 +18,7 @@ require "test_helper"
 # produce the same database — is `bin/rails db:schema:verify`
 # (lib/schema_verify_task.rb). It drops and recreates databases, so it runs in
 # the merge gate as its own job, `schema_verify`, against its own scratch
-# Postgres service container rather than the one this suite is using.
+# Postgres container rather than the one this suite is using.
 class SchemaDumpTest < ActiveSupport::TestCase
   SCHEMA_FILES = [ Rails.root.join("db/schema.rb"), Rails.root.join("db/cable_schema.rb") ].freeze
 
