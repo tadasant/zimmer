@@ -413,11 +413,14 @@ module Mcp
       end
 
       def deliver_bar(bar)
-        return [] if bar.nil? || bar[:judged].zero?
+        return [] if bar.nil? || (bar[:judged] + bar[:unjudged] + bar[:missed]).zero?
 
-        [ "  - bar for deliver, replies of every kind with two or more sessions to choose from: #{bar[:right]} of #{bar[:judged]} picks right " \
-          "(#{bar[:right_pct]}%), #{bar[:right_worker]} of them a worker; always picking the router: #{bar[:always_router]} of #{bar[:judged]}. " \
-          "Needs #{bar[:needed]} picks at #{bar[:needed_pct]}% and more than the router: #{bar[:met] ? 'met' : 'not met'}." ]
+        router = bar[:router]
+        [ "  - bar for deliver #{bar[:met] ? 'met' : 'not met'} (#{bar[:needed]} picks, #{bar[:needed_pct]}% right, more than always picking the router), " \
+          "counting replies with two or more sessions to choose from: #{bar[:right]} of #{bar[:judged]} right#{" (#{bar[:right_pct]}%)" if bar[:right_pct]}, " \
+          "#{bar[:right_worker]} of them a worker. Mentions and DMs #{bar[:addressed][:right]} of #{bar[:addressed][:judged]}, passive #{bar[:passive][:right]} of #{bar[:passive][:judged]}. " \
+          "Where the router was on offer (#{router[:replies]}): model #{router[:model_right]}, always the router #{router[:router_right]}. " \
+          "Not counted: #{bar[:missed]} missed, #{bar[:unjudged]} not judged." ]
       end
 
       def finished_choices(counts)

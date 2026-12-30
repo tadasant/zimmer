@@ -83,12 +83,15 @@
     <% end %>
 
     <% bar = route[:bar] %>
-    <% if bar && bar[:judged].positive? %>
+    <% if bar && (bar[:judged] + bar[:unjudged] + bar[:missed]).positive? %>
       <p class="text-sm text-gray-600 mb-4 break-words">
         <span class="font-medium text-gray-900">Bar for deliver <%= bar[:met] ? "met" : "not met" %>.</span>
-        Of replies of every kind with two or more sessions to choose from, <%= bar[:right] %> of <%= bar[:judged] %> picks were right
-        (<%= bar[:right_pct] %>%), <%= bar[:right_worker] %> of them a worker. Always picking the thread's router would have got
-        <%= bar[:always_router] %>. It takes <%= bar[:needed] %> picks at <%= bar[:needed_pct] %>%, and more than the router.
+        It takes <%= bar[:needed] %> picks with <%= bar[:needed_pct] %>% right, and more right than always picking the thread's router,
+        over replies with two or more sessions to choose from. So far <%= bar[:right] %> of <%= bar[:judged] %> are right,
+        <%= bar[:right_worker] %> of them a worker (mentions and DMs <%= bar[:addressed][:right] %> of <%= bar[:addressed][:judged] %>,
+        passive <%= bar[:passive][:right] %> of <%= bar[:passive][:judged] %>). Where the router was on offer
+        (<%= bar[:router][:replies] %>), the model got <%= bar[:router][:model_right] %> and always picking the router gets
+        <%= bar[:router][:router_right] %>. Not counted: <%= bar[:missed] %> missed, <%= bar[:unjudged] %> not judged.
       </p>
     <% end %>
 
