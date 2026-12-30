@@ -159,4 +159,13 @@ class FileSystemAdapter
   def binread(path)
     raise NotImplementedError, "#{self.class}#binread must be implemented"
   end
+
+  # Open a file for reading its bytes, for a caller that wants part of a large one.
+  # @param path [String] The path to the file
+  # @yieldparam io [IO] the open file, closed when the block returns
+  # @return [Object] what the block returned
+  # @raise [Errno::ENOENT] if file does not exist
+  def open_binary(path)
+    raise NotImplementedError, "#{self.class}#open_binary must be implemented"
+  end
 end

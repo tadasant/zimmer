@@ -14,11 +14,14 @@ class TranscriptHooks::Executor
 
   # @param parsed_transcript [Array<Hash>, nil] `transcript_content` already parsed, handed
   #   to every hook so that none parses it again
-  def initialize(session:, transcript_content:, new_messages:, parsed_transcript: nil)
+  # @param own_events_only [Boolean] true when `transcript_content` is not the whole
+  #   transcript but the end of it, with nothing a fork copied from its source
+  def initialize(session:, transcript_content:, new_messages:, parsed_transcript: nil, own_events_only: false)
     @session = session
     @transcript_content = transcript_content
     @new_messages = new_messages
     @parsed_transcript = parsed_transcript
+    @own_events_only = own_events_only
   end
 
   # Run all registered hooks
@@ -42,7 +45,8 @@ class TranscriptHooks::Executor
       session: session,
       transcript_content: transcript_content,
       new_messages: new_messages,
-      parsed_transcript: @parsed_transcript
+      parsed_transcript: @parsed_transcript,
+      own_events_only: @own_events_only
     )
 
     hook.call

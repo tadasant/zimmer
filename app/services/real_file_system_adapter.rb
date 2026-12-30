@@ -79,6 +79,10 @@ class RealFileSystemAdapter < FileSystemAdapter
     SessionUid::PathGuard.binread(path)
   end
 
+  def open_binary(path, &block)
+    SessionUid::PathGuard.open(path, "rb", &block)
+  end
+
   def each_line(path, &block)
     SessionUid::PathGuard.foreach(path, mode: "rb", &block)
   end

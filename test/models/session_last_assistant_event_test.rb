@@ -34,7 +34,7 @@ class SessionLastAssistantEventTest < ActiveSupport::TestCase
 
   test "reads a legacy transcript stored as an array" do
     session = Session.new(agent_runtime: "claude_code")
-    session.stubs(:transcript).returns([ EARLIER, ASSISTANT, { "type" => "user" } ])
+    session.stubs(:legacy_transcript_column).returns([ EARLIER, ASSISTANT, { "type" => "user" } ])
     assert_equal ASSISTANT, session.last_assistant_event
   end
 

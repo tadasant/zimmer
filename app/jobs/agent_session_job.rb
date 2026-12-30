@@ -6395,14 +6395,9 @@ class AgentSessionJob < ApplicationJob
   # @param log_buffer [LogBuffer] Buffer for logging
   # @return [Boolean] true if hang was detected and process terminated
   def check_and_handle_prompt_too_long_hang(session, process_pid, log_buffer)
-    transcript_content = session.transcript
-    return false unless transcript_content.present?
-
-    lines = transcript_content.lines
-    return false if lines.empty?
-
-    # Find the last non-empty line
-    last_line = lines.reverse_each.find { |l| l.strip.present? }
+    # Find the last non-empty line, reading no further back than that
+    lines = session.each_transcript_line(0, session.transcript_line_count, reverse: true)
+    last_line = lines.lazy.map(&:last).find { |l| l.strip.present? }
     return false unless last_line
 
     begin
@@ -6439,7 +6434,7 @@ class AgentSessionJob < ApplicationJob
     }
 
     # Prevent duplicate detection via line count tracking
-    current_line_count = lines.count { |l| l.strip.present? }
+    current_line_count = lines.count { |_index, l| l.strip.present? }
     last_detected = session.metadata&.dig("prompt_too_long_hang_detected_at_line")
     return false if last_detected && last_detected >= current_line_count
 

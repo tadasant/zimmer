@@ -832,7 +832,7 @@ class TranscriptHooks::GithubPrUrlHook < TranscriptHooks::BaseHook
   # which is the right answer rather than a fallback: there is no message here
   # this session is known to have written.
   def own_parsed_transcript
-    @own_parsed_transcript ||= parsed_transcript.drop(session.inherited_transcript_message_count)
+    @own_parsed_transcript ||= parsed_transcript.drop(inherited_event_count)
   end
 
   # The PR-creating invocations in this transcript — `gh pr create` and REST

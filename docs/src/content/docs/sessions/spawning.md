@@ -1712,7 +1712,10 @@ Three output channels:
   Streams. See [Transcripts](/sessions/transcripts/). The loop polls twice a second, and a pass reads and
   parses the whole file (0.37 s of CPU at 5 MB), so `TranscriptPollGate` skips it while the transcript, the
   subagents' transcripts, the MCP logs and the session's metadata are the ones the last pass saw. A pass
-  still runs every ten seconds. Codex and Pi sessions poll on every pass.
+  still runs every ten seconds. Codex and Pi sessions poll on every pass. Once a Claude Code transcript is
+  over 4 MB, a pass reads only its end (see
+  [Large transcripts](/sessions/transcripts/#large-transcripts-are-read-from-their-end)). Where it cannot,
+  and a pass takes over a second of CPU, the next one waits four times as long as that one took.
 - **Codex stdout → `codex_events.jsonl`.** `codex exec --json` prints an event stream, and its first
   line names the thread. See below.
 

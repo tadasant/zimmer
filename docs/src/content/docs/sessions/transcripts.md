@@ -501,10 +501,9 @@ byte. It is the same invariant the line-count guarantee and the line-by-line deg
 already rest on.
 
 The one exception is the multi-line PEM walk, which spans newlines by construction. So the commit
-point never crosses a line that could *open* a block: the committed prefix contains no opener, so no
-block can straddle the cut. A transcript that carries PEM armor simply stops advancing its commit
-point and re-scans from the opener — never worse than re-scanning everything, which is what every
-poll used to do.
+point never crosses a line whose block is still *open*: one with no `-----END` line yet, and nothing
+after it that rules a block out. Until the block closes, is ruled out or passes the 200-line limit,
+each poll re-scans from its opening line.
 
 Invalidation is explicit, because a transcript is not always append-only — it can be truncated,
 rotated to a new Codex rollout, replaced by a new session reusing the path, or rewritten by the
@@ -537,6 +536,33 @@ Redaction is irreversible and applies from the moment it shipped. Rows written b
 hold whatever was captured; `bin/rails open_transcripts:redact_stored` rewrites them (it previews
 by default — pass `DRY_RUN=0` to apply).
 :::
+
+### Large transcripts are read from their end
+
+The redaction cache still reads, joins, parses, hashes and compares the whole transcript on every poll,
+and it holds no transcript over 64 MB, so one of those was redacted in full each time. At 300 MB a
+poll took about 50 s of CPU, and the worker is one Ruby process whose threads share one interpreter lock
+([#1981](https://github.com/tadasant/zimmer/issues/1981)).
+
+So once a full pass has stored a Claude Code transcript over 4 MB, `LiveTranscriptTail` follows it. It
+keeps how far the file is settled, the running SHA-256 of what is stored up to there, and the tool calls
+whose results have not been written yet. The next poll reads the file from that point, redacts and parses
+only that, and replaces only the end of the stored transcript. Its cost depends on what was appended.
+
+The settled point is where the redaction cache would commit: after the last whole line, or before a PEM
+block that is still open. A secret that was half written at the last poll is therefore read again, whole.
+The cursor is dropped, and the next pass is a full one, when:
+
+- the file is a different one, is shorter, or was written to without growing;
+- the 16 KB at its start, or before the settled point, are not what they were;
+- a value that joined or left the known secrets since occurs in the settled part. The file is searched for
+  it once per change of the set. This is what redacts a secret that became known late from everything
+  already stored;
+- a text removal has finished since;
+- the stored transcript is not the one the cursor last wrote.
+
+A full pass still happens when the worker starts, and when a turn ends. The redactor works through large
+text 1 MB at a time, so that other threads get the interpreter in between.
 
 ## A re-clone lands where the old one was
 

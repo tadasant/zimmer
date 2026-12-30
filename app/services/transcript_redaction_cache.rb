@@ -54,12 +54,12 @@ require "digest"
 # armored by a full scan and missed by a naive incremental one — a redaction that
 # silently stops redacting, which is worse than a slow one.
 #
-# So the commit point never crosses a line that could OPEN such a block
-# (`TranscriptRedactor.private_key_block_start`). The committed prefix contains no
-# opener, therefore no block can start in it, therefore no block can straddle the
-# cut. A transcript carrying multi-line PEM armor simply stops advancing its
-# commit point and re-scans from the opener on every poll — never worse than the
-# old behavior, which re-scanned everything.
+# So the commit point never crosses a line whose block is still OPEN at the end of
+# the text (`TranscriptRedactor.open_private_key_block_start`): one with no
+# `-----END` yet, and nothing after it that rules one out. Every opener in the
+# committed prefix is settled, therefore no block can straddle the cut. Until an
+# open block closes, is ruled out, or passes the redactor's line limit, each poll
+# re-scans from its opening line.
 #
 # (The escaped-in-JSON form of a PEM, which opens and closes on one line, is a
 # `PATTERNS` entry rather than a block, so it stalls nothing. JSONL transcripts
@@ -173,8 +173,10 @@ class TranscriptRedactionCache
     #
     # @param path [String] the transcript path, used as the cache key
     # @param content [String, nil] the raw bytes just read from that path
+    # @param secrets [Array, nil] from .secrets_in_force, for a caller that has to know
+    #   which set the text was redacted under
     # @return [String, nil] byte-identical to `TranscriptRedactor.redact(content)`
-    def redact(path, content)
+    def redact(path, content, secrets: nil)
       # Scrubbed here rather than left to the redactor, which scrubs as its own
       # first act anyway. The cache does byte bookkeeping — newline counting,
       # newline searching, fingerprinting — and `String#count` and `String#match?`
@@ -185,19 +187,14 @@ class TranscriptRedactionCache
       # line-decomposable: a UTF-8 sequence never contains a `\n` byte, so no
       # invalid run can straddle a commit point.
       content = content.scrub("") if content.is_a?(String) && !content.valid_encoding?
-      return TranscriptRedactor.redact(content) unless cacheable?(path, content)
+      return TranscriptRedactor.redact(content, known: secrets&.first) unless cacheable?(path, content)
 
       # Read ONCE and threaded through, so the entry is stamped with the same
       # generation of the known-credential set the tail is redacted against. If
       # the set rebuilds in the microseconds between, the stamp is the older one
       # and the next poll compares the two sets — an unnecessary comparison, never
       # a missed one.
-      #
-      # A text removal rewrites the middle of a transcript on disk, which the sampled
-      # fingerprints can miss, and the reused prefix would then bring the text back. So
-      # the stamp also says which removals had finished.
-      known, fingerprint = TranscriptRedactor.known_secrets_and_fingerprint
-      secrets = [ fingerprint, TextRemoval.epoch ]
+      known, secrets = secrets || secrets_in_force
 
       entry = checkout(path)
       return redact_fully(path, content, secrets, known) unless entry && reusable?(entry, content, secrets, known)
@@ -209,7 +206,7 @@ class TranscriptRedactionCache
       pending = content.byteslice(entry.raw_committed_size, content.bytesize - entry.raw_committed_size)
       return entry.chunks.join if pending.nil? || pending.empty?
 
-      redacted_pending = TranscriptRedactor.redact(pending)
+      redacted_pending = TranscriptRedactor.redact(pending, known: known)
       # Prefix reuse rests on the redactor preserving line structure. If that
       # ever stopped holding, splitting would stop being equivalent — so the
       # cheap version of the check is paid on the tail every poll, and a mismatch
@@ -217,6 +214,18 @@ class TranscriptRedactionCache
       return redact_fully(path, content, secrets, known) unless redacted_pending.count(NEWLINE) == pending.count(NEWLINE)
 
       extend_entry(path, entry, content, pending, redacted_pending, secrets, known)
+    end
+
+    # The known secrets, and a stamp that says which set that is.
+    #
+    # A text removal rewrites the middle of a transcript on disk, which the sampled
+    # fingerprints can miss, and a reused prefix would then bring the text back. So the
+    # stamp also says which removals had finished.
+    #
+    # @return [Array(Array<Array(String, String)>, Array)]
+    def secrets_in_force
+      known, fingerprint = TranscriptRedactor.known_secrets_and_fingerprint
+      [ known, [ fingerprint, TextRemoval.epoch ] ]
     end
 
     # Drop everything. For tests, and for anything that wants to measure or prove
@@ -252,7 +261,7 @@ class TranscriptRedactionCache
 
     # Redact the whole thing, and seed an entry so the NEXT read is incremental.
     def redact_fully(path, content, secrets, known)
-      output = TranscriptRedactor.redact(content)
+      output = TranscriptRedactor.redact(content, known: known)
       return output unless output.is_a?(String)
 
       split = commit_split(content, output)
@@ -322,17 +331,17 @@ class TranscriptRedactionCache
     # independently redactable.
     #
     # Committing only at a newline is what stops a would-be secret from being
-    # split across two scans; stopping short of a line that could open a
-    # multi-line PEM block is what stops such a block from straddling the cut.
+    # split across two scans; stopping short of a multi-line PEM block that is still
+    # open is what stops such a block from straddling the cut.
     # Both are hard requirements, not heuristics.
     #
     # @return [Array(Integer, Integer), nil] raw byte count and redacted byte
     #   count to commit, or nil when nothing can be committed yet
     def commit_split(raw, redacted)
-      opener = TranscriptRedactor.private_key_block_start(raw)
+      opener = TranscriptRedactor.open_private_key_block_start(raw)
 
       if opener.nil?
-        # No PEM armor anywhere: cut at the last newline. Redaction preserves
+        # No PEM block left open: cut at the last newline. Redaction preserves
         # terminators, so the last newline of the redacted text terminates the
         # same source line.
         raw_end = raw.byterindex(NEWLINE)

@@ -17,28 +17,49 @@
 # also the longest a step the poller rescues on its own (a subagent's transcript, the MCP
 # logs) waits to be tried again.
 #
-# Claude Code only. Codex and Pi sessions are discovered through files this does not
-# list, so they poll on every pass.
+# Each file here is still read whole when it has changed, except a large transcript that
+# LiveTranscriptTail follows. Where it does not, a pass can cost tens of seconds of CPU, so
+# the next one waits REST_FACTOR times what the last one took: one session's transcript
+# gets at most about a fifth of the interpreter however large it is. This holds for every
+# runtime. The passes that end a turn do not come through here and are never put off.
+#
+# Telling from the files that nothing changed is Claude Code only. Codex and Pi sessions
+# are discovered through files this does not list, so without a rest they poll every time.
 class TranscriptPollGate
   FULL_PASS_EVERY = 10
+  # Thread CPU seconds. A pass that took less is followed by the next one on time.
+  COSTLY_PASS = 1
+  REST_FACTOR = 4
 
   def self.now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  def self.cpu_time = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
 
   def initialize
     @seen = nil
     @seen_at = nil
+    @rest_until = nil
   end
 
   # Run the block, a poll that returns true when it completed, unless it could find
   # nothing new.
   #
-  # @return [Object, Symbol] the block's result, or :unchanged when it was skipped
+  # @return [Object, Symbol] the block's result, or :unchanged when it was skipped or put off
   def poll(session)
+    return :unchanged if @rest_until && self.class.now < @rest_until
+
     files = read_files(session)
     return :unchanged if files && [ files, state(session) ] == @seen && self.class.now - @seen_at < FULL_PASS_EVERY
 
     started_at = self.class.now
+    cpu_before = self.class.cpu_time
+    run_before = LiveTranscriptTail.run(session)
     result = yield
+    cost = self.class.cpu_time - cpu_before
+    # A pass that costs this much because it is the one that starts following the
+    # transcript is not what the next one will cost.
+    run = LiveTranscriptTail.run(session)
+    costs_again = run.nil? || run.equal?(run_before)
+    @rest_until = (self.class.now + cost * REST_FACTOR if cost > COSTLY_PASS && costs_again)
     @seen = ([ files, state(session) ] if files && result == true)
     @seen_at = started_at
     result

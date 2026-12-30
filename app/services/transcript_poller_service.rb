@@ -74,6 +74,8 @@ class TranscriptPollerService
   #   - false: Error occurred (exception or missing working_directory)
   #   - nil: Waiting state (transcript directory or files not yet created)
   def poll_and_broadcast
+    @pass_incomplete = false
+
     # Ask the runtime's side channel for its own session id BEFORE looking for a
     # transcript. Codex announces its thread UUID on the first line of the
     # `--json` stream it prints to stdout, and that UUID names the rollout — so
@@ -156,6 +158,9 @@ class TranscriptPollerService
       metadata_updates["transcript_reading_started_logged"] = true
     end
 
+    # A large transcript a full pass has already stored: read only what follows.
+    return true if @live && poll_tail(main_transcript_file, metadata_updates)
+
     # Read the transcript content. Routing through the source (not the raw file
     # system) lets runtimes transparently decode their on-disk format — e.g.
     # Codex stores compressed `.jsonl.zst` rollouts that the source decompresses.
@@ -164,7 +169,16 @@ class TranscriptPollerService
     # runtime that rotates transcript files (Codex) that is only the tail of the
     # conversation, so `transcript_content` below re-attaches the history the
     # earlier rollouts hold.
-    live_content = @source.read(main_transcript_file)
+    raw_content = nil
+    if @live && @source.followable?
+      before = LiveTranscriptTail.before_full_pass(main_transcript_file, file_system: @file_system)
+    end
+    live_content =
+      if before
+        @source.read(main_transcript_file, secrets: before.values_at(:known, :stamp)) { |raw| raw_content = raw }
+      else
+        @source.read(main_transcript_file)
+      end
     live_events = parse_transcript_lines(live_content)
 
     # Poll and store subagent transcripts (agent-*.jsonl files)
@@ -295,6 +309,7 @@ class TranscriptPollerService
 
       # Run transcript hooks to extract data and update custom_metadata
       run_transcript_hooks(transcript_content, messages_to_broadcast, new_messages)
+      hooks_ran = true
 
       refresh_pi_usage_if_billed(messages_to_broadcast)
 
@@ -340,6 +355,18 @@ class TranscriptPollerService
       end
     end
 
+    if before && transcript_content.equal?(live_content)
+      # Later passes show the hooks only what comes after this one, so everything up to
+      # here has to have been through them.
+      run_transcript_hooks(transcript_content, [], new_messages) unless hooks_ran
+      unless @pass_incomplete
+        LiveTranscriptTail.follow(
+          @session, main_transcript_file,
+          before: before, raw: raw_content, text: live_content, events: live_events, source: @source
+        )
+      end
+    end
+
     # Return true on successful poll
     true
   rescue Errno::ENOENT => e
@@ -350,6 +377,78 @@ class TranscriptPollerService
   end
 
   private
+
+  # Do what a full pass does, from the end of the transcript alone. See LiveTranscriptTail
+  # for when that is the same thing.
+  #
+  # The runtimes it follows keep one file and take the session id Zimmer gives them, so the
+  # rotation, recovery and id-capture steps of the full pass have nothing to do here. A
+  # re-keyed branch is another file, which starts with a full pass of its own.
+  #
+  # @return [Boolean] false, having done nothing, when only a full pass will do
+  def poll_tail(path, metadata_updates)
+    reading = LiveTranscriptTail.read(@session, path, file_system: @file_system)
+    return false unless reading
+
+    events = parse_transcript_lines(reading.text)
+    total = reading.cursor.events + events.length
+    broadcast_count = @session.metadata&.dig("broadcast_message_count")
+    unless broadcast_count.is_a?(Integer) && broadcast_count.between?(reading.cursor.events, total)
+      LiveTranscriptTail.forget(@session, path)
+      return false
+    end
+
+    awaiting = reading.awaiting_events
+    poll_subagent_transcripts
+    update_subagent_metadata(awaiting + events)
+    poll_mcp_logs(reading.text)
+
+    new_messages = events.last(total - broadcast_count)
+    if new_messages.any?
+      clear_sent_message_if_found(new_messages, metadata_updates)
+      broadcast_new_messages(new_messages, is_first_broadcast: broadcast_count.zero?)
+      metadata_updates["broadcast_message_count"] = total
+    end
+
+    stored = store_tail(reading, metadata_updates, new_messages)
+
+    if new_messages.any?
+      hook_content = awaiting.map { |event| "#{JSON.generate(event)}\n" }.join + reading.text
+      run_transcript_hooks(hook_content, new_messages, awaiting + events, own_events_only: true)
+      broadcast_running_loader if @session.running?
+    end
+
+    if stored
+      LiveTranscriptTail.advance(
+        @session, path, reading, events: events, source: @source, settled: !@pass_incomplete
+      )
+    else
+      # Somebody else wrote the transcript meanwhile. The next pass is a full one, which
+      # compares what is there now with the whole file.
+      LiveTranscriptTail.forget(@session, path)
+    end
+    true
+  end
+
+  # @return [Boolean] false when the stored transcript is not the one the tail continues
+  def store_tail(reading, metadata_updates, new_messages)
+    with_db_retry { @session.merge_metadata!(metadata_updates) } if metadata_updates.any?
+    return true unless reading.changed?
+
+    cursor = reading.cursor
+    # What is stored after the cursor is usually the start of what was read there.
+    extends = reading.stored.start_with?(cursor.rest)
+    keep = extends ? cursor.stored_bytes : cursor.bytes
+    with_db_retry do
+      @session.replace_transcript_tail(
+        keep: keep,
+        tail: reading.stored.byteslice(keep - cursor.bytes, reading.stored.bytesize),
+        digest: reading.digest, line_count: reading.line_count,
+        base_bytes: cursor.stored_bytes, base_digest: cursor.stored_digest,
+        **(new_messages.any? ? { last_timeline_entry_at: Time.current } : {})
+      )
+    end
+  end
 
   # An archived session's transcript is not on its way, so its absence is not "waiting".
   def archived_transcript_missing
@@ -878,6 +977,7 @@ class TranscriptPollerService
     # Log but don't fail the main polling - subagent transcripts are supplementary
     Rails.logger.error "[TranscriptPollerService] Error polling subagent transcripts: #{e.message}"
     ErrorReporter.report_exception(e, context: { session_id: @session.id, stage: "poll_subagent_transcripts" })
+    @pass_incomplete = true
     []
   end
 
@@ -894,6 +994,7 @@ class TranscriptPollerService
   rescue => e
     Rails.logger.error "[TranscriptPollerService] Error updating subagent metadata: #{e.message}"
     ErrorReporter.report_exception(e, context: { session_id: @session.id, stage: "update_subagent_metadata" })
+    @pass_incomplete = true
   end
 
   # Extract Task tool_use blocks from assistant messages via the normalizer.
@@ -940,24 +1041,27 @@ class TranscriptPollerService
 
   # Run transcript hooks to extract data and update custom_metadata
   # Hooks are run in a fire-and-forget manner - errors don't affect transcript polling
-  def run_transcript_hooks(transcript_content, new_messages, parsed_transcript)
+  def run_transcript_hooks(transcript_content, new_messages, parsed_transcript, own_events_only: false)
     executor = TranscriptHooks::Executor.new(
       session: @session,
       transcript_content: transcript_content,
       new_messages: new_messages,
-      parsed_transcript: parsed_transcript
+      parsed_transcript: parsed_transcript,
+      own_events_only: own_events_only
     )
 
     results = executor.run_all
     failed = results.select { |r| !r[:success] }
 
     if failed.any?
+      @pass_incomplete = true
       @logger.warn("Some transcript hooks failed", failed_hooks: failed.map { |r| r[:hook] })
     end
   rescue => e
     # Log but don't fail - hooks are non-critical
     Rails.logger.error "[TranscriptPollerService] Error running transcript hooks: #{e.message}"
     ErrorReporter.report_exception(e, context: { session_id: @session.id, stage: "run_transcript_hooks" })
+    @pass_incomplete = true
   end
 
   # Poll MCP server logs and update connection status in session custom_metadata
