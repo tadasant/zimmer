@@ -2049,7 +2049,8 @@ that makes round trips to a socket that answers at once:
 
 A starting session makes hundreds of those trips, so three sessions starting together could take 25
 seconds on a host that was mostly idle. The remedy is less Ruby work in the worker, which is what
-`TranscriptPollGate` is for ([Spawning](/sessions/spawning/)).
+`TranscriptPollGate` is for ([Spawning](/sessions/spawning/)), and reading a large transcript
+[from its end](/sessions/transcripts/#large-transcripts-are-read-from-their-end).
 
 `RUBY_THREAD_TIMESLICE` is left at Ruby's default. A 10 ms slice ran in the web and worker containers on
 the evening of 2026-12-21, and session starts did not get measurably faster: the lock was fully used

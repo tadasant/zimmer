@@ -95,6 +95,51 @@ class TranscriptPollGateTest < ActiveSupport::TestCase
     2.times { assert_equal true, poll }
   end
 
+  test "a costly pass is followed by a rest of four times what it took, whatever is written" do
+    %w[claude_code codex].each do |runtime|
+      @gate = TranscriptPollGate.new
+      @session.agent_runtime = runtime
+      TranscriptPollGate.stubs(:now).returns(@clock)
+      TranscriptPollGate.stubs(:cpu_time).returns(0.0, 20.0)
+      assert_equal true, poll
+      File.write(@transcript, "{}\n", mode: "a")
+
+      TranscriptPollGate.stubs(:now).returns(@clock + 79)
+      assert_equal :unchanged, poll
+      TranscriptPollGate.stubs(:now).returns(@clock + 80)
+      assert_equal true, poll
+    end
+  end
+
+  test "the costly pass that starts following the transcript is not rested after, one that still follows it is" do
+    first, second = Object.new, Object.new
+    { [ nil, first ] => true, [ first, second ] => true, [ first, first ] => :unchanged, [ first, nil ] => :unchanged }.each do |runs, expected|
+      @gate = TranscriptPollGate.new
+      TranscriptPollGate.stubs(:cpu_time).returns(0.0, 20.0)
+      LiveTranscriptTail.stubs(:run).returns(*runs)
+      poll
+      File.write(@transcript, "{}\n", mode: "a")
+      assert_equal expected, poll
+    end
+  end
+
+  test "a second costly pass in a row that starts following is rested after" do
+    first, second = Object.new, Object.new
+    TranscriptPollGate.stubs(:cpu_time).returns(0.0, 20.0, 20.0, 40.0)
+    LiveTranscriptTail.stubs(:run).returns(nil, first, first, second)
+    [ true, true, :unchanged ].each do |expected|
+      File.write(@transcript, "{}\n", mode: "a")
+      assert_equal expected, poll
+    end
+  end
+
+  test "an ordinary pass is not rested after" do
+    TranscriptPollGate.stubs(:cpu_time).returns(0.0, TranscriptPollGate::COSTLY_PASS)
+    poll
+    File.write(@transcript, "{}\n", mode: "a")
+    assert_equal true, poll
+  end
+
   private
 
   def poll(result: true)

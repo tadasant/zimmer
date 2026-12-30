@@ -582,6 +582,10 @@ module TranscriptRedactor
   # than this. The cap is what stops a stray `-----BEGIN PRIVATE KEY-----` in
   # prose from opening a block that eats the rest of the transcript.
   MAX_PRIVATE_KEY_BLOCK_LINES = 200
+  # How much text one search is handed. A search holds Ruby's interpreter lock from start
+  # to finish, so over a 300 MB transcript in one piece each of them stopped every other
+  # thread in the process for as long as it ran. Between two blocks they get their turn.
+  SCAN_BLOCK_BYTES = 1024 * 1024
   # Base64 armor, or one of the two RFC 1421 header lines an encrypted PEM
   # carries. Only those two names, not any `Word: value` line — a general header
   # rule would let ordinary prose bridge a BEGIN and an END that both appear in
@@ -596,8 +600,11 @@ module TranscriptRedactor
     # a terminator, so the poller's regression/rotation arithmetic is unchanged.
     #
     # @param content [String, nil]
+    # @param known [Array<Array(String, String)>] the known-credential set to redact
+    #   against, for a caller that records which set its text was redacted under. The one
+    #   in force otherwise.
     # @return [String, nil] the redacted content; nil/empty input is returned as-is
-    def redact(content)
+    def redact(content, known: nil)
       return content unless content.is_a?(String)
       return content if content.empty?
 
@@ -614,13 +621,10 @@ module TranscriptRedactor
       # the update.
       out = redact_armored_private_keys(out)
 
-      # Exact string search, not a regexp, so no timeout applies here at all.
-      known_secrets.each do |value, label|
-        next unless out.include?(value)
+      known ||= known_secrets
+      return redact_block(out, known) if out.bytesize <= SCAN_BLOCK_BYTES
 
-        out = out.gsub(value, marker(label, value))
-      end
-      scan_patterns(out)
+      each_block(out).map { |block| redact_block(block, known) }.join
     end
 
     # The known-credential set, as [value, label] pairs ordered longest-first so
@@ -693,7 +697,8 @@ module TranscriptRedactor
       MUTEX.synchronize { @known_secrets_fingerprint }
     end
 
-    # Where the first line that could OPEN a multi-line PEM block starts.
+    # Where the first multi-line PEM block still open at the end of the text starts:
+    # one that text appended later could close, or could turn out not to be a block.
     #
     # Everything else in .redact is line-decomposable — no pattern can match
     # across a newline — so the multi-line armor walk is the ONLY reason a
@@ -704,14 +709,20 @@ module TranscriptRedactor
     # caller so it stays in step with .redact_armored_private_keys' own rule for
     # what opens a block.
     #
+    # An opener is settled, and nothing appended can change what the walk makes of it,
+    # once its END line is there, or a line that is not armor, or
+    # MAX_PRIVATE_KEY_BLOCK_LINES of lines. Only complete lines settle anything: the
+    # last one may still be being written. Text cut anywhere at a line start before the
+    # returned offset, and not inside a closed block, redacts the same in two pieces.
+    #
     # The escaped-in-JSON form, which carries BEGIN and END on one line, is a
     # PATTERNS entry rather than a block and so does not count as an opener.
     #
     # @param text [String] valid-encoding text; .redact scrubs before the walk
     #   sees anything, and TranscriptRedactionCache scrubs before it asks
-    # @return [Integer, nil] byte offset of the opening line, or nil when the
-    #   text holds no line that could open a block
-    def private_key_block_start(text)
+    # @return [Integer, nil] byte offset of the opening line, or nil when no block is
+    #   open at the end of the text
+    def open_private_key_block_start(text)
       return nil unless text.is_a?(String)
       # `String#match?` raises ArgumentError on a broken byte sequence. The
       # conservative answer is "an opener at byte 0", which tells a caller that
@@ -723,12 +734,19 @@ module TranscriptRedactor
       return nil unless holds_private_key_marker?(text)
 
       offset = 0
-      text.each_line do |line|
-        return offset if line.match?(PRIVATE_KEY_BEGIN) && !line.match?(PRIVATE_KEY_END)
+      waiting = [] # Openers not settled yet, as [offset, line index].
+      text.each_line.with_index do |line, index|
+        complete = line.end_with?("\n")
+        waiting.shift while waiting.any? && index - waiting.first.last > MAX_PRIVATE_KEY_BLOCK_LINES
+        if waiting.any? && complete
+          body = line.chomp
+          waiting.clear if body.match?(PRIVATE_KEY_END) || !body.match?(PRIVATE_KEY_BODY_LINE)
+        end
+        waiting << [ offset, index ] if line.match?(PRIVATE_KEY_BEGIN) && !line.match?(PRIVATE_KEY_END)
 
         offset += line.bytesize
       end
-      nil
+      waiting.first&.first
     end
 
     # Whether the value Zimmer resolved for variable `name` is on the
@@ -862,6 +880,32 @@ module TranscriptRedactor
         digest.update("\0")
       end
       digest.hexdigest
+    end
+
+    # The two line-decomposable stages, over text that starts at a line start.
+    def redact_block(text, known)
+      # Exact string search, not a regexp, so no timeout applies here at all.
+      known.each do |value, label|
+        next unless text.include?(value)
+
+        text = text.gsub(value, marker(label, value))
+      end
+      scan_patterns(text)
+    end
+
+    # The text in pieces of about SCAN_BLOCK_BYTES, each ending where a line does.
+    def each_block(text)
+      return enum_for(__method__, text) unless block_given?
+
+      start = 0
+      while start < text.bytesize
+        # From a character boundary: byteindex raises on an offset inside one.
+        from = start + text.byteslice(start, SCAN_BLOCK_BYTES).scrub("").bytesize
+        newline = from < text.bytesize ? text.byteindex("\n", from) : nil
+        finish = newline ? newline + 1 : text.bytesize
+        yield text.byteslice(start, finish - start)
+        start = finish
+      end
     end
 
     # Run every pattern over the text, and never raise while doing it.

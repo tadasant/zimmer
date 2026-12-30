@@ -16,7 +16,7 @@ module SessionUid
     end
 
     # Every operation that takes one path first.
-    %i[read write each_line exists? directory? glob children symlink? mtime mkdir_p rm_rf readable? binwrite binread].each do |operation|
+    %i[read write each_line exists? directory? glob children symlink? mtime mkdir_p rm_rf readable? binwrite binread open_binary].each do |operation|
       define_method(operation) do |path, *args, **options, &block|
         @clone.public_send(operation, located(path), *args, **options, &block)
       end

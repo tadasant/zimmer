@@ -2162,8 +2162,9 @@ the appended bytes rather than the whole file — 8.5 s down to 34 ms on a real 
 
 - **It costs roughly one extra copy of every hot transcript in memory.** Bounded at 128 MB
   process-wide, 64 entries, and 64 MB for any single transcript, with least-recently-read eviction
-  and a 15-minute idle sweep. Past those bounds a transcript goes back to costing a full re-scan
-  every poll — correct, just slow, which is exactly the old behavior.
+  and a 15-minute idle sweep. Past those bounds each read is a full re-scan. A live Claude Code
+  transcript that large is [read from its end](#a-large-live-transcript-still-costs-a-full-pass-sometimes)
+  instead.
 - **Invalidation samples rather than hashes the whole prefix.** It checks the length, that the commit
   point still lands after a newline in the bytes being read now, that nothing which joined or left the
   known-credential set occurs in the prefix, and 16 KB fingerprints of the file's head and of the bytes just before the commit
@@ -2183,11 +2184,27 @@ the appended bytes rather than the whole file — 8.5 s down to 34 ms on a real 
   that back by discarding a prefix whose raw text holds anything that joined or left the set since.
   Expect an occasional full re-scan of a hot transcript when a secret it printed rotates or a provider
   blips. A change to any other secret costs a string search.
-- **A transcript carrying multi-line PEM armor stops advancing its commit point.** The armor walk is
-  the one stage that spans newlines, so the commit point never crosses a line that could open a
-  block. A transcript with one degrades toward re-scanning from that line on every poll. JSONL
-  transcripts carry the escaped-in-JSON form, which opens and closes on one line and does not stall
-  anything.
+- **An open multi-line PEM block holds the commit point back.** The armor walk is the one stage that
+  spans newlines, so the commit point stays before a block that has not ended, for at most 200 lines.
+  JSONL transcripts carry the escaped-in-JSON form, which opens and closes on one line and holds
+  nothing back.
+
+### A large live transcript still costs a full pass sometimes
+
+🟡 `LiveTranscriptTail` reads a Claude Code transcript over 4 MB
+[from its end](/sessions/transcripts/#large-transcripts-are-read-from-their-end)
+([#1981](https://github.com/tadasant/zimmer/issues/1981)). What it does not cover:
+
+- **Some passes are still full ones**, at close to a minute of CPU for 300 MB: the first after a worker
+  starts, the one before a session's clone is deleted, and one after the file is rewritten or a secret that
+  occurs in it joins or leaves the known set. Other sessions run between its steps, more slowly.
+- **Codex and Pi transcripts, and subagents' transcripts, are read whole.** When a pass takes over a second
+  of CPU, `TranscriptPollGate` waits four times as long before the next, so such a session gets at most
+  about a fifth of the interpreter and its page updates later.
+- **A rewrite of the middle that also grows the file is not seen**, if the 16 KB at the start and before the
+  settled point are unchanged. This is the redaction cache's gap, above.
+- **Two jobs still read a changed transcript whole**, every ten minutes at most: `TranscriptArchiveJob`
+  compresses it, and `TokenUsageIngestionJob` parses it for token counts.
 
 ### Nothing is encrypted at rest
 

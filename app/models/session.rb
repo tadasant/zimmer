@@ -1360,16 +1360,15 @@ class Session < ApplicationRecord
   end
 
   # The newest event of type "assistant", read from the end so that a Claude Code transcript
-  # is parsed no further back than that. (Codex and Pi write no such event, so theirs is
-  # searched to the start.) The monitoring loop asks after every write, and parsing a 5 MB
+  # is read and parsed no further back than that. Codex and Pi write no such event, so
+  # theirs is not searched. The monitoring loop asks after every write, and parsing a 5 MB
   # transcript to answer took over 0.1s of CPU.
   #
   # @return [Hash, nil]
   def last_assistant_event
-    stored = transcript
-    return stored.reverse_each.find { |event| event["type"] == "assistant" } if stored.is_a?(Array)
+    return unless agent_runtime == ClaudeAuthProvider::RUNTIME
 
-    stored.to_s.lines.reverse_each do |line|
+    each_transcript_line(0, transcript_line_count, reverse: true) do |_index, line|
       next unless line.include?("assistant")
 
       event = JSON.parse(line)

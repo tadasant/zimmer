@@ -169,9 +169,14 @@ class TranscriptSource
   # one.
   #
   # @param path [String] a transcript file path
+  # @param secrets [Array, nil] the known secrets to redact against, from
+  #   TranscriptRedactionCache.secrets_in_force; the ones in force otherwise
+  # @yieldparam raw [String] the bytes as read, for bookkeeping only: never store or show them
   # @return [String] the decoded, redacted file contents
-  def read(path)
-    TranscriptRedactionCache.redact(path, read_raw(path))
+  def read(path, secrets: nil)
+    raw = read_raw(path)
+    yield raw if block_given?
+    secrets ? TranscriptRedactionCache.redact(path, raw, secrets: secrets) : TranscriptRedactionCache.redact(path, raw)
   end
 
   # Read the raw, decoded transcript bytes for a path, before redaction.
@@ -246,6 +251,20 @@ class TranscriptSource
   # @return [Boolean] true when a shorter read means "new file", not "lost file"
   def rotates_transcript_files?
     raise NotImplementedError, "#{self.class}#rotates_transcript_files?"
+  end
+
+  # Whether a transcript is one plain file that only grows, whose stored copy is that file
+  # redacted, so that LiveTranscriptTail can follow it. One that says yes answers
+  # #tool_exchange as well.
+  def followable?
+    false
+  end
+
+  # The ids of the tool calls an event makes, and of those it holds the result of.
+  #
+  # @return [Array(Array<String>, Array<String>)]
+  def tool_exchange(event)
+    raise NotImplementedError, "#{self.class}#tool_exchange"
   end
 
   # Does this runtime's transcript record, in structured form, the error each

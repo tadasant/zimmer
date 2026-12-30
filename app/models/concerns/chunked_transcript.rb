@@ -276,6 +276,35 @@ module ChunkedTranscript
     super
   end
 
+  # Replace the end of the stored transcript, without reading or hashing the rest.
+  #
+  # For a caller that has followed the transcript since it was stored (LiveTranscriptTail)
+  # and so knows the digest of the whole. `base_bytes` and `base_digest` say which stored
+  # transcript that is. If the row or its chunks hold any other, nothing is written.
+  #
+  # @param keep [Integer] how many bytes of the stored transcript stay as they are. The cut
+  #   is at a line start.
+  # @param tail [String] what follows them, normalized
+  # @param digest [String] SHA-256 of the result
+  # @param attributes [Hash] other columns to write with it
+  # @return [Boolean] whether it was written
+  def replace_transcript_tail(keep:, tail:, digest:, line_count:, base_bytes:, base_digest:, **attributes)
+    self.class.transaction do
+      reload(lock: true)
+      next false if transcript_purged? || transcript_byte_size != base_bytes || transcript_digest != base_digest
+      next false if SessionTranscriptChunk.where(session_id: id).sum(:byte_size) != base_bytes
+
+      drop_transcript_bytes(base_bytes - keep)
+      append_transcript_bytes(tail)
+      transcript_chunks.reset
+      update!(
+        transcript_byte_size: keep + tail.bytesize, transcript_line_count: line_count, transcript_digest: digest,
+        **attributes
+      )
+      true
+    end
+  end
+
   class_methods do
     # Everything that reaches storage is JSONL text, and this is the single funnel
     # it goes through — which is what keeps the chunk contents, `transcript_digest`
@@ -451,6 +480,21 @@ module ChunkedTranscript
     SessionTranscriptChunk.where(session_id: id).delete_all
     append_transcript_bytes(value)
     clear_transcript_purge_marker if base_bytes.zero?
+  end
+
+  # Take bytes off the end of the stored chunks.
+  def drop_transcript_bytes(count)
+    while count.positive?
+      last = SessionTranscriptChunk.where(session_id: id).order(seq: :desc).first!
+      size = last.byte_size
+      if size <= count
+        last.delete
+      else
+        kept = last.content.byteslice(0, size - count)
+        last.update!(content: kept, byte_size: kept.bytesize, line_count: SessionTranscriptChunk.line_count_for(kept))
+      end
+      count -= size
+    end
   end
 
   # Chunks written for a session that had none: if it had been purged, the chunk table

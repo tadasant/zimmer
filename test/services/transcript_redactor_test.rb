@@ -1204,4 +1204,80 @@ token=#{'Zz9' * 12}
       end
     end
   end
+
+  # --- Large text, and where it can be cut ----------------------------------
+
+  test "text over the block size redacts as it does in one piece" do
+    known = [ [ "fake-known-value-0123456789", "ENV:FAKE" ] ]
+    lines = Array.new(400) do |n|
+      case n % 9
+      when 0 then "known #{known[0][0]} é漢字 #{n}\n"
+      when 3 then "token ghp_#{'a1B2c3D4e5' * 4}\n"
+      when 5 then "-----BEGIN PRIVATE KEY-----\n#{"MIIEvQIBADANBgkq\n" * 4}-----END PRIVATE KEY-----\n"
+      when 7 then "\n"
+      else "#{'filler ' * (n % 40)}\n"
+      end
+    end
+    text = lines.join + "no newline at the end ghp_#{'a1B2c3D4e5' * 4}"
+    whole = TranscriptRedactor.redact(text, known: known)
+    assert_not_includes whole, "ghp_"
+    assert_not_includes whole, known[0][0]
+
+    [ 1, 7, 64, 1000 ].each do |size|
+      with_block_size(size) { assert_equal whole, TranscriptRedactor.redact(text, known: known), "blocks of #{size}" }
+    end
+  end
+
+  test "a PEM block is open until its end, a line that is not armor, or the line limit" do
+    opener = "-----BEGIN PRIVATE KEY-----\n"
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n"
+    ending = "-----END PRIVATE KEY-----"
+    limit = TranscriptRedactor::MAX_PRIVATE_KEY_BLOCK_LINES
+    {
+      "a\nb\n" => nil,
+      "a\n#{opener}" => 2,
+      "a\n#{opener.chomp}" => 2,
+      "a\n#{opener}#{body}" => 2,
+      "a\n#{opener}#{body}#{ending}\n" => nil,
+      "a\n#{opener}#{body}#{ending}" => 2,
+      "a\n#{opener}#{body}not armor\n" => nil,
+      "a\n#{opener}#{body}not armor" => 2,
+      "a\n#{opener}#{body * limit}" => 2,
+      "a\n#{opener}#{body * (limit + 1)}" => nil,
+      "a\n#{opener}#{body}#{opener}#{body}" => 2 + opener.bytesize + body.bytesize
+    }.each { |text, open_at| assert_same_offset(open_at, text) }
+  end
+
+  test "text cut where no PEM block is open redacts the same in two pieces" do
+    random = Random.new(1981)
+    pieces = [
+      "-----BEGIN PRIVATE KEY-----\n", "-----END PRIVATE KEY-----\n", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n",
+      "Proc-Type: 4,ENCRYPTED\n", "\n", "plain words here\n"
+    ]
+    300.times do
+      lines = Array.new(random.rand(2..14)) { pieces.sample(random: random) }
+      text = lines.join
+      lines.each_index do |n|
+        read = lines.first(n + 1).join
+        cut = TranscriptRedactor.open_private_key_block_start(read) || read.bytesize
+        halves = [ text.byteslice(0, cut), text.byteslice(cut, text.bytesize) ]
+        assert_equal TranscriptRedactor.redact(text, known: []), halves.map { |half| TranscriptRedactor.redact(half, known: []) }.join, text
+      end
+    end
+  end
+
+  private
+
+  def assert_same_offset(expected, text)
+    actual = TranscriptRedactor.open_private_key_block_start(text)
+    expected.nil? ? assert_nil(actual, text) : assert_equal(expected, actual, text)
+  end
+
+  def with_block_size(size)
+    original = TranscriptRedactor::SCAN_BLOCK_BYTES
+    silence_warnings { TranscriptRedactor.const_set(:SCAN_BLOCK_BYTES, size) }
+    yield
+  ensure
+    silence_warnings { TranscriptRedactor.const_set(:SCAN_BLOCK_BYTES, original) }
+  end
 end

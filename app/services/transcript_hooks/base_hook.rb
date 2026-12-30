@@ -24,11 +24,15 @@ class TranscriptHooks::BaseHook
 
   # @param parsed_transcript [Array<Hash>, nil] `transcript_content` already parsed, which
   #   every hook of a run shares; nil to parse it here. Read it, never change it.
-  def initialize(session:, transcript_content:, new_messages:, parsed_transcript: nil)
+  # @param own_events_only [Boolean] whether `transcript_content` is only the end of a large
+  #   transcript: the events not yet shown to the hooks, after the tool calls still waiting
+  #   for a result. None of them is one a fork copied from its source.
+  def initialize(session:, transcript_content:, new_messages:, parsed_transcript: nil, own_events_only: false)
     @session = session
     @transcript_content = transcript_content
     @new_messages = new_messages
     @parsed_transcript = parsed_transcript
+    @own_events_only = own_events_only
   end
 
   # Override this method in subclasses to implement hook logic
@@ -38,6 +42,11 @@ class TranscriptHooks::BaseHook
   end
 
   protected
+
+  # How many of the parsed events were copied from the session this one was forked from.
+  def inherited_event_count
+    @own_events_only ? 0 : session.inherited_transcript_message_count
+  end
 
   # Helper to update custom_metadata on the session
   #

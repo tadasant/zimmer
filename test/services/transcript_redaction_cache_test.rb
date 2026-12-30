@@ -264,13 +264,20 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
     refute_includes complete, body.first
   end
 
-  test "a transcript carrying PEM armor never commits past the opening line" do
-    pem = [ "-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC", "-----END PRIVATE KEY-----" ]
+  test "the commit point stops at a PEM block that is still open, and passes one that is settled" do
+    opener = "-----BEGIN PRIVATE KEY-----\n"
+    body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n"
     head = transcript
-    content = head + pem.join("\n") + "\n"
 
-    TranscriptRedactionCache.redact(PATH, content)
+    TranscriptRedactionCache.redact(PATH, head + opener + body)
     assert_equal head.bytesize, committed_size, "the commit point must stop at the block opener"
+
+    [ "-----END PRIVATE KEY-----\n", %({"role":"user","content":"not armor"}\n) ].each do |settled_by|
+      TranscriptRedactionCache.reset!
+      content = head + opener + body + settled_by
+      TranscriptRedactionCache.redact(PATH, content)
+      assert_equal content.bytesize, committed_size
+    end
   end
 
   # --- Invalidation ---------------------------------------------------------
@@ -540,7 +547,7 @@ class TranscriptRedactionCacheTest < ActiveSupport::TestCase
   # real implementation. The module stays prepended and does nothing unless the
   # thread-local collector is set.
   ScanRecorder = Module.new do
-    def redact(content)
+    def redact(content, **)
       Thread.current[:transcript_scan_sizes]&.<<(content.to_s.bytesize)
       super
     end

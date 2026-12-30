@@ -149,6 +149,20 @@ class ClaudeTranscriptSource < TranscriptSource
     false
   end
 
+  def followable?
+    true
+  end
+
+  def tool_exchange(event)
+    message = event["message"] if event.is_a?(Hash)
+    content = message["content"] if message.is_a?(Hash)
+    blocks = content.is_a?(Array) ? content.grep(Hash) : []
+    [
+      blocks.filter_map { |block| block["id"] if block["type"] == "tool_use" },
+      blocks.filter_map { |block| block["tool_use_id"] if block["type"] == "tool_result" }
+    ]
+  end
+
   # @see TranscriptSource#turn_finished?
   #
   # Text the model writes on its way to a tool call carries `tool_use`, and the lines

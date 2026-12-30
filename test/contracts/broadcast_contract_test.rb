@@ -334,7 +334,7 @@ class BroadcastContractTest < ActiveSupport::TestCase
   # Helper: Mock file system adapter for testing
   # =========================================================================
 
-  class MockFileSystemAdapter
+  class MockFileSystemAdapter < FileSystemAdapter
     def initialize
       @directories = Set.new
       @files = {}
