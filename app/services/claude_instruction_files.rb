@@ -86,7 +86,17 @@ class ClaudeInstructionFiles
       # A leading `~` is somebody's home directory, never the clone.
       next 0 if import.start_with?("~")
 
-      measure(File.expand_path(import, directory), within: @working_directory, depth: depth + 1)
+      measure_import(File.expand_path(import, directory), depth + 1)
+    rescue ArgumentError
+      0 # Not a path, such as one with a null byte in it.
     end
+  rescue Regexp::TimeoutError
+    0 # Text the import patterns cannot get through. Its own size still counts.
+  end
+
+  def measure_import(path, depth)
+    measure(path, within: @working_directory, depth: depth)
+  rescue SystemCallError
+    0
   end
 end

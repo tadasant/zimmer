@@ -3950,6 +3950,24 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
     assert_empty @session.logs.where(level: "error")
   end
 
+  test "compaction thrashing recovery retries a write the database dropped, and raises the window once" do
+    setup_transcript_ending_with_compaction_thrashing
+    manager = spawned_manager
+    original = @session.method(:merge_metadata!)
+    failed = false
+    @session.define_singleton_method(:merge_metadata!) do |updates = {}, remove = []|
+      if updates.key?(ProcessLifecycleManager::COMPACTION_THRASHING_LINE_KEY) && !failed
+        failed = true
+        raise ActiveRecord::ConnectionFailed, "server closed the connection"
+      end
+      original.call(updates, remove)
+    end
+
+    assert_equal :continue, exit_turn(manager).action
+    assert failed
+    assert_equal 400_000, @session.reload.auto_compact_window
+  end
+
   test "compaction thrashing on a first turn resumes with the session's own prompt" do
     setup_transcript_ending_with_compaction_thrashing
 

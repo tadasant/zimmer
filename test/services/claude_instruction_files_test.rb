@@ -80,6 +80,14 @@ class ClaudeInstructionFilesTest < ActiveSupport::TestCase
     assert_equal size, bytes
   end
 
+  test "an import that is not a path, or text too slow to scan, still counts the file" do
+    size = write("CLAUDE.md", "See @a\0b for more. #{'x' * 1000}")
+    assert_equal size, bytes
+
+    String.any_instance.stubs(:scan).raises(Regexp::TimeoutError)
+    assert_equal size, bytes
+  end
+
   test "a missing directory has none" do
     assert_equal 0, ClaudeInstructionFiles.bytes("/nonexistent/clone")
     assert_equal 0, ClaudeInstructionFiles.bytes(nil)

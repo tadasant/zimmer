@@ -15,7 +15,8 @@ module Sessions
   #   Blanks, decimals, negatives and words are refused.
   # - It must be between 1 and Session::MAX_AUTO_COMPACT_WINDOW, the bounds the
   #   Session validates at creation.
-  # - The window the session already has is a no-op: no write, no log.
+  # - The window the session already has changes nothing and logs nothing. It still
+  #   records who set it, so a default window confirmed by hand is not resized.
   #
   # It touches only `auto_compact_window`, the metadata key that says who set it, which
   # stops Sessions::SizeAutoCompactWindow resizing it, and one log row, written together
@@ -60,7 +61,10 @@ module Sessions
       # failed and is being retried (the web door's with_db_retry) leaves the new
       # window on the object, and that retry must still write it.
       old_window = session.attribute_in_database("auto_compact_window")
-      return session if old_window == new_window
+      if old_window == new_window
+        session.merge_metadata!(SizeAutoCompactWindow::SET_BY_KEY => actor.to_s)
+        return session
+      end
 
       session.transaction do
         session.update!(auto_compact_window: new_window)

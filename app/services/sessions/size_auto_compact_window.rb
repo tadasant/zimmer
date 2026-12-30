@@ -66,9 +66,9 @@ module Sessions
         session.metadata&.dig(SET_BY_KEY).blank?
     end
 
-    # Best effort: sizing must never cost a session its turn, so a failure is logged and
-    # the session keeps its window. A lost database connection is raised, because the
-    # caller owns that.
+    # Best effort: sizing must never cost a session its turn, so any failure is logged and
+    # the session keeps its window. That includes a lost database connection: if it is
+    # still down, the caller's own next write finds out.
     #
     # @param session [Session]
     # @param working_directory [String]
@@ -81,8 +81,10 @@ module Sessions
       raise_window(session, window, tokens) if window > session.auto_compact_window
       session.auto_compact_window
     rescue StandardError => e
-      raise if DatabaseRetry.lost_connection?(e)
-
+      # A write that rolled back can leave the new window on the record. Only the default
+      # is ever raised, so that is what is stored.
+      session.auto_compact_window = Session::DEFAULT_AUTO_COMPACT_WINDOW
+      session.clear_attribute_changes([ "auto_compact_window" ])
       Rails.logger.warn("[SizeAutoCompactWindow] Session #{session.id} keeps its window: #{e.class}: #{e.message}")
       session.auto_compact_window
     end

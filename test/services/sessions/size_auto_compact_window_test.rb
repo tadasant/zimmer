@@ -68,4 +68,13 @@ class Sessions::SizeAutoCompactWindowTest < ActiveSupport::TestCase
     assert_equal 200_000, size!
     assert_equal 200_000, Sessions::SizeAutoCompactWindow.window_for(@dir)
   end
+
+  test "a lost database connection while recording the window does not raise or leave the record dirty" do
+    instructions(359_000)
+    @session.stubs(:merge_metadata!).raises(ActiveRecord::ConnectionFailed, "server closed the connection")
+
+    assert_equal 200_000, size!
+    assert_not @session.changed?
+    assert_equal 200_000, @session.reload.auto_compact_window
+  end
 end

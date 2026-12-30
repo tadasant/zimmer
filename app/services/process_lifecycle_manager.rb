@@ -1989,9 +1989,15 @@ class ProcessLifecycleManager
         "Restart the session to try again")
     end
 
-    new_window = [ [ old_window * 2, COMPACTION_THRASHING_MIN_WINDOW ].max, Session::MAX_AUTO_COMPACT_WINDOW ].min
+    new_window = nil
     with_db_retry do
-      session.transaction do
+      # An attempt that failed leaves its window on the record, and with_lock refuses
+      # a record with unsaved changes.
+      session.restore_attributes([ "auto_compact_window" ])
+      session.with_lock do
+        # Read again under the lock: a person may have just set it.
+        old_window = session.auto_compact_window
+        new_window = [ [ old_window * 2, COMPACTION_THRASHING_MIN_WINDOW ].max, Session::MAX_AUTO_COMPACT_WINDOW ].min
         session.update!(auto_compact_window: new_window)
         session.merge_metadata!(
           COMPACTION_THRASHING_LINE_KEY => terminal.line,

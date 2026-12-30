@@ -3317,16 +3317,17 @@ class AgentSessionJob < ApplicationJob
       "no new process was spawned",
       level: "info"
     )
-    # The process was booted with the window its clone's instruction files need
-    # (WarmProcessPool.build!). This records the same window on the session.
-    Sessions::SizeAutoCompactWindow.call(session: session, working_directory: working_directory)
-    lifecycle_manager.adopt(
+    adopted = lifecycle_manager.adopt(
       pid: entry.pid,
       stderr_log_path: entry.stderr_log_path,
       append_system_prompt: append_system_prompt,
       model: session.config&.dig("model"),
       effort: session.effort_override
     )
+    # The process was booted with the window its clone's instruction files need
+    # (WarmProcessPool.build!). This records the same window on the session.
+    Sessions::SizeAutoCompactWindow.call(session: session, working_directory: working_directory)
+    adopted
   rescue StandardError => e
     raise if entry&.delivered?
 
