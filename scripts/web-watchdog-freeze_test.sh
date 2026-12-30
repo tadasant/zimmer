@@ -22,6 +22,8 @@ trap 'docker rm -f freeze-web freeze-worker >/dev/null 2>&1; rm -rf "$WORK"' EXI
 fail() { echo "FAIL: $*"; docker logs --tail 40 freeze-web 2>&1 || true; exit 1; }
 expect() { grep -qE "$2" "$1" || { cat "$1"; fail "$3 (no match for: $2)"; }; }
 
+"$(dirname "$0")/../.github/scripts/pull-official-image.sh" "$IMAGE"
+
 cat >"$WORK/server.rb" <<'RUBY'
 require "socket"
 require "fiddle"
@@ -53,9 +55,9 @@ printf '#!/bin/sh\n[ "$1" = zimmer:web_freeze_report ] && cat >>/app/report\n' >
 chmod 755 "$WORK/app/bin/rails"
 chmod 777 "$WORK/app"
 
-docker run -d --name freeze-worker --label "service=$ZIMMER_WEB_WATCHDOG_SERVICE" --label role=worker \
+docker run -d --pull=never --name freeze-worker --label "service=$ZIMMER_WEB_WATCHDOG_SERVICE" --label role=worker \
   -v "$WORK/app:/app" -w /app "$IMAGE" sleep 3600 >/dev/null
-docker run -d --init --name freeze-web --label "service=$ZIMMER_WEB_WATCHDOG_SERVICE" --label role=web \
+docker run -d --pull=never --init --name freeze-web --label "service=$ZIMMER_WEB_WATCHDOG_SERVICE" --label role=web \
   -v "$WORK/server.rb:/server.rb:ro" "$IMAGE" ruby /server.rb >/dev/null
 
 url() { echo "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' freeze-web)$1"; }

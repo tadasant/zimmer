@@ -2113,9 +2113,10 @@ needs in-job:
   Ruby 3.4.13 (the `ruby-version` pin) and restores the bundle from the Actions cache keyed
   on `Gemfile.lock`.
   `verify_lockfile` alone sets `bundler-cache: false`, because it only runs `bundle lock`.
-- **Postgres and Redis are service containers on dynamic host ports.** They declare
-  `- 5432/tcp` / `- 6379/tcp`, and a step resolves the assigned port via
-  `${{ job.services.postgres.ports[5432] }}` into `DATABASE_PORT` / `REDIS_URL`.
+- **Postgres and Redis are containers on dynamic host ports.**
+  `.github/scripts/start-test-services.sh` starts them and writes the assigned ports into
+  `DATABASE_PORT` / `REDIS_URL`. They are not `services:` entries, so that a pull Docker Hub refuses
+  can [come from a mirror](/operate/testing/#a-refused-image-pull-does-not-fail-ci).
 - **`test-unit` is four matrix shards, each `PARALLEL_WORKERS=4`**, the vCPU count of a
   standard hosted Linux runner, and **`test-system` is five, each `PARALLEL_WORKERS=1`**,
   which keeps it to one Chrome per runner. How a shard picks its tests is on

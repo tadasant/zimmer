@@ -1352,7 +1352,7 @@ quietly proceeding. Every environment Zimmer ships already names its own value â
 `config/deploy.staging.yml` sets `prefer` for the throwaway compose accessory,
 `.agent-containers/.env.dev` sets `disable` â€” and `development`/`test` default to `prefer` via a
 separate `local_default` anchor in `config/database.yml`, because local Postgres (Homebrew, the
-GitHub Actions service container, the compose `db`) ships with SSL off and `require` would refuse
+GitHub Actions container, the compose `db`) ships with SSL off and `require` would refuse
 every connection.
 
 So the failure lands on a *self-hosted* deployment running its own non-TLS Postgres in the

@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # check=error=true
 
 # A throwaway image whose only purpose is to materialize the REAL Docker build context --
@@ -10,6 +9,9 @@
 # reach the app image -- which is what makes a few megabytes of busybox a fair stand-in
 # on every PR for a multi-GB zimmer-base pull. See docs/operate/deploying.md, "The docs
 # never ship in the image", for what that stand-in does and does not cover.
+#
+# No `# syntax=` line: it would fetch the Dockerfile frontend from Docker Hub on every run,
+# where a refused pull fails the job, and Docker's built-in one does everything here.
 #
 # .dockerignore's existing `/Dockerfile*` rule keeps this file itself out of the context.
 #

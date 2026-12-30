@@ -14,7 +14,7 @@ sidebar:
 | `lint` | `bin/rubocop -f github --parallel`, then the migration drop/rename guard (pure Ruby, no Rails boot — see [Deploying](/operate/deploying/#the-guard)) |
 | `security` | `bin/brakeman --no-pager -q` |
 | `verify_lockfile` | `bundle lock` then `git diff --exit-code Gemfile.lock` |
-| `test-unit` | `bin/rails test` — unit + integration, in four shards; Postgres 16 + Redis 7 service containers |
+| `test-unit` | `bin/rails test` — unit + integration, in four shards; Postgres 16 + Redis 7 containers |
 | `test-system` | `bin/rails test:system` — the Chrome-driven browser suite, in five shards; `PARALLEL_WORKERS=1` |
 | `schema_verify` | `bin/rails db:schema:verify` — round-trips `db/schema.rb` against `db/migrate/`, the dump and a catalog of what the dump cannot describe, on a scratch Postgres 16 container |
 | `retention_logic` | `ruby scripts/ghcr_retention_test.rb` (pure Ruby, no Rails boot) |
@@ -122,6 +122,29 @@ The extensionless bash under `bin/` (`bin/dev`, `bin/docker-entrypoint`, `bin/ag
 findings between them, all benign on inspection, but clearing them means editing the production
 container entrypoint — not something to do inside a CI change.
 
+## A refused image pull does not fail CI
+
+Hosted runners pull from Docker Hub without a login. Docker Hub limits those pulls per IP address,
+and a runner shares its address with other people's jobs, so a pull can be refused with
+`toomanyrequests` when nothing is wrong in the repo.
+
+Every `ci.yml` job that runs on `main` and needs an image gets it through
+`.github/scripts/pull-official-image.sh`. It asks Docker Hub first, then two public mirrors of
+the same official images, `public.ecr.aws/docker/library` and `mirror.gcr.io/library`. None of the
+three needs a secret. If all of them fail it waits 20 seconds and goes round again, then 60 seconds
+and once more. Then it fails the job, because a job without its image has tested nothing. The log says
+`Image … came from …`.
+
+Postgres and Redis are started by `.github/scripts/start-test-services.sh` rather than a `services:`
+block, which can name only one registry per image. `pull-official-image_test.sh` runs in the
+`shellcheck` job and covers the fallback, the retry and the failure.
+
+These pulls still depend on Docker Hub alone:
+
+- `image_builds`, which runs only on a PR that changes what the images are built from.
+- The release and base-image builds. The release build makes three attempts, with waits between them.
+- The `Nested Docker under sysbox` workflow, which also pulls from inside its nested containers.
+
 ## What CI does not run
 
 The Playwright scripts under `test/e2e/*.js` (`account_rotation`, `browser_extension`,
@@ -198,7 +221,7 @@ RAILS_ENV=test bin/rails db:schema:verify
 It migrates a scratch database from zero and dumps it, loads the committed schema into another and
 dumps that, then diffs — printing the unified diff of whichever file disagrees, because a CI log is
 the only place most readers will ever see the failure. It drops and recreates databases several
-times, which is why it gets its own Postgres service container instead of a step inside `test-unit`,
+times, which is why it gets its own Postgres container instead of a step inside `test-unit`,
 and why it refuses to run outside `RAILS_ENV=test`. The same command is what you run locally.
 
 Comparing two dumps only sees what the dumper writes down, and Rails' Ruby dumper writes down

@@ -7,9 +7,9 @@ name: CI
 # it lacks fails in setup. The iOS archives use `xcode-27`, the standard hosted image that carries
 # Xcode 27 (`macos-latest` has none). The two jobs that boot a simulator, `ios_smoke` and
 # `ios_carplay`, pin `macos-26`; each says why. `runs-on` is hard-coded, never switched by a variable: a fork PR must
-# never be able to reach a self-hosted runner. Postgres + Redis come up as service
-# containers on dynamic host ports, and ruby/setup-ruby installs Ruby and caches the bundle
-# (`bundler-cache: true`) — no job relies on anything left on a runner by an earlier run.
+# never be able to reach a self-hosted runner. Postgres + Redis come up as containers
+# on dynamic host ports (start-test-services.sh), and ruby/setup-ruby installs Ruby and caches
+# the bundle (`bundler-cache: true`) — no job relies on anything left on a runner by an earlier run.
 on:
   pull_request:
     branches: [main]
@@ -128,30 +128,6 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
 
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: zimmer_test
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 25
-      redis:
-        image: redis:7
-        ports:
-          - 6379/tcp
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 25
-
     env:
       RAILS_ENV: test
       # config/environments/test.rb ties `config.eager_load` to ENV["CI"]. Without it,
@@ -168,10 +144,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve dynamic service ports
-        run: |
-          echo "DATABASE_PORT=${{ job.services.postgres.ports[5432] }}" >> "$GITHUB_ENV"
-          echo "REDIS_URL=redis://localhost:${{ job.services.redis.ports[6379] }}" >> "$GITHUB_ENV"
+      - name: Start Postgres and Redis
+        run: .github/scripts/start-test-services.sh postgres redis
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -209,30 +183,6 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
 
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: zimmer_test
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 25
-      redis:
-        image: redis:7
-        ports:
-          - 6379/tcp
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 25
-
     env:
       RAILS_ENV: test
       # See the test-unit job: config/environments/test.rb ties eager loading (and the
@@ -249,10 +199,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve dynamic service ports
-        run: |
-          echo "DATABASE_PORT=${{ job.services.postgres.ports[5432] }}" >> "$GITHUB_ENV"
-          echo "REDIS_URL=redis://localhost:${{ job.services.redis.ports[6379] }}" >> "$GITHUB_ENV"
+      - name: Start Postgres and Redis
+        run: .github/scripts/start-test-services.sh postgres redis
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -311,21 +259,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: zimmer_test
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 25
-
     env:
       RAILS_ENV: test
       DATABASE_HOST: localhost
@@ -334,15 +267,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      # Asserted, not just written: config/database.yml defaults DATABASE_PORT to
-      # 5432, and this is the only job in the file that runs an unconditional
-      # `db:drop`. An empty expansion here would point it at whatever Postgres
-      # answers on the runner's localhost:5432.
-      - name: Resolve dynamic service ports
-        run: |
-          port="${{ job.services.postgres.ports[5432] }}"
-          [ -n "$port" ] || { echo "::error::no dynamic Postgres port for the service container"; exit 1; }
-          echo "DATABASE_PORT=$port" >> "$GITHUB_ENV"
+      # The script fails rather than write an empty DATABASE_PORT. That matters most here:
+      # config/database.yml would then default to 5432, and this is the only job in the file
+      # that runs an unconditional `db:drop`, against whatever answers there.
+      - name: Start Postgres
+        run: .github/scripts/start-test-services.sh postgres
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4.13"
@@ -390,6 +319,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Pull the audit's base image
+        run: .github/scripts/pull-official-image.sh busybox:stable
       - name: Assert the docs site is absent from the image build context
         run: docker build --no-cache --file Dockerfile.docs-audit --tag zimmer-docs-audit:${{ github.run_id }} .
       - name: Remove the audit image
@@ -407,6 +338,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Pull the audit's base image
+        run: .github/scripts/pull-official-image.sh busybox:stable
       - name: Assert the extension tree is present in the image build context
         run: docker build --no-cache --file Dockerfile.extensions-audit --tag zimmer-extensions-audit:${{ github.run_id }} .
       - name: Remove the audit image
@@ -504,7 +437,7 @@ jobs:
       - name: Restart a frozen web process and keep its stacks
         run: |
           command -v gdb >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
-          sudo timeout 300 scripts/web-watchdog-freeze_test.sh
+          sudo timeout 480 scripts/web-watchdog-freeze_test.sh
 
   # ShellCheck over every tracked *.sh file.
   #
@@ -627,6 +560,9 @@ jobs:
 
       - name: Test the pinned download's retry, cache and checksum
         run: bash .github/scripts/fetch-pinned-download_test.sh
+
+      - name: Test the image pull's fallback, retry and failure
+        run: bash .github/scripts/pull-official-image_test.sh
 
   ios-changes:
     if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
