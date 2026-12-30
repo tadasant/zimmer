@@ -75,7 +75,7 @@ final class LaunchUITests: XCTestCase {
 
     func test_an_app_that_arrives_after_the_timeout_does_not_fail_the_test() {
         var waited = false
-        launching({ XCTFail(Self.timeout) }, ended: notAsked, arrives: { waited = true; return true })
+        launching({ XCTFail(Self.timeout) }, ended: { notAsked() }, arrives: { waited = true; return true })
         XCTAssertTrue(waited, "the app is waited for")
     }
 
@@ -90,13 +90,13 @@ final class LaunchUITests: XCTestCase {
     }
 
     func test_a_launch_that_is_acknowledged_is_left_alone() {
-        launching({}, ended: notAsked, arrives: notAsked)
+        launching({}, ended: { notAsked() }, arrives: { notAsked() })
     }
 
     func test_an_app_slow_to_end_is_waited_for_and_launched_once_more() {
         var steps: [String] = []
         launching({ steps.append("launch"); if steps.count == 1 { XCTFail(Self.stillRunning) } },
-                  ended: { steps.append("ended"); return true }, arrives: notAsked)
+                  ended: { steps.append("ended"); return true }, arrives: { notAsked() })
         XCTAssertEqual(steps, ["launch", "ended", "launch"])
     }
 
