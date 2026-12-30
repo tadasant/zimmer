@@ -21,6 +21,12 @@ module SlackFastRoute
   # it, so it costs time, not a misroute, and is not part of the percentage. So a model that names a
   # session only when it is easy can have the better percentage: read it with the number of picks.
   #
+  # `choice` narrows that to the replies that show whether a model can choose: ones where it was offered two
+  # sessions or more. Beside the model's own count it holds how many of its right picks were a worker, the
+  # session doing the task, rather than the thread's router, and how many of the same replies always
+  # picking that router would have got right. Most messages pass through the router on their way to a
+  # worker, so naming the router is right often, and saves less.
+  #
   # A model's pick is the session it named at or above its own floor (DecisionModelSetting#floor_for),
   # or no pick. Against each verdict:
   #
@@ -33,6 +39,21 @@ module SlackFastRoute
     # Longer than the week the health card's counts cover: at a few replies a day, enough judged picks to
     # decide on take weeks.
     WINDOW = 60.days
+
+    # What the operator asks of a model before deliver is considered, over replies of every kind: this many
+    # judged picks with a choice, this percentage of them right, and more than always picking the router.
+    BAR_PICKS = 50
+    BAR_PCT = 95.0
+
+    # The `choice` counts of the model the fast route runs on, over addressed and passive replies.
+    def self.bar(rows)
+      label = DecisionModelSetting.for(Decider::FEATURE).label
+      counts = rows.select { |row| row[:role] == "primary" && row[:model] == label }.pluck(:choice)
+      judged, right, workers, router = %i[judged right right_worker always_router].map { |key| counts.sum { |count| count[key] } }
+      pct = judged.zero? ? nil : (100.0 * right / judged).round(1)
+      { judged: judged, right: right, right_worker: workers, always_router: router, right_pct: pct,
+        needed: BAR_PICKS, needed_pct: BAR_PCT, met: judged >= BAR_PICKS && pct >= BAR_PCT && right > router }
+    end
 
     def self.summary(window: WINDOW)
       new(window: window).rows
@@ -53,6 +74,10 @@ module SlackFastRoute
       # answer before the decision row it is about exists.
       challengers = DecisionModelCall.challenger.where(primary_call_id: primaries.map(&:id)).includes(:primary_call).to_a
 
+      @routers = Session.where(id: @decisions.values.flat_map { |decision| Array(decision.candidate_ids) }.uniq)
+        .where("regexp_replace(COALESCE(sessions.metadata ->> 'agent_root_key', ''), '^.*/', '') IN (?)", SlackFastRoute.router_roots)
+        .pluck(:id).to_set
+
       results = judge(primaries, challengers)
       # Passive replies on their own row: many are for nobody, so mixing them in would flatter a model
       # that abstains a lot on the @mentions it could be trusted to deliver.
@@ -71,8 +96,24 @@ module SlackFastRoute
         role: role, model: label, calls: calls.size, errors: calls.count { |call| call.error.present? }, last_error: DecisionModelCall.last_error(calls),
         judged: right + wrong, right: right, wrong: wrong, missed: found.count(:missed),
         right_pct: right + wrong == 0 ? nil : (100.0 * right / (right + wrong)).round(1),
-        median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2]
+        median_latency_ms: latencies.empty? ? nil : latencies[latencies.length / 2],
+        choice: choice(calls.select { |call| %i[right wrong].include?(results[call.id]) && Array(decision_for(call).candidate_ids).size >= 2 }, results)
       }
+    end
+
+    def choice(calls, results)
+      right = calls.select { |call| results[call.id] == :right }
+      {
+        judged: calls.size, right: right.size,
+        right_worker: right.count { |call| !@routers.include?(pick_of(call)) },
+        always_router: calls.count { |call| router_right?(decision_for(call)) }
+      }
+    end
+
+    # Whether naming the thread's router would have been right. Never, when it was not live to be offered.
+    def router_right?(decision)
+      router = (Array(decision.candidate_ids) - Array(decision.finished_ids)).find { |id| @routers.include?(id) }
+      router.present? && right?(decision, router) == true
     end
 
     # @return [Hash{Integer => Symbol}] call id => :right, :wrong, :missed or :declined, for the calls that count

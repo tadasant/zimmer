@@ -579,6 +579,35 @@ class SlackFastRouteTest < ActiveSupport::TestCase
     assert_equal router, SlackFastRoute.fire(SlackFastRoute.prepare(trigger: trigger, message: reply), trigger: trigger) { router }
   end
 
+  test "the bar counts replies with a choice, says when a pick was a worker, and what always picking the router would score" do
+    AgentRootsConfig.stubs(:router_root_name).returns("zimmer-orchestrator")
+    owner, worker, other = sessions(:waiting), sessions(:needs_input), sessions(:running)
+    owner.update_columns(metadata: { "agent_root_key" => "@local/zimmer-orchestrator" })
+    past = router_at_rest
+    judged = lambda do |pick, verdict, reached, offered, **attrs|
+      row = decision(outcome: "chosen", chosen: pick, router: past, candidates: offered.map(&:id))
+      row.update!(verdict: verdict, router_target_ids: reached.map(&:id), **attrs)
+      ledger(row, "s_#{pick.id}")
+    end
+
+    judged.(worker, "right", [ owner, worker ], [ owner, worker ])
+    judged.(owner, "right", [ owner, worker ], [ owner, worker, other ], event_type: "passive_listen_thread")
+    judged.(worker, "right", [ worker ], [ owner, worker ])
+    judged.(other, "wrong", [ owner, worker ], [ owner, worker, other ])
+    judged.(owner, "right", [ owner ], [ owner ]) # no choice
+    judged.(worker, "right", [ worker ], [ worker, other ]) # no router to pick
+
+    rows = SlackFastRoute::ModelComparison.summary
+    bar = SlackFastRoute::ModelComparison.bar(rows)
+    assert_equal [ 5, 4, 3, 3, 80.0, false ], bar.values_at(:judged, :right, :right_worker, :always_router, :right_pct, :met)
+
+    enough = { role: "primary", model: DecisionModelSetting.for("slack_fast_route").label, choice: { judged: 50, right: 48, right_worker: 40, always_router: 47 } }
+    assert SlackFastRoute::ModelComparison.bar([ enough ])[:met]
+    { judged: 49, right: 46, always_router: 48 }.each do |key, value|
+      assert_not SlackFastRoute::ModelComparison.bar([ enough.merge(choice: enough[:choice].merge(key => value)) ])[:met], key
+    end
+  end
+
   test "passive replies are compared on their own row, where interrupting people is wrong" do
     picked = sessions(:needs_input)
     chatter = decision(outcome: "chosen", chosen: picked, router: router_at_rest)

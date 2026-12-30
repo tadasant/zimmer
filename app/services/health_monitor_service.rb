@@ -792,10 +792,11 @@ class HealthMonitorService
     mode = SlackFastRoute.mode
     summary = SlackFastRouteDecision.summary
     setting = DecisionModelSetting.for(SlackFastRoute::Decider::FEATURE)
+    models = SlackFastRoute::ModelComparison.summary
     summary.merge(
       mode: mode || "off", status: slack_fast_route_status(mode, summary),
       model: setting.label, challenger: setting.challenger_label,
-      models: SlackFastRoute::ModelComparison.summary,
+      models: models, bar: SlackFastRoute::ModelComparison.bar(models),
       measured_since: SlackFastRouteDecision.where(input_version: SlackFastRoute::Decider::INPUT_VERSION).minimum(:created_at)
     )
   rescue StandardError => e

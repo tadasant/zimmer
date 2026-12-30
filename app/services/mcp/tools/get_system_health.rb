@@ -407,8 +407,17 @@ module Mcp
           "- **Slack fast route:** #{route[:status].message}#{model} Outcomes: #{counts.call(route[:outcomes])}. " \
           "Verdicts: #{counts.call(route[:verdicts])}#{finished_choices(route)}#{latency}.",
           *passive,
-          *models
+          *models,
+          *deliver_bar(route[:bar])
         ]
+      end
+
+      def deliver_bar(bar)
+        return [] if bar.nil? || bar[:judged].zero?
+
+        [ "  - bar for deliver, replies of every kind with two or more sessions to choose from: #{bar[:right]} of #{bar[:judged]} picks right " \
+          "(#{bar[:right_pct]}%), #{bar[:right_worker]} of them a worker; always picking the router: #{bar[:always_router]} of #{bar[:judged]}. " \
+          "Needs #{bar[:needed]} picks at #{bar[:needed_pct]}% and more than the router: #{bar[:met] ? 'met' : 'not met'}." ]
       end
 
       def finished_choices(counts)

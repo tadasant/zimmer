@@ -10845,6 +10845,8 @@ Other edges, known and left:
   router it handed to, within 15 minutes) followed up or started the chosen session. A follow-up sent
   without `acting_session_id` leaves no record, and a pick it would have confirmed is judged wrong or not
   at all. A message telling a session to ignore something counts like any other.
+- **A question the router answers itself counts against any pick.** The router sent the message to no session,
+  so a pick is wrong even when that session could have answered.
 - **Top-level messages and a DM's opening line never take the fast route**, because they have no
   thread with sessions in it. Passive-listener replies are scored in shadow and never delivered.
 - **The model shares Live Mode's OpenAI key and default model.** Changing Live Mode's text model
