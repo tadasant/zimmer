@@ -24,9 +24,11 @@
 # `ios-ui-tests.yml` does: a simulator on GitHub's three-core Mac can freeze for a minute just
 # after it boots, and whichever test is running then fails, each time on a different step (run
 # 52748540952). The re-run is on another Mac, and it pages if any job fails again. Two failed jobs
-# at once page straight away, because a freeze hits one Mac and broken code tends to hit several.
-# So does a job whose annotations say the app crashed (`ios/bin/ui-test` writes that one), because
-# no slow Mac explains it away.
+# at once are not retried for this, because a freeze hits one Mac and broken code tends to hit
+# several. A failed job whose annotations say the app crashed (`ios/bin/ui-test` writes that one)
+# pages at once whatever else happened, because no slow Mac explains it away. And a lone failure on a
+# superseded run pages if the same job failed on the newer run's first attempt too: that run's own
+# listener may go quiet on its re-run, and two Macs in a row is not one freeze.
 #
 # It waits on the re-run here rather than leaving each attempt to page on its own. Whether a
 # re-run requested with GITHUB_TOKEN fires `workflow_run` when it completes has varied: none
@@ -58,6 +60,7 @@
 #   - skipped a job this run never finished. `ci.yml`'s iOS jobs skip on a commit that
 #     does not touch ios/, and a skip is a non-answer, so a green run there says nothing
 #     about the lost job;
+#   - failed, on its first attempt, the same job as this run's lone failure;
 #   - had not finished when the wait ran out.
 # A dispatched run always pages: its inputs are its own (`signing` in `testflight.yml`, the
 # configuration in `ios-ui-tests.yml`), and no other run can answer for them.
@@ -133,7 +136,7 @@ read_newest() {
 # Rule on the newest run, or return if it has not answered yet. A failed API call returns
 # too: one transient error must not page, and the deadline still does.
 check_newest() {
-  local context="$1" newest id sha status conclusion contains ran job
+  local context="$1" newest id sha status conclusion contains ran job failed_there
   if [ "$RUN_EVENT" = "workflow_dispatch" ]; then
     verdict true "${context}; a dispatched run has its own inputs, so no other run answers for it."
   fi
@@ -166,6 +169,14 @@ check_newest() {
     fi
   done <<<"$must_run"
 
+  if [ -n "$first_lone" ]; then
+    failed_there="$(api --paginate "repos/${REPO}/actions/runs/${id}/attempts/1/jobs" \
+      --jq '.jobs[] | select(.conclusion == "failure") | .name')" || return 0
+    if grep -qxF -- "$first_lone" <<<"$failed_there"; then
+      verdict true "${context}; ${first_lone} failed on the newest run ${id} as well."
+    fi
+  fi
+
   verdict false "${context}; the newest run ${id} did not skip it and concluded ${conclusion}, which the listener answers for."
 }
 
@@ -190,9 +201,9 @@ deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
 # Sort attempt $1's unfinished jobs into `unacquired` (no runner ever picked it up), `dropped`
 # (its runner was lost mid-job), `lone` (attempt 1's only real failure, where the workflow
 # retries one), `others` (anything else that did not pass, bar the gate job) and `must_run`
-# (every one of them).
+# (every one of them). `crashed` names the failed jobs among them whose app crashed.
 classify() {
-  local attempt="$1" unfinished id conclusion name messages failed=0 excluded=0 crashed
+  local attempt="$1" unfinished id conclusion name messages failed=0 excluded=0 titles
   if ! unfinished="$(api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${attempt}/jobs" \
       --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.id) \(.conclusion) \(.name)"')"; then
     verdict true "Could not list attempt ${attempt}'s jobs to check for a lost runner."
@@ -200,6 +211,7 @@ classify() {
   unacquired=""
   dropped=""
   lone=""
+  crashed=""
   others=""
   must_run=""
   while read -r id conclusion name; do
@@ -230,11 +242,11 @@ classify() {
       failed=$((failed + 1))
       [ "$conclusion" = "failure" ] || excluded=1
       if [ "$RETRY_LONE_FAILURE" = "1" ] && [ "$attempt" = "1" ]; then
-        if ! crashed="$(api --paginate "repos/${REPO}/check-runs/${id}/annotations" \
+        if ! titles="$(api --paginate "repos/${REPO}/check-runs/${id}/annotations" \
             --jq ".[] | select(.title == \"${CRASH_TITLE}\") | .title")"; then
           verdict true "Could not read job ${name}'s annotations to check for a crash."
         fi
-        [ -z "$crashed" ] || excluded=1
+        [ -z "$titles" ] || crashed="${crashed}${crashed:+, }${name}"
       fi
     fi
   done <<<"$unfinished"
@@ -274,6 +286,10 @@ if [ "$RUN_ATTEMPT" != "1" ]; then
 fi
 
 classify 1
+first_lone="$lone"
+if [ -n "$crashed" ]; then
+  verdict true "The app crashed in ${crashed}, so nothing was re-run."
+fi
 if [ -z "$unacquired" ] && [ -z "$dropped" ] && [ -z "$lone" ]; then
   verdict true ""
 fi

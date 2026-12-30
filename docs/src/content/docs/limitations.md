@@ -465,7 +465,9 @@ only if it fails again ([CI failure alerts](/operate/deploying/#ci-failure-alert
 - A real failure in one job pages later, by however long the job takes to run again.
 - A real bug that shows only some of the time can pass the re-run and never page. The run's first
   attempt keeps its failure and artifacts, and a run on `main` whose attempt is above 1 is where to look.
-  An app crash is never excused this way: it pages at once.
+  A job that failed with an app crash is never excused this way: it pages at once.
+- If a newer push has already started its own run, there is no re-run: the newer run answers. It pages
+  if the same job failed there too, even if that run's own re-run then passed.
 - It is not a guarantee. Two stalls in a row still page, as the CarPlay drill's did in
   [run 52700937248](https://github.com/tadasant/zimmer/actions/runs/52700937248).
 

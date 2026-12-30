@@ -2047,10 +2047,11 @@ its own runner of memory or CPU, and a second loss in a row points there.
 for a minute just after it boots, and then whichever test is running fails
 ([Limitations](/limitations/#one-failed-ios-ui-job-on-main-is-re-run-before-anyone-is-paged)). The re-run
 gets another Mac. It stays quiet if that passes, and pages, naming the job, if it fails. Two or more
-failed jobs in one run page at once, and so does a job where the app crashed: `ios/bin/ui-test` marks one
-with an error annotation titled "The app crashed", which the script reads. The step's
-`RETRY_LONE_FAILURE` names the workflow; every other workflow's real failures page at once. The
-bullets below apply to this re-run as well.
+failed jobs in one run page at once, unless a lost runner beside them earns the run its re-run. A job that
+failed with an app crash always pages at once: `ios/bin/ui-test` marks one with an error annotation titled
+"The app crashed", which the script reads. The step's `RETRY_LONE_FAILURE` names the workflow. The bullets
+below apply to this re-run as well, and a superseded run pages if the same job also failed on the first
+attempt of the newest run.
 
 - It waits in the same job rather than letting each attempt report for itself. Whether a re-run
   requested with `GITHUB_TOKEN` fires a `workflow_run` event when it completes has varied: none

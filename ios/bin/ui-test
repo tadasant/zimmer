@@ -701,8 +701,8 @@ find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 2 -name 'Zimmer-*.ips' -ne
 for report in "$artifacts"/crashes/*.ips; do
   [ -e "$report" ] || continue
   printf '\n\033[1;31m==> the app crashed: %s\033[0m\n' "$(basename "$report")"
-  # `rerun-unacquired-jobs.sh` reads this title: a failed run on `main` with a crash in it pages
-  # rather than being re-run.
+  # `rerun-unacquired-jobs.sh` reads this title: a job that failed on `main` with a crash in it
+  # pages rather than being re-run.
   [ -z "${GITHUB_ACTIONS:-}" ] || printf '::error title=The app crashed::%s\n' "$(basename "$report")"
   python3 - "$report" <<'PY' 2>&1 || sed -n '1,80p' "$report"
 import json, sys
