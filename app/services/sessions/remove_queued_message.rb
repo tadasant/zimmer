@@ -51,17 +51,47 @@ module Sessions
   # in place for good (archive, the stale sweep) is retired `undelivered`
   # instead, and a session's rows go with the session.
   #
+  # A row can hold several messages (Sessions::AddToQueue), possibly from several
+  # senders. `part_ids` takes out the ones named and leaves the rest queued; the row
+  # goes when nothing is left in it. A message that joined after the caller looked is
+  # one it did not name, so it stays.
+  #
   # Scope: the delete, the renumber and (for `call`) one Log row, committed
   # together. Renders nothing and checks nothing about the session's status.
   class RemoveQueuedMessage
     # @param message [EnqueuedMessage]
+    # @param part_ids [Array<String>, nil] the messages to take out; the whole row when nil
     # @return [Integer, nil] the position the message was removed from, read
-    #   under the lock, or nil when the row no longer exists
-    def self.call(message)
+    #   under the lock, or nil when the row, or every part named, is already gone
+    def self.call(message, part_ids: nil)
+      return remove_parts(message, part_ids) if part_ids
+
       remove(message) do |position|
         message.session.logs.create!(content: "Enqueued message at position #{position} removed", level: "info")
       end
     end
+
+    def self.remove_parts(message, part_ids)
+      EnqueuedMessage.transaction do
+        QueueTail.lock!(message.session_id)
+        row = EnqueuedMessage.lock.find_by(id: message.id)
+        next nil if row.nil?
+
+        kept = row.message_parts.reject { |part| part_ids.include?(part["id"]) }
+        removed = row.message_parts.size - kept.size
+        next nil if removed.zero?
+        next call(row) if kept.empty?
+
+        row.message_parts = kept
+        # Unvalidated, as every removal is: the text only got shorter.
+        row.save!(validate: false)
+        row.session.logs.create!(
+          content: "#{removed} of the messages in the enqueued message at position #{row.position} removed", level: "info"
+        )
+        row.position
+      end
+    end
+    private_class_method :remove_parts
 
     # @param message [EnqueuedMessage]
     # @return [Integer, nil] the position the message was removed from, or nil

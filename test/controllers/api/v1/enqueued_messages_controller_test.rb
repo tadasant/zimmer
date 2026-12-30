@@ -17,6 +17,50 @@ class Api::V1::EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
     ENV.delete("API_KEYS")
   end
 
+  test "create joins the last message waiting by default, and separate does not" do
+    path = api_v1_session_enqueued_messages_path(@session)
+    @msg3.update!(goal: nil)
+
+    post path, params: { content: "Fourth" }, headers: @headers
+    json = JSON.parse(response.body)
+    assert_response :created
+    assert_equal true, json["appended"]
+    assert_equal @msg3.id, json["enqueued_message"]["id"], "the LAST one: joining the first would jump the queue"
+    assert_equal [ "Third message", "Fourth" ], json["enqueued_message"]["parts"].pluck("content")
+    assert_equal json["part_id"], json["enqueued_message"]["parts"].last["id"]
+
+    post path, params: { content: "Fifth", separate: true }, headers: @headers
+    json = JSON.parse(response.body)
+    assert_equal false, json["appended"]
+    assert_equal 4, json["enqueued_message"]["position"]
+  end
+
+  test "a caller holding the id of a message others joined cannot rewrite or delete theirs" do
+    @msg3.update!(goal: nil)
+    joined = Sessions::AddToQueue.call(session: @session, content: "Somebody else's")
+    path = api_v1_session_enqueued_message_path(@session, @msg3)
+
+    patch path, params: { content: "Mine, edited" }, headers: @headers
+    assert_response :conflict
+    delete path, headers: @headers
+    assert_response :conflict
+
+    patch path, params: { content: "Mine, edited", part_id: "first" }, headers: @headers
+    assert_response :success
+    assert_equal [ "Mine, edited", "Somebody else's" ], @msg3.reload.message_parts.pluck("content")
+
+    delete path, params: { part_id: "first" }, headers: @headers
+    assert_response :no_content
+    assert_equal "Somebody else's", @msg3.reload.content
+    delete path, params: { part_id: "first" }, headers: @headers
+    assert_response :not_found
+
+    Sessions::AddToQueue.call(session: @session, content: "Another")
+    delete path, params: { all: true }, headers: @headers
+    assert_response :no_content
+    assert_not EnqueuedMessage.exists?(joined.id)
+  end
+
   # Authentication tests
   test "should return 401 without API key" do
     get api_v1_session_enqueued_messages_path(@session)
@@ -115,7 +159,7 @@ class Api::V1::EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
   test "should create enqueued message" do
     assert_difference("@session.enqueued_messages.count", 1) do
       post api_v1_session_enqueued_messages_path(@session), params: {
-        content: "New queued message"
+        content: "New queued message", separate: true
       }, headers: @headers
     end
 
@@ -148,8 +192,8 @@ class Api::V1::EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
 
   test "create writes through Sessions::EnqueueMessage with the API turn source" do
     queued = @session.enqueued_messages.create!(content: "Via service", position: 4, status: "pending")
-    Sessions::EnqueueMessage.expects(:call).with do |session:, content:, goal:, source_context:|
-      session == @session && content == "Via service" && goal == "Tests pass" && source_context["surface"] == "api"
+    Sessions::EnqueueMessage.expects(:call).with do |session:, content:, goal:, source_context:, separate:|
+      !separate && session == @session && content == "Via service" && goal == "Tests pass" && source_context["surface"] == "api"
     end.returns(queued)
 
     post api_v1_session_enqueued_messages_path(@session), params: {
@@ -174,7 +218,7 @@ class Api::V1::EnqueuedMessagesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "create logs the position it landed at" do
-    post api_v1_session_enqueued_messages_path(@session), params: { content: "Logged" }, headers: @headers
+    post api_v1_session_enqueued_messages_path(@session), params: { content: "Logged", separate: true }, headers: @headers
 
     assert_equal "Enqueued message added at position 4", @session.logs.order(:id).last.content
   end

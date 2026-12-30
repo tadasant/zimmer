@@ -90,7 +90,9 @@ module Sessions
         source_context: source_context,
         origin: origin,
         images: images,
-        files: files
+        files: files,
+        # Withdrawn whole if the interrupt fails, so nobody else's message may join it.
+        accepts_appends: false
       }.compact
     end
 

@@ -12,19 +12,41 @@ public struct QueuedMessage: Hashable, Sendable, Decodable, Identifiable {
     /// queued to the session itself.
     public var origin: String?
     public var createdAt: Date?
+    /// The messages in it, oldest first: more than one when later ones joined it, and they
+    /// arrive together as one turn. Nil from a server that does not send them.
+    public var parts: [Part]?
+
+    /// One message in a queued message that can hold several.
+    public struct Part: Hashable, Sendable, Decodable, Identifiable {
+        public var id: String
+        public var content: String
+
+        public init(id: String, content: String) {
+            self.id = id
+            self.content = content
+        }
+    }
+
+    /// What stands between two messages in `content` (`EnqueuedMessage::PART_SEPARATOR`).
+    public static let partSeparator = "\n\n---\n\n"
+
+    /// Whether it holds more than one message.
+    public var isCombined: Bool { (parts?.count ?? 0) > 1 }
 
     enum CodingKeys: String, CodingKey {
-        case id, content, position, status, origin
+        case id, content, position, status, origin, parts
         case createdAt = "created_at"
     }
 
-    public init(id: Int, content: String, position: Int, status: String? = "pending", origin: String? = "caller", createdAt: Date? = nil) {
+    public init(id: Int, content: String, position: Int, status: String? = "pending", origin: String? = "caller", createdAt: Date? = nil,
+                parts: [Part]? = nil) {
         self.id = id
         self.content = content
         self.position = position
         self.status = status
         self.origin = origin
         self.createdAt = createdAt
+        self.parts = parts
     }
 
     public var isPending: Bool { status == nil || status == "pending" }

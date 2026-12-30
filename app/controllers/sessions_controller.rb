@@ -1457,7 +1457,8 @@ class SessionsController < ApplicationController
             goal: goal,
             source_context: web_turn_source.to_h,
             images: parse_image_params,
-            files: parse_file_params
+            files: parse_file_params,
+            separate: ActiveModel::Type::Boolean.new.cast(params[:separate]) || false
           )
 
           # Recorded at the moment the human typed it, not at delivery: the

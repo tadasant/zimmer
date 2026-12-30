@@ -67,6 +67,9 @@ public struct MessageAttachment: Hashable, Sendable, Identifiable {
 /// queued behind a turn in flight, or sent now (`now`), ending that turn.
 public protocol AttachmentsAPI: Sendable {
     func followUp(_ id: Int, prompt: String, attachments: [MessageAttachment], now: Bool) async throws -> FollowUpResult
+    /// A follow-up that, when it is queued, gets a turn of its own instead of joining the
+    /// message already waiting.
+    func followUpSeparately(_ id: Int, prompt: String, attachments: [MessageAttachment]) async throws -> FollowUpResult
 }
 
 // `ZimmerHTTPClient: ZimmerAPI`, which refines `AttachmentsAPI`.
@@ -75,6 +78,16 @@ extension ZimmerHTTPClient {
         let segment = ZimmerPathComponent(String(id))
         var json: [String: Any] = ["prompt": prompt, "attachments": attachments.map(\.json)]
         if now { json["force_immediate"] = true }
+        return try await followUp(segment, json: json, now: now)
+    }
+
+    public func followUpSeparately(_ id: Int, prompt: String, attachments: [MessageAttachment]) async throws -> FollowUpResult {
+        var json: [String: Any] = ["prompt": prompt, "separate": true]
+        if !attachments.isEmpty { json["attachments"] = attachments.map(\.json) }
+        return try await followUp(ZimmerPathComponent(String(id)), json: json, now: false)
+    }
+
+    private func followUp(_ segment: ZimmerPathComponent, json: [String: Any], now: Bool) async throws -> FollowUpResult {
         let response: FollowUpResponse = try await post("/api/v1/sessions/\(segment)/follow_up", json: json)
         let queued = !now && response.enqueued_message != nil
         return FollowUpResult(queued: queued, message: response.message ?? (now ? "Sent now" : (queued ? "Queued" : "Sent")))

@@ -130,12 +130,13 @@ module Sessions
     # @param force_immediate [Boolean] interrupt a running parent instead of queuing
     # @param unarchive_parent [Boolean] restore an archived parent and deliver to it
     # @param source [String] the entry point, for the session logs
-    def initialize(child:, message:, reason:, force_immediate: false, unarchive_parent: false, source:)
+    def initialize(child:, message:, reason:, force_immediate: false, unarchive_parent: false, separate: false, source:)
       @child = child
       @message = message.to_s.strip
       @reason = reason.to_s.strip
       @force_immediate = force_immediate
       @unarchive_parent = unarchive_parent
+      @separate = separate
       @source = source
     end
 
@@ -172,7 +173,7 @@ module Sessions
 
     private
 
-    attr_reader :child, :message, :reason, :parent, :source
+    attr_reader :child, :message, :reason, :parent, :source, :separate
 
     def force_immediate? = @force_immediate
     def unarchive_parent? = @unarchive_parent
@@ -361,17 +362,13 @@ module Sessions
     end
 
     def enqueue
-      enqueued = parent.enqueued_messages.create!(
-        content: content,
-        position: Sessions::QueueTail.next_position!(parent),
-        status: "pending",
-        source_context: TurnSource.agent.to_h,
-        # `caller` and not a new origin: this IS a message queued on somebody's
-        # behalf, and the `automated_*` origins mean "Zimmer wrote this to the
-        # session itself". Keeping it here is also what puts the report inside
-        # the strand alert — an archive over it pages, because it is a message
-        # somebody is waiting on.
-        origin: "caller"
+      # The row's origin is `caller`, the default, and not a new one: this IS a
+      # message queued on somebody's behalf, and the `automated_*` origins mean
+      # "Zimmer wrote this to the session itself". It is also what puts the report
+      # inside the strand alert — an archive over it pages, because it is a message
+      # somebody is waiting on.
+      enqueued = Sessions::AddToQueue.call!(
+        session: parent, content: content, source_context: TurnSource.agent.to_h, separate: separate
       )
       log_both(
         "queued at position #{enqueued.position} (parent session ##{parent.id} already has a turn underway)"

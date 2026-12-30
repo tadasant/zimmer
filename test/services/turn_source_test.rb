@@ -170,6 +170,7 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/models/trigger.rb
     app/services/auth_outage_park_service.rb
     app/services/browser_interactive/start_session.rb
+    app/services/browser_interactive/feed.rb
     app/services/turn_source.rb
     app/services/enqueued_message_processor_service.rb
     app/services/live_conversations/actions.rb
@@ -189,16 +190,19 @@ class TurnSourceTest < ActiveSupport::TestCase
     app/services/mcp/tools/start_session.rb
     app/services/orchestrator_system_prompt_builder.rb
     app/services/sessions/deliver_follow_up.rb
+    app/services/sessions/add_to_queue.rb
     app/services/sessions/enqueue_message.rb
     app/services/sessions/interrupt_with_follow_up.rb
     app/services/sessions/message_parent.rb
     app/services/sessions/queue_follow_up.rb
     app/services/sessions/restart_with_prompt.rb
+    app/services/sessions/revise_queued_message.rb
     app/services/text_removals/documents.rb
     app/services/sessions/record_carplay_engagement.rb
     app/services/operator_dm_reply_delivery.rb
     app/services/slack_fast_route/delivery.rb
     app/views/sessions/_session_metadata.html.erb
+    app/views/enqueued_messages/_enqueued_message.html.erb
     app/services/process_lifecycle_manager.rb
     app/services/sigterm_retry_service.rb
     app/services/transcript_poller_service.rb

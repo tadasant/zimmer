@@ -491,10 +491,20 @@ class Mcp::Tools::ActionSessionTest < ActiveSupport::TestCase
     session.enqueued_messages.create!(content: "Ahead of you", position: 1, status: "pending")
     session.enqueued_messages.create!(content: "Also ahead of you", position: 2, status: "pending")
 
-    result = @tool.call("action" => "follow_up", "session_id" => session.id, "prompt" => "Third in line")
+    result = @tool.call("action" => "follow_up", "session_id" => session.id, "prompt" => "Third in line", "separate" => true)
 
     assert_includes result, "- **Queue depth:** 3 messages now pending delivery to this session, yours last at position 3."
     assert_includes result, "so the 2 ahead of yours are read first"
+  end
+
+  test "a queued follow_up joins the last message waiting by default" do
+    session = sessions(:running)
+    session.enqueued_messages.create!(content: "Ahead of you", position: 1, status: "pending")
+
+    result = @tool.call("action" => "follow_up", "session_id" => session.id, "prompt" => "And this")
+
+    assert_equal [ "Ahead of you", "And this" ], session.enqueued_messages.sole.message_parts.pluck("content")
+    assert_includes result, "- **Appended:** yours joined the message already queued"
   end
 
   test "follow_up reports a depth of one without the consolidate note" do

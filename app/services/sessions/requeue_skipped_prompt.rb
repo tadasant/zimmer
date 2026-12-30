@@ -178,7 +178,7 @@ module Sessions
       if @session.status_summary_fork? && !SessionStatusSummaryGenerator.fork_prompt?(@prompt)
         return :summary_fork
       end
-      return :already_queued if @session.enqueued_messages.pending.exists?(content: EnqueuedMessage.contents_matching(@prompt))
+      return :already_queued if @session.enqueued_messages.pending.holding(@prompt).exists?
 
       nil
     end

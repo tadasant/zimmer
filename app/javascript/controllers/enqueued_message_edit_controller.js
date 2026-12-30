@@ -88,9 +88,8 @@ export default class extends Controller {
     event.preventDefault()
     event.stopPropagation()
 
-    if (this.hasContentTextareaTarget) {
-      this.contentTextareaTarget.value = this.parsedContent
-    }
+    // Back to what the server rendered, one textarea per message in the row.
+    this.contentTextareaTargets.forEach((textarea) => { textarea.value = textarea.defaultValue })
     if (this.hasGoalTextareaTarget) {
       this.goalTextareaTarget.value = this.parsedGoal
     }
@@ -109,7 +108,6 @@ export default class extends Controller {
     if (this.saving) return
     this.saving = true
 
-    const content = this.hasContentTextareaTarget ? this.contentTextareaTarget.value : ""
     const goal = this.hasGoalTextareaTarget ? this.goalTextareaTarget.value : ""
 
     // Disable save button
@@ -126,10 +124,12 @@ export default class extends Controller {
           "Accept": "text/vnd.turbo-stream.html",
           "X-CSRF-Token": csrfToken()
         },
-        body: new URLSearchParams({
-          content: content,
-          goal: goal
-        })
+        // By id, so a message that joined the row since is left alone.
+        body: new URLSearchParams([
+          ...this.contentTextareaTargets.map((textarea) => [`parts[${textarea.dataset.partId}]`, textarea.value]),
+          // Only a goal changed here: one that joined with a later message stays.
+          ...(goal === this.parsedGoal ? [] : [["goal", goal]])
+        ])
       })
 
       if (response.ok) {

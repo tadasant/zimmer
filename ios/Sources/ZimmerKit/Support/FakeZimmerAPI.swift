@@ -1080,6 +1080,31 @@ extension FakeZimmerAPI {
         return list[index]
     }
 
+    public func editQueued(_ id: Int, message: Int, part: String, content: String) async throws -> QueuedMessage {
+        try await write("queue")
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ZimmerError.http(status: 422, message: "Content can't be blank") }
+        var list = try queued(id)
+        guard let index = list.firstIndex(where: { $0.id == message }), var parts = list[index].parts,
+              let place = parts.firstIndex(where: { $0.id == part }) else { throw ZimmerError.http(status: 404, message: "The requested resource was not found") }
+        parts[place].content = text
+        list[index].parts = parts
+        list[index].content = parts.map(\.content).joined(separator: QueuedMessage.partSeparator)
+        queues[id] = list
+        return list[index]
+    }
+
+    public func deleteQueued(_ id: Int, message: Int, parts: [String]) async throws {
+        let kept = try queued(id).first { $0.id == message }?.parts?.filter { !parts.contains($0.id) } ?? []
+        guard !kept.isEmpty else { return try await deleteQueued(id, message: message) }
+        try await write("queue")
+        var list = try queued(id)
+        guard let index = list.firstIndex(where: { $0.id == message }) else { return }
+        list[index].parts = kept
+        list[index].content = kept.map(\.content).joined(separator: QueuedMessage.partSeparator)
+        queues[id] = list
+    }
+
     public func deleteQueued(_ id: Int, message: Int) async throws {
         try await write("queue")
         var list = try queued(id)
@@ -1720,6 +1745,10 @@ extension FakeZimmerAPI {
         let result = now ? try await sendNow(id, prompt: named) : try await followUp(id, prompt: named)
         sentAttachments[id, default: []].append(attachments)
         return result
+    }
+
+    public func followUpSeparately(_ id: Int, prompt: String, attachments: [MessageAttachment]) async throws -> FollowUpResult {
+        try await followUp(id, prompt: prompt, attachments: attachments, now: false)
     }
 }
 

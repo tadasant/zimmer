@@ -97,7 +97,7 @@ why. The rules live in ZimmerKit, where they are tested on Linux; the screens on
   until the read after the server has worked out the precedence.
 - **`OutgoingMessages`** is what the composer sent and the server has not shown back: drawn
   under the conversation as *Sending…*, *Sent* or *Queued*, taken down once the transcript or the
-  queue has the message (by position and words; a delivered message the transcript never shows
+  queue has the message (by position and words, and by each message in a row that holds several; a delivered message the transcript never shows
   settles after two minutes). A refused one stays as *Not sent* with *Try again* and *Edit*.
 - **`AppModel.startSession`** opens a session's page before the server has answered with its id:
   the navigation path holds a negative placeholder, `pendingStarts` holds the words and the

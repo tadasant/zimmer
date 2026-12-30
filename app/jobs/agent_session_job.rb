@@ -68,11 +68,9 @@ class AgentSessionJob < ApplicationJob
     session_id, prompt, options = arguments
     return false if options.is_a?(Hash) && (options[:resume_monitoring] || options[:clone_only])
 
-    source = if prompt.is_a?(String)
-      TurnSource.extract(prompt).last
-    elsif session_id
-      TurnSource.from_h(Session.where(id: session_id).pick(:source_context))
-    end
+    return TurnSource.person_waiting?(prompt) if prompt.is_a?(String)
+
+    source = TurnSource.from_h(Session.where(id: session_id).pick(:source_context)) if session_id
     source&.person? || false
   end
 
@@ -129,7 +127,7 @@ class AgentSessionJob < ApplicationJob
   # @param priority [Integer, nil] GoodJob priority for the row (smaller runs first). Only
   #   the queued-message handoff passes one — see
   #   EnqueuedMessageProcessorService::HANDOFF_JOB_PRIORITY. Without one, a prompt that
-  #   ends with a genuine turn-source note naming a person queues at PERSON_JOB_PRIORITY,
+  #   ends with a genuine turn-source note, and carries one naming a person, queues at PERSON_JOB_PRIORITY,
   #   and anything else at 0. Reading the signed note rather than taking a source from the
   #   caller covers every path that re-enqueues a prompt, and no prompt text can forge it.
   def self.enqueue_with_prompt(session_id, prompt, images: nil, files: nil, delay: nil, priority: nil)
@@ -141,7 +139,7 @@ class AgentSessionJob < ApplicationJob
     options[:images] = images if images.present?
     options[:files] = files if files.present?
 
-    priority ||= priority_for(TurnSource.extract(prompt).last)
+    priority ||= PERSON_JOB_PRIORITY if TurnSource.person_waiting?(prompt)
     job_options = {}
     job_options[:wait] = delay if delay
     job_options[:priority] = priority unless priority.nil?
@@ -906,7 +904,7 @@ class AgentSessionJob < ApplicationJob
         # The column holds words, never a signed turn-source note: the follow-up's
         # note comes off here, and its source becomes the initial prompt's when the
         # session had none, so the fresh start is still tagged where it came from.
-        message_words, message_source = TurnSource.extract(follow_up_prompt)
+        message_words, message_source = TurnSource.extract_for_joining(follow_up_prompt)
         fresh_prompt = fresh_start_prompt(session, message_words, log_buffer)
         updates = {}
         updates[:prompt] = fresh_prompt if fresh_prompt != session.prompt
@@ -1893,7 +1891,7 @@ class AgentSessionJob < ApplicationJob
         # first process was stopped before it wrote anything. Deliver both.
         if !is_resume && spawn_prompt.present? && spawn_prompt == follow_up_prompt &&
             own_prompt_never_ran?(session, working_directory)
-          words, source = TurnSource.extract(spawn_prompt)
+          words, source = TurnSource.extract_for_joining(spawn_prompt)
           spawn_prompt = fresh_start_prompt(session, words, log_buffer)
           spawn_prompt = source.annotate(spawn_prompt) if source
           spawn_prompt_with_goal = nil
@@ -3967,7 +3965,7 @@ class AgentSessionJob < ApplicationJob
     if session.status_summary_fork? && !SessionStatusSummaryGenerator.fork_prompt?(prompt)
       return refuse_prompt_preservation(session, :summary_fork, prompt)
     end
-    if session.enqueued_messages.pending.exists?(content: EnqueuedMessage.contents_matching(prompt))
+    if session.enqueued_messages.pending.holding(prompt).exists?
       return refuse_prompt_preservation(session, :already_queued, prompt)
     end
 
@@ -6714,16 +6712,17 @@ class AgentSessionJob < ApplicationJob
       session.reload
       session.lock!
       session.enqueued_messages.interrupting.order(:interrupt_requested_at, :id).lock.each do |message|
-        prompt = fresh_start_prompt(session, message.content, log_buffer)
+        words = message.words_for_joining
+        prompt = fresh_start_prompt(session, words, log_buffer)
         # Too long to carry (#fresh_start_prompt logged it): it stays queued for the next turn.
-        next unless prompt.include?(message.content.strip)
+        next unless prompt.include?(words.strip)
 
         session.update!(prompt: prompt) if prompt != session.prompt
         Sessions::FollowUpGoal.apply!(
           session: session, goal: message.goal, source: :enqueued_message,
           log_with: ->(content) { log_buffer.add(content, level: "info") }
         )
-        if (source = message.turn_source)
+        if (source = message.primary_source)
           session.merge_metadata!(Session::LAST_TURN_SOURCE_KEY => source.to_h)
         end
         descriptors = Sessions::AttachmentDescriptors

@@ -36,7 +36,7 @@ module TextRemovals
     # Rows that belong to a session, and their columns that can hold what was said in it.
     ROWS = {
       "Log" => %w[content],
-      "EnqueuedMessage" => %w[content goal source_context],
+      "EnqueuedMessage" => %w[content goal source_context parts],
       "HumanMessage" => %w[content provenance],
       "Elicitation" => %w[message context requested_schema meta response_content],
       "SessionStatusSummary" => %w[summary error],

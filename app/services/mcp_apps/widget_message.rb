@@ -66,15 +66,12 @@ module McpApps
         "[MCP App #{label} from #{server_name}/#{tool}]\n\n#{body}"
       end
 
-      # The position is read under the session row lock and the row and its log
-      # are written in the same transaction, so a widget message cannot take the
-      # position another writer is about to commit (Sessions::QueueTail). The
+      # Joins the message already waiting, if there is one (Sessions::AddToQueue). The
       # activity stamp is outside it: it is not part of the queue write, and the
       # lock need not wait on it.
       def queue(session, prompt)
         position = ActiveRecord::Base.transaction do
-          tail = Sessions::QueueTail.next_position!(session)
-          session.enqueued_messages.create!(content: prompt, position: tail, status: "pending")
+          tail = Sessions::AddToQueue.call!(session: session, content: prompt).position
           session.logs.create!(
             content: "MCP App widget queued a message at position #{tail}",
             level: "info"

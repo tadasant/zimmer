@@ -442,11 +442,14 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
   end
 
   # What Sessions::MessageParent writes when the parent has a turn underway.
-  def queue_child_report!(requester, child)
+  # `alone` keeps the wake that fires next in a row of its own, for the cases about
+  # what happens once the report has been delivered and the wake has not.
+  def queue_child_report!(requester, child, alone: false)
     requester.enqueued_messages.create!(
       content: "[MESSAGE FROM A CHILD SESSION] Session ##{child.id} is reporting back: done.",
       position: Sessions::QueueTail.next_position!(requester),
-      status: "pending"
+      status: "pending",
+      accepts_appends: !alone
     )
   end
 
@@ -464,12 +467,12 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
 
     child_archives!(child)
 
-    pending = requester.reload.enqueued_messages.pending.ordered.to_a
-    assert_equal 2, pending.size,
-      "the watcher's prompt must be queued behind the child's report, not absorbed into it"
-    assert_equal report.id, pending.first.id, "the report keeps its place at the head of the queue"
+    queued = requester.reload.enqueued_messages.pending.sole
+    assert_equal report.id, queued.id
+    assert_equal 2, queued.message_parts.size, "the watcher's prompt arrives with the child's report, after it"
+    assert_includes queued.message_parts.first["content"], "MESSAGE FROM A CHILD SESSION"
 
-    wake_message = pending.last.content
+    wake_message = queued.message_parts.last["content"]
     assert_includes wake_message, "Child #{child.id} changed state"
     assert_includes wake_message, "Zimmer: what this wake did to your other wake-ups."
     assert_includes wake_message, "queued behind that turn"
@@ -484,7 +487,7 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
     child = child_session
     watcher_for(requester, child)
     deadline = deadline_for(requester)
-    queue_child_report!(requester, child)
+    queue_child_report!(requester, child, alone: true)
     child_archives!(child)
 
     # The report takes the next turn and that turn comes to rest — the pause that
@@ -509,7 +512,7 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
     child = child_session
     watcher_for(requester, child)
     deadline = deadline_for(requester)
-    queue_child_report!(requester, child)
+    queue_child_report!(requester, child, alone: true)
     child_archives!(child)
     assert_equal 2, requester.reload.enqueued_messages.pending.count
 
@@ -527,7 +530,7 @@ class HeldWakeGroupTest < ActiveSupport::TestCase
     child = child_session
     watcher = watcher_for(requester, child)
     deadline = deadline_for(requester)
-    queue_child_report!(requester, child)
+    queue_child_report!(requester, child, alone: true)
 
     # The watcher's fire, without the job's hold_wake_group! that follows it.
     watcher.reload.create_session!(prompt: "Child #{child.id} changed state — re-read the PR.")

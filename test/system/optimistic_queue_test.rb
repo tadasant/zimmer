@@ -44,11 +44,12 @@ class OptimisticQueueTest < ApplicationSystemTestCase
     capture("queue-at-the-click")
 
     # The server answers: both land, in the order they were written, and the
-    # placeholders give way to the real rows.
+    # placeholders give way to the entry that holds both.
     release_held_fetches
     assert_no_selector "[data-pending-enqueued-message]", wait: 5
-    assert_selector ".bg-indigo-100", text: "2"
-    assert_equal [ "First queued message", "Second queued message" ], @session.enqueued_messages.ordered.pluck(:content)
+    assert_selector ".bg-indigo-100", text: "1"
+    assert_text "2 messages, sent together"
+    assert_equal [ "First queued message", "Second queued message" ], @session.enqueued_messages.sole.message_parts.pluck("content")
     @session.enqueued_messages.each { |message| assert_selector "#enqueued_message_#{message.id}" }
   end
 

@@ -1118,7 +1118,11 @@ interrupt. `action_session` `follow_up` queues the prompt when the session is `r
 straight through when the session is `waiting` or `needs_input`. `force_immediate: true` interrupts
 instead. A `failed` or `archived` session is rejected either way. `manage_enqueued_messages` makes
 the same choice by action name: `create` queues, `send_now` stages and interrupts in one step,
-`interrupt` promotes a message already in the queue. `action_session` `follow_up` takes an optional
+`interrupt` promotes a message already in the queue. A queued message joins the one already waiting, so
+they arrive as one turn; `separate: true` on `follow_up`, `create` and `message_parent` gives it a turn
+of its own. `create` returns a `part_id` when it joined one, and `update` and `delete` need it (or
+`all: true`, for `delete`) on a row that holds several, because the others are other callers' messages.
+See [Messages queued during a turn arrive together](/sessions/lifecycle/#messages-queued-during-a-turn-arrive-together). `action_session` `follow_up` takes an optional
 `goal` alongside the prompt, and it means the same thing on all three of its delivery paths: a
 non-blank goal becomes the session's new definition of done, a blank or omitted one leaves the
 existing goal untouched (use `change_goal` to clear one). `manage_enqueued_messages` takes a `goal`

@@ -21,18 +21,21 @@ public struct OutgoingMessage: Identifiable, Hashable, Sendable {
     public var attachmentCount: Int
     /// Sent with *Send Now*, ending the turn in flight.
     public var now: Bool
+    /// Queued with a turn of its own, rather than joining the message already waiting.
+    public var separate: Bool
     public var state: State
     public var sentAt: Date
     /// How many messages the conversation held when it was sent: the transcript shows this
     /// one at a position past that.
     public var conversationTotal: Int
 
-    public init(id: UUID = UUID(), content: String, attachmentCount: Int = 0, now: Bool = false,
+    public init(id: UUID = UUID(), content: String, attachmentCount: Int = 0, now: Bool = false, separate: Bool = false,
                 state: State = .sending, sentAt: Date = Date(), conversationTotal: Int) {
         self.id = id
         self.content = content
         self.attachmentCount = attachmentCount
         self.now = now
+        self.separate = separate
         self.state = state
         self.sentAt = sentAt
         self.conversationTotal = conversationTotal
@@ -99,14 +102,18 @@ public struct OutgoingMessages: Hashable, Sendable {
     /// at a time, as the server shows each.
     public mutating func reconcile(conversation: Conversation?, queue: [QueuedMessage], now: Date = Date()) {
         var claimedShown: Set<Int> = []
-        var claimedQueued: Set<Int> = []
+        var claimedQueued: Set<String> = []
+        // One entry per message, not per row: several queued messages can share a row.
+        let waiting = queue.flatMap { row in
+            (row.parts ?? [QueuedMessage.Part(id: "", content: row.content)]).map { (key: "\(row.id)/\($0.id)", content: $0.content) }
+        }
         messages.removeAll { message in
             switch message.state {
             case .sending, .failed:
                 return false
             case .queued:
-                guard let match = queue.first(where: { !claimedQueued.contains($0.id) && Self.sameWords($0.content, message.content) }) else { return false }
-                claimedQueued.insert(match.id)
+                guard let match = waiting.first(where: { !claimedQueued.contains($0.key) && Self.sameWords($0.content, message.content) }) else { return false }
+                claimedQueued.insert(match.key)
                 return true
             case .delivered:
                 if now.timeIntervalSince(message.sentAt) >= Self.settleAfter { return true }

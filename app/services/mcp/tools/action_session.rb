@@ -24,6 +24,8 @@ module Mcp
       SCHEDULING_CLASS_DESC = 'Required for "change_scheduling_class" action. "priority" (starts whenever it is ready) or "spot" (starts only while a Claude Code account is under both quota targets and a session slot is free, and then in precedence order). Send null to clear the choice and go back to deriving the class from the session\'s origin. This moves ONE session: use it to release a spot session held behind the quota gate without touching the trigger that spawned it or the policy every other session of its genesis shares. Demoting to "spot" without also passing "precedence" or "place" leaves the session wherever its existing rank puts it, which is usually the bottom — pass one of them when you mean it to be worked on soon, and "place": "top_of_spot" when you mean it to be worked on first.'
       PROMPT_DESC = 'Required for "follow_up" action. The prompt to send to the agent. Not used for other actions.'
       FORCE_DESC = 'Optional for the "archive" and "bulk_archive" actions. Archiving a session discards any message still queued for it — nothing delivers a queued message once the session is in the trash — so an archive over a non-empty queue is refused by default, and the error names what would be lost. Set this to true ONLY when you have read those messages and are deliberately throwing them away. It is not the recommended path: the usual reason a message is sitting in the queue is that it arrived while the session was working and the session has not seen it yet, in which case the right move is to NOT archive, let the turn end, and let the message be delivered as the next turn. On "bulk_archive" it applies to every session in the batch, not one of them. It also overrides the second archive refusal: archiving ANOTHER session that has an agent turn in flight terminates that process mid-turn and deletes its clone, so it is refused unless you set this — and when you do, the loss is recorded on that session\'s timeline and reported back to you, because nothing else afterwards tells it apart from a session that finished.'
+      SEPARATE_DESC = 'For "follow_up" when the prompt is queued behind a turn. True gives it a turn of its own. Default false: it is appended to the message already queued, and everything queued arrives together when the turn ends.'
+
       FORCE_IMMEDIATE_DESC = 'Optional for "follow_up" action. When true, interrupts a running session to deliver the prompt immediately instead of queuing it. Set it whenever the prompt would change what the agent should be doing — a correction, a new constraint, a "you are on the wrong track". A queued prompt is not seen until the current turn ends, which can be many minutes of work in a direction you already know is wrong. Interrupting ends the in-flight turn. The agent then resumes the same conversation with your prompt as its next turn, so it keeps the context it had. Leave it off when the prompt is additive and the current turn is worth finishing. Not used for other actions.'
       MCP_SERVERS_DESC = 'Required for "change_mcp_servers" action. Array of MCP server names to set for the session. REPLACES the existing set — this is not a merge, so whatever you pass is the complete final list and every server the session currently has but you did not name is dropped. To add or remove one, read the session\'s current mcp_servers with get_session, copy that list, and edit it — do not write a fresh list from what the change seems to need.'
       MODEL_DESC = 'Required for "change_model" action. The model identifier to use (e.g., "opus", "sonnet", "fable", "terra"). Must be valid for the session runtime.'
@@ -180,7 +182,7 @@ module Mcp
         Perform an action on an agent session.
 
         **Actions:**
-        - **follow_up**: Send a follow-up prompt to a session (requires "prompt"; optional "force_immediate" to interrupt a running session — see "Interrupting vs queuing" below, and reach for it whenever the prompt would redirect the agent). Without "force_immediate", uses smart routing: sends immediately if idle, auto-queues if running. **A session asleep on a wake-up (`waiting`, "Paused", "asleep until …") counts as idle here: the follow-up wakes it for one turn straight away, and it goes back to the same wait after answering — so `follow_up` is how you get something to a sleeping session, never `start_now`, `restart` or `force_start`.** Optionally takes "goal" to give the session a new definition of done along with the prompt; a blank or omitted goal preserves the session's current one. Pass "sync": true to wait for the session's answer to THIS prompt and get it back inline (reply text, sessions it started, resulting status) instead of polling `get_session` — a queued prompt is waited on through the turn ahead of it, and the call lasts at most "sync_timeout_seconds", counted from when Zimmer began handling it (default #{Sessions::SyncReply::DEFAULT_TIMEOUT_SECONDS}, at most #{Sessions::SyncReply::MAX_TIMEOUT_SECONDS}), after which you get the session's state so far.
+        - **follow_up**: Send a follow-up prompt to a session (requires "prompt"; optional "force_immediate" to interrupt a running session — see "Interrupting vs queuing" below, and reach for it whenever the prompt would redirect the agent). Without "force_immediate", uses smart routing: sends immediately if idle, auto-queues if running (added to the message already queued, if there is one, so they arrive as one turn; "separate": true gives it a turn of its own). **A session asleep on a wake-up (`waiting`, "Paused", "asleep until …") counts as idle here: the follow-up wakes it for one turn straight away, and it goes back to the same wait after answering — so `follow_up` is how you get something to a sleeping session, never `start_now`, `restart` or `force_start`.** Optionally takes "goal" to give the session a new definition of done along with the prompt; a blank or omitted goal preserves the session's current one. Pass "sync": true to wait for the session's answer to THIS prompt and get it back inline (reply text, sessions it started, resulting status) instead of polling `get_session` — a queued prompt is waited on through the turn ahead of it, and the call lasts at most "sync_timeout_seconds", counted from when Zimmer began handling it (default #{Sessions::SyncReply::DEFAULT_TIMEOUT_SECONDS}, at most #{Sessions::SyncReply::MAX_TIMEOUT_SECONDS}), after which you get the session's state so far.
         - **pause**: Pause a running session, transitioning it to idle "needs_input" status
         - **pause_into_spot_queue**: Put this session to sleep in the spot queue instead of at a wall-clock time — the counterpart of `wake_me_up_later` when there is no time worth naming. The session goes dormant in "waiting" with NO wake-up trigger and no time attached, and resumes when the spot scheduler reaches it: a Claude Code account under both quota targets, a free session slot, highest precedence first. Any unfired one-time wake this session had is cancelled, since it was replaced by this. A session that resolves to "priority" is set to "spot" (a priority session cannot sit in the queue) — reverse it with `change_scheduling_class`, which resumes it on the next sweep. Optionally takes "prompt": what the session should be resumed with, in place of the default recovery nudge. A running session sleeps when its current turn ends, not mid-turn — pass "halt": true to stop the turn where it stands instead. Only use "halt" on a session that is NOT you: it terminates the agent process, so a session halting itself never gets a reply to this call. Any message still queued for the session waits with it, and unlike a timed pause nothing bounds how long — drain the queue first if that matters. Use this instead of a made-up wake time when the answer to "when should this come back" is "whenever there is quota headroom for it".
         - **restart**: Restart an idle or failed session without providing new input. On a connection restricted to specific agent roots, only sessions belonging to one of those roots can be restarted
@@ -241,6 +243,7 @@ module Mcp
           action: { type: "string", enum: ACTIONS, description: ACTION_DESC },
           prompt: { type: "string", description: PROMPT_DESC },
           force_immediate: { type: "boolean", description: FORCE_IMMEDIATE_DESC },
+          separate: { type: "boolean", description: SEPARATE_DESC },
           force: { type: "boolean", description: FORCE_DESC },
           halt: { type: "boolean", description: HALT_DESC },
           mcp_servers: { type: "array", items: { type: "string" }, description: MCP_SERVERS_DESC },
@@ -571,7 +574,7 @@ module Mcp
             # handed over but is still queued for one of the `agents` lane's worker
             # threads reads `waiting`, and sending it down the direct branch would
             # enqueue a rival job against one clone (#400).
-            queue_follow_up(session, prompt, goal).tap do
+            queue_follow_up(session, prompt, goal, separate: boolean(args["separate"])).tap do
               record_uncle_edge(session, args, FOLLOW_UP_EDGE_SOURCE)
             end
           else
@@ -667,12 +670,13 @@ module Mcp
 
       # A running session queues the message rather than rejecting it, so a caller
       # that raced the end of a turn does not lose the prompt.
-      def queue_follow_up(session, prompt, goal)
+      def queue_follow_up(session, prompt, goal, separate:)
         enqueued_message = Sessions::QueueFollowUp.call(
           session: session,
           prompt: prompt,
           goal: goal,
-          source_context: context.turn_source.to_h
+          source_context: context.turn_source.to_h,
+          separate: separate
         )
         @queued_follow_up = enqueued_message
         context.capture_assistant_message(session, prompt, "oauth.follow_up_queued")

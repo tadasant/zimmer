@@ -83,7 +83,10 @@ none either, and is delivered exactly as before.
   `pending_follow_up_prompt` and in the transcript's user turn. The source is also stamped as
   `metadata["last_turn_source"]`.
 - **Queued messages:** `enqueued_messages.source_context`, with `content` left as the caller's
-  words. `EnqueuedMessageProcessorService` adds the note when it delivers the message. A delivered
+  words. `EnqueuedMessageProcessorService` adds the note when it delivers the message. A row holding
+  several messages keeps each one's source in `parts`, and the turn has a note after each message
+  (`TurnSource.compose`). Its `source_context` is set only when they all share one, and
+  `last_turn_source` is the latest a person is waiting on, or else the latest. A delivered
   prompt that goes back into the queue (a spot-gate refusal, a skipped job, a displaced stamp) is
   split the same way by `EnqueuedMessage.attributes_for_prompt`. Duplicate checks compare both forms
   (`EnqueuedMessage.contents_matching`).

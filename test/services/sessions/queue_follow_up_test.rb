@@ -54,8 +54,8 @@ class Sessions::QueueFollowUpTest < ActiveSupport::TestCase
     session.enqueued_messages.create!(content: "first", position: 1, status: "pending")
     session.enqueued_messages.create!(content: "parked", position: 4, status: "undelivered")
 
-    assert_equal 5, queue(session).position
-    assert_equal 6, queue(session).position
+    assert_equal 5, queue(session, separate: true).position
+    assert_equal 6, queue(session, separate: true).position
   end
 
   test "writes one log row in the shared wording" do
@@ -63,7 +63,7 @@ class Sessions::QueueFollowUpTest < ActiveSupport::TestCase
     session.enqueued_messages.create!(content: "ahead", position: 1, status: "pending")
 
     assert_difference -> { session.logs.count }, 1 do
-      queue(session)
+      queue(session, separate: true)
     end
 
     log = session.logs.order(:id).last
@@ -71,12 +71,23 @@ class Sessions::QueueFollowUpTest < ActiveSupport::TestCase
     assert_equal "info", log.level
   end
 
+  test "joins the message already waiting, and says so in the log" do
+    session = make_session
+    first = queue(session)
+    second = queue(session)
+
+    assert_equal first.id, second.id
+    assert second.appended?
+    assert_equal 1, session.enqueued_messages.count
+    assert_equal "Message added to the one queued at position 1 (a turn is already underway)", session.logs.order(:id).last.content
+  end
+
   test "records attachment descriptors when given and leaves the defaults when not" do
     session = make_session
     image = { "path" => "/tmp/x.png", "filename" => "x.png" }
 
     with = queue(session, images: [ image ], files: [])
-    without = queue(session)
+    without = queue(session, separate: true)
 
     assert_equal [ image ], with.images
     assert_equal [], with.files

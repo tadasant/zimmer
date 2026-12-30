@@ -1583,7 +1583,8 @@ class Api::V1::SessionsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :accepted
     json = JSON.parse(response.body)
-    assert_equal({ "id" => queued.id, "position" => 7, "status" => "pending" }, json["enqueued_message"])
+    assert_equal({ "id" => queued.id, "position" => 7, "status" => "pending" }, json["enqueued_message"].slice("id", "position", "status"))
+    assert_equal false, json["enqueued_message"]["appended"]
     assert_equal "Message queued (session is running). It will be sent when the agent completes its current task.", json["message"]
   end
 
@@ -1670,7 +1671,7 @@ class Api::V1::SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "waiting", session.reload.status
   end
 
-  test "should queue multiple follow-ups to running session with correct positions" do
+  test "should add a second follow-up to the one queued, and queue a separate one behind it" do
     session = sessions(:running)
 
     post follow_up_api_v1_session_path(session.id), params: {
@@ -1684,11 +1685,16 @@ class Api::V1::SessionsControllerTest < ActionDispatch::IntegrationTest
     assert_response :accepted
 
     json = JSON.parse(response.body)
-    assert_equal 2, json["enqueued_message"]["position"]
+    assert_equal 1, json["enqueued_message"]["position"]
+    assert_equal true, json["enqueued_message"]["appended"]
+    queued = session.enqueued_messages.pending.sole
+    assert_equal [ "First message", "Second message" ], queued.message_parts.pluck("content")
+    assert_equal queued.message_parts.last["id"], json["enqueued_message"]["part_id"]
 
-    assert_equal 2, session.enqueued_messages.pending.count
-    assert_equal "First message", session.enqueued_messages.ordered.first.content
-    assert_equal "Second message", session.enqueued_messages.ordered.last.content
+    post follow_up_api_v1_session_path(session.id), params: { prompt: "On its own", separate: true }, headers: @headers
+    assert_response :accepted
+    assert_equal 2, JSON.parse(response.body)["enqueued_message"]["position"]
+    assert_equal "On its own", session.enqueued_messages.pending.ordered.last.content
   end
 
   test "should reject follow-up with prompt exceeding max length" do

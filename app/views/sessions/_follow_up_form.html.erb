@@ -303,6 +303,14 @@
               </div>
             </div>
 
+            <%# One checkbox for both layouts. By default a message queued during a turn
+                joins the one already waiting (Sessions::AddToQueue). %>
+            <label class="<%= "hidden" unless turn_underway %> flex items-start gap-2 text-sm text-gray-700" data-follow-up-prompt-target="separateOption">
+              <%= check_box_tag :separate, "1", false, id: "session_#{agent_session.id}_separate",
+                    class: "mt-0.5 h-4 w-4 flex-shrink-0 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" %>
+              <span>Send as a separate message <span class="text-xs text-gray-500">— otherwise it is added to the message already queued</span></span>
+            </label>
+
             <!-- Mobile: vertical stacked layout -->
             <div class="sm:hidden space-y-3">
               <div class="relative">

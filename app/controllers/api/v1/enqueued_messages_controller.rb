@@ -42,11 +42,14 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
   end
 
   # POST /api/v1/sessions/:session_id/enqueued_messages
-  # Create a new enqueued message for the session.
+  # Queue a message for the session. By default it joins the message already waiting, so
+  # they arrive together as one turn; the response is that message, with `appended: true`
+  # and the `part_id` the new one has in it.
   #
   # Request body:
   #   - content: Message text (required, max 500,000 chars)
   #   - goal: Optional goal override
+  #   - separate: Give the message a turn of its own (default: false)
   def create
     content = params[:content].to_s.strip
 
@@ -59,12 +62,17 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
       session: @session,
       content: content,
       goal: params[:goal].to_s.strip.presence,
-      source_context: api_turn_source.to_h
+      source_context: api_turn_source.to_h,
+      separate: ActiveModel::Type::Boolean.new.cast(params[:separate]) || false
     )
 
     if @enqueued_message.persisted?
       record_uncle_edge(@session, "api_v1:enqueued_messages.create")
-      render json: { enqueued_message: enqueued_message_json(@enqueued_message) }, status: :created
+      render json: {
+        enqueued_message: enqueued_message_json(@enqueued_message),
+        appended: @enqueued_message.appended?,
+        part_id: @enqueued_message.added_part_id
+      }, status: :created
     else
       render_api_error("Validation failed", @enqueued_message.errors.full_messages, status: :unprocessable_entity)
     end
@@ -72,6 +80,11 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
 
   # PATCH/PUT /api/v1/sessions/:session_id/enqueued_messages/:id
   # Update an enqueued message's content and/or goal.
+  #
+  # Request body:
+  #   - content, goal
+  #   - part_id: which message to rewrite, in a row that holds several. Required with
+  #     `content` there (409 without it): the rest are other callers' messages.
   def update
     attrs = {}
     attrs[:content] = params[:content].to_s.strip if params.key?(:content)
@@ -82,21 +95,44 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
       return
     end
 
-    if @enqueued_message.update(attrs)
-      @session.logs.create!(content: "Enqueued message at position #{@enqueued_message.position} updated", level: "info")
-      record_native_app_edit(attrs[:content]) if attrs.key?(:content)
+    if attrs.key?(:content) && params[:part_id].present?
+      attrs[:parts] = { params[:part_id].to_s => attrs.delete(:content) }
+    end
+    revised = Sessions::ReviseQueuedMessage.call(@enqueued_message, **attrs)
+    @enqueued_message = revised.message
+
+    if revised.ok?
+      revised.typed.each { |words| record_native_app_edit(words) }
       render json: { enqueued_message: enqueued_message_json(@enqueued_message) }
     else
       render_api_error("Validation failed", @enqueued_message.errors.full_messages, status: :unprocessable_entity)
     end
+  rescue Sessions::ReviseQueuedMessage::PartRequired => e
+    render_api_error("Conflict", e.message, status: :conflict)
+  rescue Sessions::ReviseQueuedMessage::PartGone => e
+    render_api_error("Not found", e.message, status: :not_found)
   end
 
   # DELETE /api/v1/sessions/:session_id/enqueued_messages/:id
   # Delete an enqueued message and re-number remaining positions, through
   # Sessions::RemoveQueuedMessage. A message gone by the time it takes the
   # queue lock is a 404, as it would have been had it gone before the request.
+  #
+  # Query parameters, for a row that holds several messages:
+  #   - part_id: remove only this one (or `part_ids`, separated by commas, for more)
+  #   - all: remove every message in it
+  # An API key's request with neither is a 409, because the others are likely somebody
+  # else's. The iOS app's removes them all: a person deleting the card saw all of them.
   def destroy
-    if Sessions::RemoveQueuedMessage.call(@enqueued_message).nil?
+    part_ids = [ params[:part_ids], params[:part_id] ].flatten.flat_map { |ids| ids.to_s.split(",") }.compact_blank.presence
+    if part_ids.nil? && @enqueued_message.combined? && !native_app_request? && !ActiveModel::Type::Boolean.new.cast(params[:all])
+      return render_api_error("Conflict", "#{Sessions::ReviseQueuedMessage.part_required(@enqueued_message)} " \
+        "Or pass all=true to delete every one of them.", status: :conflict)
+    end
+
+    # The ones this request saw, unless it asked for all: another can join meanwhile.
+    part_ids ||= @enqueued_message.message_parts.pluck("id") unless ActiveModel::Type::Boolean.new.cast(params[:all])
+    if Sessions::RemoveQueuedMessage.call(@enqueued_message, part_ids: part_ids).nil?
       raise ActiveRecord::RecordNotFound, "Enqueued message #{@enqueued_message.id} no longer exists"
     end
 
@@ -188,6 +224,14 @@ class Api::V1::EnqueuedMessagesController < Api::BaseController
       # Where the message came from (TurnSource), rendered into the turn when it
       # is delivered. null when none was recorded.
       source_context: message.turn_source&.as_json,
+      # The messages in it, oldest first: more than one when later messages joined it
+      # and they will arrive as one turn. `content` is all of them joined, and
+      # `source_context` is null when they came from different places.
+      parts: message.message_parts.map do |part|
+        { id: part["id"], content: part["content"], source_context: TurnSource.from_h(part["source_context"])&.as_json,
+          queued_at: part["queued_at"], image_count: Array(part["images"]).size,
+          files: Array(part["files"]).filter_map { |file| file["original_filename"] } }
+      end,
       created_at: message.created_at.iso8601,
       updated_at: message.updated_at.iso8601
     }

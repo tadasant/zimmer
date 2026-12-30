@@ -14,7 +14,7 @@ const DRAFT_DEBOUNCE_MS = 300
 // Character limits are read from data attributes passed from the server
 // to ensure consistency with Session::PROMPT_MAX_LENGTH
 export default class extends Controller {
-  static targets = ["form", "textarea", "textareaMobile", "submitButton", "submitButtonMobile", "modeIndicator", "draftIndicator"]
+  static targets = ["form", "textarea", "textareaMobile", "submitButton", "submitButtonMobile", "modeIndicator", "draftIndicator", "separateOption"]
   static values = {
     promptMaxLength: { type: Number, default: 500000 },
     // True when a turn is already underway for this session — on a worker, or
@@ -559,6 +559,7 @@ export default class extends Controller {
   // Update the form mode based on session running status
   updateMode() {
     const isRunning = this.turnUnderwayValue
+    if (this.hasSeparateOptionTarget) this.separateOptionTarget.classList.toggle("hidden", !isRunning)
 
     // Update form action based on mode
     if (isRunning) {
@@ -725,6 +726,10 @@ export default class extends Controller {
 
     this.saveToUndoBuffer(text)
     queueMessage({ sessionId: this.sessionIdValue, url: this.formTarget.action, formData, text, hasAttachments })
+
+    // A choice about this message, not a setting for the ones after it.
+    const separate = this.hasSeparateOptionTarget && this.separateOptionTarget.querySelector("input")
+    if (separate) separate.checked = false
 
     // The attachments went with this message; the next one starts without them.
     imageAttachments?.clearImages()

@@ -2349,12 +2349,11 @@ class Trigger < ApplicationRecord
     session
   end
 
-  # Queue this fire's prompt at the tail of the re-used session's queue. Under the session's lock.
+  # Queue this fire's prompt for the re-used session, with whatever is already waiting there. Under the session's lock.
   def queue_follow_up!(session, content)
-    session.enqueued_messages.create!(
+    Sessions::AddToQueue.call!(
+      session: session,
       content: content,
-      position: Sessions::QueueTail.next_position!(session),
-      status: "pending",
       source_context: fire_turn_source&.to_h
     )
   end
@@ -2383,7 +2382,7 @@ class Trigger < ApplicationRecord
   # `|untrusted` fence, and, for a scheduled run, the clock (#beat_pattern).
   def already_queued?(session, prompt)
     fired = comparable_prompt(prompt)
-    queued = session.enqueued_messages.pending.pluck(:content).map { |content| comparable_prompt(content) }
+    queued = session.enqueued_messages.pending.flat_map(&:message_parts).map { |part| comparable_prompt(part["content"]) }
     return true if queued.include?(fired)
 
     beat = beat_pattern

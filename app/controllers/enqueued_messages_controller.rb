@@ -12,12 +12,15 @@ class EnqueuedMessagesController < ApplicationController
 
   # Names the queued message's id on a successful web create; see #create.
   ENQUEUED_MESSAGE_ID_HEADER = "X-Enqueued-Message-Id"
+  # Which of the messages in that row it is: it joins one already waiting by default.
+  ENQUEUED_PART_ID_HEADER = "X-Enqueued-Part-Id"
 
   before_action :find_session
   before_action :find_enqueued_message, only: [ :destroy, :reorder, :interrupt, :update ]
 
   # POST /sessions/:session_id/enqueued_messages
   # Creates a new enqueued message for the session
+  # Joins the message already waiting unless :separate is set (Sessions::AddToQueue)
   # Accepts content via :content or :follow_up_prompt params (for form reuse)
   def create
     content = (params[:content] || params[:follow_up_prompt]).to_s.strip
@@ -71,7 +74,8 @@ class EnqueuedMessagesController < ApplicationController
           goal: goal,
           source_context: web_turn_source.to_h,
           images: attached_images || [],
-          files: attached_files || []
+          files: attached_files || [],
+          separate: ActiveModel::Type::Boolean.new.cast(params[:separate]) || false
         )
         raise ActiveRecord::RecordInvalid, @enqueued_message unless @enqueued_message.persisted?
 
@@ -99,6 +103,7 @@ class EnqueuedMessagesController < ApplicationController
           # The id is how the page swaps its placeholder for this row, and how a
           # Send Now clicked on the placeholder reaches the real message.
           response.headers[ENQUEUED_MESSAGE_ID_HEADER] = @enqueued_message.id.to_s
+          response.headers[ENQUEUED_PART_ID_HEADER] = @enqueued_message.added_part_id
           render turbo_stream: [
             turbo_stream.replace(
               "session_#{@session.id}_enqueued_messages",
@@ -119,9 +124,10 @@ class EnqueuedMessagesController < ApplicationController
   # Deletes an enqueued message and re-numbers remaining positions, through
   # Sessions::RemoveQueuedMessage. A message already gone by the time it takes
   # the queue lock is not an error here: the page asked for it to be gone.
+  # `part_ids` are the messages the card showed: one that joined since stays queued.
   def destroy
     result = with_db_retry do
-      Sessions::RemoveQueuedMessage.call(@enqueued_message)
+      Sessions::RemoveQueuedMessage.call(@enqueued_message, part_ids: Array(params[:part_ids]).map(&:to_s).presence)
     end
 
     # Check if we already redirected (max retries exceeded)
@@ -144,9 +150,13 @@ class EnqueuedMessagesController < ApplicationController
   end
 
   # PATCH /sessions/:session_id/enqueued_messages/:id
-  # Updates an enqueued message's content and/or goal
+  # Updates an enqueued message's content and/or goal. The card sends `parts`, each
+  # message's text by its id; an emptied one is taken out (Sessions::ReviseQueuedMessage).
+  # Without `goal` the row's own is kept: a goal that joined the row after the card was
+  # drawn is not one its editor cleared.
   def update
-    content = params[:content].to_s.strip
+    parts = params[:parts].respond_to?(:to_unsafe_h) ? params[:parts].to_unsafe_h.transform_values { |text| text.to_s.strip } : nil
+    content = parts ? parts.values.compact_blank.join(EnqueuedMessage::PART_SEPARATOR) : params[:content].to_s.strip
     goal = params[:goal].to_s.strip.presence
 
     # Validate content
@@ -199,37 +209,41 @@ class EnqueuedMessagesController < ApplicationController
     end
 
     result = with_db_retry do
-      @enqueued_message.update!(content: content, goal: goal)
+      @session.transaction do
+        revised = Sessions::ReviseQueuedMessage.call(
+          @enqueued_message, **(params.key?(:goal) ? { goal: goal } : {}), **(parts ? { parts: parts } : { content: content })
+        )
+        @enqueued_message = revised.message
 
-      # An edit is a second thing the human said, recorded as its own record
-      # rather than replacing the first. The originally-typed message stays in
-      # the record because it was genuinely said; what the agent will actually
-      # receive is this one, and both are true.
-      capture_web_ui_human_message(@session, content, "web_ui.enqueued_message_edited")
-
-      @session.logs.create!(
-        content: "Enqueued message at position #{@enqueued_message.position} updated",
-        level: "info"
-      )
+        # An edit is a second thing the human said, recorded as its own record
+        # rather than replacing the first. The originally-typed message stays in
+        # the record because it was genuinely said; what the agent will actually
+        # receive is this one, and both are true. A rewrite of a message somebody
+        # else put in the row is not among `typed`.
+        revised.typed.each { |words| capture_web_ui_human_message(@session, words, "web_ui.enqueued_message_edited") }
+      end
     end
 
     # Check if we already redirected (max retries exceeded)
     return if performed?
 
     if result != false
+      refusal = @enqueued_message.errors.full_messages.to_sentence.presence
       respond_to do |format|
         format.turbo_stream do
           render turbo_stream: turbo_stream.replace(
             dom_id(@enqueued_message),
             partial: "enqueued_messages/enqueued_message",
-            locals: { message: @enqueued_message }
+            locals: { message: refusal ? @enqueued_message.reload : @enqueued_message, error: refusal }
           )
         end
         format.html do
-          redirect_to @session, notice: "Message updated successfully"
+          redirect_to @session, refusal ? { alert: refusal } : { notice: "Message updated successfully" }
         end
       end
     end
+  rescue Sessions::ReviseQueuedMessage::PartGone, Sessions::ReviseQueuedMessage::PartRequired => e
+    respond_with_flash(alert: e.message, location: @session, status: :unprocessable_entity)
   end
 
   # PATCH /sessions/:session_id/enqueued_messages/:id/reorder

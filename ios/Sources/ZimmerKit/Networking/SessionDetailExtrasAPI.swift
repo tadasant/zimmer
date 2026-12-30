@@ -14,7 +14,12 @@ public protocol SessionDetailExtrasAPI: Sendable {
     func undeliveredMessages(_ id: Int) async throws -> [QueuedMessage]
     /// Rewrite a queued message. Recorded as your message when the app acts on your behalf.
     func editQueued(_ id: Int, message: Int, content: String) async throws -> QueuedMessage
+    /// Rewrite one of the messages in a queued message that holds several.
+    func editQueued(_ id: Int, message: Int, part: String, content: String) async throws -> QueuedMessage
     func deleteQueued(_ id: Int, message: Int) async throws
+    /// Delete the messages named and leave any other in the row: one that joined it after
+    /// the app last read the queue was not on screen to be deleted.
+    func deleteQueued(_ id: Int, message: Int, parts: [String]) async throws
     /// Move a queued message to `position` (1 is next).
     func moveQueued(_ id: Int, message: Int, to position: Int) async throws -> QueuedMessage
     /// Deliver a queued message now, ending the turn in flight — the web UI's queue "Send now".
@@ -48,6 +53,17 @@ extension ZimmerHTTPClient {
         let segment = ZimmerPathComponent(String(id))
         let response: QueuedMessageResponse = try await patch("/api/v1/sessions/\(segment)/enqueued_messages/\(message)", json: ["content": content])
         return response.enqueued_message
+    }
+
+    public func editQueued(_ id: Int, message: Int, part: String, content: String) async throws -> QueuedMessage {
+        let segment = ZimmerPathComponent(String(id))
+        let response: QueuedMessageResponse = try await patch("/api/v1/sessions/\(segment)/enqueued_messages/\(message)", json: ["content": content, "part_id": part])
+        return response.enqueued_message
+    }
+
+    public func deleteQueued(_ id: Int, message: Int, parts: [String]) async throws {
+        let segment = ZimmerPathComponent(String(id))
+        _ = try await perform(method: "DELETE", path: "/api/v1/sessions/\(segment)/enqueued_messages/\(message)", query: ["part_ids": parts.joined(separator: ",")], body: nil)
     }
 
     public func deleteQueued(_ id: Int, message: Int) async throws {

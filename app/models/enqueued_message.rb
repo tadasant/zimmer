@@ -183,6 +183,105 @@ class EnqueuedMessage < ApplicationRecord
     end
   end
 
+  # What stands between two messages held in one row, in `content` and in the turn
+  # they are delivered as.
+  PART_SEPARATOR = "\n\n---\n\n"
+
+  # The part id of the message a row was created with. A caller that loaded the row
+  # before anything joined it can still name the part it saw.
+  FIRST_PART_ID = "first"
+
+  # A message Claude Code reads as a slash command, which it is only when it is the
+  # whole turn. Nothing joins one and it joins nothing.
+  SLASH_COMMAND = %r{\A\s*/[a-zA-Z][\w:-]*(?:\s|\z)}
+
+  # Pending rows that already hold `prompt`, alone or among others.
+  scope :holding, ->(prompt) {
+    texts = contents_matching(prompt)
+    texts.inject(where(content: texts)) do |found, text|
+      found.or(where("enqueued_messages.parts @> ?::jsonb", [ { content: text } ].to_json))
+    end
+  }
+
+  # The part Sessions::AddToQueue just wrote: its id, on the message it returns.
+  attr_accessor :added_part_id
+  # True on a message returned by Sessions::AddToQueue when it joined a row that was
+  # already queued.
+  attr_accessor :appended
+  def appended? = appended == true
+
+  after_update_commit :follow_up_on_append, if: :appended
+
+  # Text written straight to `content` (the supervisor form) replaces every message the
+  # row held, so the parts it replaced must not be what is delivered.
+  # A browser sends a form's text back with CRLF line endings; that alone is no change.
+  before_save :keep_parts_and_content_together, if: -> { content_changed? && !parts_changed? && parts.any? }
+
+  # A prompt put back in the queue brings its attachments beside the parts, not in them.
+  before_create :give_attachments_to_parts, if: -> { parts.any? && (images.any? || files.any?) }
+
+  # The messages in this row, oldest first. A row that has only ever held one has an
+  # empty `parts` column and is its own single part.
+  #
+  # @return [Array<Hash>] "id", "content", "source_context", "images", "files", "queued_at"
+  def message_parts
+    parts.presence || [ {
+      "id" => FIRST_PART_ID, "content" => content, "source_context" => source_context,
+      "images" => images, "files" => files, "queued_at" => created_at&.iso8601
+    } ]
+  end
+
+  def combined? = message_parts.size > 1
+
+  # Make `list` the messages this row holds. The row's own columns are what every
+  # reader of the queue shows, so they describe all of it: the texts joined, every
+  # attachment, and a source only when every message shares it.
+  def message_parts=(list)
+    sources = list.map { |part| part["source_context"] }.uniq
+    self.parts = list
+    self.content = list.map { |part| part["content"] }.join(PART_SEPARATOR)
+    self.images = list.flat_map { |part| Array(part["images"]) }
+    self.files = list.flat_map { |part| Array(part["files"]) }
+    self.source_context = sources.one? ? sources.first : nil
+  end
+
+  # Whether the row, holding `list`, still fits in one prompt with a note on each message.
+  def self.parts_fit?(list)
+    size = list.sum { |part| part["content"].to_s.length + PART_SEPARATOR.length }
+    size + (list.size * Session::TURN_SOURCE_NOTE_ALLOWANCE) <= Session::PROMPT_MAX_LENGTH
+  end
+
+  # The turn a row holding several messages is delivered as: each message, what was
+  # attached to it, and its own turn-source note.
+  def combined_prompt
+    TurnSource.compose(
+      message_parts.map { |part| [ part_text(part), TurnSource.from_h(part["source_context"]) ] },
+      separator: PART_SEPARATOR
+    )
+  end
+
+  # The words to put inside another prompt, where a signed note cannot go: with
+  # several messages, a plain line after each says where it came from.
+  def words_for_joining
+    return content unless combined?
+
+    TurnSource.extract_for_joining(combined_prompt).first
+  end
+
+  # The source that stands for the whole row when only one can be recorded.
+  def primary_source
+    TurnSource.primary(message_parts.map { |part| TurnSource.from_h(part["source_context"]) })
+  end
+
+  # Whether a person wrote this part's words themselves. An edit is recorded as theirs
+  # only then: Slack notes and Live Mode relays carry other text around a person's.
+  # This can only withhold a record. The editor is still whoever the boundary
+  # authenticated (HumanMessageCapture), never whoever the source names.
+  def self.typed_by_person?(part)
+    source = TurnSource.from_h(part["source_context"])
+    source.present? && %w[web ios carplay browser_extension].include?(source.surface) && !source.modality.start_with?("live_")
+  end
+
   # Where the message came from, as the boundary that queued it recorded it.
   # Rendered into the turn when the queue drains (EnqueuedMessageProcessorService);
   # nil for a row queued before sources were recorded, or by Zimmer itself.
@@ -201,6 +300,17 @@ class EnqueuedMessage < ApplicationRecord
   #
   # @return [Hash] `content:` and `source_context:`
   def self.attributes_for_prompt(prompt)
+    messages = combined_messages_in(prompt)
+    if messages
+      list = messages.map.with_index do |(text, source), index|
+        { "id" => index.zero? ? FIRST_PART_ID : new_part_id, "content" => text, "source_context" => source.to_h,
+          "images" => [], "files" => [], "queued_at" => Time.current.iso8601 }
+      end
+      sources = list.map { |part| part["source_context"] }.uniq
+      return { content: messages.map(&:first).join(PART_SEPARATOR), parts: list,
+               source_context: (sources.first if sources.one?), requeued: true }
+    end
+
     body, source = TurnSource.extract(prompt)
     { content: body, source_context: source&.to_h, requeued: true }
   end
@@ -212,8 +322,20 @@ class EnqueuedMessage < ApplicationRecord
   #
   # @return [Array<String>]
   def self.contents_matching(prompt)
-    [ prompt, TurnSource.extract(prompt).first ].uniq
+    [ prompt, TurnSource.extract(prompt).first, combined_messages_in(prompt)&.map(&:first)&.join(PART_SEPARATOR) ].compact.uniq
   end
+
+  # The messages in a prompt #combined_prompt rendered, or nil for any other prompt.
+  def self.combined_messages_in(prompt)
+    found, rest = TurnSource.segments(prompt)
+    return nil unless found.size > 1 && rest.empty?
+    return nil unless found.drop(1).all? { |text, _| text.start_with?(PART_SEPARATOR) }
+
+    found.map { |text, source| [ text.delete_prefix(PART_SEPARATOR), source ] }
+  end
+  private_class_method :combined_messages_in
+
+  def self.new_part_id = SecureRandom.hex(4)
 
   # Retire a message that will never be delivered.
   #
@@ -377,6 +499,58 @@ class EnqueuedMessage < ApplicationRecord
   end
 
   private
+
+  ATTACHED_NOTE = /\n\n\[Attached to this message: (.*)\]\z/
+
+  def keep_parts_and_content_together
+    if content.to_s.gsub("\r\n", "\n") == content_was
+      self.content = content_was
+    else
+      self.parts = []
+    end
+  end
+
+  # Each part takes the attachments its own "[Attached to this message: …]" line names,
+  # in the order the turn carried them. Whatever no line accounts for goes to the last
+  # part, so none is lost when the row is next rewritten from its parts.
+  def give_attachments_to_parts
+    return if parts.any? { |part| Array(part["images"]).any? || Array(part["files"]).any? }
+
+    left_images = images.dup
+    left_files = files.dup
+    self.parts = parts.map do |part|
+      named = part["content"].to_s[ATTACHED_NOTE, 1].to_s
+      took_files = left_files.take_while { |file| named.include?(attachment_name(file)) }
+      left_files = left_files.drop(took_files.size)
+      part.merge("images" => left_images.shift(named[/\A(\d+) images?\b/, 1].to_i), "files" => took_files)
+    end
+    last = parts.last
+    self.parts = parts[0...-1] + [ last.merge("images" => last["images"] + left_images, "files" => last["files"] + left_files) ]
+  end
+
+  def attachment_name(file) = file["original_filename"].to_s.gsub(/[<>\r\n]/, " ")
+
+  # One message's text for a turn it shares, naming its attachments: the turn carries
+  # every message's together.
+  def part_text(part)
+    images = Array(part["images"]).size
+    names = Array(part["files"]).map { |file| attachment_name(file) }.compact_blank
+    attached = [ ("#{images} #{"image".pluralize(images)}" if images.positive?), *names ].compact
+    return part["content"] if attached.empty?
+
+    # Text that came back from a delivery already carries its line.
+    note = "\n\n[Attached to this message: #{attached.join(", ")}]"
+    part["content"].end_with?(note) ? part["content"] : "#{part["content"]}#{note}"
+  end
+
+  # What a create does for a row (see the create callbacks above), for a message that
+  # joined one: a drain if the session is at rest, and the CarPlay engagement of the
+  # message that joined.
+  def follow_up_on_append
+    deliver_if_session_already_idle
+    part = message_parts.find { |candidate| candidate["id"] == added_part_id }
+    record_carplay_engagement if Sessions::RecordCarplayEngagement.carplay?(TurnSource.from_h(part&.dig("source_context")))
+  end
 
   # The writes behind #reorder_to. Caller holds the queue lock.
   def shift_neighbours_for_move(old_position, new_position)

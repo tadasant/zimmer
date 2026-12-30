@@ -69,9 +69,9 @@ module Mcp
       end
 
       lines << "- **Pending:** #{total} #{'message'.pluralize(total)} queued for this session and not yet delivered."
-      lines << "- **Before you follow up:** the session has not seen these yet, and anything you send now lands BEHIND them. " \
+      lines << "- **Before you follow up:** the session has not seen these yet, and anything you queue now joins the last of them, to arrive in the same turn, unless you pass `separate`. " \
                "Read them in full with `manage_enqueued_messages` (action `list`), and prefer its `update` / `delete` / " \
-               "`reorder` actions to consolidate the queue over adding one more to it. " \
+               "`reorder` actions over saying again what one of them says. " \
                "`send_now` (or `follow_up` with `force_immediate`) is how you get ahead of it."
       lines << ""
 
@@ -80,7 +80,8 @@ module Mcp
       # more" under two bullets would be a worse answer than a smaller number.
       shown = scope.limit(MAX_SUMMARIZED).to_a
       shown.each do |message|
-        lines << "- **Position #{message.position}** (ID #{message.id}, origin `#{message.origin}`#{", source `#{message.turn_source.surface}·#{message.turn_source.modality}`" if message.turn_source}, queued #{message.created_at.utc.iso8601}): " \
+        held = message.message_parts.size
+        lines << "- **Position #{message.position}** (ID #{message.id}, origin `#{message.origin}`#{", source `#{message.turn_source.surface}·#{message.turn_source.modality}`" if message.turn_source}, queued #{message.created_at.utc.iso8601}#{", holds #{held} messages" if held > 1}): " \
                  "#{compact_preview(message.content)}"
       end
 
@@ -117,6 +118,11 @@ module Mcp
 
       lines = [ "- **Queue depth:** #{depth} #{'message'.pluralize(depth)} now pending delivery to this session, " \
                 "yours last at position #{queued_message.position}." ]
+      if queued_message.appended?
+        lines << "- **Appended:** yours joined the message already queued (ID #{queued_message.id}, your part " \
+                 "`#{queued_message.added_part_id}`), which now holds #{queued_message.message_parts.size} and arrives as one turn. " \
+                 "Pass `separate: true` to give a message a turn of its own."
+      end
       if depth > 1
         ahead = depth - 1
         lines << "- **Note:** yours is not the only message waiting. The session works the queue in position order, " \

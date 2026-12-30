@@ -69,36 +69,64 @@ class QueuedMessagesWorkflowTest < ApplicationSystemTestCase
     assert_no_selector "[data-pending-enqueued-message]", wait: 5
     assert_selector ".bg-indigo-100", text: "1"
 
-    # Queue second message
+    # The second joins it by default: still one entry, holding both.
     fill_in "follow_up_prompt", with: "Second message"
     click_button "Queue Message"
+    assert_no_selector "[data-pending-enqueued-message]", wait: 5
+    assert_selector ".bg-indigo-100", text: "1"
+    assert_text "2 messages, sent together"
 
-    # Wait for the queue to settle
-    assert_button "Queue Message", wait: 3
-    # The queue's placeholder leaving is the server's answer.
+    # Asked for, the third gets an entry of its own, and the choice does not stick.
+    fill_in "follow_up_prompt", with: "Third message"
+    check "Send as a separate message"
+    click_button "Queue Message"
     assert_no_selector "[data-pending-enqueued-message]", wait: 5
     assert_selector ".bg-indigo-100", text: "2"
+    assert_no_checked_field "Send as a separate message"
 
-    # Queue third message
-    fill_in "follow_up_prompt", with: "Third message"
-    click_button "Queue Message"
+    messages = session.reload.enqueued_messages.ordered.to_a
+    assert_equal [ [ "First message", "Second message" ], [ "Third message" ] ],
+      messages.map { |message| message.message_parts.pluck("content") }
+    assert_equal [ 1, 2 ], messages.map(&:position)
+  end
 
-    # Wait for the queue to settle and verify final state
-    assert_button "Queue Message", wait: 3
-    # The queue's placeholder leaving is the server's answer.
-    assert_no_selector "[data-pending-enqueued-message]", wait: 5
-    assert_selector ".bg-indigo-100", text: "3"
+  test "each message in a shared entry is edited on its own" do
+    session = Session.create!(
+      prompt: "Initial prompt", status: :running, agent_runtime: "claude_code",
+      git_root: "https://github.com/test/repo.git", branch: "main"
+    )
+    Sessions::AddToQueue.call(session: session, content: "Mine", source_context: { "surface" => "web", "modality" => "text" })
+    Sessions::AddToQueue.call(session: session, content: "From an agent", source_context: { "surface" => "agent" })
+    visit session_path(session)
 
-    # Verify message order is preserved
-    session.reload
-    messages = session.enqueued_messages.ordered
-    assert_equal 3, messages.count
-    assert_equal "First message", messages[0].content
-    assert_equal "Second message", messages[1].content
-    assert_equal "Third message", messages[2].content
-    assert_equal 1, messages[0].position
-    assert_equal 2, messages[1].position
-    assert_equal 3, messages[2].position
+    find('[data-action="click->enqueued-message-accordion#toggle"]').click
+    assert_text "Sent from the Zimmer web app · typed"
+    assert_text "Written by another agent session"
+
+    click_button "Edit"
+    # Joined after the card was drawn: the save must not drop it.
+    Sessions::AddToQueue.call(session: session, content: "Arrived later")
+    all("textarea[data-part-id]").first.set("Mine, edited")
+    click_button "Save"
+
+    assert_text "3 messages, sent together"
+    assert_equal [ "Mine, edited", "From an agent", "Arrived later" ],
+      session.enqueued_messages.sole.message_parts.pluck("content")
+  end
+
+  test "the separate option fits a phone screen" do
+    session = Session.create!(
+      prompt: "Initial prompt", status: :running, agent_runtime: "claude_code",
+      git_root: "https://github.com/test/repo.git", branch: "main"
+    )
+    3.times { |n| Sessions::AddToQueue.call(session: session, content: "https://example.com/#{'long-path-' * 12}#{n}") }
+    page.driver.browser.manage.window.resize_to(375, 812)
+    visit session_path(session)
+    find('[data-action="click->bottom-drawer#open"]').click
+    assert_text "Send as a separate message"
+    assert page.evaluate_script("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+  ensure
+    page.driver.browser.manage.window.resize_to(1400, 1400)
   end
 
   # Test 3: UI button is re-enabled after successful queue submission
@@ -386,8 +414,9 @@ class QueuedMessagesWorkflowTest < ApplicationSystemTestCase
     # Wait for update
     assert_selector ".bg-indigo-100", text: "2", wait: 5
 
-    # Add a new message
+    # Add a new message, in an entry of its own
     fill_in "follow_up_prompt", with: "Message 4"
+    check "Send as a separate message"
     click_button "Queue Message"
 
     # Wait for update

@@ -131,7 +131,7 @@ class Mcp::Tools::GetSessionTest < ActiveSupport::TestCase
     # Truncated hard: the 120-char cut, not the 200-char one manage_enqueued_messages uses.
     assert_includes output, "#{'b' * 120}..."
     assert_not_includes output, "b" * 121
-    assert_includes output, "anything you send now lands BEHIND them"
+    assert_includes output, "anything you queue now joins the last of them"
   end
 
   test "singularizes a one-message queue" do

@@ -2928,13 +2928,13 @@ in its queue, one of three things happens:
 | The fire | What happens |
 | --- | --- |
 | Its prompt is already waiting in the queue | **Dropped** as a duplicate, whether **Enqueue messages** is on or off |
-| Its prompt is new, **Enqueue messages** is on | **Queued** behind everything already waiting |
+| Its prompt is new, **Enqueue messages** is on | **Queued**, joining the last message already waiting so they arrive as one turn |
 | Its prompt is new, **Enqueue messages** is off | **Dropped** |
 
 [Wakes](#wake-up-semantics) have their own rule, below.
 
 **A duplicate is a prompt that reads the same as one still queued** (`Trigger#already_queued?`). That
-check stops a busy trigger from piling up copies of one instruction. It compares the text because a
+check stops a busy trigger from piling up copies of one instruction, and looks at each message in a row that holds several. It compares the text because a
 queued message does not record which trigger sent it. Two events whose prompts differ in anything are
 both queued. Two whose prompts are word for word the same tell the session one thing, so if every
 event matters, put something in the template that identifies it, such as `{{link}}`.

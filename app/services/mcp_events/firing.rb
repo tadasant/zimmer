@@ -365,10 +365,9 @@ module McpEvents
     def fold_into_session!(condition, session, occurrences, window:, slack_messages: {})
       from_slack = occurrences.all? { |occurrence| slack_messages[occurrence.event_id] }
       source = from_slack ? TurnSource.for_genesis(SessionGenesis::SLACK) : condition.trigger.turn_source || TurnSource.for_genesis(nil)
-      session.enqueued_messages.create!(
+      Sessions::AddToQueue.call!(
+        session: session,
         content: folded_events_note(condition, occurrences, window: window, follow_up: true),
-        position: Sessions::QueueTail.next_position!(session),
-        status: "pending",
         source_context: source.to_h
       )
       HumanCapture.record!(session, condition, occurrences, slack_messages: slack_messages, started: false)

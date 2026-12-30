@@ -23,6 +23,10 @@ class EnqueuedMessageDashboard < Administrate::BaseDashboard
     # Attachments, as the JSONB arrays the queue stores them in.
     images: Field::String.with_options(searchable: false),
     files: Field::String.with_options(searchable: false),
+    # The messages this row holds when more than one was queued into it, as JSON.
+    parts: Field::String.with_options(searchable: false),
+    # False on a message staged to be sent now, which no later message may join.
+    accepts_appends: Field::Boolean,
     session: Field::BelongsTo,
     created_at: Field::DateTime,
     updated_at: Field::DateTime

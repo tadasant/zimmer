@@ -49,7 +49,7 @@ const SELF_TOOL = /zimmer-browser-page|^(call_page_tool|list_page_tools|read_pag
 const $ = (id) => document.getElementById(id);
 const ui = {
   title: $("title"), link: $("sessionLink"), end: $("end"), dot: $("dot"), status: $("statusText"),
-  page: $("page"), timeline: $("timeline"), empty: $("empty"), footer: $("footer"), input: $("input"), send: $("send")
+  page: $("page"), timeline: $("timeline"), empty: $("empty"), footer: $("footer"), input: $("input"), send: $("send"), separate: $("separate"), separateRow: $("separateRow")
 };
 
 const state = {
@@ -708,6 +708,8 @@ function showStatus() {
     failed: ["over", "The session failed"]
   }[state.status] || ["", "Connected"];
   setStatus(kind, text);
+  // Only a message queued behind a turn has one to join.
+  ui.separateRow.hidden = !["running", "waiting"].includes(state.status);
 }
 
 // ---- Tool calls ----
@@ -1137,6 +1139,8 @@ function dropPendingUser(text) {
 function addMessage(message) {
   if (message.role === "user") {
     dropPendingUser(message.text.trim());
+    // Messages queued during a turn arrive as one, separated by a rule.
+    for (const part of message.text.split("\n\n---\n\n")) dropPendingUser(part.trim());
     append(el("div", "msg user", message.text));
     return;
   }
@@ -1373,7 +1377,10 @@ async function sendFollowUp() {
   ui.input.value = "";
   resizeInput();
   addPendingUser(text);
-  const result = await Api.request("POST", path("/messages"), { prompt: text });
+  // By default a message sent during a turn joins the one already queued.
+  const separate = !ui.separateRow.hidden && ui.separate.checked;
+  ui.separate.checked = false;
+  const result = await Api.request("POST", path("/messages"), separate ? { prompt: text, separate } : { prompt: text });
   if (!result.ok) {
     dropPendingUser(text);
     addNote(`Not sent. ${result.error}`, { error: true, signInUrl: result.signInUrl });

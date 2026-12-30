@@ -63,10 +63,9 @@ class OperatorDmReplyDelivery
         # Before the queued message, so the record is there when the session's turn reads it.
         raise ActiveRecord::Rollback if record(session, answer).nil?
 
-        session.enqueued_messages.create!(
+        Sessions::AddToQueue.call!(
+          session: session,
           content: note(answer),
-          position: Sessions::QueueTail.next_position!(session),
-          status: "pending",
           source_context: TurnSource.for_genesis(SessionGenesis::SLACK).to_h
         )
         SlackAcknowledgementJob.react(condition, channel_id: message.channel_id, timestamps: [ message.ts ], name: CONFIRMATION_REACTION)

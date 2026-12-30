@@ -662,11 +662,7 @@ module Github
       comment_type = comment_info[:type] == "review" ? "review comment" : "PR comment"
       comment_url = comment_info[:data]["url"]
 
-      session.enqueued_messages.create!(
-        content: prompt,
-        position: Sessions::QueueTail.next_position!(session),
-        status: "pending"
-      )
+      Sessions::AddToQueue.call!(session: session, content: prompt)
 
       session.logs.create!(
         content: "GitHub #{comment_type} from #{comment_info[:data]['author']} auto-enqueued as follow-up prompt (#{comment_url})",

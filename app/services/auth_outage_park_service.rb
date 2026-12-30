@@ -402,8 +402,9 @@ class AuthOutageParkService
   # without the turn-source note, which a first turn that joins two prompts drops.
   # A doubt queues the prompt: a repeat is recoverable, a lost one is not.
   def self.already_given?(session, held, delivered)
-    words = TurnSource.extract(held).first.to_s.strip
-    pattern = /(?:\A|\n)[ \t]*#{Regexp.escape(words)}[ \t]*(?:\r?\n|\z)/
+    # As the turn carries them, and as a first turn that joined several messages does.
+    words = [ TurnSource.extract(held), TurnSource.extract_for_joining(held) ].map { |text, _| Regexp.escape(text.to_s.strip) }.uniq
+    pattern = /(?:\A|\n)[ \t]*(?:#{words.join("|")})[ \t]*(?:\r?\n|\z)/
     return delivered.match?(pattern) if delivered
 
     parked_at = session.metadata["auth_outage_parked_at"]

@@ -2763,6 +2763,10 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
     session.enqueued_messages.create!(content: "Ahead of you", position: 1, status: "pending")
 
     post follow_up_session_url(session), params: { follow_up_prompt: "Second in line" }
+    assert_equal [ "Ahead of you", "Second in line" ], session.enqueued_messages.sole.message_parts.pluck("content")
+    assert session.logs.exists?(content: "Message added to the one queued at position 1 (a turn is already underway)")
+
+    post follow_up_session_url(session), params: { follow_up_prompt: "On its own", separate: "1" }
 
     assert_equal 2, session.enqueued_messages.order(:position).last.position
     assert session.logs.exists?(content: "Message queued at position 2 (a turn is already underway)")

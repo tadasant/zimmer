@@ -30,7 +30,7 @@ class TriggerDroppedEventsTest < ActiveJob::TestCase
   def daily = { condition_type: "schedule", configuration: { "interval" => 1, "unit" => "days", "time" => "03:00", "timezone" => "UTC" } }
 
   def hold(content) = @target.enqueued_messages.create!(content: content, position: Sessions::QueueTail.next_position!(@target), status: "pending")
-  def queued = @target.enqueued_messages.pending.ordered.pluck(:content)
+  def queued = @target.enqueued_messages.pending.ordered.flat_map(&:message_parts).pluck("content")
 
   %w[running needs_input waiting].each do |status|
     test "a new event is queued behind what a #{status} session already holds" do
@@ -269,7 +269,7 @@ class SlackDroppedEventsTest < ActiveJob::TestCase
   test "with enqueue_messages on, messages from one channel all reach a busy session" do
     @trigger.update!(enqueue_messages: true, coalesce_window_seconds: 0)
 
-    assert_difference([ "TriggerEventClaim.count", "@target.enqueued_messages.pending.count" ], 2) do
+    assert_difference([ "TriggerEventClaim.count", "@target.enqueued_messages.pending.flat_map(&:message_parts).size" ], 2) do
       deliver("1756500000.000100", text: "the build is red")
       deliver("1756500500.000100", text: "so is the deploy")
     end
