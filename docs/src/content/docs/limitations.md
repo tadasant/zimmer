@@ -10861,9 +10861,10 @@ has run. Other edges:
 - **Their cost is not in the cost views.** `decision_model_calls` holds the input tokens of each call, but
   Token Spend and the operating-cost pages do not read it.
 - **Ledger rows are not pruned.** They hold ids and numbers, no message text.
-- **MCP server prediction sees only what was added.** A session that went without a server it needed, or was
-  replaced by a new one with different servers, does not count as a miss. A server added for
-  a later, unrelated request does. Nor can it tell that a server the router attached went unused.
+- **MCP server prediction is scored against the router's choice, not against need.** A server the router
+  attached that went unused still counts as one the model should have named, and one the router forgot
+  counts as an extra when the model names it. "Beyond root defaults" uses the catalog's defaults as they
+  are when the page is read, not as they were when the session started.
 - **Removing a challenger leaves the model it was compared with unscored.** That model still counts only in
   pairs until its last compared call leaves the window: 60 days for the fast route, 30 for MCP server prediction.
 - **The comparison needs shadow.** Delivered messages are not scored for a challenger, because the router

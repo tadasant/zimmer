@@ -71,7 +71,7 @@ module DecisionModels
     },
     "mcp_server_prediction" => {
       title: "MCP server prediction",
-      description: "Predicts which MCP servers a session another session starts will need, to measure whether a missing one could be caught up front. Changes nothing (Settings → Experimental switches it on).",
+      description: "Predicts which MCP servers a session another session starts will need, to measure whether it picks the ones the router did. Changes nothing (Settings → Experimental switches it on).",
       default: -> { { provider: "openai", model: Providers::Openai.default_model } },
       default_floor: 0.5,
       # Its challenger waits behind other model calls too. See McpServerPredictionJob.

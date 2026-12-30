@@ -437,11 +437,18 @@ module Mcp
         return [] if summary.nil? || (!summary[:enabled] && summary[:sessions].zero?)
 
         models = summary[:models].map do |row|
-          "  - #{row[:role]} `#{row[:model]}`: named #{row[:caught]} of #{row[:added]} servers added later, " \
-            "#{row[:extras_per_session] || 'no'} extra per session, #{row[:errors]} errors in #{row[:calls]} calls#{decision_model_error(row)}"
+          "  - #{row[:role]} `#{row[:model]}`: named #{row[:named]} of #{row[:given]} servers " \
+            "given at the start (#{row[:beyond_defaults_named]} of #{row[:beyond_defaults]} beyond the agent root's defaults), " \
+            "#{row[:extras]} it was not given (#{row[:extras_per_session] || 'none'} per session), exactly right for " \
+            "#{row[:exact]} of #{row[:scored]} sessions, #{row[:errors]} errors in #{row[:calls]} calls#{decision_model_error(row)}" \
+            "#{server_counts('most missed', row[:top_missed])}#{server_counts('most often extra', row[:top_extra])}"
         end
-        [ "- **MCP server prediction:** #{summary[:enabled] ? 'On' : 'Off'}; #{summary[:sessions_changed]} of #{summary[:sessions]} " \
-          "sessions had a server added after they started, in #{summary[:window_days]} days.", *models ]
+        [ "- **MCP server prediction:** #{summary[:enabled] ? 'On' : 'Off'}; #{summary[:sessions]} sessions in " \
+          "#{summary[:window_days]} days. Each one a model answered for is scored against the servers it was given at the start.", *models ]
+      end
+
+      def server_counts(label, counts)
+        "; #{label}: #{counts.map { |name, count| "`#{name}` #{count}" }.join(', ')}" if counts.present?
       end
 
       def inbound_source_line(source)

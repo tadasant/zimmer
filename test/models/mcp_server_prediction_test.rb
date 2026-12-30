@@ -134,22 +134,87 @@ class McpServerPredictionTest < ActiveSupport::TestCase
     assert_nil McpServerPrediction.record!(@session)
   end
 
-  test "the summary counts servers added later that the model had named, and the extras it named" do
+  test "the score is against the servers given at the start, and a server added later changes nothing" do
+    turn_on
+    root = Struct.new(:default_mcp_servers, :default_plugins).new([ "notion" ], [])
+    Session.any_instance.stubs(:resolved_agent_root).returns(root)
+    @session.update_columns(mcp_servers: %w[notion grafana not-attachable zimmer-self-session])
+    prediction = McpServerPrediction.record!(@session)
+    stub_answers("notion" => 0.1, "gmail-ro" => 0.9, "grafana" => 0.9)
+    prediction.predict!(servers: SERVERS)
+
+    keys = %i[scored given named beyond_defaults beyond_defaults_named exact extras extras_per_session top_missed top_extra]
+    expected = [ 1, 2, 1, 1, 1, 0, 1, 1.0, { "notion" => 1 }, { "gmail-ro" => 1 } ]
+    assert_equal expected, McpServerPrediction.summary[:models].sole.values_at(*keys)
+
+    before = @session.user_selected_mcp_servers
+    @session.update_columns(mcp_servers: before + [ "gmail-ro" ])
+    McpServerPrediction.note_change!(@session, before: before)
+    assert_equal [ "gmail-ro" ], prediction.reload.added_servers
+    assert_equal expected, McpServerPrediction.summary[:models].sole.values_at(*keys)
+
+    text = Mcp::Tools::GetSystemHealth.new(context: Mcp::Context.new(base_url: "http://test.host")).call({})
+    assert_includes text, "named 1 of 2 servers given at the start (1 of 1 beyond the agent root's defaults), " \
+      "1 it was not given (1.0 per session), exactly right for 0 of 1 sessions"
+    assert_includes text, "most missed: `notion` 1; most often extra: `gmail-ro` 1"
+
+    card = ApplicationController.render(partial: "health/mcp_server_prediction",
+      locals: { health_report: { mcp_server_prediction_health: McpServerPrediction.summary } })
+    cells = Nokogiri::HTML(card).css("tbody td").map { |cell| cell.text.squish }
+    assert_equal [ "openai/gpt-6-luna primary", "1 of 2", "1 of 1", "1.0", "0 of 1", "0 of 1" ], cells.first(6)
+    assert_includes card.squish, "notion (1)"
+  end
+
+  test "naming every server given and no other is exactly right" do
     turn_on
     prediction = McpServerPrediction.record!(@session)
-    stub_answers("notion" => 0.1, "gmail-ro" => 0.9, "grafana" => 0.6)
+    stub_answers("notion" => 0.9, "gmail-ro" => 0.1, "grafana" => 0.1)
     prediction.predict!(servers: SERVERS)
-    assert_equal [ 0, 0, 2.0 ], McpServerPrediction.summary[:models].sole.values_at(:added, :caught, :extras_per_session)
 
-    # Added later, then removed: still a server somebody had to add. One the catalog did not offer at the
-    # start is not a miss the model could have avoided.
-    before = @session.user_selected_mcp_servers
-    @session.update_columns(mcp_servers: %w[notion gmail-ro brand-new])
-    McpServerPrediction.note_change!(@session, before: before)
-    @session.update_columns(mcp_servers: %w[notion])
-    McpServerPrediction.note_change!(@session, before: %w[notion gmail-ro brand-new])
-    summary = McpServerPrediction.summary
-    assert_equal [ 1, 1 ], summary.values_at(:sessions, :sessions_changed)
-    assert_equal [ 1, 1, 1.0 ], summary[:models].sole.values_at(:added, :caught, :extras_per_session)
+    assert_equal [ 1, 1, 1, 0 ], McpServerPrediction.summary[:models].sole.values_at(:scored, :exact, :named, :extras)
+  end
+
+  test "a server that comes with one of the agent root's default plugins is one of its defaults" do
+    turn_on
+    root = Struct.new(:default_mcp_servers, :default_plugins).new([], [ "bundle" ])
+    Session.any_instance.stubs(:resolved_agent_root).returns(root)
+    PluginsConfig.stubs(:find).with("bundle").returns(Struct.new(:mcp_servers).new([ "notion" ]))
+    prediction = McpServerPrediction.record!(@session)
+    stub_answers("notion" => 0.9, "gmail-ro" => 0.1, "grafana" => 0.1)
+    prediction.predict!(servers: SERVERS)
+
+    assert_equal [ 1, 0 ], McpServerPrediction.summary[:models].sole.values_at(:given, :beyond_defaults)
+  end
+
+  test "with no agent root to compare with, no given server is called beyond its defaults" do
+    turn_on
+    Session.any_instance.stubs(:resolved_agent_root).returns(nil)
+    prediction = McpServerPrediction.record!(@session)
+    stub_answers("notion" => 0.9, "gmail-ro" => 0.1, "grafana" => 0.1)
+    prediction.predict!(servers: SERVERS)
+
+    assert_equal [ 1, 1, 0 ], McpServerPrediction.summary[:models].sole.values_at(:given, :named, :beyond_defaults)
+  end
+
+  test "a given server the model gave no usable answer on is not a miss" do
+    turn_on
+    prediction = McpServerPrediction.record!(@session)
+    DecisionModelCall.create!(feature: "mcp_server_prediction", subject: prediction, role: "primary", provider: "typesafe", model: "m",
+      questions: { "notion" => {}, "gmail-ro" => {} }, answers: { "gmail-ro" => { "noul" => 0.1 } })
+
+    assert_equal [ 1, 0, {} ], McpServerPrediction.summary[:models].sole.values_at(:scored, :given, :top_missed)
+  end
+
+  test "a challenger is scored against the same given servers" do
+    turn_on
+    prediction = McpServerPrediction.record!(@session)
+    answered = ->(role, score, **rest) do
+      DecisionModelCall.create!(feature: "mcp_server_prediction", subject: prediction, role: role, provider: "typesafe", model: role,
+        questions: { "notion" => {} }, answers: { "notion" => { "noul" => score } }, **rest)
+    end
+    primary = answered.("primary", 0.1)
+    answered.("challenger", 0.9, primary_call: primary)
+
+    assert_equal [ [ 1, 0, 0 ], [ 1, 1, 1 ] ], McpServerPrediction.summary[:models].map { |row| row.values_at(:given, :named, :exact) }
   end
 end
