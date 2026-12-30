@@ -80,9 +80,13 @@ final class LaunchUITests: XCTestCase {
     }
 
     func test_an_app_that_never_arrives_fails() {
+        var launches = 0
+        var ended = false
         XCTExpectFailure("the timeout is absorbed, and an app that never comes up is not") {
-            launching({ XCTFail(Self.timeout) }, ended: notAsked, arrives: { false })
+            launching({ launches += 1; XCTFail(Self.timeout) }, ended: { ended = true; return true }, arrives: { false })
         }
+        XCTAssertFalse(ended, "nothing was being ended")
+        XCTAssertEqual(launches, 1, "launching it again would end the one on its way")
     }
 
     func test_a_launch_that_is_acknowledged_is_left_alone() {
@@ -98,17 +102,21 @@ final class LaunchUITests: XCTestCase {
 
     func test_an_app_that_never_ends_fails_and_is_not_launched_again() {
         var launches = 0
+        var waited = false
         XCTExpectFailure("the first failure to end it is absorbed, and an app that stays is not") {
-            launching({ launches += 1; XCTFail(Self.stillRunning) }, ended: { false }, arrives: notAsked)
+            launching({ launches += 1; XCTFail(Self.stillRunning) }, ended: { false }, arrives: { waited = true; return true })
         }
+        XCTAssertFalse(waited, "nothing was launched to wait for")
         XCTAssertEqual(launches, 1)
     }
 
     func test_a_second_failure_to_end_the_app_fails() {
         var launches = 0
+        var waited = false
         XCTExpectFailure("only the first failure to end it is absorbed") {
-            launching({ launches += 1; XCTFail(Self.stillRunning) }, ended: { true }, arrives: notAsked)
+            launching({ launches += 1; XCTFail(Self.stillRunning) }, ended: { true }, arrives: { waited = true; return true })
         }
+        XCTAssertFalse(waited, "nothing was launched to wait for")
         XCTAssertEqual(launches, 2)
     }
 
@@ -146,7 +154,7 @@ final class LaunchUITests: XCTestCase {
         }
     }
 
-    /// For a wait that should not happen: a failure no expectation here covers.
+    /// For a wait that should not happen. Not for use inside `XCTExpectFailure`, which would take its failure.
     private func notAsked() -> Bool {
         XCTFail("nothing to wait for")
         return false
