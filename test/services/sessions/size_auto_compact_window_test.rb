@@ -1,4 +1,5 @@
 require "test_helper"
+require "mocha/minitest"
 require "tmpdir"
 
 class Sessions::SizeAutoCompactWindowTest < ActiveSupport::TestCase
