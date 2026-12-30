@@ -28,9 +28,11 @@ extension XCTestCase {
     /// Before that, XCTest has `xcodebuild` end the app the last test left running, and fails the test if
     /// it has not heard in 60 seconds that it ended: `Failed to terminate com.tadasant.zimmer`. It then
     /// launches nothing. `xcodebuild` has taken the request on 57 seconds late, and ended the app at
-    /// once (actions/runs/52385517317/attempts/1, board). So after that failure the old app gets
-    /// `lateEnd` to be gone, and the app is launched again, once: no process is on its way to be
-    /// ended by it. An old app that stays, or a second failure to end it, fails the test.
+    /// once (actions/runs/52385517317/attempts/1, board). So after that failure the app is
+    /// launched again, once: no process is on its way to be ended by it. `xcodebuild` takes the new
+    /// request on after the one to end the old app. An old app XCTest still counts as running gets
+    /// `lateEnd` to be gone first, though with `xcodebuild` frozen XCTest counted it gone at once.
+    /// One that stays, or a second failure to end it, fails the test.
     @MainActor
     func launchApp(_ app: XCUIApplication) {
         launching({ ZimmerLaunch(app) },

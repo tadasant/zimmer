@@ -30,12 +30,14 @@ final class CarPlayDrillUITests: XCTestCase {
     /// When the fixture runs the gear's closure after the reconnected call screen goes up:
     /// `CarPlayLive.drillPressesTheGear`'s 25 seconds.
     private static let fixtureGearDelay: TimeInterval = 25
-    /// How long CarPlay's host can take to show what the app sent it: a stall of 30 seconds or
-    /// so, in which it answers neither the app nor XCUITest, on top of the time to draw. See
-    /// limitations.md, "CarPlay's host can stop answering in the drill".
-    private static let hostStall: TimeInterval = 45
+    /// How long past `lostTap` the car has to show the answer to a tap Zimmer heard. It has taken 52
+    /// seconds from the tap in
+    /// [run 48126264435, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48126264435/attempts/2)
+    /// and 65 in [run 52700937248, attempt 2](https://github.com/tadasant/zimmer/actions/runs/52700937248/attempts/2).
+    /// See limitations.md, "CarPlay's host can stop answering in the drill".
+    private static let hostStall: TimeInterval = 75
     /// The same, for the voice settings the gear opens over a call. The host has held that panel back
-    /// for longer than `hostStall`: 51 seconds in
+    /// for 51 seconds in
     /// [run 51066700156, attempt 2](https://github.com/tadasant/zimmer/actions/runs/51066700156/attempts/2)
     /// and 60 in [run 51092796047](https://github.com/tadasant/zimmer/actions/runs/51092796047),
     /// each time drawing it once the drill had given up.
@@ -57,7 +59,7 @@ final class CarPlayDrillUITests: XCTestCase {
     /// [run 44939231478](https://github.com/tadasant/zimmer/actions/runs/44939231478) the app
     /// logged `carplay scene disconnected` about 65 seconds after the first click, and the phone
     /// landed `LiveHandover.settle` and one half-second look after that, about 73 seconds after
-    /// the drill asked, and a second past a fresh `hostStall` from the second click.
+    /// the drill asked, and 46 after the second click.
     private static let carGone: TimeInterval = 90
     private var zimmer: XCUIApplication!
     private let dashboard = XCUIApplication(bundleIdentifier: "com.apple.CarPlayApp")
@@ -145,6 +147,8 @@ final class CarPlayDrillUITests: XCTestCase {
         // [run 48126264435, attempt 2](https://github.com/tadasant/zimmer/actions/runs/48126264435/attempts/2)
         // the host selected Continue at once, Zimmer heard it, and the host then went silent for
         // 35 seconds and drew the gear 52 seconds after the tap, past a 20-second wait for the gear alone.
+        // In [run 52700937248, attempt 2](https://github.com/tadasant/zimmer/actions/runs/52700937248/attempts/2)
+        // it was 65, with the host answering throughout.
         let gear = car.buttons["gearshape.fill"]
         // A tap that fails keeps the car's tree from `tap`'s own record of each unanswered tap.
         tapTile(Self.continueTitles[0], or: Self.continueTitles[1], until: gear)
@@ -352,6 +356,7 @@ final class CarPlayDrillUITests: XCTestCase {
             icon.tap()
             let tapped = Date()
             if connected(since: before, within: Self.lostTap) { return }
+            askForSamples()
             assertAlive("after a tap on Zimmer's icon")
             // Each waits out a stall on its side, as in `tap`, so a connect that is only late is
             // seen before the next tap.
@@ -519,7 +524,9 @@ final class CarPlayDrillUITests: XCTestCase {
         let before = whatZimmerDid().count
         for number in 1...3 {
             target.tap()
+            let tapped = Date()
             if answered(within: Self.lostTap) { return }
+            askForSamples()
             assertAlive("after a tap on \(name)")
             // A host or an app that has stalled may not have heard the tap yet, and a second one
             // would land on whatever the first brings up (run 45543521487, attempt 1). Each of
@@ -533,10 +540,17 @@ final class CarPlayDrillUITests: XCTestCase {
             record("tap \(number) on \(name): what Zimmer did", did.isEmpty ? "nothing" : did.joined(separator: "\n"))
             guard did.isEmpty else {
                 XCTAssertTrue(answered(within: Self.hostStall), "tapping \(name) did nothing, and Zimmer had its chance (\(did.joined(separator: ", "))); \(whatTheCarShowed)")
+                record("tap \(number) on \(name): a late answer", "seen \(Int(Date().timeIntervalSince(tapped))) seconds after the tap")
                 return
             }
         }
         XCTFail("three taps on \(name) never reached Zimmer; \(whatTheCarShowed)")
+    }
+
+    /// Has `ios/bin/ui-test` sample Zimmer and CarPlay's host, for what each is doing while a tap goes
+    /// unanswered. Before the drill asks either one anything, which could be what wakes it.
+    private func askForSamples() {
+        try? Data().write(to: zimmerRecord.deletingLastPathComponent().appendingPathComponent("carplay-stalled"))
     }
 
     /// The file Zimmer keeps `CarPlayDrillRecord` in, which the run keeps too.

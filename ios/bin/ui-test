@@ -227,12 +227,14 @@ printf '    simulator %s (iOS Simulator SDK %s)\n' "$picked" "$sdk"
 
 recorder=""
 plug=""
+sampler=""
 cleanup() {
   # INT rather than TERM: `simctl io recordVideo` finalises the container on SIGINT and
   # leaves an unplayable file on SIGTERM, which is the difference between an artifact and
   # a zero-byte one.
   if [ -n "$recorder" ]; then kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" 2>/dev/null || true; fi
   if [ -n "$plug" ]; then kill "$plug" 2>/dev/null || true; fi
+  if [ -n "$sampler" ]; then kill "$sampler" 2>/dev/null || true; fi
   xcrun simctl shutdown "$udid" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
@@ -459,6 +461,35 @@ xcrun simctl io "$udid" recordVideo --codec h264 --force "$artifacts/run.mp4" &
 recorder=$!
 # Crash reports newer than this are the run's own.
 touch "$artifacts/.started"
+
+# What Zimmer and CarPlay's host are doing while a tap in the drill goes unanswered, which neither
+# one's log says: three one-second samples of each, a few seconds apart, in `carplay-samples`. The
+# drill asks for them (`askForSamples`). A runner may need root to sample a simulator's processes.
+if [ -n "$carplay" ]; then
+  rm -rf "$artifacts/carplay-stalled" "$artifacts/carplay-samples"
+  (
+    while :; do
+      if [ -e "$artifacts/carplay-stalled" ]; then
+        mkdir -p "$artifacts/carplay-samples"
+        for _ in 1 2 3; do
+          for name in Zimmer CarPlayTemplateUIHost; do
+            pid="$(pgrep -x "$name" | head -1)" || true
+            [ -n "$pid" ] || continue
+            kept="$artifacts/carplay-samples/$(date -u +%H%M%S)-$name.txt"
+            sudo -n sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 \
+              || sample "$pid" 1 -mayDie -file "$kept" >/dev/null 2>&1 || true
+            sudo -n chmod a+r "$kept" 2>/dev/null || true
+          done
+          /bin/sleep 5
+        done
+        # After the samples, so a second tap unanswered meanwhile is covered by these.
+        rm -f "$artifacts/carplay-stalled"
+      fi
+      /bin/sleep 0.5
+    done
+  ) &
+  sampler=$!
+fi
 
 # How busy the Mac is, before the tests and after: a tap lost, or a query nothing answers, is
 # otherwise a guess about load. A figure for the log and never a reason to wait or fail: in run
@@ -704,6 +735,12 @@ if [ -n "$carplay" ]; then
   xcrun simctl spawn "$udid" log show --last 30m --info --predicate \
     'process == "CarPlayTemplateUIHost" AND (subsystem == "com.apple.carplaysupport" OR eventMessage CONTAINS "Sending UIEvent")' \
     >"$artifacts/carplay-host-log.txt" 2>/dev/null || true
+  # Everything Zimmer's process logged, the system's frameworks included, only for a drill that stalled.
+  if [ -d "$artifacts/carplay-samples" ]; then
+    printf '==> a tap on the car went unanswered for a while: see carplay-samples and zimmer-process-log.txt\n'
+    xcrun simctl spawn "$udid" log show --last 30m --info --debug --predicate 'process == "Zimmer"' \
+      >"$artifacts/zimmer-process-log.txt" 2>/dev/null || true
+  fi
   printf '==> the CarPlay log: the app and the host, in time order (%s host lines kept)\n' \
     "$(wc -l <"$artifacts/carplay-host-log.txt" | tr -d ' ')"
   sort "$artifacts/app-log.txt" "$artifacts/carplay-host-log.txt" 2>/dev/null \
