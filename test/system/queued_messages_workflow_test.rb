@@ -414,8 +414,9 @@ class QueuedMessagesWorkflowTest < ApplicationSystemTestCase
     # Wait for update
     assert_selector ".bg-indigo-100", text: "2", wait: 5
 
-    # Add a new message
+    # Add a new message, in an entry of its own
     fill_in "follow_up_prompt", with: "Message 4"
+    check "Send as a separate message"
     click_button "Queue Message"
 
     # Wait for update

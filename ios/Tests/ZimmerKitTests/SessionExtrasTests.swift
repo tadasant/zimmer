@@ -52,11 +52,13 @@ final class SessionExtrasTests: XCTestCase {
     }
 
     func testAQueuedMessageHoldingSeveralIsReadAndChangedByPart() async throws {
-        let combined: [String: Any] = ["id": 5, "content": "One.\n\n---\n\nTwo.", "position": 1,
-                                       "parts": [["id": "first", "content": "One."], ["id": "ab12", "content": "Two."]]]
+        @Sendable func combined() -> [String: Any] {
+            ["id": 5, "content": "One.\n\n---\n\nTwo.", "position": 1,
+             "parts": [["id": "first", "content": "One."], ["id": "ab12", "content": "Two."]]]
+        }
         let (api, transport) = client([
-            { _ in Fixtures.json(200, ["enqueued_messages": [combined]]) },
-            { _ in Fixtures.json(200, ["enqueued_message": combined]) },
+            { _ in Fixtures.json(200, ["enqueued_messages": [combined()]]) },
+            { _ in Fixtures.json(200, ["enqueued_message": combined()]) },
             { _ in HTTPResponse(statusCode: 204, headers: ["x-request-id": "r"], body: Data()) },
         ])
 
