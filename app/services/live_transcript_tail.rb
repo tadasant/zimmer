@@ -35,7 +35,9 @@ require "digest"
 # ## What is remembered
 #
 # Tool calls whose result has not been written yet, because a result is only evidence of
-# anything next to its call (see TranscriptHooks). No other text from before the cursor.
+# anything next to its call (see TranscriptHooks). The ids of subagents that finished
+# without a transcript of theirs being known, so that one turning up later gets the full
+# pass that links it. No other text from before the cursor.
 class LiveTranscriptTail
   # Below this a full pass is cheap: the redaction cache holds the prefix, and what is
   # left is parsing.
@@ -53,10 +55,10 @@ class LiveTranscriptTail
   # `offset` counts bytes of the file. `bytes`, `lines`, `events` and `sha` describe the
   # settled part of the STORED transcript, and `rest` is what is stored after it.
   # `file_size` and `mtime` are the file's when it was last read. `run` is the same for
-  # every cursor that came of one full pass.
+  # every cursor that came of one full pass. `unlinked` holds subagent ids.
   Cursor = Struct.new(
     :inode, :file_size, :mtime, :offset, :head_digest, :window_digest, :known, :stamp,
-    :bytes, :lines, :events, :sha, :rest, :awaiting, :run, :touched_at,
+    :bytes, :lines, :events, :sha, :rest, :awaiting, :unlinked, :run, :touched_at,
     keyword_init: true
   ) do
     # It holds the known secrets, and tool calls.
@@ -125,10 +127,11 @@ class LiveTranscriptTail
     # @param raw [String] the file as read
     # @param text [String] the same, redacted under `before[:known]`
     # @param events [Array<Hash>] the same, parsed
+    # @param unlinked [Array<String>] subagents whose results found no transcript to go with
     # @return [Boolean] false when the stored transcript is not that text
-    def follow(session, path, before:, raw:, text:, events:, source:)
+    def follow(session, path, before:, raw:, text:, events:, source:, unlinked: [])
       stat = before[:stat]
-      start = Cursor.new(offset: 0, bytes: 0, lines: 0, events: 0, sha: Digest::SHA256.new, rest: "", awaiting: {}, run: Object.new)
+      start = Cursor.new(offset: 0, bytes: 0, lines: 0, events: 0, sha: Digest::SHA256.new, rest: "", awaiting: {}, unlinked: unlinked, run: Object.new)
       reading = Reading.new(
         cursor: start, inode: stat.ino, file_size: raw.bytesize,
         # The file grew between the two, so this is not the time of what was read.
@@ -149,9 +152,11 @@ class LiveTranscriptTail
     # Move the cursor past what a pass has dealt with.
     #
     # @param settled [Boolean] false when some of that work failed and has to be seen again
-    def advance(session, path, reading, events:, source:, settled:)
+    # @param unlinked [Array<String>] as for .follow, from this pass
+    def advance(session, path, reading, events:, source:, settled:, unlinked: [])
       stay = !settled && reading.raw.bytesize <= MAX_UNSETTLED_BYTES
       cursor = (advanced(reading, events, source) unless stay) || held(reading)
+      cursor.unlinked |= unlinked
       store([ session.id, path ], cursor)
     end
 
@@ -273,7 +278,7 @@ class LiveTranscriptTail
         sha: extend_sha(cursor.sha.dup, settled),
         rest: Session.normalize_transcript(after).to_s,
         awaiting: awaiting(cursor.awaiting, settled_events.drop(skip), source),
-        run: cursor.run, touched_at: monotonic_now
+        unlinked: cursor.unlinked, run: cursor.run, touched_at: monotonic_now
       )
     end
 

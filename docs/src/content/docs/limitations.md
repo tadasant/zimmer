@@ -2196,8 +2196,8 @@ the appended bytes rather than the whole file — 8.5 s down to 34 ms on a real 
 ([#1981](https://github.com/tadasant/zimmer/issues/1981)). What it does not cover:
 
 - **Some passes are still full ones**, at close to a minute of CPU for 300 MB: the first after a worker
-  starts, the ones that end a turn, and one after the file is rewritten or a secret that occurs in it joins
-  or leaves the known set. Other sessions run between its steps, more slowly.
+  starts, the one before a session's clone is deleted, and one after the file is rewritten or a secret that
+  occurs in it joins or leaves the known set. Other sessions run between its steps, more slowly.
 - **Codex and Pi transcripts, and subagents' transcripts, are read whole.** When a pass takes over a second
   of CPU, `TranscriptPollGate` waits four times as long before the next, so such a session gets at most
   about a fifth of the interpreter and its page updates later.

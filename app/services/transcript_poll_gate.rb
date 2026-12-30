@@ -21,7 +21,7 @@
 # LiveTranscriptTail follows. Where it does not, a pass can cost tens of seconds of CPU, so
 # the next one waits REST_FACTOR times what the last one took: one session's transcript
 # gets at most about a fifth of the interpreter however large it is. This holds for every
-# runtime. The passes that end a turn do not come through here and are never put off.
+# runtime. The last poll of a turn does not come through here and is never put off.
 #
 # Telling from the files that nothing changed is Claude Code only. Codex and Pi sessions
 # are discovered through files this does not list, so without a rest they poll every time.
@@ -38,6 +38,7 @@ class TranscriptPollGate
     @seen = nil
     @seen_at = nil
     @rest_until = nil
+    @started_run = false
   end
 
   # Run the block, a poll that returns true when it completed, unless it could find
@@ -56,9 +57,11 @@ class TranscriptPollGate
     result = yield
     cost = self.class.cpu_time - cpu_before
     # A pass that costs this much because it is the one that starts following the
-    # transcript is not what the next one will cost.
+    # transcript is not what the next one will cost, unless the one before it was that too.
     run = LiveTranscriptTail.run(session)
-    costs_again = run.nil? || run.equal?(run_before)
+    starts_run = !run.nil? && !run.equal?(run_before)
+    costs_again = !starts_run || @started_run
+    @started_run = starts_run
     @rest_until = (self.class.now + cost * REST_FACTOR if cost > COSTLY_PASS && costs_again)
     @seen = ([ files, state(session) ] if files && result == true)
     @seen_at = started_at

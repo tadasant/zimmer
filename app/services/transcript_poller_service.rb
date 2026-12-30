@@ -75,6 +75,7 @@ class TranscriptPollerService
   #   - nil: Waiting state (transcript directory or files not yet created)
   def poll_and_broadcast
     @pass_incomplete = false
+    @unlinked_agent_ids = []
 
     # Ask the runtime's side channel for its own session id BEFORE looking for a
     # transcript. Codex announces its thread UUID on the first line of the
@@ -362,7 +363,8 @@ class TranscriptPollerService
       unless @pass_incomplete
         LiveTranscriptTail.follow(
           @session, main_transcript_file,
-          before: before, raw: raw_content, text: live_content, events: live_events, source: @source
+          before: before, raw: raw_content, text: live_content, events: live_events, source: @source,
+          unlinked: @unlinked_agent_ids
         )
       end
     end
@@ -398,8 +400,13 @@ class TranscriptPollerService
       return false
     end
 
+    # Its result is before the cursor, and linking the two takes both.
+    if poll_subagent_transcripts.any? { |subagent| reading.cursor.unlinked.include?(subagent.agent_id) }
+      LiveTranscriptTail.forget(@session, path)
+      return false
+    end
+
     awaiting = reading.awaiting_events
-    poll_subagent_transcripts
     update_subagent_metadata(awaiting + events)
     poll_mcp_logs(reading.text)
 
@@ -412,15 +419,18 @@ class TranscriptPollerService
 
     stored = store_tail(reading, metadata_updates, new_messages)
 
-    if new_messages.any?
+    # Whatever is after the cursor, not only what is new: an event that has been broadcast
+    # is still there when a hook failed on it, or the pass ended before the hooks ran.
+    if events.any?
       hook_content = awaiting.map { |event| "#{JSON.generate(event)}\n" }.join + reading.text
       run_transcript_hooks(hook_content, new_messages, awaiting + events, own_events_only: true)
-      broadcast_running_loader if @session.running?
     end
+    broadcast_running_loader if new_messages.any? && @session.running?
 
     if stored
       LiveTranscriptTail.advance(
-        @session, path, reading, events: events, source: @source, settled: !@pass_incomplete
+        @session, path, reading, events: events, source: @source, settled: !@pass_incomplete,
+        unlinked: @unlinked_agent_ids
       )
     else
       # Somebody else wrote the transcript meanwhile. The next pass is a full one, which
@@ -1141,7 +1151,10 @@ class TranscriptPollerService
         # agent_id in transcript file is "agent-<id>" but toolUseResult has just "<id>"
         full_agent_id = agent_id.start_with?("agent-") ? agent_id : "agent-#{agent_id}"
         subagent = @session.subagent_transcripts.find_by(agent_id: full_agent_id)
-        next unless subagent
+        if subagent.nil?
+          @unlinked_agent_ids << full_agent_id
+          next
+        end
 
         # Get Task tool info if available
         task_info = task_tool_uses[link[:tool_use_id]] || {}

@@ -123,6 +123,16 @@ class TranscriptPollGateTest < ActiveSupport::TestCase
     end
   end
 
+  test "a second costly pass in a row that starts following is rested after" do
+    first, second = Object.new, Object.new
+    TranscriptPollGate.stubs(:cpu_time).returns(0.0, 20.0, 20.0, 40.0)
+    LiveTranscriptTail.stubs(:run).returns(nil, first, first, second)
+    [ true, true, :unchanged ].each do |expected|
+      File.write(@transcript, "{}\n", mode: "a")
+      assert_equal expected, poll
+    end
+  end
+
   test "an ordinary pass is not rested after" do
     TranscriptPollGate.stubs(:cpu_time).returns(0.0, TranscriptPollGate::COSTLY_PASS)
     poll

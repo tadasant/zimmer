@@ -734,8 +734,7 @@ module TranscriptRedactor
       return nil unless holds_private_key_marker?(text)
 
       offset = 0
-      opened_at = nil
-      waiting = [] # Openers seen since `opened_at`, as [offset, line index].
+      waiting = [] # Openers not settled yet, as [offset, line index].
       text.each_line.with_index do |line, index|
         complete = line.end_with?("\n")
         waiting.shift while waiting.any? && index - waiting.first.last > MAX_PRIVATE_KEY_BLOCK_LINES

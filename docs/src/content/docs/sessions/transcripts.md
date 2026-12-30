@@ -559,9 +559,10 @@ The cursor is dropped, and the next pass is a full one, when:
   it once per change of the set. This is what redacts a secret that became known late from everything
   already stored;
 - a text removal has finished since;
+- a subagent's transcript turns up after the result that names it was settled;
 - the stored transcript is not the one the cursor last wrote.
 
-A full pass still happens when the worker starts, and when a turn ends. The redactor works through large
+A full pass also happens when the worker starts, and before a session's clone is deleted. The redactor works through large
 text 1 MB at a time, so that other threads get the interpreter in between.
 
 ## A re-clone lands where the old one was

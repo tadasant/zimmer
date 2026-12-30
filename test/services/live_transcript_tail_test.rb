@@ -241,6 +241,42 @@ class LiveTranscriptTailTest < ActiveSupport::TestCase
     TranscriptHooks::Executor.singleton_class.remove_method(:new)
   end
 
+  test "events a hook failed on are shown to it again by a pass that finds nothing new" do
+    TranscriptHooks::GithubPrUrlHook.any_instance.stubs(:call).raises("fails once").then.returns(nil)
+    open_pull_request("https://github.com/a/b/pull/9")
+    poll(full: false)
+    TranscriptHooks::GithubPrUrlHook.any_instance.unstub(:call)
+    poll(full: false)
+    assert_equal [ "https://github.com/a/b/pull/9" ], @session.reload.custom_metadata["github_pull_request_urls"]
+  end
+
+  test "events whose transcript could not be stored are shown to the hooks by the next pass" do
+    open_pull_request("https://github.com/a/b/pull/10")
+    pass = poller
+    @session.stubs(:replace_transcript_tail).raises(ActiveRecord::StatementInvalid, "no")
+    refute pass.poll_and_broadcast
+    @session.unstub(:replace_transcript_tail)
+    poll(full: false)
+    assert_equal [ "https://github.com/a/b/pull/10" ], @session.reload.custom_metadata["github_pull_request_urls"]
+  end
+
+  test "a subagent transcript that turns up after its result gets the full pass that links it" do
+    append(
+      event("assistant", [ { type: "tool_use", id: "t1", name: "Task", input: { subagent_type: "Explore", description: "look" } } ]),
+      { type: "user", toolUseResult: { agentId: "late1", status: "completed", totalTokens: 5 },
+        message: { role: "user", content: [ { type: "tool_result", tool_use_id: "t1", content: "done" } ] } }.to_json + "\n"
+    )
+    poll(full: false)
+    append(line)
+    poll(full: false)
+    File.write(File.join(File.dirname(@path), "agent-late1.jsonl"), line("from the subagent"))
+    assert_equal true, poller.poll_and_broadcast
+    subagent = @session.subagent_transcripts.find_by!(agent_id: "agent-late1")
+    assert_equal [ "t1", "Explore", 5 ], [ subagent.tool_use_id, subagent.subagent_type, subagent.total_tokens ]
+    append(line)
+    poll(full: false)
+  end
+
   test "a small transcript is left to the redaction cache" do
     stub_const(LiveTranscriptTail, :MIN_BYTES, 4 * 1024 * 1024)
     LiveTranscriptTail.reset!
@@ -299,6 +335,13 @@ class LiveTranscriptTailTest < ActiveSupport::TestCase
 
   def append(*text) = File.open(@path, "ab") { |file| text.each { |piece| file.write(piece) } }
 
+  def open_pull_request(url)
+    append(
+      event("assistant", [ { type: "tool_use", id: "t1", name: "Bash", input: { command: "gh pr create --fill" } } ]),
+      event("user", [ { type: "tool_result", tool_use_id: "t1", content: url } ])
+    )
+  end
+
   def poller(session = @session.reload)
     broadcast = stub_everything
     events = @broadcast
@@ -310,10 +353,11 @@ class LiveTranscriptTailTest < ActiveSupport::TestCase
   # One pass, which must store what redacting the whole file gives, and be of the kind named.
   def poll(full:, following: true)
     reads = 0
+    main = @path
     pass = poller
     source = pass.instance_variable_get(:@source)
     raw = source.method(:read_raw)
-    source.define_singleton_method(:read_raw) { |path| reads += 1; raw.call(path) }
+    source.define_singleton_method(:read_raw) { |path| reads += 1 if path == main; raw.call(path) }
     assert_equal true, pass.poll_and_broadcast
     want = Session.normalize_transcript(TranscriptRedactor.redact(File.read(@path)))
     assert_equal want, stored
