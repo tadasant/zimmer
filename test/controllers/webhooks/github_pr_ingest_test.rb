@@ -72,13 +72,13 @@ class Webhooks::GithubPrIngestTest < ActionDispatch::IntegrationTest
     assert_operator GithubPrSignal.maximum(:signaled_at), :<, 59.minutes.ago
   end
 
-  test "with the PR side on poll, deliveries the trigger side accepts write no signal" do
+  test "with the PR side on poll, a delivery the trigger side accepts records that the repository delivers and signals no PR" do
     configure(trigger_mode: "webhook_with_poll_fallback", pr_mode: nil)
 
     deliver(comment_payload(12), event: "issue_comment")
 
     assert_response :ok
-    assert_equal 0, GithubPrSignal.count
+    assert_equal [ [ REPO, "delivery" ] ], GithubPrSignal.pluck(:subject, :kind)
   end
 
   test "with both sides on poll the endpoint stays inert" do

@@ -27,7 +27,8 @@ class McpEventWebhookJob < ApplicationJob
       return
     end
     # See McpEventTriggerPollerJob#process_condition: retrying into an open burst holds it open.
-    return if condition.trigger.bursting?
+    # A passive feed's messages are held for the burst's digest instead (McpEvents::SlackPassive).
+    return if condition.trigger.bursting? && !condition.serves_slack_passive?
 
     # The row's own copy of the subscription: an edit landing before the lock rolls the fire back.
     McpEvents::Firing.settle(condition, [ subscription.server, subscription.event_name, subscription.arguments ], occurrence,

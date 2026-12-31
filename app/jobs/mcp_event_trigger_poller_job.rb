@@ -132,8 +132,9 @@ class McpEventTriggerPollerJob < ApplicationJob
 
     # While the trigger's burst is open every fire is refused, and each refusal counts toward the
     # window that keeps it open — so a backlog retried into an open burst would hold it open for
-    # good. The events wait on the server until the burst closes.
-    return true if condition.trigger.reload.bursting?
+    # good. The events wait on the server until the burst closes. A passive feed's messages do not
+    # wait: they are held for the burst's digest, as every Slack message is (McpEvents::SlackPassive).
+    return true if condition.trigger.reload.bursting? && !condition.serves_slack_passive?
 
     fires = 0
     MAX_PAGES.times do

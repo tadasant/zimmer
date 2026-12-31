@@ -118,7 +118,7 @@ module GithubWebhookTestHelpers
   # Run the real poller over +items+ as if the label search had returned them.
   def poll_label_items(items)
     GithubSearchService.stubs(:search_issues).returns(items)
-    GithubTriggerPollerJob.new.send(:process_condition, @condition.reload)
+    GithubTriggerPollerJob.new.send(:process_condition, @condition.reload, @condition.github_repos)
   end
 
   # The same issue as the search API returns it to the poller.
@@ -129,6 +129,6 @@ module GithubWebhookTestHelpers
   # Run the real poller over +items+ as if the search had returned them.
   def poll_issues(items)
     GithubSearchService.stubs(:search_issues).returns(items)
-    GithubTriggerPollerJob.new.send(:process_condition, @condition.reload)
+    GithubTriggerPollerJob.new.send(:process_condition, @condition.reload, @condition.github_repos)
   end
 end

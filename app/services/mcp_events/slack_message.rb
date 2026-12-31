@@ -121,6 +121,7 @@ module McpEvents
         read_back(channel_id, ts, thread_ts: thread_ts, delays: delays, channel_names: channel_names)
       end
 
+      # Slack's raw message, or nil. Asks again after each of +delays+.
       def fetch(channel_id, ts, thread_ts, delays)
         [ 0, *delays ].each_with_index do |delay, attempt|
           pause(delay) if delay.positive?
@@ -135,6 +136,7 @@ module McpEvents
         end
         nil
       end
+      public :fetch
 
       def pause(seconds) = sleep(seconds)
 

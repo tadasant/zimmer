@@ -334,6 +334,18 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
     refute_includes result, "`zombie_reaper`"
   end
 
+  test "Slack passive listening says how much came by each path and how many conditions the poller has dropped" do
+    polling = HealthMonitorService::HealthStatus.new(status: :healthy, message: "Every source polls; no webhook is switched on")
+    HealthMonitorService.any_instance.stubs(:full_health_report).returns(
+      { overall_status: "healthy", inbound_event_health: { status: polling, sources: [], slack_passive: {
+        feeds: 1, conditions: 2, unpolled_conditions: 2, push_claims_in_window: 5, poller_claims_in_window: 0
+      } } }
+    )
+
+    assert_includes @tool.call({}), "  - Slack passive listening, last 24h: 5 message(s) fired from pushed events, " \
+                                    "0 by the poller; 2 of 2 condition(s) fed by MCP events and not polled"
+  end
+
   # Whether `webhook_with_poll_fallback` is proving itself, for an agent with no route to /health:
   # one line always, and a line of counts for each source whose webhook is on.
   test "webhook ingest is one line when every source polls, and gives counts for a switched-on source" do

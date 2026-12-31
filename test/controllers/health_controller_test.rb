@@ -231,6 +231,21 @@ class HealthControllerTest < ActionDispatch::IntegrationTest
     assert_match "Every source polls; no webhook is switched on", response.body
   end
 
+  test "dashboard says how many passive conditions MCP events feed, and nothing without a feed" do
+    get health_dashboard_url
+    assert_select "h4", text: "Slack passive listening", count: 0
+
+    feed = trigger_conditions(:passive_listen_all_channels_condition).trigger.trigger_conditions.new(
+      condition_type: "mcp_event", configuration: { "server" => "slack-zimmer", "event_name" => "slack-zimmer__message_posted",
+                                                    "serves" => "slack_passive", "arguments" => { "addressed_to_bot" => false } }
+    )
+    feed.save!(validate: false)
+
+    get health_dashboard_url
+    assert_select "h4", text: "Slack passive listening"
+    assert_match "0 of 1 condition fed by MCP events and not polled", response.body
+  end
+
   test "dashboard shows the webhook ingest warning when the poller claimed what the webhook missed" do
     WebhookDelivery.delete_all
     TriggerEventClaim.delete_all

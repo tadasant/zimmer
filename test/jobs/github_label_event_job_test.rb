@@ -395,7 +395,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
   end
 
   test "the controller's firing events and the job's label events do not drift apart" do
-    assert_equal (GithubEventJob::LABEL_EVENTS | GithubEventJob::LABEL_REMOVED_EVENTS | [ GithubEventJob::ISSUE_OPENED ]).sort,
+    assert_equal (GithubEventJob::LABEL_EVENTS | GithubEventJob::LABEL_REMOVED_EVENTS | GithubEventJob::CLOSED_EVENTS | [ GithubEventJob::ISSUE_OPENED ]).sort,
       Webhooks::GithubController::FIRING_EVENTS.keys.sort
   end
 
@@ -542,7 +542,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     during_search do
       TriggerCondition.find(condition.id).record_github_label_removal!(seen_key(88))
     end.returns([ searched_pull_request(pull_request) ])
-    GithubTriggerPollerJob.new.send(:process_condition, condition)
+    GithubTriggerPollerJob.new.send(:process_condition, condition, condition.github_repos)
 
     assert_empty @condition.reload.github_seen_items
     assert_equal 1, fires(pull_request)
@@ -560,7 +560,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
       TriggerCondition.find(condition.id).record_github_label_removal!(seen_key(89))
       deliver_label(pull_request)
     end.returns([])
-    GithubTriggerPollerJob.new.send(:process_condition, condition)
+    GithubTriggerPollerJob.new.send(:process_condition, condition, condition.github_repos)
 
     assert_equal "webhook", TriggerEventClaim.sole.claimed_via
     travel(TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD + 1.minute) do
@@ -645,7 +645,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     job = GithubTriggerPollerJob.new
     job.stubs(:label_keys_on_removal_hold).returns(Set.new)
     GithubSearchService.stubs(:search_issues).returns([ searched_pull_request(pull_request) ])
-    assert_no_difference(-> { Session.count }) { job.send(:process_condition, @condition.reload) }
+    assert_no_difference(-> { Session.count }) { job.send(:process_condition, @condition.reload, @condition.github_repos) }
     assert_empty @condition.reload.github_seen_items
   end
 

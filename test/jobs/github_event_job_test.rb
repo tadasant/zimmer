@@ -220,7 +220,7 @@ class GithubEventJobTest < ActiveJob::TestCase
 
     GithubSearchService.stubs(:search_issues).returns([ labelled ])
     assert_difference -> { Session.for_trigger(label_trigger.id).count }, 1 do
-      GithubTriggerPollerJob.new.send(:process_condition, label_condition.reload)
+      GithubTriggerPollerJob.new.send(:process_condition, label_condition.reload, label_condition.github_repos)
     end
 
     claim = TriggerEventClaim.sole

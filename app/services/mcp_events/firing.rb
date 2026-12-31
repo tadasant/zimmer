@@ -25,6 +25,13 @@ module McpEvents
       raise UnfireableTrigger, "trigger #{trigger.id} writes event field(s) #{bare.join(', ')} unfenced; write them |untrusted or |id" if bare.any?
     end
 
+    def fireable?(trigger)
+      ensure_fireable!(trigger)
+      true
+    rescue UnfireableTrigger
+      false
+    end
+
     # Split events, in the order the server sent them, into the groups that fire one session each.
     #
     # Without a coalesce key (TriggerCondition#mcp_event_coalesce_key), or with a coalesce window of
@@ -75,7 +82,8 @@ module McpEvents
     #
     # A condition that serves `slack_passive` fires no session of its own: each event goes to
     # SlackPassive, which may fire the trigger's passive Slack conditions, and the result is
-    # SlackPassive::OUTCOME. That path claims under the Slack conditions' keys, never this one's.
+    # SlackPassive::OUTCOME, or :held when the event has to be brought again. That path claims under
+    # the Slack conditions' keys, never this one's.
     def settle(condition, subscription, occurrences, via:, cursor: ANY_CURSOR, log_tag: "McpEvents::Firing")
       occurrences = [ occurrences ] unless occurrences.is_a?(Array)
       return SlackPassive.serve(condition, occurrences, log_tag: log_tag) if condition.serves_slack_passive?

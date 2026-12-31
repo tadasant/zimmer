@@ -1490,6 +1490,25 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
     assert_no_horizontal_overflow("health dashboard")
   end
 
+  test "the Slack passive listening reading does not overflow horizontally on a phone" do
+    saved = ENV[McpEvents::SlackMessage::SERVERS_ENV]
+    ENV[McpEvents::SlackMessage::SERVERS_ENV] = "slack-zimmer"
+    listener = trigger_conditions(:passive_listen_all_channels_condition)
+    feed = listener.trigger.trigger_conditions.new(
+      condition_type: "mcp_event", configuration: { "server" => "slack-zimmer", "event_name" => "slack-zimmer__message_posted",
+                                                    "serves" => "slack_passive", "arguments" => { "addressed_to_bot" => false },
+                                                    "cursor" => "c1" }
+    )
+    feed.save!(validate: false)
+
+    visit health_dashboard_path
+    assert_text "1 of 1 condition fed by MCP events and not polled"
+
+    assert_no_horizontal_overflow("health dashboard with a passive listening feed")
+  ensure
+    saved.nil? ? ENV.delete(McpEvents::SlackMessage::SERVERS_ENV) : ENV[McpEvents::SlackMessage::SERVERS_ENV] = saved
+  end
+
   # The two panels the health report grew when it stopped reporting `healthy`
   # through a total job outage (#428). Both add their longest content only in the
   # unhealthy state, which is the state nobody looks at on a laptop: Process Health

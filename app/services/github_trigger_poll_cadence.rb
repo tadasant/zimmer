@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
-# How often GithubTriggerPollerJob polls, and every window that has to move with it.
+# How often GithubTriggerPollerJob sweeps, and every window that has to move with it. Which
+# repositories a sweep searches is GithubTriggerSweepPlan's: with the webhook on, one whose webhook
+# delivers is searched once a day, and this interval is how often the others are, and how soon
+# something a sweep left unfinished is tried again.
 #
 # The poller's windows are written here in TIME, and each turns into a tick count for whatever
-# interval is set. Counted in ticks they would stretch with the interval: once GitHub's webhook carries
-# the triggers the poller becomes a slow backstop, and at 15 minutes a three-tick grace would be 45
+# interval is set. Counted in ticks they would stretch with the interval: at 15 minutes a three-tick grace would be 45
 # minutes and a five-tick page 75.
 #
 # The interval is `GITHUB_TRIGGER_POLL_INTERVAL_MINUTES`, read like the ingest mode (encrypted

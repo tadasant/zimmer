@@ -197,4 +197,28 @@ class Webhooks::IngestSummaryTest < ActiveSupport::TestCase
     assert_predicate report[:status], :warning?
     assert_match "github: the poller claimed 1 of 2 trigger event(s)", report[:status].message
   end
+
+  test "Slack passive listening reads nothing without a feed, and counts claims and unpolled conditions with one" do
+    assert_nil Webhooks::IngestSummary.report(now: @now)[:slack_passive]
+
+    saved = ENV[McpEvents::SlackMessage::SERVERS_ENV]
+    ENV[McpEvents::SlackMessage::SERVERS_ENV] = "slack-zimmer"
+    passive = trigger_conditions(:passive_listen_all_channels_condition)
+    feed = passive.trigger.trigger_conditions.new(condition_type: "mcp_event", configuration: {
+      "server" => "slack-zimmer", "event_name" => "slack-zimmer__message_posted", "serves" => "slack_passive",
+      "arguments" => { "addressed_to_bot" => false }
+    })
+    feed.save!(validate: false)
+    claim("1.0", via: McpEvents::SlackPassive::CLAIM_VIA, at: @now - 1.hour, condition: passive)
+    claim("2.0", via: "poll", at: @now - 1.hour, condition: passive)
+    claim("3.0", via: "poll", at: @now - 2.days, condition: passive)
+
+    assert_equal({ feeds: 1, conditions: 1, unpolled_conditions: 0, push_claims_in_window: 1, poller_claims_in_window: 1 },
+                 Webhooks::IngestSummary.report(now: @now)[:slack_passive], "a feed with no cursor covers nothing yet")
+
+    feed.update_columns(configuration: feed.configuration.merge("cursor" => "c:1"))
+    assert_equal 1, Webhooks::IngestSummary.report(now: @now)[:slack_passive][:unpolled_conditions]
+  ensure
+    saved.nil? ? ENV.delete(McpEvents::SlackMessage::SERVERS_ENV) : ENV[McpEvents::SlackMessage::SERVERS_ENV] = saved
+  end
 end

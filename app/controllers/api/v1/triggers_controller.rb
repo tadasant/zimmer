@@ -141,7 +141,8 @@ class Api::V1::TriggersController < Api::BaseController
   #         trigger's coalesce_window_seconds fire ONE session, the rest folded into it.
   #       - serves: "slack_passive" (optional). The condition fires no session of its own: each
   #         Slack message its server pushes goes to the trigger's passive-listening Slack
-  #         conditions (McpEvents::SlackPassive).
+  #         conditions (McpEvents::SlackPassive). The Slack poller stops polling a passive
+  #         condition that such a feed fully covers (TriggerCondition#fed_by_mcp_event?).
   #       The template must write payload fields as {{event.<field>|untrusted}} or {{event.<field>|id}}.
   def create
     @trigger = Trigger.new(trigger_params)

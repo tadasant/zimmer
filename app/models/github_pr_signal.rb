@@ -12,7 +12,9 @@
 # One row per (subject, kind), holding the NEWEST time it was signalled: a burst of
 # `check_run` deliveries for one CI run is one row whose time moves forward, not one row each.
 # A reader asks "is the signal newer than my last evaluation", so nothing ever consumes or
-# deletes a row; InboundEventRetentionJob prunes the ones nobody has signalled for a day.
+# deletes a row; InboundEventRetentionJob prunes the ones nobody has signalled for a day, and
+# `delivery` rows after DELIVERY_RETENTION, because GithubTriggerSweepPlan reads those to tell a
+# quiet repository from one with no webhook.
 #
 # Subjects are lower-cased, because GitHub matches owner and repository names without regard
 # to case and the two sides — a session's recorded url and a delivery's `full_name` — need not
@@ -37,18 +39,23 @@ class GithubPrSignal < ApplicationRecord
   # not a pull request, so every tracked PR in the repository re-reads its CI.
   CI = "ci"
   # The repository's webhook delivered something — anything. The liveness reading that makes a
-  # repository webhook-covered; see Github::PrWebhookIngest.covered_repos.
+  # repository webhook-covered: Github::PrWebhookIngest::Reading#covered? for its pull requests,
+  # GithubTriggerSweepPlan for its triggers.
   DELIVERY = "delivery"
   REPO_KINDS = [ BASE_PUSH, CI, DELIVERY ].freeze
 
   KINDS = (PR_KINDS + REPO_KINDS).freeze
 
   RETENTION = 1.day
+  DELIVERY_RETENTION = 30.days
 
   validates :subject, presence: true
   validates :kind, inclusion: { in: KINDS }
 
-  scope :expired, ->(now = Time.current) { where(signaled_at: ...(now - RETENTION)) }
+  scope :expired, ->(now = Time.current) {
+    where.not(kind: DELIVERY).where(signaled_at: ...(now - RETENTION))
+      .or(where(kind: DELIVERY, signaled_at: ...(now - DELIVERY_RETENTION)))
+  }
 
   # @return [String] the subject a pull request's signals are filed under
   def self.pr_subject(owner, repo, number)

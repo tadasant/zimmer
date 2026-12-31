@@ -2,7 +2,8 @@
 
 # Deletes webhook dedup rows past their retention: WebhookDelivery after
 # WebhookDelivery::RETENTION (7 days), TriggerEventClaim after TriggerEventClaim::RETENTION
-# (30 days), GithubPrSignal after GithubPrSignal::RETENTION (1 day), and SessionEvent, which is
+# (30 days), GithubPrSignal after GithubPrSignal::RETENTION (1 day, or 30 for a repository's
+# `delivery` row), and SessionEvent, which is
 # what this Zimmer publishes rather than receives, after SessionEvent::RETENTION (14 days), and a
 # delivered HeldSlackMessage after HeldSlackMessage::RETENTION (30 days). Without it the tables grow with every Slack message the bot can see, forever.
 #

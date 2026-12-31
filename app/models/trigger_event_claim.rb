@@ -4,7 +4,7 @@
 # folded into) a session for this condition, and nothing else may fire it again".
 #
 # Two paths can see the same Slack message: Slack's Events API delivering it to
-# Webhooks::SlackController, and SlackTriggerPollerJob finding it a minute later. Each claims
+# Webhooks::SlackController, and SlackTriggerPollerJob finding it on its next pass. Each claims
 # the message before firing, inside the same transaction as Trigger#create_session!, and the
 # unique index on (trigger_condition_id, event_key) decides the winner. The loser fires
 # nothing, so running both paths at once costs no duplicate session. Because the claim commits
@@ -15,7 +15,7 @@
 # on the same message, exactly as they do when only the poller runs.
 #
 # GitHub's two paths — Webhooks::GithubController delivering an issue or a label, and
-# GithubTriggerPollerJob searching for it a minute later — claim the same way, through
+# GithubTriggerPollerJob finding it on its next sweep — claim the same way, through
 # GithubTriggerFiring#fire_claimed. The difference is the claim's LIFETIME. A `github_issue` claim
 # covers an event that can never recur, so RETENTION expires it. A `github_label` claim covers one
 # that can: removing a label and adding it back is a second event, and the poller's seen-set is what
@@ -39,7 +39,8 @@ class TriggerEventClaim < ApplicationRecord
   #
   # `mcp_event_passive` is McpEvents::SlackPassive's claim on a Slack message an MCP server pushed,
   # for a passive-listening Slack condition. It takes the Slack key, `slack:<channel>:<ts>`, so the
-  # unique index decides between it and the poller.
+  # unique index decides between it and the poller while the poller still polls the condition
+  # (TriggerCondition#fed_by_mcp_event?).
   VIA = %w[webhook poll poll_record mcp_event mcp_event_webhook mcp_event_passive].freeze
 
   # How long a claim must outlive the message it covers. In webhook_with_poll_fallback mode the
@@ -49,10 +50,10 @@ class TriggerEventClaim < ApplicationRecord
   #
   # A `github_label` claim does not use it as its lifetime, and must not: removing a label and
   # adding it back is a second, legitimate event, so a claim that outlived the poller's seen-set
-  # would swallow the re-add. Those claims are released by GithubTriggerPollerJob the tick it drops
-  # the key (#release_label_claims), which is always sooner than this — so for them this is only the
-  # backstop for a row whose key the poller never recorded, which is an item that left `is:open`
-  # inside the minute between the webhook's fire and the poller's next tick.
+  # would swallow the re-add. Those claims are released by the delivery that reports the label gone
+  # or the item closed, or by GithubTriggerPollerJob when it drops the key (#release_label_claims).
+  # For them this is only the backstop for a row neither of those reached: an item that left
+  # `is:open` before the poller's next full sweep, whose closing delivery was lost too.
   RETENTION = 30.days
 
   belongs_to :trigger_condition

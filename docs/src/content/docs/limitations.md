@@ -6857,31 +6857,33 @@ but nothing tells that session a sibling group was coalesced in the pass before 
 already asks a session to check the channel for an investigation already under way, which is what
 covers it.
 
-### Pushed passive listening only reads what the poller learned
+### Pushed passive listening depends on Slack answering at the time
 
 An `mcp_event` condition that [serves passive listening](/sessions/triggers/#passive-listening-from-pushed-events)
-fires a passive reply within seconds only when the poller has already recorded the conversation: the
-thread in `participating_threads`, or the channel's engagement in `bot_activity_timestamps`. It never
-learns either itself. The common case it misses is the first reply after Zimmer joins a thread: if
-the reply lands before the poller's next pass (20 seconds at most) has seen Zimmer's own message,
-the push leaves it, and the poller fires it on that pass, at the old latency. Learning participation
-from the push as well would need Zimmer's own messages in the feed, and a second writer of the
-poller's state.
+asks Slack about each message as it arrives, and the poller no longer polls the conditions it covers.
+What that costs:
 
-Three smaller edges:
-
-- **A burst split across both paths can start two sessions.** The push fires a burst's first
-  message, and a later message folds into that session. But if a poller pass reads the burst
-  between one message's post and its push, the poller fires a fresh session for the messages it
-  wins, rather than folding them. Each message still fires once. The webhook path has the same edge.
-- **Every pushed candidate costs one Slack read.** Zimmer reads the message back with its own token
-  before firing, as `McpEvents::SlackMessage` does. The payload filter and the participation check
-  run first, so only a reply in a participating thread or a message in an engaged channel costs one.
-- **A passive message held during a burst has a claim with no session until the burst ends.** The
-  poller claims passive messages before it spawns, so `compare_trigger_fires` lists such a message as a
-  fire with no session until [the burst's one session](/sessions/triggers/#what-happens-to-events-during-a-burst)
-  takes it. A message `skip_if_pending_session` dropped keeps a claim with no session for good. A push
-  that spawns nothing gives its claim back instead, so the poller still gets its turn.
+- **An event Slack will not answer for holds up the feed's poll.** The feed's cursor waits until the
+  event is settled or is 24 hours old, and the poll brings it again each time: every minute, or every
+  15 while the webhook subscription is `verified`. New messages still arrive by webhook meanwhile, and
+  a claim stops any of them firing twice. Without a webhook, they wait behind it. A cause that does
+  not clear by itself, such as a revoked token, logs an ERROR each time.
+- **The poller is not a second net.** If the MCP server never publishes a message at all, no other
+  path finds it. The feed's own poll covers a lost webhook, not a hole in the server's event log.
+- **One gap at the switch.** A reply posted before the feed's cursor, in a thread that had scrolled out
+  of the channel's last 50 top-level messages and whose turn in the
+  [re-check rotation](/sessions/triggers/#re-checking-more-threads-than-one-poll-can-afford) had not
+  come by the poller's last pass, is not fired.
+- **Each candidate costs two Slack reads or more.** One reads the message back, and one or more look
+  for Zimmer in the thread or the channel's last 6 hours. The payload filter, the mention check and
+  the claim check run first and cost nothing.
+- **A burst split across both paths can start two sessions.** This can only happen while a condition is
+  moving from the poller to its feed. Each message still fires once. The Slack webhook has the same
+  edge.
+- **A passive message held during a burst has a claim with no session until the burst ends.**
+  `compare_trigger_fires` lists such a message as a fire with no session until
+  [the burst's one session](/sessions/triggers/#what-happens-to-events-during-a-burst) takes it. A
+  message `skip_if_pending_session` dropped keeps a claim with no session for good.
 
 ### Zimmer's own events are dropped during a burst
 
@@ -6909,7 +6911,9 @@ from "thanks, that worked": both continue a conversation Zimmer is in, so both s
 Whether the session then *says* anything is decided entirely by its prompt template, and a template
 that isn't written for silence turns passive listening into a session per message.
 
-Three bounds worth knowing:
+These bounds apply to a condition the poller polls. One
+[fed by MCP events](/sessions/triggers/#passive-listening-from-pushed-events) has none of them, because
+it asks Slack about each message instead:
 
 - **Channel engagement is detected from what the poll already fetched** — Zimmer's own *top-level*
   posts among the last `RECENT_HISTORY_LIMIT` (50) messages, remembered per channel in
@@ -7041,19 +7045,33 @@ what is built, and against which revision, is recorded on the
 
 ### GitHub is polled, and inbound webhooks need a Cloudflare Access policy
 
-GitHub PR status and comments are polled every 30 seconds per open PR. A 30-second latency floor and
-a steady API burn. The `github_label` and `github_issue` trigger conditions are polled too, once a
-minute, against GitHub's search API.
+By default, GitHub PR status and comments are polled every 30 seconds per open PR: a 30-second latency
+floor and a steady API burn. The `github_label` and `github_issue` trigger conditions are polled too,
+once a minute, against GitHub's search API.
 
-Both GitHub trigger condition types can also fire from a GitHub webhook, `POST /webhooks/github` —
-see [GitHub webhook delivery](/sessions/triggers/#github-webhook-delivery). Like Slack's, it is off
-by default, needs the same public ingress, and runs beside the poller rather than replacing it. What
-it does not cover yet:
+Both GitHub trigger condition types can also fire from a GitHub webhook, `POST /webhooks/github`; see
+[GitHub webhook delivery](/sessions/triggers/#github-webhook-delivery). It is off by default and needs
+the same public ingress as Slack's. With it on, the poller drops to a
+[safety check once a day](/sessions/triggers/#the-daily-safety-check) for every repository whose hook
+delivers. What that leaves:
 
+- **A lost delivery waits up to a day.** GitHub does not redeliver on its own. A new issue or label
+  whose delivery never reached Zimmer (a deploy, an outage, a wrong secret) fires at the next daily
+  check. Redelivering it by hand from the hook's *Recent Deliveries* page fires it at once.
+- **A lost removal swallows the next add for up to a day or so.** If the `unlabeled` delivery is lost
+  and the label goes back on before the poller has noticed, the re-add fires nothing.
+- **A hook that sends the wrong events looks healthy.** Any verified delivery marks the repository as
+  covered, so a hook without **Issues** or **Pull requests** leaves that repository's triggers on the
+  daily check alone. `/supervisor/webhook_deliveries` shows which events arrive.
+- **A hook that stops working is trusted for 30 days.** Coverage is a delivery in the last 30 days,
+  because a quiet repository is not a broken one. Until then its events wait for the daily check. The
+  other side of the same rule: a repository with no delivery for 30 days is searched every interval
+  until the next one.
 - **The per-PR status and comment polling, unless `GITHUB_PR_INGEST_MODE` is on.** Those pollers
   fire no triggers, so `GITHUB_TRIGGER_INGEST_MODE` does not reach them. Their own mode does: see
   [Driven by GitHub's webhook](/operate/background-jobs/#driven-by-githubs-webhook-instead-of-the-clock).
-  Even with it on, a covered session is still polled every 10 minutes as a fallback. A PR from a fork
+  Even with it on, a covered session is still polled every 10 minutes as a fallback; the daily
+  safety check is for triggers only. A PR from a fork
   gets no `check_suite` / `check_run` signal, because GitHub does not name fork PRs on those
   deliveries, so its CI changes wait for the fallback. A conflict caused by a push to a branch other
   than the default (a stacked PR's base) also waits for the fallback. The signature covers the body
@@ -7069,38 +7087,30 @@ it does not cover yet:
 - **A switch back to `poll` while a delivery is queued.** The job checks the mode when it runs and
   fires nothing on `poll`, but a delivery that fired just before the switch has a claim the poller no
   longer reads, and the poller can fire that event a second time.
-- **A re-added label inside the grace window is one event, not two.** A `github_label` claim is
-  released when the poller drops its seen-set key, which takes the removal grace — three consecutive
-  misses, about three minutes, at the one-minute default, and two misses (one poll interval) at a
-  slower [poll interval](/sessions/triggers/#the-poll-interval). The webhook knows the label came off the instant it did, because
-  GitHub sends an `unlabeled` delivery, but it does not act on one: the seen-set belongs to the
-  poller, and a webhook that edited it would be two writers on one piece of state. So a label taken
-  off and put back inside that window fires once, from either path. This is the poller's behaviour
-  exactly, which is the point — the webhook is latency, not different semantics.
+- **On `poll`, a re-added label inside the grace window is one event, not two.** A `github_label` key
+  is dropped after the removal grace: three consecutive misses, about three minutes, at the one-minute
+  default, and two misses (one poll interval) at a slower
+  [poll interval](/sessions/triggers/#the-poll-interval). A label taken off and put back inside that
+  window fires once. With the webhook on, the `unlabeled` delivery
+  [re-arms the label at once](/sessions/triggers/#removing-a-label-re-arms-it), and the re-add fires.
 - **The retired `webhook_shadow` mode turns the webhook on.** A deployment still carrying it in
   `GITHUB_TRIGGER_INGEST_MODE` or `GITHUB_PR_INGEST_MODE` is read as `webhook_with_poll_fallback`
   and WARNs once per process at boot, rather than falling back to `poll` the way an unrecognised value
   does. That is deliberate: shadow already accepted deliveries, and `poll` would stop ingesting them
   without a word. Set the mode to `webhook_with_poll_fallback` to silence the WARN.
-- **A slower poll interval is slower for everything the poller still owns.** Raising
-  `GITHUB_TRIGGER_POLL_INTERVAL_MINUTES` delays every event the webhook did not deliver by up to the
-  interval, and the removal grace and degradation pages can only act once per sweep, so at 15 minutes a
-  removed label takes 15 minutes to register and a stuck search index pages after 15, not 5. The
-  windows are floored at two sweeps on purpose (one sweep is the blip they exist to ignore), so they
-  are as short as a slow cadence allows, not as short as they are at one minute. Raise the interval
-  only after the webhook is primary.
-- **The webhook cannot see a label that arrives some other way.** `issues.transferred`, a label
-  applied while the item was closed and still there when it reopens outside the delivered events, and
-  anything GitHub does not send a webhook for at all, reach a condition only at the next poll.
-- **A label event can take up to 30 minutes to become re-firable when the poller never saw it.** The
-  ordinary release is the poller dropping its seen-set key, but a label added and removed inside the
-  up-to-60-second gap before the next tick — the merge gate's own shape, where the gate declines and
-  takes the label straight back off — never puts a key in the seen-set for the poller to drop, and
-  neither does an item that closes in the same gap. The poller sweeps those claims separately, but
-  only once they are older than `INDEX_LAG_GRACE` (30 minutes), because a younger one may be waiting
-  on GitHub's search index and releasing it early would spawn a second session for an event the
-  webhook already handled. So re-adding such a label inside that half hour fires nothing. It is a
-  delay, not a loss: the sweep runs on every tick, and the next add after it fires normally.
+- **A slower poll interval is slower for everything still on it.** Raising
+  `GITHUB_TRIGGER_POLL_INTERVAL_MINUTES` delays every event in a repository without a working hook by up
+  to the interval, and the removal grace and degradation pages can only act once per sweep, so at 15
+  minutes a removed label takes 15 minutes to register and a stuck search index pages after 15, not 5.
+  The windows are floored at two sweeps on purpose (one sweep is the blip they exist to ignore), so
+  they are as short as a slow cadence allows, not as short as they are at one minute.
+- **The webhook cannot see a change that arrives some other way.** A transferred issue, an issue whose
+  excluded label is taken off later, and anything GitHub does not send a webhook for at all, reach a
+  condition only at the next daily check.
+- **On `poll`, a claim the poller never recorded a key for is released late.** Such a claim is left over
+  from a time the webhook was on. The poller releases it once it is older than `INDEX_LAG_GRACE` (30
+  minutes), because a younger one may be waiting on GitHub's search index. With the webhook on, the
+  `unlabeled` or `closed` delivery releases it, and the daily check does if that was lost.
 - **The `/health` claim counts for label conditions are a snapshot, not a day's history.** The
   *Webhook Ingest* panel counts `trigger_event_claims` rows created in the last 24 hours, and a
   label claim is deleted when its event ends — for a `ready to merge` PR, minutes later. So a label
@@ -7131,9 +7141,8 @@ What the webhook does not cover yet:
   Slack API calls the poller makes. The mode with no poller behind it arrives with the change that
   deletes `SlackTriggerPollerJob` and its watermarks, which is the decision recorded on
   [#141](https://github.com/tadasant/zimmer/issues/141).
-- **Passive listening stays on the poller in every mode.** Whether a reply continues a conversation
-  Zimmer is part of depends on `participating_threads` and `bot_activity_timestamps`, which only the
-  poller learns.
+- **Passive listening is not served by it.** Its push path is an `mcp_event` condition: see
+  [Passive listening from pushed events](/sessions/triggers/#passive-listening-from-pushed-events).
 - **A burst the webhook coalesces reaches the session in pieces.** The first message spawns the
   session; the rest arrive as queued messages, which the session reads after its first turn rather
   than in its first prompt.

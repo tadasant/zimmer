@@ -17,11 +17,12 @@ module GithubTriggerSearch
 
   # A github_label condition's search: every OPEN item in its repos carrying one of its
   # labels. No time bound — the seen-set is state, and every tick re-derives the whole set.
-  def label_query(condition)
+  # +repos+ narrows the search to some of the condition's repos.
+  def label_query(condition, repos: condition.github_repos)
     [
       "is:open",
       condition.github_pull_requests? ? "is:pr" : "is:issue",
-      GithubSearchService.repo_group(condition.github_repos),
+      GithubSearchService.repo_group(repos),
       GithubSearchService.label_group(condition.github_labels)
     ].join(" ")
   end
@@ -36,12 +37,12 @@ module GithubTriggerSearch
   # forward either. An issue held back this way is simply never an event.
   #
   # The consequence worth knowing is that the label has to be there when GitHub indexes
-  # the issue, which in practice means at creation (`gh issue create --label …`). The
-  # poller ticks every minute, so a label added a minute later can lose the race.
-  def issue_query(condition, window_start = nil)
+  # the issue, which in practice means at creation (`gh issue create --label …`). A label added
+  # after that can lose the race with the webhook or the next sweep.
+  def issue_query(condition, window_start = nil, repos: condition.github_repos)
     [
       "is:issue",
-      GithubSearchService.repo_group(condition.github_repos),
+      GithubSearchService.repo_group(repos),
       ("created:>=#{window_start}" if window_start.present?),
       GithubSearchService.exclude_label_terms(condition.github_exclude_labels)
     ].reject(&:blank?).join(" ")

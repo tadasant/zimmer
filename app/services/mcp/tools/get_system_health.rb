@@ -242,14 +242,15 @@ module Mcp
         ]
       end
 
-      # Slack passive listening's push path (McpEvents::SlackPassive) against the poller. Silent
-      # while no trigger has a feed.
+      # Slack passive listening's event path (McpEvents::SlackPassive) against the poller, and how
+      # many of its conditions the poller has stopped polling. Silent while no trigger has a feed.
       def slack_passive_line(reading)
         return [] if reading.nil?
 
         window = "#{(Webhooks::IngestSummary::WINDOW / 1.hour).to_i}h"
         [ "  - Slack passive listening, last #{window}: #{reading[:push_claims_in_window]} message(s) fired from pushed " \
-          "events, #{reading[:poller_claims_in_window]} by the poller" ]
+          "events, #{reading[:poller_claims_in_window]} by the poller; #{reading[:unpolled_conditions]} of " \
+          "#{reading[:conditions]} condition(s) fed by MCP events and not polled" ]
       end
 
       # Copies of old transcripts in object storage. Silent while it is off.

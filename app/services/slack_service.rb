@@ -440,6 +440,26 @@ class SlackService
       end
     end
 
+    # Whether +user_id+ wrote the thread's parent or a reply to it before one of its messages.
+    # Reads pages oldest first and stops at the first match.
+    # @param before [String] the ts to stop at, itself left out
+    def posted_in_thread?(channel_id, thread_ts, user_id, before:)
+      any_message?(:conversations_replies, channel: channel_id, ts: thread_ts, latest: before) do |message|
+        message.user == user_id && message.ts.to_r < before.to_r
+      end
+    end
+
+    # Whether +user_id+ posted at the top level of a channel between two moments. A thread reply,
+    # one broadcast to the channel included, is not a top-level post.
+    # @param after [String] the earliest ts that counts
+    # @param before [String] the ts to stop at, itself left out
+    def posted_top_level?(channel_id, user_id, after:, before:)
+      any_message?(:conversations_history, channel: channel_id, oldest: after, latest: before) do |message|
+        message.user == user_id && message.ts.to_r < before.to_r &&
+          (message.thread_ts.blank? || message.thread_ts == message.ts)
+      end
+    end
+
     # Get a permalink to a message
     # @param channel_id [String] the channel ID
     # @param message_ts [String] the message timestamp
@@ -479,6 +499,20 @@ class SlackService
     end
 
     private
+
+    # Whether any message of a paged Slack read matches the block, reading no page past the match.
+    def any_message?(method, **params, &matches)
+      with_error_handling do
+        cursor = nil
+        loop do
+          response = client.public_send(method, **params, limit: 200, cursor: cursor)
+          break true if (response.messages || []).any?(&matches)
+
+          cursor = response.response_metadata&.next_cursor.presence
+          break false if cursor.nil?
+        end
+      end
+    end
 
     def slack_bot_token
       setting(TOKEN_VARIABLE)

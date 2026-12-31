@@ -14,9 +14,8 @@ module Webhooks
   # only for the conditions it serves (Source#served_conditions). So a `poll` claim on one of those
   # is an event the poller reached before the webhook did — a delivery the provider dropped, or one
   # that arrived after the next poll. Claims on conditions the webhook never serves, such as Slack's
-  # passive listening, are not counted: the poller claims every one of them by design. While
-  # `webhook_with_poll_fallback` is on, the count staying at zero is the evidence that the poller
-  # can go.
+  # passive listening, are not counted: no delivery could have come first. While
+  # `webhook_with_poll_fallback` is on, the count staying at zero says the webhook misses nothing.
   #
   # A claim is one event for one condition, not one session: a coalesced burst is a claim per
   # message, and a message two conditions match is two claims.
@@ -49,9 +48,9 @@ module Webhooks
     # deployment without the push path shows nothing.
     #
     # A claim is one message for one passive condition, folded or fired. `poller` is every claim the
-    # poller took on a passive condition, `poll` or `poll_record`: a message the push did not reach
-    # first, because it was left to the poller (no participation or engagement on record yet) or
-    # arrived after the poller's pass. It never moves the report's status.
+    # poller took on a passive condition, `poll` or `poll_record`: a message it fired while it still
+    # polled the condition. `unpolled_conditions` counts the ones it does not poll, because the
+    # feed covers them (TriggerCondition#fed_by_mcp_event?). None of it moves the report's status.
     def slack_passive_reading
       feeds = TriggerCondition.mcp_event.joins(:trigger).where(triggers: { status: "enabled" })
         .where("trigger_conditions.configuration->>'serves' = ?", McpEvents::SlackPassive::SERVES)
@@ -64,6 +63,8 @@ module Webhooks
 
       {
         feeds: feeds.count,
+        conditions: passive.count,
+        unpolled_conditions: passive.includes(trigger: :trigger_conditions).count(&:fed_by_mcp_event?),
         push_claims_in_window: counts.fetch(McpEvents::SlackPassive::CLAIM_VIA, 0),
         poller_claims_in_window: counts.fetch("poll", 0) + counts.fetch("poll_record", 0)
       }
