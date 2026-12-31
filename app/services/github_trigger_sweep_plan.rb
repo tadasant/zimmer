@@ -19,10 +19,11 @@
 # A full sweep is due sooner than a day when something is waiting for one:
 #
 # - the condition has never had one, or an edit changed what it watches
-#   (TriggerCondition#preserve_github_poll_state), or its trigger was just enabled. The poller has to
-#   baseline a new scope before a delivery from it can fire;
+#   (TriggerCondition#preserve_github_poll_state), or its trigger was just enabled, or it has no
+#   baseline. The poller has to baseline a scope before a delivery from it can fire;
 # - a webhook fire spawned nothing (burst control, a pending session, an error), so the item is
-#   owed a retry: TriggerCondition#owe_github_full_sweep!;
+#   owed a retry, or deliveries for one label came out of order. TriggerCondition#owe_github_full_sweep!
+#   asks, and it stays owed until a sweep that started GithubTriggerPollerJob::INDEX_LAG_GRACE later;
 # - the last sweep left something unfinished: a search that failed, an item that did not fire, or a
 #   seen label key waiting for its confirming miss. The poller records a full sweep only when it
 #   settled everything it found.
@@ -41,7 +42,7 @@ class GithubTriggerSweepPlan
   end
 
   def full_sweep_due?(condition)
-    return true unless webhook_enabled?
+    return true unless webhook_accepting?
     return true if waiting_for_full_sweep?(condition)
 
     condition.github_last_full_sweep_at <= @now - SAFETY_CHECK_INTERVAL
@@ -49,32 +50,40 @@ class GithubTriggerSweepPlan
 
   # The condition's repositories that no webhook delivery has been seen from.
   def uncovered_repos(condition)
-    return condition.github_repos unless webhook_enabled?
+    return condition.github_repos unless webhook_accepting?
 
     condition.github_repos.reject { |repo| covered.include?(repo.to_s.downcase) }
   end
 
   # Whether a condition whose webhook delivers has gone so long without a settled full sweep that
-  # something is stopping them. +slack+ is how late a sweep may run before that is worth saying.
+  # something is stopping them: the daily one, or one it was owed. +slack+ is how late a sweep may run
+  # before that is worth saying.
   def overdue?(condition, slack:)
     last = condition.github_last_full_sweep_at
-    last.nil? || last < @now - SAFETY_CHECK_INTERVAL - slack
+    return true if last.nil? || last < @now - SAFETY_CHECK_INTERVAL - slack
+
+    owed_since = condition.github_full_sweep_owed_since
+    owed_since.present? && owed_since < @now - GithubTriggerPollerJob::INDEX_LAG_GRACE - slack
   end
 
-  def webhook_enabled?
-    return @webhook_enabled if defined?(@webhook_enabled)
+  # Whether deliveries are being let in at all. Switched on without a signing secret, the endpoint
+  # refuses every one, so nothing is covered whatever it delivered before.
+  def webhook_accepting?
+    return @webhook_accepting if defined?(@webhook_accepting)
 
-    @webhook_enabled = Webhooks::Source.github.webhook_enabled?
+    @webhook_accepting = Webhooks::Source.github.accepting?
   end
 
   private
 
   def waiting_for_full_sweep?(condition)
-    last = condition.github_last_full_sweep_at
-    return true if last.nil?
+    condition.github_last_full_sweep_at.nil? || condition.github_full_sweep_owed? || unbaselined?(condition)
+  end
 
-    owed = condition.github_full_sweep_owed_at
-    owed.present? && owed >= last
+  def unbaselined?(condition)
+    return condition.github_last_issue_at.blank? if condition.condition_type == "github_issue"
+
+    !condition.github_baselined? || condition.github_baseline_retargeted?
   end
 
   def covered

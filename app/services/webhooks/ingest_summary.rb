@@ -33,12 +33,13 @@ module Webhooks
 
     def report
       readings = Source.all.to_h { |source| [ source, source_reading(source) ] }
+      passive = slack_passive_reading
 
       {
         window_seconds: WINDOW.to_i,
         sources: readings.values,
-        slack_passive: slack_passive_reading,
-        status: status(readings)
+        slack_passive: passive,
+        status: status(readings, passive)
       }
     end
 
@@ -50,7 +51,9 @@ module Webhooks
     # A claim is one message for one passive condition, folded or fired. `poller` is every claim the
     # poller took on a passive condition, `poll` or `poll_record`: a message it fired while it still
     # polled the condition. `unpolled_conditions` counts the ones it does not poll, because the
-    # feed covers them (TriggerCondition#fed_by_mcp_event?). None of it moves the report's status.
+    # feed covers them (TriggerCondition#fed_by_mcp_event?). `broken_feeds` says what is wrong with
+    # each feed in trouble (TriggerCondition#mcp_event_feed_trouble), and is the one part that moves
+    # the report's status: the poller does not listen for a feed that has stopped.
     def slack_passive_reading
       feeds = TriggerCondition.mcp_event.joins(:trigger).where(triggers: { status: "enabled" })
         .where("trigger_conditions.configuration->>'serves' = ?", McpEvents::SlackPassive::SERVES)
@@ -66,7 +69,11 @@ module Webhooks
         conditions: passive.count,
         unpolled_conditions: passive.includes(trigger: :trigger_conditions).count(&:fed_by_mcp_event?),
         push_claims_in_window: counts.fetch(McpEvents::SlackPassive::CLAIM_VIA, 0),
-        poller_claims_in_window: counts.fetch("poll", 0) + counts.fetch("poll_record", 0)
+        poller_claims_in_window: counts.fetch("poll", 0) + counts.fetch("poll_record", 0),
+        broken_feeds: feeds.order(:id).filter_map do |feed|
+          trouble = feed.mcp_event_feed_trouble(now: @now)
+          { condition_id: feed.id, trigger_id: feed.trigger_id, trouble: trouble } if trouble
+        end
       }
     end
 
@@ -104,13 +111,15 @@ module Webhooks
 
     # Warning for a switched-on source that cannot verify anything, one that has received nothing,
     # and one the poller has had to back up. Healthy otherwise, including a source that polls: that
-    # is the default and changes nothing.
-    def status(readings)
+    # is the default and changes nothing. A broken Slack passive feed warns whatever the sources do.
+    def status(readings, passive)
       enabled = readings.select { |_source, reading| reading[:webhook_enabled] }
-      return healthy("Every source polls; no webhook is switched on") if enabled.empty?
-
       warnings = enabled.filter_map { |source, reading| warning_message(source, reading) }
+      warnings += (passive || {}).fetch(:broken_feeds, []).map do |feed|
+        "Slack passive listening is not working for trigger #{feed[:trigger_id]}: #{feed[:trouble]} (feed condition #{feed[:condition_id]})"
+      end
       return HealthMonitorService::HealthStatus.new(status: :warning, message: warnings.join("; ")) if warnings.any?
+      return healthy("Every source polls; no webhook is switched on") if enabled.empty?
 
       healthy(enabled.values.map { |reading| healthy_message(reading) }.join("; "))
     end

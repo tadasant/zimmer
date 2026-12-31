@@ -22,9 +22,11 @@ module McpEvents
   # subtype and the bot flags are Slack's own answer to Zimmer's bot token (SlackService.get_message).
   #
   # Nothing is lost: an event this could not settle (Slack would not answer, the fire raised, a
-  # re-used session was busy) comes back as :held, which keeps the feed's cursor where it is, so
-  # McpEventTriggerPollerJob brings the event again. An event stops being retried once its message is
-  # older than SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON, as in the poller.
+  # re-used session was busy) comes back as :held, or as :unavailable when Slack itself is down or
+  # throttling. Either keeps the feed's cursor where it is, so McpEventTriggerPollerJob brings the
+  # event again. After :held the poll goes on with the rest of the page, so one bad message does not
+  # hold up the ones behind it. An event stops being retried once its message is older than
+  # SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON, as in the poller.
   #
   # Nothing fires twice: the fire goes through SlackTriggerFiring#deliver_slack_message, which claims
   # the message in TriggerEventClaim under `slack:<channel>:<ts>` for the passive condition, in the
@@ -52,8 +54,14 @@ module McpEvents
     # What #serve returns for an event the feed's poll has to bring again.
     UNSETTLED = %i[unreadable failed not_taken].freeze
 
+    # Decisions Slack was asked for and that leave no claim behind. Remembered for as long as an event
+    # is retried, so a page the poll reads again and again behind a held event costs Slack nothing.
+    REMEMBERED = %i[not_candidate not_in_conversation].freeze
+
     def self.serve(feed, occurrences, log_tag:)
       outcomes = Array(occurrences).map { |occurrence| new(feed, log_tag: log_tag).serve(occurrence) }
+      return :unavailable if outcomes.include?(:unavailable)
+
       outcomes.intersect?(UNSETTLED) ? :held : OUTCOME
     end
 
@@ -66,11 +74,18 @@ module McpEvents
     # as a symbol, for .serve and the log line.
     def serve(occurrence)
       outcome = decide(occurrence)
-      Rails.logger.info "[#{@log_tag}] Slack passive feed #{@feed.id}: event #{occurrence.event_id} #{outcome}"
+      Rails.cache.write(memory_key(occurrence), outcome.to_s, expires_in: SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON) if REMEMBERED.include?(outcome)
+      # :too_old gives up on a message nobody decided on, so it is a loss.
+      Rails.logger.public_send outcome == :too_old ? :warn : :info,
+        "[#{@log_tag}] Slack passive feed #{@feed.id}: event #{occurrence.event_id} #{outcome}"
       outcome
     end
 
     private
+
+    def memory_key(occurrence)
+      "mcp_events/slack_passive/#{@feed.id}/#{occurrence.event_id}"
+    end
 
     def slack_log_tag
       "[#{@log_tag}]"
@@ -88,7 +103,6 @@ module McpEvents
       return :not_a_channel if channel_id.start_with?("D") || data["is_dm"] == true || %w[im mpim].include?(data["channel_type"])
       # The mention listener's. Slack's own text is checked again below; this only saves the read.
       return :mention if data["mentions_bot"] == true
-      return :too_old if older_than?(ts, SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON)
 
       trigger = Trigger.find_by(id: @feed.trigger_id)
       return :trigger_disabled unless trigger&.status == "enabled"
@@ -101,6 +115,8 @@ module McpEvents
       # what it brings has a claim already and costs Slack nothing.
       conditions = conditions.reject { |condition| claimed?(condition, channel_id, ts) }
       return :already_claimed if conditions.empty?
+      return :already_decided if Rails.cache.exist?(memory_key(occurrence))
+      return :too_old if older_than?(ts, SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON)
 
       message = read_message(channel_id, ts, thread_ts)
       return :gone if message.nil?
@@ -116,7 +132,7 @@ module McpEvents
       (outcomes & UNSETTLED).first || outcomes.first
     rescue SlackService::SlackError => e
       note_unreadable(occurrence, e)
-      :unreadable
+      e.is_a?(SlackService::TransientError) ? :unavailable : :unreadable
     end
 
     # Whether +condition+ listens to messages of this kind in this channel. Reads the pointer only.

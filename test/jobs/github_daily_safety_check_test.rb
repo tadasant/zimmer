@@ -6,7 +6,7 @@ require "mocha/minitest"
 # The GitHub poller with the webhook switched on: a repository whose webhook delivers is searched once
 # a day, one without a webhook every interval, and nothing is lost or fired twice between the two.
 # Whole sweeps through GithubTriggerPollerJob#perform, against a stand-in for GitHub's search that
-# answers for the repositories each query names.
+# answers for the repositories and the window each query names.
 class GithubDailySafetyCheckTest < ActiveJob::TestCase
   include GithubWebhookTestHelpers
 
@@ -50,7 +50,10 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     travel(after)
     answer = lambda do |query, **_opts|
       @queries << query
-      @github.select { |item| query.include?("repo:#{item['repository_url'].split('/').last(2).join('/')}") }
+      since = query[/created:>=(\S+)/, 1].to_s
+      @github.select do |item|
+        query.include?("repo:#{item['repository_url'].split('/').last(2).join('/')}") && item["created_at"].to_s >= since
+      end
     end
     before = [ Session.count, @queries.size ]
     GithubSearchService.stub(:search_issues, answer) { GithubTriggerPollerJob.perform_now }
@@ -193,7 +196,7 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     Trigger.any_instance.unstub(:create_session!)
 
     assert_equal 1, sweep
-    sweep
+    3.times { assert_equal 0, sweep }
     assert_empty @searched
   end
 
@@ -219,7 +222,7 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     travel(GithubTriggerPollerJob::INDEX_LAG_GRACE + 1.minute)
     5.times { assert_equal 0, sweep }
 
-    assert_equal [ "#{REPO}#30:#{LABEL}" ], @condition.reload.github_seen_items
+    assert_equal [ "#{REPO}#30:#{LABEL}", "#{REPO}#31:#{LABEL}" ], @condition.reload.github_seen_items
     assert_empty @condition.github_seen_missing_counts
     assert_equal 0, deliver_labelled(kept)
     assert_equal 0, deliver_labelled(github_pull_request(number: 31, labels: [ LABEL ])), "its claim must survive"
@@ -273,5 +276,162 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     sweep
     sweep
     assert_empty @searched
+  end
+
+  # --- what the webhook fired stays fired -------------------------------------------------------
+
+  test "one stale daily search does not make the next one fire a delivered label again" do
+    watch_labels
+    sweep
+    assert_equal 1, deliver_labelled(labelled(60))
+    kept = @github.dup
+    @github.clear
+    assert_equal 0, sweep(after: 1.day)
+    @github.concat(kept)
+
+    assert_equal 0, sweep
+    assert_equal 0, sweep(after: 1.day)
+  end
+
+  test "a label whose sweep comes before GitHub has indexed it is not dropped and fired again" do
+    watch_labels
+    travel 1.day
+    pull_request = github_pull_request(number: 61, labels: [ LABEL ])
+    assert_equal 1, deliver_labelled(pull_request)
+    2.times { assert_equal 0, sweep }
+    @github << searched_pull_request(pull_request)
+
+    assert_equal 0, sweep
+    assert_equal 0, sweep(after: 1.day)
+  end
+
+  test "switching back to poll fires nothing the webhook already fired" do
+    watch_labels
+    sweep
+    assert_equal 1, deliver_labelled(labelled(62))
+    ENV["GITHUB_TRIGGER_INGEST_MODE"] = "poll"
+
+    assert_equal 0, sweep
+  end
+
+  test "switching back to poll fires no issue the webhook already fired" do
+    watch_issues
+    sweep
+    assert_equal 1, deliver_issue(opened(63))
+    travel 2.hours
+    assert_equal 1, deliver_issue(opened(64))
+    ENV["GITHUB_TRIGGER_INGEST_MODE"] = "poll"
+
+    2.times { assert_equal 0, sweep }
+  end
+
+  test "an issue GitHub has not indexed keeps its key through a sweep that fires another" do
+    watch_issues
+    travel 1.day
+    late = github_issue(number: 65, created_at: Time.current.utc.iso8601)
+    assert_equal 1, deliver_issue(late)
+    opened(66)
+    assert_equal 1, sweep
+    @github << searched_issue(late)
+    ENV["GITHUB_TRIGGER_INGEST_MODE"] = "poll"
+
+    assert_equal 0, sweep
+  end
+
+  test "a label the webhook fires while a sweep is running is still recorded after it" do
+    watch_labels
+    travel 1.day
+    pull_request = github_pull_request(number: 67, labels: [ LABEL ])
+    GithubSearchService.stub(:search_issues, ->(*, **) { deliver_labelled(pull_request); [] }) { GithubTriggerPollerJob.perform_now }
+
+    assert_equal [ "#{REPO}#67:#{LABEL}" ], @condition.reload.github_seen_items
+    assert_not_nil @condition.last_triggered_at
+  end
+
+  # --- deliveries out of order ------------------------------------------------------------------
+
+  test "a re-add delivered before its own removal fires at the next intervals, once" do
+    watch_labels
+    sweep
+    pull_request = labelled(70)
+    assert_equal 1, deliver_labelled(pull_request)
+    travel 1.hour
+    removed_at = Time.current.utc.iso8601(6)
+    assert_equal 0, deliver_labelled(pull_request)
+    deliver_labelled(pull_request.merge("updated_at" => removed_at), event: "pull_request.unlabeled")
+
+    assert_equal 1, 6.times.sum { sweep }
+    sweep
+    assert_empty @searched
+  end
+
+  test "a reopen delivered before its own close fires at the next intervals, once" do
+    watch_labels
+    sweep
+    pull_request = labelled(71)
+    assert_equal 1, deliver_labelled(pull_request)
+    travel 1.hour
+    closed_at = Time.current.utc.iso8601(6)
+    assert_equal 0, deliver_labelled(pull_request, event: "pull_request.reopened", label: nil)
+    deliver_labelled(pull_request.merge("state" => "closed", "updated_at" => closed_at), event: "pull_request.closed", label: nil)
+
+    assert_equal 1, 6.times.sum { sweep }
+  end
+
+  test "a removal processed after the late fire it undid re-arms the label within the hour" do
+    watch_labels
+    sweep
+    pull_request = github_pull_request(number: 72, labels: [ LABEL ])
+    removed_at = 1.minute.ago.utc.iso8601(6)
+    assert_equal 1, deliver_labelled(pull_request)
+    deliver_labelled(pull_request.merge("updated_at" => removed_at), event: "pull_request.unlabeled")
+    6.times { sweep }
+
+    assert_empty @condition.reload.github_seen_items
+    assert_equal 1, deliver_labelled(pull_request)
+  end
+
+  test "an owed event GitHub's search does not show yet is still looked for" do
+    watch_labels
+    sweep
+    Trigger.any_instance.stubs(:create_session!).returns(nil)
+    pull_request = github_pull_request(number: 73, labels: [ LABEL ])
+    assert_equal 0, deliver_labelled(pull_request)
+    Trigger.any_instance.unstub(:create_session!)
+    assert_equal 0, sweep
+    @github << searched_pull_request(pull_request)
+
+    assert_equal 1, sweep
+  end
+
+  # --- scope ------------------------------------------------------------------------------------
+
+  test "a seen key in a repository no longer watched is dropped" do
+    watch_labels(repos: BOTH)
+    labelled(80, repo: AIR)
+    assert_equal 1, sweep
+    @condition.reload.update!(configuration: @condition.configuration.merge("repos" => [ REPO ]))
+    @github.clear
+    4.times { sweep }
+
+    assert_empty @condition.reload.github_seen_items
+    assert_equal 0, TriggerEventClaim.count
+  end
+
+  test "with no signing secret nothing is covered" do
+    watch_labels
+    sweep
+    Webhooks::Source.any_instance.stubs(:signing_secret).returns(nil)
+
+    2.times { sweep; assert_equal 1, @searched.size }
+  end
+
+  test "a lost baseline is taken again at the next interval" do
+    watch_labels
+    sweep
+    @condition.reload.update_columns(configuration: @condition.configuration.except("seen_items"))
+    sweep
+
+    assert @condition.reload.github_baselined?
   end
 end

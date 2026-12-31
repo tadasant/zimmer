@@ -213,11 +213,21 @@ class Webhooks::IngestSummaryTest < ActiveSupport::TestCase
     claim("2.0", via: "poll", at: @now - 1.hour, condition: passive)
     claim("3.0", via: "poll", at: @now - 2.days, condition: passive)
 
-    assert_equal({ feeds: 1, conditions: 1, unpolled_conditions: 0, push_claims_in_window: 1, poller_claims_in_window: 1 },
+    assert_equal({ feeds: 1, conditions: 1, unpolled_conditions: 0, push_claims_in_window: 1, poller_claims_in_window: 1,
+                   broken_feeds: [] },
                  Webhooks::IngestSummary.report(now: @now)[:slack_passive], "a feed with no cursor covers nothing yet")
 
-    feed.update_columns(configuration: feed.configuration.merge("cursor" => "c:1"))
-    assert_equal 1, Webhooks::IngestSummary.report(now: @now)[:slack_passive][:unpolled_conditions]
+    feed.update_columns(configuration: feed.configuration.merge("cursor" => "c:1"), last_polled_at: @now - 44.minutes)
+    report = Webhooks::IngestSummary.report(now: @now)
+    assert_equal 1, report[:slack_passive][:unpolled_conditions]
+    assert_empty report[:slack_passive][:broken_feeds]
+    assert_predicate report[:status], :healthy?
+
+    feed.update_columns(last_polled_at: @now - 46.minutes)
+    report = Webhooks::IngestSummary.report(now: @now)
+    assert_equal [ feed.id ], report[:slack_passive][:broken_feeds].pluck(:condition_id)
+    assert_predicate report[:status], :warning?, "with every webhook source switched off"
+    assert_match "Slack passive listening is not working for trigger #{feed.trigger_id}: it was last polled at", report[:status].message
   ensure
     saved.nil? ? ENV.delete(McpEvents::SlackMessage::SERVERS_ENV) : ENV[McpEvents::SlackMessage::SERVERS_ENV] = saved
   end

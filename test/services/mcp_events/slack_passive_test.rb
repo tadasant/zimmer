@@ -413,6 +413,8 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
   test "an event is held while Slack will not say whether Zimmer is in the conversation" do
     occurrence = reply
     SlackService.stubs(:posted_in_thread?).raises(SlackService::TransientError, "ratelimited")
+    assert_equal :unavailable, push(occurrence)
+    SlackService.stubs(:posted_in_thread?).raises(SlackService::ApiError, "not_in_channel")
     assert_equal :held, push(occurrence)
 
     in_thread
@@ -435,6 +437,20 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     SlackService.expects(:get_message).never
 
     assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+  end
+
+  test "a message Slack has ruled out is not asked about again" do
+    cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    in_thread(false)
+    occurrence = reply
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+
+    SlackService.expects(:get_message).never
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+    assert_empty spawned
+  ensure
+    Rails.cache = cache
   end
 
   # ── ordinary mcp_event conditions ──────────────────────────────────────────

@@ -20,6 +20,9 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
   class Workspace
     attr_reader :reads
     attr_accessor :down
+    # A ts whose own lookup Slack refuses, and a thread it refuses to read, with an error that is not
+    # an outage.
+    attr_accessor :refused_message, :refused_thread
 
     def initialize
       @messages = []
@@ -31,10 +34,12 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
     end
 
     def conversations_history(channel:, oldest: nil, latest: nil, limit: 100, inclusive: false, cursor: nil)
+      refuse("missing_scope") if oldest && oldest == latest && oldest == refused_message
       page(within(top_level, oldest, latest).reverse.first(limit))
     end
 
     def conversations_replies(channel:, ts:, oldest: nil, latest: nil, limit: 100, inclusive: false, cursor: nil)
+      refuse("not_in_channel") if ts == refused_thread
       parent, replies = @messages.select { |m| m[:ts] == ts || m[:thread_ts] == ts }.partition { |m| m[:ts] == ts }
       page((parent + within(replies, oldest, latest)).first(limit))
     end
@@ -46,6 +51,8 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
     def within(messages, oldest, latest)
       messages.select { |m| (oldest.nil? || m[:ts] >= oldest) && (latest.nil? || m[:ts] <= latest) }
     end
+
+    def refuse(code) = raise(Slack::Web::Api::Errors::SlackError, code)
 
     def page(messages)
       @reads += 1
@@ -240,6 +247,78 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
     feed_poll
     assert_not_equal cursor, @feed.reload.mcp_event_cursor
     assert_equal %w[before one two], fired
+  end
+
+  test "an event Slack refuses to answer for does not hold up the messages behind it" do
+    hand_over
+    cursor = @feed.reload.mcp_event_cursor
+    say("one")
+    @workspace.refused_message = @server.last_event.dig("data", "ts")
+    say("two", thread: true)
+
+    feed_poll
+    assert_equal %w[before two], fired
+    assert_equal cursor, @feed.reload.mcp_event_cursor
+    held_since = @feed.mcp_event_held_since
+    assert_not_nil held_since
+
+    feed_poll
+    assert_equal held_since, @feed.reload.mcp_event_held_since, "since the first poll it held"
+
+    @workspace.refused_message = nil
+    feed_poll
+    assert_equal %w[before two one].sort, fired.sort
+    assert_nil @feed.reload.mcp_event_held_since
+    assert_not_equal cursor, @feed.mcp_event_cursor
+  end
+
+  test "a pass in which Slack refused one read is not the last one" do
+    say("one", thread: true)
+    add_feed
+    feed_poll
+    @workspace.refused_thread = @parent_ts
+    poll
+    assert polled?(@thread)
+
+    @workspace.refused_thread = nil
+    poll
+    assert_equal %w[before one], fired
+    assert_not polled?(@thread)
+  end
+
+  test "a condition whose feed cannot be read is polled, and the others still are" do
+    say("one", thread: true)
+    say("two")
+    TriggerCondition.any_instance.stubs(:fed_by_mcp_event?).raises(RuntimeError, "catalog unreadable")
+    poll
+
+    assert_equal %w[before one two], fired
+    assert polled?(@thread)
+  end
+
+  test "an event that holds a pushed feed is polled for every minute, and reported after half an hour and every six hours" do
+    hand_over
+    row = McpEventWebhookSubscription.build_for(@feed.reload, base_url: "https://zimmer.test")
+    row.assign_attributes(state: "verified", verified_at: Time.current, subscribed_at: Time.current, refresh_before: 2.days.from_now)
+    row.save!
+    say("one")
+    @workspace.refused_message = @server.last_event.dig("data", "ts")
+    McpEventWebhookJob.perform_now(row.id, @server.last_event.slice("eventId", "name", "timestamp", "data"))
+
+    ErrorReporter.expects(:report_message).never
+    polls = @server.polls.size
+    feed_poll
+    assert_equal polls + 1, @server.polls.size, "the push that could not settle made the poll due"
+    travel(1.minute) { feed_poll }
+    assert_equal polls + 2, @server.polls.size
+    assert_nil @feed.reload.mcp_event_feed_trouble
+
+    ErrorReporter.expects(:report_message).with("Slack passive feed is held on an event it cannot settle", anything).twice
+    travel(31.minutes) { feed_poll }
+    travel(32.minutes) { feed_poll }
+    travel(32.minutes) { assert_match "an event has held it since", @feed.reload.mcp_event_feed_trouble(now: Time.current) }
+    travel(6.hours + 31.minutes) { feed_poll }
+    travel(6.hours + 32.minutes) { feed_poll }
   end
 
   test "a pushed event fires on arrival, and one lost on the way is fired by the feed's own poll" do

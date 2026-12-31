@@ -1259,6 +1259,7 @@ class TriggerConditionTest < ActiveSupport::TestCase
       { feed: { "arguments" => any.merge("thread_ts" => "1.0") } },
       { feed: { "arguments" => any.merge("top_level_only" => true) } },
       { feed: { "arguments" => any.merge("channel_ids" => %w[C2]) } },
+      { feed: { "arguments" => any.merge("keywords" => %w[urgent]) } },
       { feed: { "arguments" => any.merge("channel_ids" => %w[C1]) }, passive: { "channel_id" => nil } },
       { feed: { "payload_filters" => { "user_id" => %w[U2] } } },
       { feed: { "payload_filters" => { "user_id" => %w[U1] } }, passive: { "allowed_user_ids" => nil } },
@@ -1275,6 +1276,24 @@ class TriggerConditionTest < ActiveSupport::TestCase
     passive_condition_with_feed do |condition|
       condition.trigger.update_column(:prompt_template, "Do: {{event.text}}")
       assert_not TriggerCondition.find(condition.id).fed_by_mcp_event?
+    end
+  end
+
+  test "a feed that covers its conditions says what is wrong with it, and one with no cursor covers nothing" do
+    passive_condition_with_feed do |condition|
+      feed = condition.trigger.trigger_conditions.mcp_event.sole
+      trouble = lambda do |last_polled_at: 1.minute.ago, **state|
+        feed.update_columns(last_polled_at: last_polled_at, configuration: feed.configuration.merge(state.stringify_keys))
+        feed.mcp_event_feed_trouble
+      end
+
+      assert_nil trouble.call(failures: 4)
+      assert_match "failed 5 polls in a row", trouble.call(failures: 5)
+      assert_match "last polled", trouble.call(failures: 0, last_polled_at: 46.minutes.ago)
+      assert_match "never been polled", trouble.call(failures: 0, last_polled_at: nil)
+      assert_nil trouble.call(held_since: 29.minutes.ago.iso8601)
+      assert_match "an event has held it since", trouble.call(held_since: 31.minutes.ago.iso8601)
+      assert_nil trouble.call(cursor: nil)
     end
   end
 

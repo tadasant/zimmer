@@ -17,7 +17,7 @@ class GithubTriggerSweepPlanTest < ActiveSupport::TestCase
   end
 
   def swept(at)
-    @condition.record_github_full_sweep!(started_at: at, scope: @condition.github_watch_scope)
+    @condition.record_github_full_sweep!(started_at: at, scope: @condition.github_sweep_scope)
   end
 
   def plan = GithubTriggerSweepPlan.new
@@ -77,7 +77,12 @@ class GithubTriggerSweepPlanTest < ActiveSupport::TestCase
     @condition.owe_github_full_sweep!
     assert_equal 2, repos.size
 
-    swept(1.second.from_now)
+    travel 20.minutes
+    swept(Time.current)
+    assert_equal 2, repos.size, "GitHub may not have indexed what it is owed for"
+
+    travel 11.minutes
+    swept(Time.current)
     assert_empty repos
   end
 
@@ -116,7 +121,7 @@ class GithubTriggerSweepPlanTest < ActiveSupport::TestCase
   end
 
   test "a sweep of a scope that was edited while it ran is not recorded" do
-    scope = @condition.github_watch_scope
+    scope = @condition.github_sweep_scope
     @condition.update!(configuration: @condition.configuration.merge("repos" => %w[tadasant/zimmer]))
     @condition.record_github_full_sweep!(started_at: Time.current, scope: scope)
 
@@ -128,5 +133,32 @@ class GithubTriggerSweepPlanTest < ActiveSupport::TestCase
     assert_not plan.overdue?(@condition.reload, slack: 2.hours)
     swept(27.hours.ago)
     assert plan.overdue?(@condition.reload, slack: 2.hours)
+  end
+
+  test "an owed sweep that never settles is overdue long before the daily one, however often it is asked for" do
+    swept(1.minute.ago)
+    @condition.owe_github_full_sweep!
+    travel 1.hour
+    @condition.owe_github_full_sweep!
+    assert_not plan.overdue?(@condition.reload, slack: 2.hours)
+    travel 100.minutes
+    assert plan.overdue?(@condition.reload, slack: 2.hours)
+
+    swept(Time.current)
+    assert_not plan.overdue?(@condition.reload, slack: 2.hours)
+  end
+
+  test "changing exclude_labels while a sweep runs leaves the next one a full one" do
+    scope = @condition.github_sweep_scope
+    @condition.update!(configuration: @condition.configuration.merge("exclude_labels" => %w[wip]))
+    @condition.record_github_full_sweep!(started_at: Time.current, scope: scope)
+
+    assert_nil @condition.reload.github_last_full_sweep_at
+  end
+
+  test "a full sweep recorded in the future does not count" do
+    @condition.update_columns(configuration: @condition.configuration.merge("last_full_sweep_at" => 1.year.from_now.utc.iso8601))
+
+    assert_equal 2, repos.size
   end
 end

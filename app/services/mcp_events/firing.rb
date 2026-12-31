@@ -82,8 +82,8 @@ module McpEvents
     #
     # A condition that serves `slack_passive` fires no session of its own: each event goes to
     # SlackPassive, which may fire the trigger's passive Slack conditions, and the result is
-    # SlackPassive::OUTCOME, or :held when the event has to be brought again. That path claims under
-    # the Slack conditions' keys, never this one's.
+    # SlackPassive::OUTCOME, or :held or :unavailable when the event has to be brought again. That
+    # path claims under the Slack conditions' keys, never this one's.
     def settle(condition, subscription, occurrences, via:, cursor: ANY_CURSOR, log_tag: "McpEvents::Firing")
       occurrences = [ occurrences ] unless occurrences.is_a?(Array)
       return SlackPassive.serve(condition, occurrences, log_tag: log_tag) if condition.serves_slack_passive?

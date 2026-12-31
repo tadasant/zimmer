@@ -117,7 +117,7 @@ module Mcp
           send `"thread_ts": ""` to clear the scope on purpose. Keys a POLLER owns survive an update that omits them: the
           Slack cursors (plus `allowed_user_ids`), and the GitHub ones (`seen_items`,
           `seen_missing_counts`, `baseline_scope`, `last_issue_at`, `seen_issue_keys`,
-          `issue_repo_baselines`, `label_removals`, `last_full_sweep_at`, `full_sweep_owed_at`). You do not need to echo them — editing `repos` on a live
+          `issue_repo_baselines`, `label_removals`, `last_full_sweep_at`, `full_sweep_owed_at`, `full_sweep_owed_since`). You do not need to echo them — editing `repos` on a live
           `github_label` condition keeps its seen-set, and the poller baselines only the
           newly-watched repos/labels rather than stampeding a session for everything already
           labelled in them. The one key that is still rebased by an edit is a `github_issue`

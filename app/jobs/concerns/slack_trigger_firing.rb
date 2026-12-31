@@ -254,8 +254,8 @@ module SlackTriggerFiring
   # +via+ is "poll", "webhook" or "mcp_event_passive". A webhook or MCP-event fire always claims its
   # messages in TriggerEventClaim before it spawns; a poll fire does so while the webhook path is
   # switched on, and always for a passive-listening condition, which McpEvents::SlackPassive also
-  # fires while a condition moves from one to the other, whatever Slack's ingest mode is. Otherwise, with Slack on `poll`, the poller takes no lock
-  # and lets no claim decide anything. The claim happens in the same transaction as the spawn, so a
+  # fires while a condition moves from one to the other, whatever Slack's ingest mode is. Otherwise,
+  # with Slack on `poll`, the poller takes no lock and lets no claim decide anything. The claim happens in the same transaction as the spawn, so a
   # message the other path already fired is not fired again, and a fire that raises releases its
   # claim with its rollback.
   #

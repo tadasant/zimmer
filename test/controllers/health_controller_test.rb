@@ -244,6 +244,7 @@ class HealthControllerTest < ActionDispatch::IntegrationTest
     get health_dashboard_url
     assert_select "h4", text: "Slack passive listening"
     assert_match "0 of 1 condition fed by MCP events and not polled", response.body
+    assert_select "dt:contains('Broken feeds') + dd", text: "0"
   end
 
   test "dashboard shows the webhook ingest warning when the poller claimed what the webhook missed" do

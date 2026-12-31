@@ -20,10 +20,12 @@
 # `github_issue` conditions fire from `issues.opened` alone: their state is a `created_at` cursor,
 # and nothing but opening an issue creates one.
 #
-# What this does not do is move a condition's cursor, or ADD a seen key. The poller owns them. Its
-# next full sweep, up to a day later (GithubTriggerSweepPlan), finds the item, loses the claim this
-# fire took, and records the item then — so the poller's state stays the poller's statement of what
-# it has seen, and an event the webhook never received is still there when the poller looks.
+# A fire is recorded in the condition's own state as well as claimed
+# (TriggerCondition#record_github_webhook_fire!): the label key in the seen-set, the issue key among
+# the seen issues. So the poller passes over it whatever becomes of the claim, including after a
+# switch back to `poll`. What this does not do is move an issue condition's cursor. That belongs to
+# the poller's full sweep, up to a day later (GithubTriggerSweepPlan), so an event the webhook never
+# received is still there when the poller looks.
 #
 # A fire that spawns nothing — burst control, a pending session, an error — releases its claim and
 # asks for that sweep at the poller's next interval instead (#leave_to_poller).
@@ -139,7 +141,8 @@ class GithubEventJob < ApplicationJob
     each_condition(delivery_id, "github_issue", item) do |condition|
       next unless issue_match?(condition, item)
 
-      leave_to_poller(condition) unless fire(condition, item, event: ISSUE_EVENT, via: "webhook")
+      fired = fire(condition, item, event: ISSUE_EVENT, via: "webhook")
+      fired ? record_fired(condition, item, item_key(item)) : leave_to_poller(condition)
     end
   end
 
@@ -155,7 +158,7 @@ class GithubEventJob < ApplicationJob
         # The same event string the poller writes for the same key, so a session a delivery fired
         # reads identically to one a poll fired.
         fired = fire(condition, item, event: "label added: #{configured}", via: "webhook", label: configured)
-        leave_to_poller(condition) unless fired
+        fired ? record_fired(condition, item, "#{item_key(item)}:#{configured}", label: configured) : leave_to_poller(condition)
       end
     end
   end
@@ -184,13 +187,24 @@ class GithubEventJob < ApplicationJob
                             "#{reason}, so its next add fires"
         else
           Rails.logger.info "[GithubEventJob] Condition #{condition.id} ignored the removal of #{key} on GitHub delivery " \
-                            "#{delivery_id}: a re-add after it has already fired"
+                            "#{delivery_id}: a fire after it already holds the key"
+          # Usually a re-add's fire. It can also be the add this removal undid, delivered late: only
+          # the poller's search can tell, and it drops the key if the label is gone.
+          leave_to_poller(condition)
         end
       end
     end
   end
 
-  # Nothing was fired for an event that should fire, so have the poller look at its next interval
+  # The claim already stops a second fire, so a failure here is worth a WARN and no more.
+  def record_fired(condition, item, key, label: nil)
+    condition.record_github_webhook_fire!(key, claim_key: github_claim_key(condition, item, label))
+  rescue => e
+    Rails.logger.warn "[GithubEventJob] Could not record #{key} as fired for condition #{condition.id}: #{e.message}; " \
+                      "its claim still stops a second fire"
+  end
+
+  # Nothing was fired for an event that should fire, or might have, so have the poller look at its next interval
   # rather than at the daily check.
   def leave_to_poller(condition)
     condition.owe_github_full_sweep!
@@ -299,12 +313,17 @@ class GithubEventJob < ApplicationJob
       configured = watched[name.to_s.downcase]
       next if configured.nil?
 
-      # `current_keys - seen` in #process_label_condition. A key the poller already holds is not a
-      # new event — which includes one whose removal is still inside the removal grace (GithubTriggerPollCadence), where
-      # the poller does not fire a re-add either. Compared case-insensitively like every clause
+      # `current_keys - seen` in #process_label_condition. A key already held is not a new event —
+      # which includes one whose removal is still inside the removal grace (GithubTriggerPollCadence),
+      # where the poller does not fire a re-add either. GitHub does not order deliveries, though, so
+      # this may be a re-add that overtook its own removal, which will drop the key and find nothing
+      # left to fire. The poller is asked to look once the removal is in. Compared case-insensitively like every clause
       # around it: the two paths read the repository's casing from different fields, and the
       # direction this would fail in is a duplicate session.
-      next if seen.include?("#{item_key(item)}:#{configured}".downcase)
+      if seen.include?("#{item_key(item)}:#{configured}".downcase)
+        leave_to_poller(condition)
+        next
+      end
 
       # The `absorbed` branch: a repo or label the baseline does not cover is having its first
       # tick, and what it already carries is state rather than an event.

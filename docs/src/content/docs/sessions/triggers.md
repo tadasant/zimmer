@@ -439,8 +439,10 @@ Such a condition fires no session of its own. Every event it receives, by webhoo
 
 An event that cannot be settled is not passed over. If Slack does not answer, does not have the
 message yet, or the fire raises, the feed's cursor stays where it is and its own poll brings the event
-again: within a minute, or within 15 while the subscription is `verified`. Slack saying the message or
-the channel does not exist is believed once the message is 15 minutes old.
+again, every minute until the cursor moves. The poll goes on with the events behind it, unless Slack
+itself is down or throttling, in which case they would fail too. Slack saying the message or the
+channel does not exist is believed once the message is 15 minutes old, and a message still undecided 24
+hours after it was posted is passed over with a WARN.
 
 ##### The poller stops polling a condition its feed covers
 
@@ -454,6 +456,7 @@ fire on (`TriggerCondition#fed_by_mcp_event?`). A feed counts when all of these 
 - `addressed_to_bot` is `false` and `thread_ts` is not set; `top_level_only`, if set, only feeds
   `passive_listen_channel`;
 - `channel_ids`, if set, includes the condition's channel;
+- it has no other argument than those, `include_dms` and `include_bot_authors`;
 - `payload_filters`, if set, is `user_id` alone and lists everyone on the condition's allow-list.
 
 Anything narrower, and the condition is polled as if there were no feed.
@@ -465,11 +468,18 @@ what came before and the feed what comes after. A message both see fires once: e
 spawns, as `mcp_event_passive` for the feed and `poll` or `poll_record` for the poller. Remove or
 narrow the feed and the poller takes the condition back at its next pass. It starts from the messages
 there at that moment and replays nothing older at the top level of the channel. When every enabled
-Slack condition is fed this way, the poller makes no Slack calls and still stamps its heartbeat.
+Slack condition is fed this way, the poller makes no Slack calls and still stamps its heartbeat. A pass
+in which a read for the condition failed is not the last one; the next full pass is.
+
+While the feed covers a condition, nothing else listens for it, so Zimmer says when the feed is broken:
+its server failed five polls in a row, no poll has been answered for 45 minutes, or one event has held
+the cursor for 30 minutes. The first and the last are reported to the error tracker, and again every
+six hours while they last.
 
 The *Webhook Ingest* panel on `/health` ([Slack Events API delivery](#slack-events-api-delivery))
 shows, while a feed exists, how many passive conditions are fed and not polled, and the messages they
-answered in the last 24 hours, pushed and by the poller. The same reading is
+answered in the last 24 hours, pushed and by the poller, and how many feeds are broken. A broken feed
+turns the panel to *warning* and is named there with the reason. The same reading is
 `inbound_event_health.slack_passive` in `GET /api/v1/health`, and a line in `get_system_health`. Each
 event also writes one log line, `Slack passive feed <id>: event <event id> <outcome>`.
 
@@ -881,14 +891,16 @@ A poll claim on a condition the webhook serves is a message the webhook did not 
 counts. Passive listening is left out of the counts:
 the webhook never serves it. While a trigger has an `mcp_event` condition that
 [serves passive listening](#passive-listening-from-pushed-events), the panel adds one more reading:
-passive messages fired from pushed events, those the poller fired, and how many of the passive
-conditions are fed and not polled.
+passive messages fired from pushed events, those the poller fired, how many of the passive
+conditions are fed and not polled, and how many feeds are broken.
 
-The panel reads *warning* in three cases: a switched-on source has poll claims in the window, a
-source is switched on with no signing secret, or an accepting source received no delivery at all in
-the window. Slack delivers every message in every channel the bot is in, matched or not, so a silent
-day means Slack is not reaching the endpoint. None of these moves the report's overall status: a
-message the poller fired is a minute late, not lost, and nothing about it should page anyone.
+The panel reads *warning* in four cases: a switched-on source has poll claims in the window, a
+source is switched on with no signing secret, an accepting source received no delivery at all in
+the window, or a passive-listening feed is
+[broken](#the-poller-stops-polling-a-condition-its-feed-covers). The last can happen with every source
+on `poll`. Slack delivers every message in every channel the bot is in, matched or not, so a silent
+day means Slack is not reaching the endpoint. None of these moves the report's overall status. A
+message the poller fired is a minute late, not lost, and a broken feed is reported on its own.
 
 ### `mcp_event`
 
@@ -1817,13 +1829,14 @@ poller's `is:open`) and of the watched kind; it is in a watched repo; the condit
 baselined and not re-targeted; the label is one it watches; the poller does not already hold
 `owner/repo#number:label` in its seen-set; and the baseline covers that repo and label. Both render
 through the same `Trigger#interpolate_prompt` and appended context block, fencing included, and spawn
-through the same `Trigger#create_session!`. Neither moves the condition's cursor or adds a seen key;
-the one seen-set write the webhook makes is to take a key out, on an `unlabeled` or `closed` delivery.
+through the same `Trigger#create_session!`. After a fire the webhook adds the item's key to the
+condition's seen-set, so the poller knows it is handled without having searched for it, and an
+`unlabeled` or `closed` delivery takes a label's key out. It never moves the cursor.
 
 **The poller becomes a safety check, once a day**, and the two share `trigger_event_claims` the way
 Slack's paths do: each claims the event for the condition in the transaction that spawns the session,
-and the path that finds the claim taken fires nothing. When the poller loses, it records the item as
-fired and moves its state past it. On `poll` the poller claims nothing and searches everything every
+and the path that finds the claim taken fires nothing. A poller that finds the claim taken records the
+item as seen all the same. On `poll` the poller claims nothing and searches everything every
 interval.
 
 #### The daily safety check
@@ -1834,7 +1847,7 @@ hears about. With the webhook on, `GithubTriggerPollerJob` exists to catch those
 
 | Repository | Searched |
 | --- | --- |
-| **Covered**: its webhook has delivered something in the last 30 days | once a day, in a sweep of the condition's whole scope |
+| **Covered**: the webhook is on with its signing secret set, and has delivered something for this repository in the last 30 days | once a day, in a sweep of the condition's whole scope |
 | **Not covered**: no webhook, or none heard from in 30 days | every [poll interval](#the-poll-interval), in a sweep of just those repositories |
 
 So a watched repository without a hook keeps working at the interval, and moves to the daily check by
@@ -1845,13 +1858,19 @@ delivery counts, which means Zimmer cannot tell a hook that leaves out **Issues*
 A sweep of the whole scope comes sooner than a day, at the next interval, when something is waiting for
 one:
 
-- the condition has never had one, its repos, target or labels were edited, or its trigger was just
-  enabled;
+- the condition has never had one or has lost its baseline, its repos, target, labels or
+  `exclude_labels` were edited, or its trigger was just enabled;
 - a delivery matched but started nothing: burst control, a pending session, or an error. It releases
   its claim and asks for the sweep (`TriggerCondition#owe_github_full_sweep!`), which fires the event
   if it can by then;
+- a `labeled` or `reopened` delivery arrived for a label the condition already holds, or an `unlabeled`
+  one arrived too late to act on. Either can mean a removal was lost, and the search settles it;
 - the last one left something unfinished: a search that failed, an item that did not fire, or a label
   waiting out its [removal grace](#the-poll-interval).
+
+A sweep a delivery asked for stays owed until one has started 30 minutes or more after it was asked for
+(`INDEX_LAG_GRACE`), because GitHub's search may not show the change before then. Until that sweep
+settles, the condition is searched whole at every interval.
 
 A condition records the time of its last settled full sweep as `last_full_sweep_at` in its
 `configuration`. `GithubTriggerHealthCheckJob` pages when a covered condition's daily check is more
@@ -1920,13 +1939,17 @@ from the poller, at a sweep after the hold. What it does not: on `poll`, a remov
 removal grace is invisible. Both are on the [limitations](/limitations/) page.
 
 When the `unlabeled` delivery is lost, **a re-add fires nothing** from either path until the poller has
-dropped the key: the claim still stands, and the webhook mirrors the poller. On a covered repository
-that takes the daily check and the sweep after it, so a label taken off and put back inside that time
-reads as one event.
+dropped the key: the claim still stands, and the webhook mirrors the poller. The re-add's own `labeled`
+delivery asks for a full sweep, but the label is back on by then, so the search sees nothing missing.
+On a covered repository a label taken off and put back between two daily checks reads as one event. One
+that stays off is noticed at the daily check and the sweep after it.
 
-A claim whose key the poller **never** recorded is released on a second path, because nothing can
-drop a key the seen-set never held. That happens when a label goes on and comes off again between two
-sweeps, or the item closes between them, and the delivery that said so was lost. Every sweep looks
+A key whose claim is younger than `INDEX_LAG_GRACE` (30 minutes) is not dropped for being missing from
+a search: the webhook fired it, and the index may not show the label yet.
+
+A claim whose key is **not** in the seen-set is released on a second path, because nothing can drop a
+key that is not held. The webhook writes the key after the session is spawned, so a process killed in
+between leaves such a claim. Every sweep looks
 through the condition's label claims, in the repositories it searched, for events that are over: older
 than `INDEX_LAG_GRACE` (30 minutes) and not on any item the search returned carrying the label. The age bound is what keeps the sweep from releasing a claim
 the webhook took seconds ago whose label GitHub has not indexed yet, which would spawn a second

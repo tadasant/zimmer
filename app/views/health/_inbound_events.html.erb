@@ -67,7 +67,7 @@
       <div>
         <h4 class="text-sm font-semibold text-gray-900">Slack passive listening</h4>
         <p class="mt-1 text-sm text-gray-500">Messages a passive condition answered, by the path that found them first. <%= passive[:unpolled_conditions] %> of <%= pluralize(passive[:conditions], "condition") %> fed by MCP events and not polled.</p>
-        <dl class="mt-3 grid grid-cols-2 gap-4">
+        <dl class="mt-3 grid grid-cols-3 gap-4">
           <div class="text-center">
             <dt class="text-sm font-medium text-gray-500">Pushed</dt>
             <dd class="mt-1 text-2xl font-semibold text-gray-900"><%= passive[:push_claims_in_window] %></dd>
@@ -75,6 +75,10 @@
           <div class="text-center">
             <dt class="text-sm font-medium text-gray-500">Poller</dt>
             <dd class="mt-1 text-2xl font-semibold text-gray-900"><%= passive[:poller_claims_in_window] %></dd>
+          </div>
+          <div class="text-center">
+            <dt class="text-sm font-medium text-gray-500">Broken feeds</dt>
+            <dd class="mt-1 text-2xl font-semibold <%= passive[:broken_feeds].any? ? 'text-yellow-600' : 'text-gray-900' %>"><%= passive[:broken_feeds].size %></dd>
           </div>
         </dl>
       </div>

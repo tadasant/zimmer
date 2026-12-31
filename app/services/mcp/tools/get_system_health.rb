@@ -250,7 +250,8 @@ module Mcp
         window = "#{(Webhooks::IngestSummary::WINDOW / 1.hour).to_i}h"
         [ "  - Slack passive listening, last #{window}: #{reading[:push_claims_in_window]} message(s) fired from pushed " \
           "events, #{reading[:poller_claims_in_window]} by the poller; #{reading[:unpolled_conditions]} of " \
-          "#{reading[:conditions]} condition(s) fed by MCP events and not polled" ]
+          "#{reading[:conditions]} condition(s) fed by MCP events and not polled; " \
+          "#{reading[:broken_feeds].size} of #{reading[:feeds]} feed(s) broken" ]
       end
 
       # Copies of old transcripts in object storage. Silent while it is off.

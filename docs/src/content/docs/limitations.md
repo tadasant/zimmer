@@ -6863,13 +6863,17 @@ An `mcp_event` condition that [serves passive listening](/sessions/triggers/#pas
 asks Slack about each message as it arrives, and the poller no longer polls the conditions it covers.
 What that costs:
 
-- **An event Slack will not answer for holds up the feed's poll.** The feed's cursor waits until the
-  event is settled or is 24 hours old, and the poll brings it again each time: every minute, or every
-  15 while the webhook subscription is `verified`. New messages still arrive by webhook meanwhile, and
-  a claim stops any of them firing twice. Without a webhook, they wait behind it. A cause that does
-  not clear by itself, such as a revoked token, logs an ERROR each time.
+- **An event Slack will not answer for keeps the feed's cursor where it is**, until the event is
+  settled or is 24 hours old. The poll brings the same page again every minute and fires the events
+  behind it, and a claim stops any of them firing twice. Only one page is read past a held event, so on
+  a server with small pages and no webhook, messages after that page wait. While Slack is down or
+  throttling, all of them wait. A cause that does not clear by itself, such as a revoked token, logs an
+  ERROR each time.
 - **The poller is not a second net.** If the MCP server never publishes a message at all, no other
-  path finds it. The feed's own poll covers a lost webhook, not a hole in the server's event log.
+  path finds it. The feed's own poll covers a lost webhook, not a hole in the server's event log. If
+  the server is down, or taken out of the catalog, passive listening stops until it is back. The feed
+  then reads as broken on `/health` and is reported after five failed polls and every six hours; the
+  poller does not take over. To put it back on the poller, remove the feed's condition.
 - **One gap at the switch.** A reply posted before the feed's cursor, in a thread that had scrolled out
   of the channel's last 50 top-level messages and whose turn in the
   [re-check rotation](/sessions/triggers/#re-checking-more-threads-than-one-poll-can-afford) had not
@@ -7058,8 +7062,9 @@ delivers. What that leaves:
 - **A lost delivery waits up to a day.** GitHub does not redeliver on its own. A new issue or label
   whose delivery never reached Zimmer (a deploy, an outage, a wrong secret) fires at the next daily
   check. Redelivering it by hand from the hook's *Recent Deliveries* page fires it at once.
-- **A lost removal swallows the next add for up to a day or so.** If the `unlabeled` delivery is lost
-  and the label goes back on before the poller has noticed, the re-add fires nothing.
+- **A lost removal swallows the next add.** If the `unlabeled` delivery is lost and the label goes back
+  on before a daily check has noticed it was off, the re-add fires nothing. The label has to come off
+  and go on once more.
 - **A hook that sends the wrong events looks healthy.** Any verified delivery marks the repository as
   covered, so a hook without **Issues** or **Pull requests** leaves that repository's triggers on the
   daily check alone. `/supervisor/webhook_deliveries` shows which events arrive.
@@ -7085,8 +7090,9 @@ delivers. What that leaves:
   pending session releases its claim so the poller can fire the event later, and on `/health` that
   later fire counts as a poll claim — a message the webhook did not deliver first, which it did.
 - **A switch back to `poll` while a delivery is queued.** The job checks the mode when it runs and
-  fires nothing on `poll`, but a delivery that fired just before the switch has a claim the poller no
-  longer reads, and the poller can fire that event a second time.
+  fires nothing on `poll`, where the poller reads no claims. A delivery that fired just before the
+  switch has recorded its key, and that stops a second fire. A process killed between the fire and the
+  key leaves only the claim, and the poller can then fire that event again.
 - **On `poll`, a re-added label inside the grace window is one event, not two.** A `github_label` key
   is dropped after the removal grace: three consecutive misses, about three minutes, at the one-minute
   default, and two misses (one poll interval) at a slower
@@ -7107,7 +7113,7 @@ delivers. What that leaves:
 - **The webhook cannot see a change that arrives some other way.** A transferred issue, an issue whose
   excluded label is taken off later, and anything GitHub does not send a webhook for at all, reach a
   condition only at the next daily check.
-- **On `poll`, a claim the poller never recorded a key for is released late.** Such a claim is left over
+- **On `poll`, a label claim with no key in the seen-set is released late.** Such a claim is left over
   from a time the webhook was on. The poller releases it once it is older than `INDEX_LAG_GRACE` (30
   minutes), because a younger one may be waiting on GitHub's search index. With the webhook on, the
   `unlabeled` or `closed` delivery releases it, and the daily check does if that was lost.

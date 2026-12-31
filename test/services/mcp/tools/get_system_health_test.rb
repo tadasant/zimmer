@@ -338,12 +338,13 @@ class Mcp::Tools::GetSystemHealthTest < ActiveSupport::TestCase
     polling = HealthMonitorService::HealthStatus.new(status: :healthy, message: "Every source polls; no webhook is switched on")
     HealthMonitorService.any_instance.stubs(:full_health_report).returns(
       { overall_status: "healthy", inbound_event_health: { status: polling, sources: [], slack_passive: {
-        feeds: 1, conditions: 2, unpolled_conditions: 2, push_claims_in_window: 5, poller_claims_in_window: 0
+        feeds: 1, conditions: 2, unpolled_conditions: 2, push_claims_in_window: 5, poller_claims_in_window: 0,
+        broken_feeds: []
       } } }
     )
 
     assert_includes @tool.call({}), "  - Slack passive listening, last 24h: 5 message(s) fired from pushed events, " \
-                                    "0 by the poller; 2 of 2 condition(s) fed by MCP events and not polled"
+                                    "0 by the poller; 2 of 2 condition(s) fed by MCP events and not polled; 0 of 1 feed(s) broken"
   end
 
   # Whether `webhook_with_poll_fallback` is proving itself, for an agent with no route to /health:

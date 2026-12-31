@@ -24,7 +24,7 @@
 #
 # The semantics that fall out of this, all of which are covered by tests:
 #
-# - **A still-labelled item never re-fires.** It is in the seen-set on every tick, so
+# - **A still-labelled item never re-fires.** It stays in the seen-set, whichever path fired it, so
 #   it is never again in the difference.
 # - **Nothing fires retroactively.** The FIRST tick of a condition records the seen-set
 #   and fires nothing. A PR that already carried the label when the trigger was created
@@ -546,10 +546,10 @@ class GithubTriggerPollerJob < ApplicationJob
   # left anything for the next to finish is not noted.
   def sweep(condition, repos, plan)
     started_at = Time.current
-    scope = condition.github_watch_scope
+    scope = condition.github_sweep_scope
     settled = process_condition(condition, repos)
 
-    if !plan.webhook_enabled?
+    if !plan.webhook_accepting?
       condition.forget_github_full_sweep! if condition.github_last_full_sweep_at
     elsif settled && whole_scope?(condition, repos)
       condition.record_github_full_sweep!(started_at: started_at, scope: scope)
@@ -573,6 +573,7 @@ class GithubTriggerPollerJob < ApplicationJob
   def process_label_condition(condition, repos)
     scope = condition.github_watch_scope
     baseline_current = condition.github_baseline_scope == condition.github_scope_snapshot
+    known_keys = condition.github_seen_items
 
     # Sorted, so pagination is stable. GitHub's default best-match order is not stable
     # across page fetches, and for a condition matching >100 items an item that shuffled
@@ -598,15 +599,17 @@ class GithubTriggerPollerJob < ApplicationJob
     current_keys = candidates.keys.to_set
 
     if !condition.github_baselined? || condition.github_baseline_retargeted?
-      baseline_everything(condition, scope, current_keys)
+      baseline_everything(condition, scope, current_keys, repos)
       # A label added while this search ran is in neither the baseline nor, because the condition was
       # not baselined when its delivery arrived, a webhook fire. The next sweep finds it.
       return false
     end
 
-    # What this sweep can speak for. A key in a repository it did not search is carried through
-    # untouched: its absence from the results is not a miss.
-    seen, unswept = condition.github_seen_items.to_set.partition { |key| in_repos?(key, repos) }.map(&:to_set)
+    # What this sweep can speak for. A key in a watched repository it did not search is carried through
+    # untouched: its absence from the results is not a miss. One in a repository no longer watched is
+    # a miss like any other, or nothing would ever drop it.
+    unsearched = condition.github_repos - repos
+    unswept, seen = known_keys.to_set.partition { |key| in_repos?(key, unsearched) }.map(&:to_set)
     missing_counts = condition.github_seen_missing_counts
 
     # Items that are in the result set only because the condition's scope just grew.
@@ -667,9 +670,13 @@ class GithubTriggerPollerJob < ApplicationJob
     grace_retained = Set.new
     dropped = Set.new
     next_missing = {}
-    (seen - current_keys).each do |key|
+    missed = seen - current_keys
+    # A key the webhook recorded moments ago may be missing because the index has not caught up with
+    # the label going ON. Dropping it would release its claim and fire the label a second time.
+    just_fired = keys_just_fired_by_webhook(condition, missed)
+    missed.each do |key|
       misses = missing_counts.fetch(key, 0) + 1
-      if misses >= cadence.removal_grace_misses
+      if misses >= cadence.removal_grace_misses && just_fired.exclude?(key)
         dropped << key
         next
       end
@@ -690,7 +697,8 @@ class GithubTriggerPollerJob < ApplicationJob
         "baseline_scope" => condition.github_scope_snapshot
       },
       fired: fired.any?,
-      release_keys: dropped
+      release_keys: dropped,
+      known_keys: known_keys
     )
     release_orphaned_label_claims(condition, current_keys + next_seen, repos)
 
@@ -701,6 +709,20 @@ class GithubTriggerPollerJob < ApplicationJob
   def in_repos?(key, repos)
     repo = key.to_s.split("#", 2).first
     repos.any? { |candidate| candidate.to_s.casecmp?(repo) }
+  end
+
+  # Which of +keys+ (label keys or issue keys) the webhook fired within INDEX_LAG_GRACE.
+  def keys_just_fired_by_webhook(condition, keys)
+    event_keys = keys.index_with do |key|
+      next TriggerEventClaim.github_label_event_key_from_seen_key(key) if condition.condition_type == "github_label"
+
+      TriggerEventClaim.github_issue_event_key(*key.split("#", 2))
+    end
+    claimed = TriggerEventClaim
+      .where(trigger_condition_id: condition.id, event_key: event_keys.values, claimed_via: "webhook")
+      .where(created_at: (Time.current - INDEX_LAG_GRACE)..)
+      .pluck(:event_key).to_set
+    event_keys.select { |_, event_key| claimed.include?(event_key) }.keys.to_set
   end
 
   # Record the whole current result set as the baseline and fire nothing.
@@ -724,7 +746,7 @@ class GithubTriggerPollerJob < ApplicationJob
   # a session per open labelled PR in every watched repo. So the reset stays conservative
   # and stops being SILENT instead: it alerts, naming what it swallowed, which is what makes
   # the manual remedy (`action_trigger` `invoke`) reachable.
-  def baseline_everything(condition, scope, current_keys)
+  def baseline_everything(condition, scope, current_keys, repos)
     lost_baseline = !condition.github_baselined? && condition.last_polled_at.present?
 
     write_state(
@@ -740,7 +762,7 @@ class GithubTriggerPollerJob < ApplicationJob
       # would block a fire for an item that merely shares a number.
       release_keys: condition.github_seen_items.to_set - current_keys
     )
-    release_orphaned_label_claims(condition, current_keys, condition.github_repos)
+    release_orphaned_label_claims(condition, current_keys, repos)
 
     Rails.logger.info "[GithubTriggerPollerJob] Baselined condition #{condition.id} " \
                       "with #{current_keys.size} already-labelled item(s); firing none"
@@ -1002,16 +1024,18 @@ class GithubTriggerPollerJob < ApplicationJob
     return if condition.github_watch_scope != scope
 
     created_at = item["created_at"].to_s
-    keys = condition.github_seen_issue_keys | fired_keys.to_a
 
-    state = {}
-    state["seen_issue_keys"] = keys.sort unless keys.to_set == condition.github_seen_issue_keys.to_set
-    state["last_issue_at"] = created_at if advance && created_at > condition.github_last_issue_at.to_s
-    return if state.empty?
-
-    # Locked, because GithubEventJob writes this row too (TriggerCondition#owe_github_full_sweep!).
+    # Locked, because GithubEventJob writes this row too, keys included
+    # (TriggerCondition#record_github_webhook_fire!).
     condition.transaction do
       condition.lock!
+      keys = condition.github_seen_issue_keys | fired_keys.to_a
+
+      state = {}
+      state["seen_issue_keys"] = keys.sort unless keys.to_set == condition.github_seen_issue_keys.to_set
+      state["last_issue_at"] = created_at if advance && created_at > condition.github_last_issue_at.to_s
+      next if state.empty?
+
       # `fired: true` for the same reason #write_github_state! folds last_triggered_at into
       # the state write: the trigger fired, and the two must not disagree.
       condition.write_github_state!(state, fired: true)
@@ -1042,7 +1066,11 @@ class GithubTriggerPollerJob < ApplicationJob
 
   def write_locked_issue_state(condition, scope, state, fired_items:, fired:)
     if condition.github_watch_scope == scope
-      condition.write_github_state!(state, fired: fired)
+      # An issue the webhook fired and this search did not return yet. The next window still reaches
+      # it, so its key stays.
+      unreturned = condition.github_seen_issue_keys - fired_items.map { |item| item_key(item) }
+      kept = keys_just_fired_by_webhook(condition, unreturned)
+      condition.write_github_state!(state.merge("seen_issue_keys" => (state["seen_issue_keys"] | kept.to_a).sort), fired: fired)
       return
     end
 
@@ -1094,7 +1122,10 @@ class GithubTriggerPollerJob < ApplicationJob
   # revert the user's repo/label edit. Re-reading the row and comparing the watched scope
   # closes it: when the scope moved, we drop this tick's state on the floor and let the next
   # tick baseline against what the user actually asked for.
-  def write_state(condition, scope, state, fired: false, release_keys: [])
+  #
+  # +known_keys+ is the seen-set a label tick started from. A key the row has gained since is one
+  # GithubEventJob fired while this tick ran, and is kept.
+  def write_state(condition, scope, state, fired: false, release_keys: [], known_keys: nil)
     # Locked, because GithubEventJob writes this row too: an `unlabeled` delivery drops a seen key
     # (TriggerCondition#record_github_label_removal!), and an unlocked read-modify-write here would
     # put it straight back.
@@ -1107,6 +1138,7 @@ class GithubTriggerPollerJob < ApplicationJob
         next
       end
 
+      state = state.merge("seen_items" => (state["seen_items"] | (condition.github_seen_items - known_keys)).sort) if known_keys
       state, release_keys = respect_label_removals(condition, state, release_keys) if condition.condition_type == "github_label"
       write_locked_state(condition, state, fired: fired, release_keys: release_keys)
     end
@@ -1115,9 +1147,9 @@ class GithubTriggerPollerJob < ApplicationJob
   # Fold the removals a webhook reported (TriggerCondition#record_github_label_removal!) into a
   # label tick's state, read under the row lock so none can land between this and the write.
   #
-  # A key on the removal hold is neither held in the seen-set nor counted as missing: this tick's
-  # search may predate the removal or still be the stale index, so whatever it says about that key
-  # is not evidence. And its claim is not released by a drop — the removal already released the
+  # A key on the removal hold is the webhook's: this tick's search may predate the removal or still be
+  # the stale index, so whatever it says about that key is not evidence. The row keeps the key only if
+  # the webhook has fired a re-add since, and it is not counted as missing. And its claim is not released by a drop — the removal already released the
   # claim this tick thought it was dropping, and any claim there now is a re-add's the webhook has
   # since fired, which releasing would hand back to this poller as a duplicate.
   def respect_label_removals(condition, state, release_keys)
@@ -1125,7 +1157,7 @@ class GithubTriggerPollerJob < ApplicationJob
     held = ->(key) { on_hold.include?(key.to_s.downcase) }
 
     state = state.merge("label_removals" => condition.github_label_removals_on_hold)
-    state["seen_items"] = state["seen_items"].reject(&held) if state.key?("seen_items")
+    state["seen_items"] = (state["seen_items"].reject(&held) + condition.github_seen_items.select(&held)).sort if state.key?("seen_items")
     state["seen_missing_counts"] = state["seen_missing_counts"].reject { |key, _| held.call(key) } if state.key?("seen_missing_counts")
 
     [ state, release_keys.reject(&held) ]

@@ -296,7 +296,7 @@ class GithubTriggerHealthCheckJobTest < ActiveJob::TestCase
   # ── With the webhook switched on ───────────────────────────────────────────
 
   def with_webhook(covered: true, swept: 1.hour.ago)
-    Webhooks::Source.any_instance.stubs(:webhook_enabled?).returns(true)
+    Webhooks::Source.any_instance.stubs(webhook_enabled?: true, signing_secret: "secret")
     GithubPrSignal.signal!([ [ "tadasant/zimmer", GithubPrSignal::DELIVERY ] ]) if covered
     [ @label_condition, @issue_condition ].each do |condition|
       condition.update_columns(configuration: condition.configuration.merge("last_full_sweep_at" => swept.utc.iso8601))

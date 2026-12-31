@@ -133,12 +133,12 @@ class GithubEventJobTest < ActiveJob::TestCase
     run_issue(github_issue)
   end
 
-  test "a delivery never moves the poller's cursor or its seen keys" do
+  test "a delivery records the issue it fired and never moves the poller's cursor" do
     run_issue(github_issue(number: 5))
 
     @condition.reload
     assert_equal @cursor, @condition.github_last_issue_at
-    assert_empty @condition.github_seen_issue_keys
+    assert_equal [ "tadasant/zimmer#5" ], @condition.github_seen_issue_keys
   end
 
   # Burst control, a pending session and a dropped follow-up all spawn nothing. A new issue is

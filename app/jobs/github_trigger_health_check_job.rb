@@ -23,7 +23,7 @@
 #     items not updated within the threshold: every one of them has carried its label for
 #     at least that long (a label event moves `updated_at`, so `updated_at` bounds when
 #     the label arrived), and any of them the seen-set does not hold is an item the poller
-#     has been shown on every tick for hours and never recorded.
+#     has been shown on every sweep for hours and never recorded.
 #
 # With the webhook switched on the poller searches a covered repository once a day, so "not recorded
 # within hours" is ordinary there. For those the question is whether the daily check itself is
@@ -127,7 +127,7 @@ class GithubTriggerHealthCheckJob < ApplicationJob
 
   # The repositories the poller should have caught up with by now.
   def repos_to_probe(condition)
-    return condition.github_repos if !@plan.webhook_enabled? || @plan.overdue?(condition, slack: STALE_THRESHOLD)
+    return condition.github_repos if !@plan.webhook_accepting? || @plan.overdue?(condition, slack: STALE_THRESHOLD)
 
     @plan.uncovered_repos(condition)
   end
@@ -148,7 +148,7 @@ class GithubTriggerHealthCheckJob < ApplicationJob
     # Only items whose LAST change is older than the threshold. A label event moves
     # `updated_at`, so every item this returns has carried its label — whichever of ours
     # it carries — for at least STALE_THRESHOLD, and the poller has been shown it on every
-    # tick in between. Bounding the query this way also bounds the cost: the items that
+    # sweep in between. Bounding the query this way also bounds the cost: the items that
     # can possibly be stalled, rather than the whole labelled set.
     #
     # The price is a blind spot, and it fails quiet: `updated_at` moves on ANY activity — a

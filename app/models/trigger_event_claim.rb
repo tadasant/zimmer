@@ -35,7 +35,8 @@ class TriggerEventClaim < ApplicationRecord
   # webhook runs, so nothing is decided by it. It is its own value so the webhook health counts
   # (Webhooks::IngestSummary), which read a `poll` claim as a message the webhook missed, never
   # count one — not even in the day after the webhook is switched on. The poller takes it before the
-  # spawn, like any claim, for a passive-listening condition, which McpEvents::SlackPassive races.
+  # spawn, like any claim, for a passive-listening condition: McpEvents::SlackPassive can see the same
+  # message while the condition moves between the two.
   #
   # `mcp_event_passive` is McpEvents::SlackPassive's claim on a Slack message an MCP server pushed,
   # for a passive-listening Slack condition. It takes the Slack key, `slack:<channel>:<ts>`, so the
