@@ -204,7 +204,7 @@ class ProviderQuotaWallPark
     started_at = self.class.parse_time(streak&.dig("started_at")) || now
     park_number = streak ? streak["parks"].to_i + 1 : 1
     next_check_at = now + self.class.interval_for(park_number)
-    words = message.to_s.squish.truncate(MESSAGE_LIMIT)
+    words = LinkSafeTruncation.call(message.to_s.squish, MESSAGE_LIMIT)
 
     # A re-check still waiting to fire belongs to a wait this wall replaces — a
     # session resumed early, and refused again, must not carry two.
@@ -233,7 +233,7 @@ class ProviderQuotaWallPark
     add_log(park_log(words, park_number, next_check_at, started_at + CEILING))
     AccountOutage.record_park!(
       session: session, kind: AccountOutage::PROVIDER_QUOTA,
-      body: "Top it up. Sessions are parked and resume once the provider answers: #{words.truncate(120)}"
+      body: "Top it up. Sessions are parked and resume once the provider answers: #{LinkSafeTruncation.call(words, 120)}"
     )
     @logger.warn("Parked session on a provider quota wall",
       park_number: park_number, next_check_at: next_check_at.utc.iso8601)
@@ -306,7 +306,7 @@ class ProviderQuotaWallPark
   end
 
   def headline(words)
-    "Session ##{session.id} (#{runtime_label}) hit a provider quota wall: #{words.truncate(120)}"
+    "Session ##{session.id} (#{runtime_label}) hit a provider quota wall: #{LinkSafeTruncation.call(words, 120)}"
   end
 
   def notify!(text)

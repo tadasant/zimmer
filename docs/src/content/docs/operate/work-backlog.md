@@ -372,7 +372,8 @@ owed. Tapping the web push opens the Issues view. The list includes holds a movi
 because the decision is still owed even though those rows are not on that page.
 
 A web push holds about 3,000 bytes and each reason is cut at 160 characters, so a long list does not
-fit in one. The push lists the rows that have waited longest, says how many more there are, and the
+fit in one. The cut applies to the words: links in a reason are kept whole, including any after the
+cut. The push lists the rows that have waited longest, says how many more there are, and the
 rest lead the next day's push, so a long list goes round over a few days. Each digest has its own
 notification tag, because Zimmer's pushes otherwise share one and each replaces the last.
 

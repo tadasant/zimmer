@@ -380,7 +380,7 @@ class SendPushNotificationJob < ApplicationJob
 
     detail = session.failure_detail
     body = detail.present? ? "#{summary} — #{detail}" : summary
-    body.truncate(200, omission: "...")
+    LinkSafeTruncation.call(body, 200)
   end
 
   # Generate a summary of what input the agent is waiting for
@@ -398,7 +398,7 @@ class SendPushNotificationJob < ApplicationJob
     summary = @inference_service.generate(prompt, timeout: SUMMARY_TIMEOUT)
 
     # Keep it short for push notifications
-    summary&.truncate(150, omission: "...")
+    summary && LinkSafeTruncation.call(summary, 150)
   rescue StandardError => e
     Rails.logger.error "[SendPushNotificationJob] Failed to generate input summary: #{e.message}"
     nil

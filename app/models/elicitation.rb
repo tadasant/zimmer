@@ -170,7 +170,7 @@ class Elicitation < ApplicationRecord
   after_update_commit :deliver_answer_to_session, if: -> { raised_by_session? && saved_change_to_status? && resolved? }
 
   # The body of the push and the notification row: the MCP server's own words,
-  # bounded for the push payload.
+  # bounded for the push payload, with its links whole (LinkSafeTruncation).
   NOTIFICATION_BODY_LIMIT = 150
 
   # How long a new elicitation lives when nobody more specific said otherwise.
@@ -315,7 +315,7 @@ class Elicitation < ApplicationRecord
   def notify_human
     # `id` lands in notifications.transition_marker, an integer column: fine until
     # elicitation ids pass 2^31.
-    SendPushNotificationJob.perform_later(session_id, :elicitation_pending, message.to_s.truncate(NOTIFICATION_BODY_LIMIT), id)
+    SendPushNotificationJob.perform_later(session_id, :elicitation_pending, LinkSafeTruncation.call(message.to_s, NOTIFICATION_BODY_LIMIT), id)
   rescue => e
     Rails.logger.error "[Elicitation] Failed to enqueue the push for elicitation #{id} on session #{session_id}: #{e.class}: #{e.message}"
   end

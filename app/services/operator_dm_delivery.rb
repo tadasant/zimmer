@@ -206,7 +206,7 @@ class OperatorDmDelivery
     path = @session ? "/sessions/#{@session.id}" : @path.to_s
     [
       "*#{escape(title.squish.truncate(TITLE_LIMIT)).delete('*')}*",
-      escape(@body.strip.truncate(BODY_LIMIT)),
+      escape(LinkSafeTruncation.call(@body.strip, BODY_LIMIT)),
       "<#{AppUrl.base_url}#{path}|#{label}>",
       (REPLY_HINT if answerable?)
     ].compact.join("\n")

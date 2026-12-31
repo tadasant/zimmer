@@ -48,6 +48,15 @@ class SendPushNotificationJobPushOffTest < ActiveJob::TestCase
     assert_equal 1, @posts.size
   end
 
+  test "a long approval request is DMed with its link whole" do
+    link = "https://docs.example.com/documents/#{'a1' * 20}/edit"
+    perform_enqueued_jobs(only: SendPushNotificationJob) do
+      Elicitation.create!(session: @session, request_id: "r1", mode: "form",
+        message: "Share this document with the people on the list? #{'They can all edit it. ' * 4}#{link} #{'And more. ' * 9}")
+    end
+    assert_includes @posts.sole[:text], "#{link} ...\n"
+  end
+
   test "an account outage is DMed once, about the outage and not the session it parked first" do
     outage = AccountOutage.create!(runtime: "claude_code", kind: AccountOutage::QUOTA,
       started_at: Time.current, last_parked_at: Time.current)
