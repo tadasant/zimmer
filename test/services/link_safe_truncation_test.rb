@@ -38,6 +38,28 @@ class LinkSafeTruncationTest < ActiveSupport::TestCase
     assert_equal "Set the key at...", cut("Set the key at settings.example.com/ui/secrets or say no", 30)
   end
 
+  test "a link is kept to its real end" do
+    [
+      "https://example.com/watch/abcdefghij_", "https://example.com/café/menu", "https://example.com/決定/page?x=1",
+      "https://example.com/wiki/A_(b_(c))_d", "HTTPS://EXAMPLE.COM/foo/bar", "https://example.com/a?ids[]=1&b=2"
+    ].each do |link|
+      assert_equal "Go to #{link} ...", cut("Go to #{link} and then some more words", 18)
+      assert_equal "word... #{link}", cut("word word word (see #{link}), then more", 10)
+    end
+  end
+
+  test "what surrounds a link is not taken for part of it" do
+    assert_equal "word... https://example.com/a", cut("word word word <https://example.com/a|Doc>", 10)
+    assert_equal "word... https://example.com/a", cut("word word word _https://example.com/a_", 10)
+    assert_equal "word... https://example.com/a", cut("word word word [https://example.com/a].", 10)
+    assert_equal "word... https://example.com/a https://example.com/b",
+      cut("word word word [x](https://example.com/a)[y](https://example.com/b)", 10)
+  end
+
+  test "a link is not lost with the unfinished word after it" do
+    assert_equal "See... https://example.com/a", cut("See (https://example.com/a),and-then more words", 32)
+  end
+
   test "links past the room for them are left out whole" do
     long = "https://example.com/#{'a' * LinkSafeTruncation::LINK_ROOM}"
 
@@ -50,7 +72,7 @@ class LinkSafeTruncationTest < ActiveSupport::TestCase
 
     (10..400).each do |limit|
       result = cut(text, limit)
-      assert_operator result.length, :<=, limit + LinkSafeTruncation::LINK_ROOM + 1
+      assert_operator result.length, :<=, limit + LinkSafeTruncation::LINK_ROOM
       assert_empty result.scan(/\S*https?:\S*/) - text.split
     end
   end

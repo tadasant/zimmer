@@ -53,7 +53,8 @@ module WorkBacklog
     REASON_LIMIT = 160
 
     # Web push payloads top out around 4KB once encrypted, and the service answers
-    # an oversized one with a 413 that would read as a failed delivery.
+    # an oversized one with a 413 that would read as a failed delivery. Counted as
+    # JSON, which is how the push is sent and where an `&` takes six bytes.
     BODY_MAX_BYTES = 3000
 
     # Where a failed delivery's ERROR is remembered, so a failure that lasts pages
@@ -127,7 +128,7 @@ module WorkBacklog
       def fitting(rows)
         bytes = 0
         rows.take_while do |row|
-          bytes += line_for(row).bytesize + 1
+          bytes += line_for(row).to_json.bytesize
           bytes <= BODY_MAX_BYTES - MORE_LINE_BYTES
         end
       end

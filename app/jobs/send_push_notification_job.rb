@@ -398,7 +398,7 @@ class SendPushNotificationJob < ApplicationJob
     summary = @inference_service.generate(prompt, timeout: SUMMARY_TIMEOUT)
 
     # Keep it short for push notifications
-    summary&.truncate(150, omission: "...")
+    summary && LinkSafeTruncation.call(summary, 150)
   rescue StandardError => e
     Rails.logger.error "[SendPushNotificationJob] Failed to generate input summary: #{e.message}"
     nil

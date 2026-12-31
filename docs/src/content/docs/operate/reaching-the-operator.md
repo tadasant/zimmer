@@ -50,7 +50,8 @@ naming `send_operator_dm`, and `POST /api/v1/notifications/push` answers 409.
 
 Zimmer shortens long text in its own DMs, such as an MCP server's approval request or a failure's
 error. It shortens the words and keeps each link whole, moving links from the part it cut to the end
-(`LinkSafeTruncation`). It leaves a link out only when they add more than 2,000 characters.
+(`LinkSafeTruncation`). It leaves a link out only when they add more than about 1,800 characters. An
+address written without `https://` is not recognized as a link and can still be shortened.
 
 ## `send_operator_dm`
 

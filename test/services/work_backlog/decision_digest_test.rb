@@ -249,6 +249,15 @@ class WorkBacklog::DecisionDigestTest < ActiveSupport::TestCase
     assert_operator channel.payloads.sole[:body].bytesize, :<=, WorkBacklog::DecisionDigest::BODY_MAX_BYTES
   end
 
+  test "links full of ampersands still fit in a web push once it is JSON" do
+    9.times { |n| held_row(reason: "Pick one. https://example.com/#{n}?#{'a=1&' * 30}") }
+    held_row(reason: "#{'&' * 200} #{"https://example.com/?#{'&' * 250} " * 3}".strip)
+    channel = FakeChannel.new
+
+    assert_operator deliver(channel).renewed, :>, 0
+    assert_operator channel.payloads.sole.to_json.bytesize, :<, 3_500
+  end
+
   test "with push off and no way to DM, nothing is renewed and the ERROR says why" do
     held_row
     AppSetting.editable.update!(push_notifications_enabled: false)

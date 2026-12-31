@@ -7,17 +7,22 @@
 #
 # Here the limit applies to the words. A link the cut would split is kept whole, and links
 # after the cut follow the shortened text. So the result can be longer than the limit, by at
-# most LINK_ROOM characters. A link that does not fit in that room is left out, never cut.
+# most LINK_ROOM. A link that does not fit in that room is left out, never cut.
 class LinkSafeTruncation
   OMISSION = "..."
 
-  # Characters of links, with the spaces before them, allowed past the limit. Links are ASCII, so
-  # this is also a byte count, which is what lets a caller with a byte budget (a web push) rely on it.
-  LINK_ROOM = 2_000
+  # Room for links past the limit, in bytes of JSON: a web push is sent as JSON, where an `&`
+  # takes six bytes, and it has a hard size limit.
+  LINK_ROOM = 1_800
 
-  # A web address without the punctuation that ends the sentence around it. Brackets count only in
-  # pairs, so `(see https://example.com/a)` does not take the last one.
-  LINK = %r{https?://(?:\([!-~&&[^()<>"`]]*\)|[!-~&&[^()<>"`]])+(?<![.,;:!?'*_])}
+  # More links than any limit here plus LINK_ROOM can show. It bounds the work on hostile text.
+  MAX_LINKS = 1_000
+
+  # Everything a web address could contain. `spans` takes off the end what belongs to the
+  # sentence around it.
+  LINK = %r{https?://[!-~\p{L}\p{M}\p{N}&&[^<>"|`]]+}i
+  SENTENCE_END = /[.,;:!?'*(\[]+\z/
+  BRACKETS = { ")" => "(", "]" => "[" }.freeze
 
   # The end of an unfinished word, which could be a web address with no scheme. Bounded, so text
   # that has no spaces is still cut rather than dropped.
@@ -35,23 +40,49 @@ class LinkSafeTruncation
       split = links.find { |from, to| from < stop && stop < to }
       room = LINK_ROOM
       if split
-        past = split.last - stop
+        past = cost(text[stop...split.last])
         stop = past <= room ? split.last : split.first
         room -= past if stop == split.last
       end
-
-      head = split ? text[0...stop] : whole_words(text, stop)
       return text if text[stop..].blank?
 
+      head = (split ? text[0...stop] : whole_words(text, stop)).rstrip
+      later = later_links(text, links, head.length, room)
+
       # A space, because Slack would read dots that touch a link as part of it.
-      head = head.rstrip
-      head += " " if links.any? { |_, to| to == head.length }
-      ([ "#{head}#{OMISSION}" ] + later_links(text, links, stop, room)).join(" ")
+      last = links.reverse_each.find { |from, _| from < head.length }
+      head += " " if last && !head[last.first..].match?(/\s/)
+      [ "#{head}#{OMISSION}", *later ].join(" ")
     end
 
     private
 
-    def spans(text) = text.to_enum(:scan, LINK).map { Regexp.last_match.offset(0) }
+    # Where each link starts and ends.
+    def spans(text)
+      found = []
+      position = 0
+      while found.size < MAX_LINKS && (match = text.match(LINK, position))
+        from = match.begin(0)
+        position = from + without_sentence(match[0], before: from.zero? ? nil : text[from - 1]).length
+        found << [ from, position ]
+      end
+      found
+    end
+
+    # Stops at a bracket the link did not open, so `(see https://example.com/a)` does not take the
+    # last one. An underscore can end a link, unless it closes the one before it: `_https://…_`.
+    def without_sentence(link, before:)
+      open = Hash.new(0)
+      link.each_char.with_index do |char, index|
+        open[char] += 1 if BRACKETS.value?(char)
+        next unless (opener = BRACKETS[char])
+        break link = link[0...index] if open[opener].zero?
+
+        open[opener] -= 1
+      end
+      link = link.sub(SENTENCE_END, "")
+      before == "_" ? link.delete_suffix("_") : link
+    end
 
     def whole_words(text, stop)
       head = text[0...stop]
@@ -60,11 +91,15 @@ class LinkSafeTruncation
 
     def later_links(text, links, stop, room)
       links.filter_map do |from, to|
-        next if from < stop || to - from + 1 > room
+        link = text[from...to]
+        next if from < stop || cost(link) > room
 
-        room -= to - from + 1
-        text[from...to]
+        room -= cost(link)
+        link
       end
     end
+
+    # The two quotes to_json adds stand in for the space before a link.
+    def cost(link) = link.to_json.bytesize
   end
 end
