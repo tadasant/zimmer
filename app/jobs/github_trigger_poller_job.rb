@@ -3,6 +3,10 @@
 # Polls GitHub for `github_label` and `github_issue` trigger conditions, creating a
 # session from the trigger's template when a watched repo produces a matching event.
 #
+# With GitHub's webhook switched on, this is the safety check behind it rather than the way events
+# arrive: a repository whose webhook delivers is searched once a day, and only one with no webhook is
+# searched every interval. GithubTriggerSweepPlan decides which repositories each sweep covers.
+#
 # ## Turning polled STATE into an EVENT
 #
 # "A label was added" is an event, but a poll can only ever observe state: the label
@@ -20,7 +24,7 @@
 #
 # The semantics that fall out of this, all of which are covered by tests:
 #
-# - **A still-labelled item never re-fires.** It is in the seen-set on every tick, so
+# - **A still-labelled item never re-fires.** It stays in the seen-set, whichever path fired it, so
 #   it is never again in the difference.
 # - **Nothing fires retroactively.** The FIRST tick of a condition records the seen-set
 #   and fires nothing. A PR that already carried the label when the trigger was created
@@ -61,8 +65,9 @@
 #   changes nothing, because the next run still sees the label and still fires. (A skipped
 #   tick also does not advance the removal grace, since misses are only counted on a real
 #   poll — so downtime can never expire a key's grace early.)
-# - **A closed item drops out** of the `is:open` search and so out of the seen-set. If it
-#   is reopened still carrying the label, it fires again — a reopened PR is worth
+# - **A closed item drops out** of the `is:open` search and so out of the seen-set, at once when the
+#   webhook reports the close (GithubEventJob). If it is reopened still carrying the label, it fires
+#   again — a reopened PR is worth
 #   re-evaluating, and the alternative (remembering closed items forever) is unbounded.
 #
 # The set is bounded by the number of open items carrying a watched label — a handful,
@@ -210,16 +215,28 @@ class GithubTriggerPollerJob < ApplicationJob
       .joins(:trigger)
       .where(triggers: { status: "enabled" })
       .includes(:trigger)
+      .order(:id)
+      .to_a
 
     # Nothing to poll — don't spend a `gh auth status` subprocess every minute on the
     # (common) instance that has no GitHub triggers at all.
-    unless conditions.exists?
+    if conditions.empty?
       # A tick that correctly found nothing to do is still liveness, and stamping it
       # keeps the heartbeat fresh through a period with no GitHub triggers. Otherwise the
       # key would rot while there was legitimately nothing to poll, and enabling a trigger
       # would flip the health check on against that stale value and page for a poller that
       # is working perfectly. This can never mask a real stall: the check reads the
       # heartbeat only when there IS something to poll.
+      record_successful_poll
+      return
+    end
+
+    plan = GithubTriggerSweepPlan.new
+    due = conditions.to_h { |condition| [ condition, plan.repos_for(condition) ] }.reject { |_, repos| repos.empty? }
+
+    # Every watched repository's webhook delivers, and none is due its daily check. That is liveness
+    # for the reason above, and it costs GitHub nothing.
+    if due.empty?
       record_successful_poll
       return
     end
@@ -267,7 +284,7 @@ class GithubTriggerPollerJob < ApplicationJob
     # rescue below.
     unverified_failure = nil
 
-    conditions.find_each do |condition|
+    due.each do |condition, repos|
       # A rate limit belongs to the credential, not to the condition that happened to
       # meet it, so every condition left in this sweep would spend a `gh` call to be
       # told the same thing — and spend it on the one class of failure that extra
@@ -279,7 +296,7 @@ class GithubTriggerPollerJob < ApplicationJob
         next
       end
 
-      process_condition(condition)
+      sweep(condition, repos, plan)
       any_polled = true
       clear_incomplete_search_streak(condition)
     rescue GithubSearchService::IncompleteResultsError => e
@@ -524,22 +541,44 @@ class GithubTriggerPollerJob < ApplicationJob
     Rails.logger.warn "[GithubTriggerPollerJob] Failed to clear rate-limited streak: #{e.message}"
   end
 
-  def process_condition(condition)
-    case condition.condition_type
-    when "github_label" then process_label_condition(condition)
-    when "github_issue" then process_new_issue_condition(condition)
+  # Search +repos+ for +condition+, and note a sweep of its whole scope that settled everything it
+  # found. That is what lets GithubTriggerSweepPlan wait a day for the next one, so a sweep that
+  # left anything for the next to finish is not noted.
+  def sweep(condition, repos, plan)
+    started_at = Time.current
+    scope = condition.github_sweep_scope
+    settled = process_condition(condition, repos)
+
+    if !plan.webhook_accepting?
+      condition.forget_github_full_sweep! if condition.github_last_full_sweep_at
+    elsif settled && whole_scope?(condition, repos)
+      condition.record_github_full_sweep!(started_at: started_at, scope: scope)
     end
+  end
+
+  # Returns whether the sweep settled everything it found.
+  def process_condition(condition, repos)
+    case condition.condition_type
+    when "github_label" then process_label_condition(condition, repos)
+    when "github_issue" then process_new_issue_condition(condition, repos)
+    end
+  end
+
+  def whole_scope?(condition, repos)
+    repos.size == condition.github_repos.size
   end
 
   # ── github_label ────────────────────────────────────────────────────────────
 
-  def process_label_condition(condition)
+  def process_label_condition(condition, repos)
     scope = condition.github_watch_scope
+    baseline_current = condition.github_baseline_scope == condition.github_scope_snapshot
+    known_keys = condition.github_seen_items
 
     # Sorted, so pagination is stable. GitHub's default best-match order is not stable
     # across page fetches, and for a condition matching >100 items an item that shuffled
     # between pages would drop out of current_keys, leave the seen-set, and re-fire.
-    items = GithubSearchService.search_issues(label_query(condition), sort: "created", order: "asc")
+    items = GithubSearchService.search_issues(label_query(condition, repos: repos), sort: "created", order: "asc")
 
     # One key per (item, label). Watching two labels and having both added is two distinct
     # "the label was added" events; keying by item alone would swallow the second forever.
@@ -560,11 +599,17 @@ class GithubTriggerPollerJob < ApplicationJob
     current_keys = candidates.keys.to_set
 
     if !condition.github_baselined? || condition.github_baseline_retargeted?
-      baseline_everything(condition, scope, current_keys)
-      return
+      baseline_everything(condition, scope, current_keys, repos)
+      # A label added while this search ran is in neither the baseline nor, because the condition was
+      # not baselined when its delivery arrived, a webhook fire. The next sweep finds it.
+      return false
     end
 
-    seen = condition.github_seen_items.to_set
+    # What this sweep can speak for. A key in a watched repository it did not search is carried through
+    # untouched: its absence from the results is not a miss. One in a repository no longer watched is
+    # a miss like any other, or nothing would ever drop it.
+    unsearched = condition.github_repos - repos
+    unswept, seen = known_keys.to_set.partition { |key| in_repos?(key, unsearched) }.map(&:to_set)
     missing_counts = condition.github_seen_missing_counts
 
     # Items that are in the result set only because the condition's scope just grew.
@@ -625,9 +670,13 @@ class GithubTriggerPollerJob < ApplicationJob
     grace_retained = Set.new
     dropped = Set.new
     next_missing = {}
-    (seen - current_keys).each do |key|
+    missed = seen - current_keys
+    # A key the webhook recorded moments ago may be missing because the index has not caught up with
+    # the label going ON. Dropping it would release its claim and fire the label a second time.
+    just_fired = keys_just_fired_by_webhook(condition, missed)
+    missed.each do |key|
       misses = missing_counts.fetch(key, 0) + 1
-      if misses >= cadence.removal_grace_misses
+      if misses >= cadence.removal_grace_misses && just_fired.exclude?(key)
         dropped << key
         next
       end
@@ -638,7 +687,8 @@ class GithubTriggerPollerJob < ApplicationJob
 
     # Keys that failed to produce a session are in neither retained, fired, grace_retained
     # nor absorbed, so the next tick sees them as new again and retries.
-    next_seen = retained + fired + grace_retained + absorbed
+    next_seen = retained + fired + grace_retained + absorbed + unswept
+    next_missing.merge!(missing_counts.slice(*unswept))
     write_state(
       condition, scope,
       {
@@ -647,9 +697,32 @@ class GithubTriggerPollerJob < ApplicationJob
         "baseline_scope" => condition.github_scope_snapshot
       },
       fired: fired.any?,
-      release_keys: dropped
+      release_keys: dropped,
+      known_keys: known_keys
     )
-    release_orphaned_label_claims(condition, current_keys + next_seen)
+    release_orphaned_label_claims(condition, current_keys + next_seen, repos)
+
+    baseline_current && next_missing.empty? && (current_keys - next_seen).empty?
+  end
+
+  # Whether a seen-set key ("owner/repo#12:label") belongs to one of +repos+.
+  def in_repos?(key, repos)
+    repo = key.to_s.split("#", 2).first
+    repos.any? { |candidate| candidate.to_s.casecmp?(repo) }
+  end
+
+  # Which of +keys+ (label keys or issue keys) the webhook fired within INDEX_LAG_GRACE.
+  def keys_just_fired_by_webhook(condition, keys)
+    event_keys = keys.index_with do |key|
+      next TriggerEventClaim.github_label_event_key_from_seen_key(key) if condition.condition_type == "github_label"
+
+      TriggerEventClaim.github_issue_event_key(*key.split("#", 2))
+    end
+    claimed = TriggerEventClaim
+      .where(trigger_condition_id: condition.id, event_key: event_keys.values, claimed_via: "webhook")
+      .where(created_at: (Time.current - INDEX_LAG_GRACE)..)
+      .pluck(:event_key).to_set
+    event_keys.select { |_, event_key| claimed.include?(event_key) }.keys.to_set
   end
 
   # Record the whole current result set as the baseline and fire nothing.
@@ -673,7 +746,7 @@ class GithubTriggerPollerJob < ApplicationJob
   # a session per open labelled PR in every watched repo. So the reset stays conservative
   # and stops being SILENT instead: it alerts, naming what it swallowed, which is what makes
   # the manual remedy (`action_trigger` `invoke`) reachable.
-  def baseline_everything(condition, scope, current_keys)
+  def baseline_everything(condition, scope, current_keys, repos)
     lost_baseline = !condition.github_baselined? && condition.last_polled_at.present?
 
     write_state(
@@ -689,7 +762,7 @@ class GithubTriggerPollerJob < ApplicationJob
       # would block a fire for an item that merely shares a number.
       release_keys: condition.github_seen_items.to_set - current_keys
     )
-    release_orphaned_label_claims(condition, current_keys)
+    release_orphaned_label_claims(condition, current_keys, repos)
 
     Rails.logger.info "[GithubTriggerPollerJob] Baselined condition #{condition.id} " \
                       "with #{current_keys.size} already-labelled item(s); firing none"
@@ -777,7 +850,7 @@ class GithubTriggerPollerJob < ApplicationJob
 
   # ── github_issue ────────────────────────────────────────────────────────────
 
-  def process_new_issue_condition(condition)
+  def process_new_issue_condition(condition, repos)
     scope = condition.github_watch_scope
     cursor = condition.github_last_issue_at
 
@@ -797,7 +870,8 @@ class GithubTriggerPollerJob < ApplicationJob
           "issue_repo_baselines" => baselines_for_all_watched(condition, now) }
       )
       Rails.logger.info "[GithubTriggerPollerJob] Baselined condition #{condition.id} at #{now}; firing none"
-      return
+      # An issue opened since the condition was created has not been looked for yet.
+      return false
     end
 
     # Query from BEFORE the cursor, not from it. GitHub's search index is eventually
@@ -809,12 +883,12 @@ class GithubTriggerPollerJob < ApplicationJob
     # whole window, not just the cursor's second) is what keeps it from firing twice.
     window_start = (Time.iso8601(cursor) - INDEX_LAG_GRACE).utc.iso8601
 
-    query = issue_query(condition, window_start)
+    query = issue_query(condition, window_start, repos: repos)
 
     # Ascending, so the cursor advances through the batch and stops cleanly at the first
     # item that fails to produce a session.
     items = GithubSearchService.search_issues(query, sort: "created", order: "asc")
-    return if items.empty?
+    return true if items.empty?
 
     already_fired = condition.github_seen_issue_keys.to_set
     baselines = condition.github_issue_repo_baselines
@@ -827,27 +901,40 @@ class GithubTriggerPollerJob < ApplicationJob
     fresh = items.reject do |item|
       already_fired.include?(item_key(item)) || predates_repo_baseline?(item, baselines)
     end
-    return if fresh.empty?
-
-    newest_at = cursor
+    # The cursor speaks for every watched repository, so only a sweep of all of them may move it.
+    # A partial one records what it fired by key, and the next full sweep moves the cursor past it.
+    full = whole_scope?(condition, repos)
     fired_keys = already_fired.dup
 
     fresh.each do |item|
       break unless fire(condition, item, event: "issue opened")
 
       fired_keys << item_key(item)
-      newest_at = item["created_at"] if item["created_at"].to_s > newest_at.to_s
       # Record the fire the instant its session exists, rather than only in the
       # end-of-tick write below. Everything between here and there can fail — a later
       # item's fire, the re-read #write_new_issue_state does, the write itself, or the
       # worker being torn down mid-tick — and every one of those failures used to leave
       # BOTH pieces of this condition's dedupe state untouched, handing the next tick
       # the whole batch as un-fired. See #record_fired_issue.
-      record_fired_issue(condition, scope, item, fired_keys)
+      record_fired_issue(condition, scope, item, fired_keys, advance: full)
     end
 
+    unfired = fresh.reject { |item| fired_keys.include?(item_key(item)) }
+
+    unless full
+      # #record_fired_issue has written these already, unless its write was lost.
+      write_partial_issue_state(condition, fired_keys) if fired_keys != already_fired
+      return unfired.empty?
+    end
+
+    # The newest issue fired, by this sweep or an earlier partial one, with nothing before it still
+    # waiting to fire.
+    newest_at = items.take_while { |item| unfired.exclude?(item) }
+                     .select { |item| fired_keys.include?(item_key(item)) }
+                     .map { |item| item["created_at"].to_s }.push(cursor.to_s).max
+
     # Nothing fired: leave the cursor alone so the whole batch is retried next tick.
-    return if fired_keys == already_fired
+    return unfired.empty? if fired_keys == already_fired && newest_at == cursor
 
     # Remember every fired issue still inside the lag window we will re-query next tick.
     # Anything older than the window can never come back, so it is dropped — which is what
@@ -869,8 +956,22 @@ class GithubTriggerPollerJob < ApplicationJob
       condition, scope,
       { "last_issue_at" => newest_at, "seen_issue_keys" => retained_keys,
         "issue_repo_baselines" => baselines.select { |_repo, at| at.to_s > horizon } },
-      fired_items: items.select { |item| fired_keys.include?(item_key(item)) }
+      fired_items: items.select { |item| fired_keys.include?(item_key(item)) },
+      fired: fired_keys != already_fired
     )
+    unfired.empty?
+  end
+
+  # The keys a partial sweep fired. Only ever adds: the cursor, the pruning and the repo baselines
+  # all belong to a sweep of the whole scope.
+  def write_partial_issue_state(condition, fired_keys)
+    condition.transaction do
+      condition.lock!
+      keys = condition.github_seen_issue_keys | fired_keys.to_a
+      next if keys.size == condition.github_seen_issue_keys.size
+
+      condition.write_github_state!({ "seen_issue_keys" => keys.sort }, fired: true)
+    end
   end
 
   # Record what this tick has fired so far — every key in `fired_keys`, and the cursor if
@@ -910,7 +1011,10 @@ class GithubTriggerPollerJob < ApplicationJob
   # Rescued rather than raised, for the same reason as the label path: a failure here
   # costs exactly what today's code costs — the end-of-tick write is still coming, and so
   # is the next fire's — so it must not abort a tick that is otherwise working.
-  def record_fired_issue(condition, scope, item, fired_keys)
+  #
+  # +advance+ is false for a sweep of part of the scope, which may record its keys but not move
+  # the cursor past repositories it did not search.
+  def record_fired_issue(condition, scope, item, fired_keys, advance:)
     condition.reload
 
     # Same mid-poll re-scope check the writes make: a condition the user re-pointed while
@@ -920,16 +1024,22 @@ class GithubTriggerPollerJob < ApplicationJob
     return if condition.github_watch_scope != scope
 
     created_at = item["created_at"].to_s
-    keys = condition.github_seen_issue_keys | fired_keys.to_a
 
-    state = {}
-    state["seen_issue_keys"] = keys.sort unless keys.to_set == condition.github_seen_issue_keys.to_set
-    state["last_issue_at"] = created_at if created_at > condition.github_last_issue_at.to_s
-    return if state.empty?
+    # Locked, because GithubEventJob writes this row too, keys included
+    # (TriggerCondition#record_github_webhook_fire!).
+    condition.transaction do
+      condition.lock!
+      keys = condition.github_seen_issue_keys | fired_keys.to_a
 
-    # `fired: true` for the same reason #write_github_state! folds last_triggered_at into
-    # the state write: the trigger fired, and the two must not disagree.
-    condition.write_github_state!(state, fired: true)
+      state = {}
+      state["seen_issue_keys"] = keys.sort unless keys.to_set == condition.github_seen_issue_keys.to_set
+      state["last_issue_at"] = created_at if advance && created_at > condition.github_last_issue_at.to_s
+      next if state.empty?
+
+      # `fired: true` for the same reason #write_github_state! folds last_triggered_at into
+      # the state write: the trigger fired, and the two must not disagree.
+      condition.write_github_state!(state, fired: true)
+    end
   rescue => e
     Rails.logger.warn "[GithubTriggerPollerJob] Could not record fired issue #{item_key(item)} for " \
                       "condition #{condition.id} immediately (#{e.message}); the end-of-tick write " \
@@ -950,11 +1060,17 @@ class GithubTriggerPollerJob < ApplicationJob
   # check, so it no-ops for every item that fired AFTER the edit landed. Those keys have
   # nowhere else to be written, which is why this branch still exists rather than
   # deferring to the floor.
-  def write_new_issue_state(condition, scope, state, fired_items:)
-    condition.reload
+  def write_new_issue_state(condition, scope, state, fired_items:, fired:)
+    condition.transaction { write_locked_issue_state(condition.lock!, scope, state, fired_items: fired_items, fired: fired) }
+  end
 
+  def write_locked_issue_state(condition, scope, state, fired_items:, fired:)
     if condition.github_watch_scope == scope
-      condition.write_github_state!(state, fired: true)
+      # An issue the webhook fired and this search did not return yet. The next window still reaches
+      # it, so its key stays.
+      unreturned = condition.github_seen_issue_keys - fired_items.map { |item| item_key(item) }
+      kept = keys_just_fired_by_webhook(condition, unreturned)
+      condition.write_github_state!(state.merge("seen_issue_keys" => (state["seen_issue_keys"] | kept.to_a).sort), fired: fired)
       return
     end
 
@@ -971,7 +1087,7 @@ class GithubTriggerPollerJob < ApplicationJob
 
     condition.write_github_state!(
       { "seen_issue_keys" => (condition.github_seen_issue_keys | keys).sort },
-      fired: true
+      fired: fired
     )
   end
 
@@ -1006,7 +1122,10 @@ class GithubTriggerPollerJob < ApplicationJob
   # revert the user's repo/label edit. Re-reading the row and comparing the watched scope
   # closes it: when the scope moved, we drop this tick's state on the floor and let the next
   # tick baseline against what the user actually asked for.
-  def write_state(condition, scope, state, fired: false, release_keys: [])
+  #
+  # +known_keys+ is the seen-set a label tick started from. A key the row has gained since is one
+  # GithubEventJob fired while this tick ran, and is kept.
+  def write_state(condition, scope, state, fired: false, release_keys: [], known_keys: nil)
     # Locked, because GithubEventJob writes this row too: an `unlabeled` delivery drops a seen key
     # (TriggerCondition#record_github_label_removal!), and an unlocked read-modify-write here would
     # put it straight back.
@@ -1019,6 +1138,7 @@ class GithubTriggerPollerJob < ApplicationJob
         next
       end
 
+      state = state.merge("seen_items" => (state["seen_items"] | (condition.github_seen_items - known_keys)).sort) if known_keys
       state, release_keys = respect_label_removals(condition, state, release_keys) if condition.condition_type == "github_label"
       write_locked_state(condition, state, fired: fired, release_keys: release_keys)
     end
@@ -1027,9 +1147,9 @@ class GithubTriggerPollerJob < ApplicationJob
   # Fold the removals a webhook reported (TriggerCondition#record_github_label_removal!) into a
   # label tick's state, read under the row lock so none can land between this and the write.
   #
-  # A key on the removal hold is neither held in the seen-set nor counted as missing: this tick's
-  # search may predate the removal or still be the stale index, so whatever it says about that key
-  # is not evidence. And its claim is not released by a drop — the removal already released the
+  # A key on the removal hold is the webhook's: this tick's search may predate the removal or still be
+  # the stale index, so whatever it says about that key is not evidence. The row keeps the key only if
+  # the webhook has fired a re-add since, and it is not counted as missing. And its claim is not released by a drop — the removal already released the
   # claim this tick thought it was dropping, and any claim there now is a re-add's the webhook has
   # since fired, which releasing would hand back to this poller as a duplicate.
   def respect_label_removals(condition, state, release_keys)
@@ -1037,7 +1157,7 @@ class GithubTriggerPollerJob < ApplicationJob
     held = ->(key) { on_hold.include?(key.to_s.downcase) }
 
     state = state.merge("label_removals" => condition.github_label_removals_on_hold)
-    state["seen_items"] = state["seen_items"].reject(&held) if state.key?("seen_items")
+    state["seen_items"] = (state["seen_items"].reject(&held) + condition.github_seen_items.select(&held)).sort if state.key?("seen_items")
     state["seen_missing_counts"] = state["seen_missing_counts"].reject { |key, _| held.call(key) } if state.key?("seen_missing_counts")
 
     [ state, release_keys.reject(&held) ]
@@ -1120,14 +1240,18 @@ class GithubTriggerPollerJob < ApplicationJob
   # label, is an event that has genuinely ended. An item still carrying the label never reaches here
   # at all — the search returns it, so its key is in `live_keys`.
   #
+  # Limited to +repos+, the repositories this tick searched: for any other, the absence of an item
+  # says nothing, and its claim is all that keeps the daily sweep from firing it a second time.
+  #
   # It is deliberately NOT in the state write's transaction, unlike #release_label_claims. It
   # changes no seen-set state, so nothing has to land with it, and a failure here must not abort a
   # tick that is otherwise working — the next tick sweeps the same rows.
-  def release_orphaned_label_claims(condition, live_keys)
+  def release_orphaned_label_claims(condition, live_keys, repos)
+    in_repos = repos.map { |repo| "github:#{TriggerEventClaim.sanitize_sql_like(repo.to_s.downcase)}#%:label:%" }
     live = live_keys.map { |key| TriggerEventClaim.github_label_event_key_from_seen_key(key) }
     released = TriggerEventClaim
       .where(trigger_condition_id: condition.id)
-      .where("trigger_event_claims.event_key LIKE ?", "github:%:label:%")
+      .where("trigger_event_claims.event_key LIKE ANY (ARRAY[?])", in_repos)
       .where(created_at: ...(Time.current - INDEX_LAG_GRACE))
       .where.not(event_key: live)
       .delete_all

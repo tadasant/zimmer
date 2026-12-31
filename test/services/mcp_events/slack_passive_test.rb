@@ -5,8 +5,9 @@ require "mocha/minitest"
 require "ostruct"
 
 # Slack passive listening from pushed events (McpEvents::SlackPassive): an `mcp_event` condition
-# serving `slack_passive` hands each Slack message to its trigger's passive conditions, which fire
-# by the poller's rules, and the poller then finds the message claimed. Synthetic ids only.
+# serving `slack_passive` hands each Slack message to its trigger's passive conditions. They fire by
+# the poller's rules, except that whether Zimmer is in the conversation is asked of Slack. A poller
+# still polling the condition finds the message claimed. Synthetic ids only.
 class McpEvents::SlackPassiveTest < ActiveJob::TestCase
   include McpEventCatalogHelper
 
@@ -64,6 +65,8 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
       "payload_filters" => { "user_id" => [ ALICE, MALLORY ] }
     })
     @slack = {}
+    in_thread
+    engaged
   end
 
   teardown do
@@ -85,6 +88,10 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
              "user_id" => user, "is_dm" => false, "mentions_bot" => false, "text" => text }.compact.merge(payload)
     McpEvents::Client::Occurrence.new(event_id: "slack:#{channel}:#{ts}", name: EVENT_NAME, timestamp: Time.current, data: data)
   end
+
+  # What Slack answers when asked whether Zimmer posted in the thread, and at the channel's top level.
+  def in_thread(answer = true) = SlackService.stubs(:posted_in_thread?).returns(answer)
+  def engaged(answer = true) = SlackService.stubs(:posted_top_level?).returns(answer)
 
   def push(occurrence, condition: @feed)
     McpEvents::Firing.settle(condition, condition.mcp_event_subscription, occurrence, via: "mcp_event_webhook")
@@ -166,7 +173,8 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     assert_equal 1, spawned.count
     assert_equal "poll_record", TriggerEventClaim.sole.claimed_via, "on `poll` a passive fire claims before it spawns"
 
-    # The push arrives late, and the poller's cursor has passed the reply: nothing to decide.
+    # The push arrives late and finds the claim, without a call to Slack.
+    SlackService.expects(:posted_in_thread?).never
     assert_no_difference -> { spawned.count } do
       push(reply(ts))
     end
@@ -219,51 +227,54 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     assert_equal spawned.map(&:id), TriggerEventClaim.order(:event_key).pluck(:session_id)
   end
 
-  test "a push that spawns nothing gives its claim back, and the poller then fires the message" do
-    ts = slack_ts(5.seconds)
-    Trigger.any_instance.stubs(:create_session!).returns(nil)
-    push(reply(ts, text: "held back"))
-    Trigger.any_instance.unstub(:create_session!)
-
-    assert_equal 0, spawned.count
-    assert_equal 0, TriggerEventClaim.count, "the claim was given back"
-
-    poll_thread([ [ ts, "held back" ] ])
-    assert_equal [ ts ], spawned.map { |session| fired_ts(session) }
-    assert_equal "poll_record", TriggerEventClaim.sole.claimed_via
-  end
-
-  test "a push held by skip_if_pending_session is left to the poller" do
+  test "a message dropped behind a pending session is settled: the claim stands and nothing brings it back" do
     @trigger.update!(skip_if_pending_session: true)
-    push(reply(slack_ts(20.minutes.to_i), text: "opens a session"))
+    push(reply(slack_ts(20.minutes), text: "opens a session"))
     pending = spawned.sole
+    dropped = reply(slack_ts(5.seconds), text: "covered by the pending one")
 
-    held = slack_ts(5.seconds)
-    push(reply(held, text: "held behind it"))
-    assert_equal 1, spawned.count
-    assert_equal 1, TriggerEventClaim.count, "only the fired reply keeps a claim"
-
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(dropped)
     pending.update_columns(status: "archived")
-    poll_thread([ [ held, "held behind it" ] ])
-    assert_equal held, fired_ts(spawned.last)
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(dropped)
+
+    assert_equal 1, spawned.count
+    assert_equal 2, TriggerEventClaim.count
   end
 
-  test "a reply in a thread with no participation record fires nothing and is left to the poller" do
-    occurrence = post(slack_ts(5.seconds), thread_ts: slack_ts(4.hours))
-    SlackService.expects(:get_message).never
+  test "a message a re-used session is too busy for is held, and delivered when the event comes again" do
+    occurrence = reply(slack_ts(5.seconds), text: "for the same session")
+    passive = McpEvents::SlackPassive.any_instance
+    passive.stubs(:deliver_slack_message).returns(nil)
+    assert_equal :held, push(occurrence)
+
+    passive.unstub(:deliver_slack_message)
+    assert_difference(-> { spawned.count }, 1) { assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence) }
+  end
+
+  test "a reply in a thread the poller never recorded fires when Slack says Zimmer had posted in it, as of the reply" do
+    thread_ts = slack_ts(4.hours)
+    ts = slack_ts(5.seconds)
+    occurrence = post(ts, thread_ts: thread_ts)
+    SlackService.unstub(:posted_in_thread?)
+    SlackService.expects(:posted_in_thread?).with(CHANNEL, thread_ts, BOT_ID, before: ts).returns(true)
+
+    assert_difference(-> { spawned.count }, 1) { push(occurrence) }
+  end
+
+  test "a reply in a thread Zimmer had not posted in fires nothing, and is settled" do
+    in_thread(false)
 
     assert_no_difference -> { spawned.count } do
-      push(occurrence)
+      assert_equal McpEvents::SlackPassive::OUTCOME, push(reply)
     end
     assert_equal 0, TriggerEventClaim.count
   end
 
-  test "the push never moves a poller cursor or learns participation" do
+  test "the push never writes to the conditions it fires" do
     before = [ @thread.reload.configuration, @channel.reload.configuration ]
 
     push(reply)
     push(post(slack_ts(4.seconds)))
-    push(post(slack_ts(3.seconds), thread_ts: slack_ts(4.hours)))
 
     assert_equal 2, spawned.count
     assert_equal before, [ @thread.reload.configuration, @channel.reload.configuration ]
@@ -282,9 +293,14 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     assert_equal @channel.id, TriggerEventClaim.sole.trigger_condition_id
   end
 
-  test "a top-level message in a channel Zimmer has not posted in recently fires nothing" do
+  test "a top-level message fires only if Zimmer had posted there in the engagement window before it" do
+    ts = slack_ts(5.seconds)
+    window_start = format("%.6f", ts.to_d - SlackTriggerPollerJob::CHANNEL_ENGAGEMENT_WINDOW.to_i)
+    SlackService.unstub(:posted_top_level?)
+    SlackService.expects(:posted_top_level?).with(OTHER_CHANNEL, BOT_ID, after: window_start, before: ts).returns(false)
+
     assert_no_difference -> { spawned.count } do
-      push(post(slack_ts(5.seconds), channel: OTHER_CHANNEL))
+      push(post(ts, channel: OTHER_CHANNEL))
     end
   end
 
@@ -338,18 +354,18 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
 
   # ── coalescing ─────────────────────────────────────────────────────────────
 
-  test "during a burst a push gives its message back, and the poller holds it once" do
+  test "during a burst a message is held for the digest, once, however often the event comes" do
     @trigger.update!(max_sessions_per_minute: 1)
     @trigger.update_columns(burst_active_until: 4.minutes.from_now)
     ts = slack_ts(5.seconds)
+    occurrence = reply(ts, text: "still there?")
 
-    assert_no_difference("HeldSlackMessage.count") { push(reply(ts, text: "still there?")) }
-    assert_empty TriggerEventClaim.all
+    2.times { assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence) }
 
-    assert_difference("HeldSlackMessage.count", 1) { poll_thread([ [ ts, "still there?" ] ]) }
     held = HeldSlackMessage.sole
     assert_equal [ ts, @parent_ts, "passive_listen_thread" ], [ held.message_ts, held.thread_ts, held.event_type ]
     assert_empty spawned
+    assert_equal 1, TriggerEventClaim.count
   end
 
   test "a burst from one author in one thread becomes one session, later messages folded in" do
@@ -369,7 +385,7 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
   end
 
   # The passive condition's own `ack_reaction` (SlackAcknowledgementJob), whichever path fires it.
-  test "a pushed fire and a pushed fold are acknowledged; a push left to the poller is not, until the poll holds it" do
+  test "a fire, a fold and a message held for the burst's digest are each acknowledged" do
     @thread.update_columns(configuration: @thread.configuration.merge("ack_reaction" => "eyes"))
     first, second, third = slack_ts(10.seconds), slack_ts(8.seconds), slack_ts(5.seconds)
 
@@ -379,17 +395,93 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
 
     @trigger.update!(max_sessions_per_minute: 1, coalesce_window_seconds: 0)
     @trigger.update_columns(burst_active_until: 4.minutes.from_now)
-    assert_no_enqueued_jobs(only: SlackAcknowledgementJob) { push(reply(third)) }
-    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @thread.id, CHANNEL, [ third ], "eyes" ]) do
-      poll_thread([ [ third, "any update?" ] ])
-    end
+    assert_enqueued_with(job: SlackAcknowledgementJob, args: [ @thread.id, CHANNEL, [ third ], "eyes" ]) { push(reply(third)) }
   end
 
-  test "a fire that raises rolls its claim back, leaving the message to the poller" do
-    Trigger.any_instance.stubs(:create_session!).raises(RuntimeError, "spawn exploded")
+  # ── what is brought again, and for how long ────────────────────────────────
 
-    assert_nothing_raised { push(reply) }
+  test "a fire that raises rolls its claim back and is held, and fires when the event comes again" do
+    occurrence = reply
+    Trigger.any_instance.stubs(:create_session!).raises(RuntimeError, "spawn exploded")
+    assert_equal :held, push(occurrence)
     assert_equal 0, TriggerEventClaim.count
+
+    Trigger.any_instance.unstub(:create_session!)
+    assert_difference(-> { spawned.count }, 1) { assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence) }
+  end
+
+  test "an event is held while Slack will not say whether Zimmer is in the conversation" do
+    occurrence = reply
+    SlackService.stubs(:posted_in_thread?).raises(SlackService::TransientError, "ratelimited")
+    assert_equal :unavailable, push(occurrence)
+    SlackService.stubs(:posted_in_thread?).raises(SlackService::ApiError, "not_in_channel")
+    assert_equal :held, push(occurrence)
+
+    in_thread
+    assert_difference(-> { spawned.count }, 1) { push(occurrence) }
+  end
+
+  test "Slack refusing the bot token stops the page, and refusing one message does not" do
+    occurrence = reply
+    refusals = McpEvents::SlackPassive::TOKEN_REFUSED_CODES.map { |code| SlackService::ApiError.new(code, code: code) }
+    refusals << SlackService::ConfigurationError.new("no token")
+    refusals.each do |error|
+      SlackService.stubs(:posted_in_thread?).raises(error)
+      assert_equal :unavailable, push(occurrence), error.message
+    end
+
+    SlackService.stubs(:posted_in_thread?).raises(SlackService::ApiError.new("missing_scope", code: "missing_scope"))
+    assert_equal :held, push(occurrence)
+  end
+
+  test "a message Slack does not return is held until it is older than the grace, then passed over" do
+    McpEvents::SlackMessage.stubs(:pause)
+    recent = reply(slack_ts(5.seconds))
+    old = reply(slack_ts(SlackTriggerPollerJob::CHANNEL_ACCESS_ERROR_GRACE + 1.minute))
+    SlackService.stubs(:get_message).returns(nil)
+
+    assert_equal :held, push(recent)
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(old)
+    assert_empty spawned
+  end
+
+  test "a message past the backfill horizon is not retried for ever, and costs Slack nothing" do
+    occurrence = reply(slack_ts(SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON + 1.minute))
+    SlackService.expects(:get_message).never
+
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+  end
+
+  test "a message that is gone, or is in another thread, is not asked about again" do
+    cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    McpEvents::SlackMessage.stubs(:pause)
+    gone = reply(slack_ts(SlackTriggerPollerJob::CHANNEL_ACCESS_ERROR_GRACE + 1.minute))
+    SlackService.stubs(:get_message).returns(nil)
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(gone)
+
+    moved = reply
+    SlackService.stubs(:get_message).returns(OpenStruct.new(ts: moved.data["ts"], thread_ts: "1.000001"))
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(moved)
+
+    SlackService.expects(:get_message).never
+    [ gone, moved ].each { |occurrence| assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence) }
+  ensure
+    Rails.cache = cache
+  end
+
+  test "a message Slack has ruled out is not asked about again" do
+    cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    in_thread(false)
+    occurrence = reply
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+
+    SlackService.expects(:get_message).never
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+    assert_empty spawned
+  ensure
+    Rails.cache = cache
   end
 
   # ── ordinary mcp_event conditions ──────────────────────────────────────────

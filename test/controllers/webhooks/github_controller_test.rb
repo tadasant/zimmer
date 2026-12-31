@@ -271,6 +271,12 @@ class Webhooks::GithubControllerTest < ActionDispatch::IntegrationTest
     assert_equal "issues.closed", WebhookDelivery.sole.event_type
   end
 
+  test "a delivery records that its repository's webhook delivers, whatever the event" do
+    deliver({ "action" => "requested", "repository" => { "full_name" => "tadasant/quiet" } }, event: "pull_request_review")
+
+    assert_equal [ [ "tadasant/quiet", GithubPrSignal::DELIVERY ] ], GithubPrSignal.pluck(:subject, :kind)
+  end
+
   # --- dedup ------------------------------------------------------------------------
 
   test "a redelivery with the same X-GitHub-Delivery creates one session, not two" do
@@ -419,8 +425,7 @@ class Webhooks::GithubLabelDeliveryTest < ActionDispatch::IntegrationTest
       [ claim.trigger_condition_id, claim.event_key, claim.claimed_via, claim.session_id ]
 
     assert_equal [ "github", "pull_request.labeled" ], WebhookDelivery.sole.slice(:source, :event_type).values
-    # The poller owns the seen-set.
-    assert_empty @condition.reload.github_seen_items
+    assert_equal [ "tadasant/zimmer#4242:ready to merge" ], @condition.reload.github_seen_items
   end
 
   # #1692: the merge gate's "take the label off, rebase, put it back" — inside one poll interval —
@@ -449,6 +454,19 @@ class Webhooks::GithubLabelDeliveryTest < ActionDispatch::IntegrationTest
   test "a reopened pull request still carrying the label fires again, as it does for the poller" do
     assert_difference -> { Session.count }, 1 do
       deliver_labeled(52, action: "reopened", label: nil, labels: [ LABEL ])
+    end
+  end
+
+  test "a pull request closed and reopened with its label still on fires again" do
+    pull_request = github_pull_request(number: 62, labels: [ LABEL ])
+    deliver(pull_request_payload(pull_request, action: "labeled", label: LABEL), event: "pull_request")
+    poll_label_items([ searched_pull_request(pull_request) ])
+
+    assert_no_difference -> { Session.count } do
+      deliver(pull_request_payload(pull_request.merge("state" => "closed", "updated_at" => Time.current.utc.iso8601(6)), action: "closed"), event: "pull_request")
+    end
+    assert_difference -> { Session.count }, 1 do
+      deliver(pull_request_payload(pull_request, action: "reopened"), event: "pull_request")
     end
   end
 
@@ -528,6 +546,7 @@ class Webhooks::GithubLabelDeliveryTest < ActionDispatch::IntegrationTest
       deliver(pull_request_payload(pull_request, action: "labeled", label: LABEL), event: "pull_request")
     end
     poll_label_items([ searched_pull_request(pull_request) ])
+    TriggerEventClaim.update_all(created_at: (GithubTriggerPollerJob::INDEX_LAG_GRACE + 1.minute).ago)
 
     GithubTriggerPollCadence.new.removal_grace_misses.times { poll_label_items([]) }
     assert_equal 0, TriggerEventClaim.count, "the claim must be released with the key"

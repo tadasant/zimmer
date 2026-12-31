@@ -976,4 +976,37 @@ class SlackServiceTest < ActiveSupport::TestCase
     error = assert_raises(SlackService::ApiError) { SlackService.get_thread_until("C1", "1.0", before: "9.0", pages: 1) }
     assert_equal "thread_too_long", error.code
   end
+
+  # One paged answer per cursor, asserting every page is asked for with +params+.
+  def stub_pages(method, params, *pages)
+    client = mock
+    SlackService.stubs(:client).returns(client)
+    pages.each_with_index do |messages, index|
+      last = index == pages.size - 1
+      client.expects(method).with(**params, limit: 200, cursor: index.zero? ? nil : "page#{index}")
+        .returns(OpenStruct.new(messages: messages, response_metadata: OpenStruct.new(next_cursor: last ? "" : "page#{index + 1}")))
+    end
+  end
+
+  def said(user, ts, thread_ts: nil) = OpenStruct.new(user: user, ts: ts, thread_ts: thread_ts)
+
+  test "posted_in_thread? reads pages until it finds a message of the user's before the moment" do
+    params = { channel: "C1", ts: "1.0", latest: "9.0" }
+
+    stub_pages(:conversations_replies, params, [ said("U1", "1.0") ], [ said("UBOT", "5.0") ])
+    assert SlackService.posted_in_thread?("C1", "1.0", "UBOT", before: "9.0")
+
+    stub_pages(:conversations_replies, params, [ said("U1", "1.0") ], [ said("UBOT", "9.0") ])
+    assert_not SlackService.posted_in_thread?("C1", "1.0", "UBOT", before: "9.0")
+  end
+
+  test "posted_top_level? counts top-level posts, not thread replies broadcast to the channel" do
+    params = { channel: "C1", oldest: "2.0", latest: "9.0" }
+
+    stub_pages(:conversations_history, params, [ said("UBOT", "8.0", thread_ts: "1.0"), said("U1", "7.0") ])
+    assert_not SlackService.posted_top_level?("C1", "UBOT", after: "2.0", before: "9.0")
+
+    stub_pages(:conversations_history, params, [ said("UBOT", "3.0", thread_ts: "3.0") ])
+    assert SlackService.posted_top_level?("C1", "UBOT", after: "2.0", before: "9.0")
+  end
 end

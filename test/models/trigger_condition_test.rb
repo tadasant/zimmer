@@ -1216,6 +1216,87 @@ class TriggerConditionTest < ActiveSupport::TestCase
     assert condition.passive_channel?
   end
 
+  # A passive condition restricted to one channel and one user, and a feed that covers it.
+  def passive_condition_with_feed(feed: {}, event_type: "passive_listen_thread", passive: {})
+    saved = ENV[McpEvents::SlackMessage::SERVERS_ENV]
+    ENV[McpEvents::SlackMessage::SERVERS_ENV] = "slack-zimmer"
+    stub_events_catalog_server("http://127.0.0.1:9/mcp")
+    condition = trigger_conditions(:passive_listen_all_channels_condition)
+    condition.update_columns(configuration: { "event_type" => event_type, "channel_id" => "C1", "allowed_user_ids" => [ "U1" ] }.merge(passive).compact)
+    row = condition.trigger.trigger_conditions.create!(condition_type: "mcp_event", configuration: {
+      "server" => "slack-zimmer", "event_name" => "slack-zimmer__message_posted", "serves" => "slack_passive",
+      "arguments" => { "addressed_to_bot" => false }
+    })
+    row.update_columns(configuration: row.configuration.merge("cursor" => "c:1").merge(feed).compact)
+    condition.trigger.trigger_conditions.reset
+    # A fresh row: allowed_user_ids is memoized on the instance.
+    yield TriggerCondition.find(condition.id)
+  ensure
+    saved.nil? ? ENV.delete(McpEvents::SlackMessage::SERVERS_ENV) : ENV[McpEvents::SlackMessage::SERVERS_ENV] = saved
+  end
+
+  test "a passive condition is fed by MCP events when the trigger's feed brings everything it could fire on" do
+    any = { "addressed_to_bot" => false }
+    [
+      {},
+      { feed: { "arguments" => any.merge("channel_ids" => %w[C1 C2]) } },
+      { feed: { "payload_filters" => { "user_id" => %w[U1 U2] } } },
+      { feed: { "arguments" => any.merge("top_level_only" => true) }, event_type: "passive_listen_channel" },
+      { passive: { "channel_id" => nil, "allowed_user_ids" => nil } }
+    ].each do |options|
+      passive_condition_with_feed(**options) { |condition| assert condition.fed_by_mcp_event?, options.inspect }
+      TriggerCondition.mcp_event.delete_all
+    end
+  end
+
+  test "a feed narrower than the passive condition leaves it to the poller" do
+    any = { "addressed_to_bot" => false }
+    [
+      { feed: { "cursor" => nil } },
+      { feed: { "server" => "slack-other" } },
+      { feed: { "serves" => nil } },
+      { feed: { "arguments" => {} } },
+      { feed: { "arguments" => any.merge("thread_ts" => "1.0") } },
+      { feed: { "arguments" => any.merge("top_level_only" => true) } },
+      { feed: { "arguments" => any.merge("channel_ids" => %w[C2]) } },
+      { feed: { "arguments" => any.merge("keywords" => %w[urgent]) } },
+      { feed: { "arguments" => any.merge("channel_ids" => %w[C1]) }, passive: { "channel_id" => nil } },
+      { feed: { "payload_filters" => { "user_id" => %w[U2] } } },
+      { feed: { "payload_filters" => { "user_id" => %w[U1] } }, passive: { "allowed_user_ids" => nil } },
+      { feed: { "payload_filters" => { "channel_type" => %w[channel] } } }
+    ].each do |options|
+      passive_condition_with_feed(**options) { |condition| assert_not condition.fed_by_mcp_event?, options.inspect }
+      TriggerCondition.mcp_event.delete_all
+    end
+  end
+
+  test "only passive conditions are fed, and only on a trigger that may fire" do
+    passive_condition_with_feed(event_type: "bot_mention") { |condition| assert_not condition.fed_by_mcp_event? }
+    TriggerCondition.mcp_event.delete_all
+    passive_condition_with_feed do |condition|
+      condition.trigger.update_column(:prompt_template, "Do: {{event.text}}")
+      assert_not TriggerCondition.find(condition.id).fed_by_mcp_event?
+    end
+  end
+
+  test "a feed that covers its conditions says what is wrong with it, and one with no cursor covers nothing" do
+    passive_condition_with_feed do |condition|
+      feed = condition.trigger.trigger_conditions.mcp_event.sole
+      trouble = lambda do |last_polled_at: 1.minute.ago, **state|
+        feed.update_columns(last_polled_at: last_polled_at, configuration: feed.configuration.merge(state.stringify_keys))
+        feed.mcp_event_feed_trouble
+      end
+
+      assert_nil trouble.call(failures: 4)
+      assert_match "failed 5 polls in a row", trouble.call(failures: 5)
+      assert_match "last polled", trouble.call(failures: 0, last_polled_at: 46.minutes.ago)
+      assert_match "never been polled", trouble.call(failures: 0, last_polled_at: nil)
+      assert_nil trouble.call(held_since: 29.minutes.ago.iso8601)
+      assert_match "an event has held it since", trouble.call(held_since: 31.minutes.ago.iso8601)
+      assert_nil trouble.call(cursor: nil)
+    end
+  end
+
   test "the removed passive_listen alias is rejected" do
     condition = trigger_conditions(:passive_listen_all_channels_condition)
     condition.configuration["event_type"] = "passive_listen"

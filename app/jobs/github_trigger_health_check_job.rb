@@ -17,13 +17,19 @@
 #
 #   - a `github_issue` condition keeps a `created_at` cursor. The probe is that query with
 #     no time bound, newest first: if the newest issue that the poller WOULD fire on is
-#     newer than the cursor and old enough that the once-a-minute poller should long since
+#     newer than the cursor and old enough that the poller should long since
 #     have advanced past it, the condition is stalled.
 #   - a `github_label` condition keeps a seen-set. The probe is that query narrowed to
 #     items not updated within the threshold: every one of them has carried its label for
 #     at least that long (a label event moves `updated_at`, so `updated_at` bounds when
 #     the label arrived), and any of them the seen-set does not hold is an item the poller
-#     has been shown on every tick for hours and never recorded.
+#     has been shown on every sweep for hours and never recorded.
+#
+# With the webhook switched on the poller searches a covered repository once a day, so "not recorded
+# within hours" is ordinary there. For those the question is whether the daily check itself is
+# landing: they are probed only once a condition's last settled full sweep is overdue
+# (GithubTriggerSweepPlan#overdue?). An item with a claim has fired, whichever path fired it, so it is
+# never read as stalled.
 #
 # What it can and cannot see, honestly. It catches the poller running against this
 # condition and not landing state — the case the heartbeat masks — and it does so from
@@ -70,6 +76,8 @@ class GithubTriggerHealthCheckJob < ApplicationJob
     # liveness check pages on within minutes, and a probe skipped this hour loses nothing.
     return unless GithubSearchService.configured?
 
+    @plan = GithubTriggerSweepPlan.new
+
     TriggerCondition.github
       .joins(:trigger)
       .where(triggers: { status: "enabled" })
@@ -94,6 +102,9 @@ class GithubTriggerHealthCheckJob < ApplicationJob
   private
 
   def check_condition(condition)
+    repos = repos_to_probe(condition)
+    return if repos.empty?
+
     trigger = condition.trigger
 
     if trigger.bursting?
@@ -109,14 +120,26 @@ class GithubTriggerHealthCheckJob < ApplicationJob
     end
 
     case condition.condition_type
-    when "github_label" then check_label_condition(condition)
-    when "github_issue" then check_issue_condition(condition)
+    when "github_label" then check_label_condition(condition, repos)
+    when "github_issue" then check_issue_condition(condition, repos)
     end
+  end
+
+  # The repositories the poller should have caught up with by now.
+  def repos_to_probe(condition)
+    return condition.github_repos if !@plan.webhook_accepting? || @plan.overdue?(condition, slack: STALE_THRESHOLD)
+
+    @plan.uncovered_repos(condition)
+  end
+
+  # Which of +event_keys+ this condition has already fired, by either path.
+  def claimed(condition, event_keys)
+    TriggerEventClaim.where(trigger_condition_id: condition.id, event_key: event_keys).pluck(:event_key).to_set
   end
 
   # ── github_label ────────────────────────────────────────────────────────────
 
-  def check_label_condition(condition)
+  def check_label_condition(condition, repos)
     # Never polled: there is no seen-set to have fallen behind. Retargeted: the next tick
     # throws the seen-set away and re-baselines, so nothing in it means anything yet.
     return unless condition.github_baselined?
@@ -125,7 +148,7 @@ class GithubTriggerHealthCheckJob < ApplicationJob
     # Only items whose LAST change is older than the threshold. A label event moves
     # `updated_at`, so every item this returns has carried its label — whichever of ours
     # it carries — for at least STALE_THRESHOLD, and the poller has been shown it on every
-    # tick in between. Bounding the query this way also bounds the cost: the items that
+    # sweep in between. Bounding the query this way also bounds the cost: the items that
     # can possibly be stalled, rather than the whole labelled set.
     #
     # The price is a blind spot, and it fails quiet: `updated_at` moves on ANY activity — a
@@ -133,7 +156,7 @@ class GithubTriggerHealthCheckJob < ApplicationJob
     # excluded until it goes quiet for STALE_THRESHOLD. Seen-set membership alone could
     # not tell a stall from a label added a minute ago, so the bound is the trade.
     cutoff = (Time.current - STALE_THRESHOLD).utc.iso8601
-    query = "#{label_query(condition)} updated:<=#{cutoff}"
+    query = "#{label_query(condition, repos: repos)} updated:<=#{cutoff}"
     items = GithubSearchService.search_issues(query, sort: "created", order: "asc")
 
     # Keyed exactly as the poller keys its seen-set — configured casing, one key per
@@ -146,28 +169,31 @@ class GithubTriggerHealthCheckJob < ApplicationJob
       end
     end
 
-    stalled = (current_keys.to_set - condition.github_seen_items.to_set).to_a.sort
+    unrecorded = (current_keys.to_set - condition.github_seen_items.to_set).to_a.sort
+    event_keys = unrecorded.index_with { |key| TriggerEventClaim.github_label_event_key_from_seen_key(key) }
+    fired = claimed(condition, event_keys.values)
+    stalled = unrecorded.reject { |key| fired.include?(event_keys[key]) }
     return if stalled.empty?
 
     report_stall(
       condition,
       "#{stalled.size} item(s) have carried a watched label for more than " \
       "#{(STALE_THRESHOLD / 3600).round}h and are not in the poller's seen-set: " \
-      "#{listed(stalled)}. The poller is shown them on every tick and has recorded none of " \
+      "#{listed(stalled)}. The poller has been shown them and has recorded none of " \
       "them, so this condition is not landing state — its trigger is not firing for them."
     )
   end
 
   # ── github_issue ────────────────────────────────────────────────────────────
 
-  def check_issue_condition(condition)
+  def check_issue_condition(condition, repos)
     cursor = condition.github_last_issue_at
     # Never polled: the first tick baselines the cursor, and there is nothing to fall
     # behind on until it has.
     return if cursor.blank?
 
     items = GithubSearchService.search_issues(
-      issue_query(condition), sort: "created", order: "desc", limit: NEWEST_ISSUES_PROBED
+      issue_query(condition, repos: repos), sort: "created", order: "desc", limit: NEWEST_ISSUES_PROBED
     )
 
     # The newest issue the poller WOULD fire on. The poller refuses an issue that predates
@@ -175,8 +201,11 @@ class GithubTriggerHealthCheckJob < ApplicationJob
     # so the probe refuses the same ones, or a refusal would read as a stall.
     baselines = condition.github_issue_repo_baselines
     already_fired = condition.github_seen_issue_keys.to_set
+    event_keys = items.index_with { |item| TriggerEventClaim.github_issue_event_key(repo_of(item), item["number"]) }
+    fired = claimed(condition, event_keys.values)
     newest = items.find do |item|
-      !predates_repo_baseline?(item, baselines) && !already_fired.include?(item_key(item))
+      !predates_repo_baseline?(item, baselines) && !already_fired.include?(item_key(item)) &&
+        !fired.include?(event_keys[item])
     end
     return if newest.nil?
 
@@ -192,7 +221,7 @@ class GithubTriggerHealthCheckJob < ApplicationJob
       condition,
       "GitHub's newest matching issue (#{item_key(newest)}, opened #{created_at}, " \
       "~#{(lag / 3600.0).round(1)}h ago) is newer than the last one the poller fired on " \
-      "(cursor #{cursor}). The once-a-minute poller should have advanced past it long ago, so " \
+      "(cursor #{cursor}). The poller should have advanced past it long ago, so " \
       "this condition is not landing state — its trigger is not firing."
     )
   end

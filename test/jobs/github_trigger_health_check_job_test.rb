@@ -293,6 +293,51 @@ class GithubTriggerHealthCheckJobTest < ActiveJob::TestCase
     end
   end
 
+  # ── With the webhook switched on ───────────────────────────────────────────
+
+  def with_webhook(covered: true, swept: 1.hour.ago)
+    Webhooks::Source.any_instance.stubs(webhook_enabled?: true, signing_secret: "secret")
+    GithubPrSignal.signal!([ [ "tadasant/zimmer", GithubPrSignal::DELIVERY ] ]) if covered
+    [ @label_condition, @issue_condition ].each do |condition|
+      condition.update_columns(configuration: condition.configuration.merge("last_full_sweep_at" => swept.utc.iso8601))
+    end
+  end
+
+  test "a repository searched once a day is not probed while its daily check is landing" do
+    with_webhook
+    GithubSearchService.expects(:search_issues).never
+    ErrorReporter.expects(:report_message).never
+
+    GithubTriggerHealthCheckJob.perform_now
+  end
+
+  test "once the daily check is overdue the whole scope is probed, and an unrecorded item pages" do
+    with_webhook(swept: 1.day.ago - STALE_AGE)
+    expect_stall(@label_condition)
+
+    stub_search(label: [ item(number: 1, labels: [ "ready to merge" ], created_at: STALE_AGE.ago) ]) do |queries|
+      GithubTriggerHealthCheckJob.perform_now
+      assert_equal 2, queries.size
+    end
+  end
+
+  test "a repository without a webhook is still held to the poll interval" do
+    with_webhook(covered: false)
+    expect_stall(@issue_condition)
+
+    stub_search(issue: [ item(number: 900, created_at: STALE_AGE.ago) ]) { GithubTriggerHealthCheckJob.perform_now }
+  end
+
+  test "what the webhook has fired is not a stall, though the poller has not recorded it" do
+    with_webhook(swept: 1.day.ago - STALE_AGE)
+    TriggerEventClaim.claim!(@label_condition, [ TriggerEventClaim.github_label_event_key_from_seen_key("tadasant/zimmer#1:ready to merge") ], via: "webhook")
+    TriggerEventClaim.claim!(@issue_condition, [ TriggerEventClaim.github_issue_event_key("tadasant/zimmer", 900) ], via: "webhook")
+    ErrorReporter.expects(:report_message).never
+
+    stub_search(label: [ item(number: 1, labels: [ "ready to merge" ], created_at: STALE_AGE.ago) ],
+                issue: [ item(number: 900, created_at: STALE_AGE.ago) ]) { GithubTriggerHealthCheckJob.perform_now }
+  end
+
   # ── Failure handling ───────────────────────────────────────────────────────
 
   test "a search failure checking one condition is logged at info and does not abort the sweep" do

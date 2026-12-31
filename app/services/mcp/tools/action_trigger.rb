@@ -117,7 +117,7 @@ module Mcp
           send `"thread_ts": ""` to clear the scope on purpose. Keys a POLLER owns survive an update that omits them: the
           Slack cursors (plus `allowed_user_ids`), and the GitHub ones (`seen_items`,
           `seen_missing_counts`, `baseline_scope`, `last_issue_at`, `seen_issue_keys`,
-          `issue_repo_baselines`). You do not need to echo them — editing `repos` on a live
+          `issue_repo_baselines`, `label_removals`, `last_full_sweep_at`, `full_sweep_owed_at`, `full_sweep_owed_since`). You do not need to echo them — editing `repos` on a live
           `github_label` condition keeps its seen-set, and the poller baselines only the
           newly-watched repos/labels rather than stampeding a session for everything already
           labelled in them. The one key that is still rebased by an edit is a `github_issue`
@@ -159,8 +159,11 @@ module Mcp
           `{{event.<field>|id}}` for an identifier (rendered only in an id's shape) — a bare
           `{{event.<field>}}` is refused. `{{event_id}}` may be bare. `"serves": "slack_passive"` makes the
           condition fire no session of its own: each Slack message it receives goes to the SAME trigger's
-          passive_listen_thread / passive_listen_channel conditions, which fire within seconds when Zimmer is
-          in that thread or recently posted in that channel (the poller still catches the rest).
+          passive_listen_thread / passive_listen_channel conditions, which fire within seconds when Zimmer has
+          spoken in that thread or recently posted in that channel. The Slack poller stops polling a passive
+          condition once such a feed brings it everything it could fire on: `"arguments": {"addressed_to_bot":
+          false}` and nothing narrower than the condition (channels, or a `payload_filters` user_id list that
+          leaves out someone it allows).
         - **schedule**: Triggered on a recurring or one-time schedule
         - **ao_event**: Triggered by an internal Zimmer event (requires configuration with event_name)
         - **github_label**: Triggered when a watched label is ADDED to a PR/issue in a watched repo

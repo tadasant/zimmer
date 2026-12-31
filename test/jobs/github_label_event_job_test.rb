@@ -147,10 +147,10 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     assert_equal 0, TriggerEventClaim.count
   end
 
-  test "a delivery never moves the poller's seen-set" do
+  test "a delivery records the key it fired in the seen-set" do
     deliver_label(github_pull_request(number: 32))
 
-    assert_empty @condition.reload.github_seen_items
+    assert_equal [ "tadasant/zimmer#32:ready to merge" ], @condition.reload.github_seen_items
   end
 
   # --- the claim's lifetime -------------------------------------------------------------
@@ -168,8 +168,6 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     end
 
     assert_equal "webhook", TriggerEventClaim.sole.claimed_via
-    # The poller lost the claim and recorded the item anyway, so its seen-set is unchanged by the
-    # existence of the webhook.
     assert_equal [ "tadasant/zimmer#40:ready to merge" ], @condition.reload.github_seen_items
   end
 
@@ -195,7 +193,10 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     poll_label_items([ searched ])
     assert_equal [ "tadasant/zimmer#42:ready to merge" ], @condition.reload.github_seen_items
 
-    # The label comes off. Inside the grace window the poller still holds the key, so a re-add is
+    # Past the index lag, or the poller would keep the key as one GitHub may not have indexed yet.
+    TriggerEventClaim.update_all(created_at: (GithubTriggerPollerJob::INDEX_LAG_GRACE + 1.minute).ago)
+
+    # The label comes off, and its delivery is lost. Inside the grace window the poller still holds the key, so a re-add is
     # not an event for either path — the webhook mirrors the poller here rather than second-guessing
     # it, exactly as it does everywhere else.
     (GithubTriggerPollCadence.new.removal_grace_misses - 1).times do
@@ -281,10 +282,9 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
 
   # --- claims the poller never recorded a key for ------------------------------------------
   #
-  # #release_label_claims can only drop a claim whose key the seen-set HELD. The merge gate's own
-  # shape produces claims it never held: label added, gate declines, label removed, all inside the
-  # up-to-60-second gap before the poller's next tick. #release_orphaned_label_claims is what stops
-  # those swallowing the next add of the same label.
+  # #release_label_claims can only drop a claim whose key the seen-set HELD. A webhook fire records its
+  # key, but that write can be lost, and #release_orphaned_label_claims is what stops the claim left
+  # behind swallowing the next add of the same label.
 
   test "the gate's own shape — labelled, fired, unlabelled before the first tick — does not swallow the next add" do
     pull_request = github_pull_request(number: 70, labels: [ LABEL ])
@@ -292,15 +292,14 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     assert_equal 1, fires(pull_request)
     assert_equal 1, TriggerEventClaim.count
 
-    # The label came off before the poller ever saw it, so the key never enters the seen-set and
-    # nothing in the ordinary release path can ever reach the claim.
-    poll_label_items([])
-    assert_empty @condition.reload.github_seen_items
-    assert_equal 1, TriggerEventClaim.count, "a claim younger than the index lag must not be swept"
+    # The label came off before the poller ever saw it, and the delivery that said so was lost.
+    5.times { poll_label_items([]) }
+    assert_equal 1, TriggerEventClaim.count, "a claim younger than the index lag must not be released"
 
     # Past the index lag, a tick that still does not see the item carrying the label ends the event.
     TriggerEventClaim.update_all(created_at: (GithubTriggerPollerJob::INDEX_LAG_GRACE + 1.minute).ago)
     poll_label_items([])
+    assert_empty @condition.reload.github_seen_items
     assert_equal 0, TriggerEventClaim.count
 
     assert_equal 1, fires(pull_request)
@@ -395,7 +394,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
   end
 
   test "the controller's firing events and the job's label events do not drift apart" do
-    assert_equal (GithubEventJob::LABEL_EVENTS | GithubEventJob::LABEL_REMOVED_EVENTS | [ GithubEventJob::ISSUE_OPENED ]).sort,
+    assert_equal (GithubEventJob::LABEL_EVENTS | GithubEventJob::LABEL_REMOVED_EVENTS | GithubEventJob::CLOSED_EVENTS | [ GithubEventJob::ISSUE_OPENED ]).sort,
       Webhooks::GithubController::FIRING_EVENTS.keys.sort
   end
 
@@ -542,7 +541,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     during_search do
       TriggerCondition.find(condition.id).record_github_label_removal!(seen_key(88))
     end.returns([ searched_pull_request(pull_request) ])
-    GithubTriggerPollerJob.new.send(:process_condition, condition)
+    GithubTriggerPollerJob.new.send(:process_condition, condition, condition.github_repos)
 
     assert_empty @condition.reload.github_seen_items
     assert_equal 1, fires(pull_request)
@@ -560,7 +559,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
       TriggerCondition.find(condition.id).record_github_label_removal!(seen_key(89))
       deliver_label(pull_request)
     end.returns([])
-    GithubTriggerPollerJob.new.send(:process_condition, condition)
+    GithubTriggerPollerJob.new.send(:process_condition, condition, condition.github_repos)
 
     assert_equal "webhook", TriggerEventClaim.sole.claimed_via
     travel(TriggerCondition::GITHUB_LABEL_REMOVAL_HOLD + 1.minute) do
@@ -645,7 +644,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
     job = GithubTriggerPollerJob.new
     job.stubs(:label_keys_on_removal_hold).returns(Set.new)
     GithubSearchService.stubs(:search_issues).returns([ searched_pull_request(pull_request) ])
-    assert_no_difference(-> { Session.count }) { job.send(:process_condition, @condition.reload) }
+    assert_no_difference(-> { Session.count }) { job.send(:process_condition, @condition.reload, @condition.github_repos) }
     assert_empty @condition.reload.github_seen_items
   end
 
@@ -741,6 +740,7 @@ class GithubLabelEventJobTest < ActiveJob::TestCase
   # which is what makes it strictly stronger than #704's rescue.
   test "a committed claim stops the second spawn even when the poller never records the key" do
     pull_request = github_pull_request(number: 54, labels: [ LABEL ])
+    TriggerCondition.any_instance.stubs(:record_github_webhook_fire!).raises(StandardError, "write lost")
     deliver_label(pull_request)
 
     # Neither of the poller's state writes lands — the durability floor and the terminal write

@@ -9,8 +9,8 @@ module Webhooks
   # without being processed again.
   #
   # Only the events in FIRING_EVENTS fire anything: they are handed to GithubEventJob, which fires
-  # the conditions the poller would. Everything else — `ping` when the hook is saved, a closed
-  # issue, a review requested — is acknowledged so GitHub records a success, and fires nothing.
+  # the conditions the poller would. Everything else — `ping` when the hook is saved, a
+  # review requested — is acknowledged so GitHub records a success, and fires nothing.
   #
   # Separately, while GITHUB_PR_INGEST_MODE is `webhook_with_poll_fallback`, every delivery is
   # handed to Github::PrWebhookIngest, which records which tracked pull requests it may have changed
@@ -24,8 +24,9 @@ module Webhooks
     # "<event>.<action>" => the payload key carrying the item. These are the deliveries that can
     # put an item into a search GithubTriggerPollerJob runs: a new issue for a `github_issue`
     # condition's cursor, and for a `github_label` condition's seen-set a label added to an open
-    # item or an item becoming open while carrying one. The two `unlabeled` deliveries fire nothing:
-    # they re-arm a `github_label` key the moment its label comes off, so the next add fires.
+    # item or an item becoming open while carrying one. The `unlabeled` and `closed` deliveries fire
+    # nothing: they re-arm a `github_label` key the moment its label comes off or its item closes, so
+    # the next add, or a reopen, fires.
     FIRING_EVENTS = {
       "issues.opened" => "issue",
       "issues.reopened" => "issue",
@@ -34,7 +35,9 @@ module Webhooks
       "pull_request.reopened" => "pull_request",
       "pull_request.labeled" => "pull_request",
       "issues.unlabeled" => "issue",
-      "pull_request.unlabeled" => "pull_request"
+      "pull_request.unlabeled" => "pull_request",
+      "issues.closed" => "issue",
+      "pull_request.closed" => "pull_request"
     }.freeze
 
     def create
@@ -99,7 +102,10 @@ module Webhooks
         recorded
       end
 
-      record_pr_signals(delivery_id, event, payload) if first
+      if first
+        record_repo_delivery(source, delivery_id, payload)
+        record_pr_signals(delivery_id, event, payload)
+      end
 
       unless first
         Rails.logger.info("[Webhooks::GithubController] GitHub redelivered #{delivery_id} (#{event}); " \
@@ -107,6 +113,19 @@ module Webhooks
       end
 
       render json: { ok: true, duplicate: !first }
+    end
+
+    # "This repository's webhook delivers", which is what lets GithubTriggerSweepPlan search it once a
+    # day instead of every interval. A lost one costs only an extra search.
+    def record_repo_delivery(source, delivery_id, payload)
+      return unless source.webhook_enabled?
+
+      repository = payload["repository"]
+      full_name = repository["full_name"].to_s if repository.is_a?(Hash)
+      GithubPrSignal.signal!([ [ full_name, GithubPrSignal::DELIVERY ] ]) if full_name.present?
+    rescue => e
+      Rails.logger.warn("[Webhooks::GithubController] Could not record that the repository of GitHub delivery " \
+                        "#{delivery_id} delivers: #{e.class}: #{e.message}")
     end
 
     # The PR side: "this PR may have changed", for Github::PrPollPass. A signal names a PR and

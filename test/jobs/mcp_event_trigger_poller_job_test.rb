@@ -180,6 +180,15 @@ class McpEventTriggerPollerJobTest < ActiveJob::TestCase
     assert_operator Time.zone.parse(@condition.configuration["next_poll_at"]), :>, Time.current + 61.seconds, "the backoff doubles"
   end
 
+  test "failures are reported once, and for a Slack passive feed again every six hours" do
+    job = McpEventTriggerPollerJob.new
+    reported = ->(condition) { (1..60).select { |failures| job.send(:report_failures?, condition, failures) } }
+
+    assert_equal [ 5 ], reported.call(@condition)
+    @condition.configuration["serves"] = "slack_passive"
+    assert_equal [ 5, 29, 53 ], reported.call(@condition)
+  end
+
   test "the fire cap is per tick, across the pages hasMore follows" do
     @server.page_size = 4
     baseline!

@@ -101,7 +101,7 @@ module GithubTriggerFiring
     # Trigger#create_session! keeps going afterwards — the reuse pointer, the
     # sessions_created counter, the missed-fire clear. Anything from the enqueue
     # onward can raise over a live session row, and returning false here would
-    # leave the item unseen and hand the next tick, sixty seconds later, an event
+    # leave the item unseen and hand the next tick an event
     # that already has a session.
     #
     # That is defect 1 of #704: trigger 352 spawned TWO merge-gate sessions for one
@@ -308,7 +308,7 @@ module GithubTriggerFiring
   end
 
   # The poller's failures page through its own ERROR line on every tick they recur. A webhook fire is
-  # tried once, so it reports here; WARN level, because the poller is still the backstop.
+  # tried once, so it reports here; WARN level, because the poller's next sweep brings the item back.
   def removal_held?(condition, item, label)
     return false unless condition.condition_type == "github_label"
 

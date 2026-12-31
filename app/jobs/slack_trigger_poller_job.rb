@@ -356,10 +356,19 @@ class SlackTriggerPollerJob < ApplicationJob
     end
 
     any_polled = false
+    idle = true
+    # Read before the first Slack call, because #retire! needs the feed to have had its cursor before
+    # the pass began.
+    fed_ids = fed_condition_ids(conditions)
 
     in_catch_up_order(conditions).each do |condition|
+      fed = fed_ids.include?(condition.id)
+      next if fed && condition.channel_timestamps.blank?
+
+      idle = false
       process_condition(condition)
       any_polled = true
+      retire!(condition) if fed
     rescue SlackService::TransientError
       # Slack itself is throttling us or unreachable. That is not a defect in
       # THIS condition, and every remaining condition is about to hit the same
@@ -387,13 +396,16 @@ class SlackTriggerPollerJob < ApplicationJob
 
     if @transient_error
       defer_poll(@transient_error)
-    elsif any_polled
+    elsif any_polled || idle
       # The liveness heartbeat, and its placement is the load-bearing part: it says "this
       # sweep GENUINELY polled Slack", not "this sweep ran". Two things have to be true.
       #
       # At least one condition ran to completion — a sweep in which every condition
       # raised (a bug, a bad cursor) polled nobody, exactly as GithubTriggerPollerJob's
       # any_polled bar reads it.
+      #
+      # Or there was nothing to poll: every condition is fed by MCP events (#retire!), which is
+      # the same as having no conditions, above.
       #
       # AND no unit of the sweep recorded a transient Slack failure. That second half is
       # what the per-condition rescue above cannot see, and it is what makes the signal
@@ -467,6 +479,18 @@ class SlackTriggerPollerJob < ApplicationJob
     @aged_out_rechecks_completed = false
     @catch_up_from = nil
     @fresh_pass = false
+    @conditions_cut_short = nil
+  end
+
+  # The conditions an MCP event feed covers. One whose feed cannot be read is polled.
+  def fed_condition_ids(conditions)
+    conditions.find_each.filter_map do |condition|
+      condition.id if condition.fed_by_mcp_event?
+    rescue => e
+      Rails.logger.error "[SlackTriggerPollerJob] Could not tell whether condition #{condition.id} is fed by MCP events; " \
+                         "polling it: #{e.class}: #{e.message}"
+      nil
+    end.to_set
   end
 
   # The pass this run makes: the one its cron entry asked for, except that a fresh pass
@@ -620,12 +644,15 @@ class SlackTriggerPollerJob < ApplicationJob
   # cursor, a bug in this file — and keeps its ERROR.
   def note_unit_failure(error, while_doing, condition: nil, channel_id: nil)
     note_transient(error)
+    # Slack has settled on refusing a channel past the grace, and a later pass would read no more of it.
+    settled_refusal = condition && channel_id.present? && suspect_channel_error?(error) &&
+      channel_access_error_persistent?(condition, channel_id)
+    (@conditions_cut_short ||= Set.new) << condition.id if condition && !settled_refusal
 
     if error.is_a?(SlackService::TransientError)
       Rails.logger.warn "[SlackTriggerPollerJob] Slack unavailable while #{while_doing}: " \
                         "#{error.message} — deferring the poll rather than failing it"
-    elsif suspect_channel_error?(error) && condition && channel_id.present? &&
-          !channel_access_error_persistent?(condition, channel_id)
+    elsif suspect_channel_error?(error) && condition && channel_id.present? && !settled_refusal
       Rails.logger.warn "[SlackTriggerPollerJob] Error #{while_doing}: #{error.message} — " \
                         "first seen in #{channel_id} at #{condition.channel_access_errors.dig(channel_id, 'first_seen')}; " \
                         "logs at ERROR if no read there succeeds for #{CHANNEL_ACCESS_ERROR_GRACE.inspect}"
@@ -765,6 +792,33 @@ class SlackTriggerPollerJob < ApplicationJob
     backoff = DEFERRAL_BASE_DELAY * (2**deferral_count)
     retry_after = error.is_a?(SlackService::RateLimitedError) ? error.retry_after.to_i : 0
     [ [ backoff, retry_after ].max, MAX_DEFERRAL_DELAY ].min
+  end
+
+  # Stop polling a passive condition that an MCP event feed serves (TriggerCondition#fed_by_mcp_event?),
+  # after one last full pass.
+  #
+  # The feed has its cursor before that pass starts, so the pass covers everything up to the feed's
+  # first event and the feed everything after it. What both see is claimed once (TriggerEventClaim).
+  # A fresh pass leaves threads out, and a pass Slack cut short leaves out more, so neither is last.
+  # Nor is one in which any read for this condition failed (@conditions_cut_short), unless Slack has
+  # refused that channel for all of CHANNEL_ACCESS_ERROR_GRACE.
+  # The one gap is a reply in a thread aged out of the recent history, posted before the feed's
+  # cursor, whose turn in the re-check rotation (#rotating_recheck_slice) had not come yet.
+  #
+  # Emptying the channel cursors is what marks the condition as done, and what makes it safe to go
+  # back: with the feed gone the next pass baselines, rather than replaying every message since.
+  # Thread cursors stay. They tell a later pass which threads to look in, and #backfill_baseline
+  # bounds what a stale one replays.
+  def retire!(condition)
+    return if @fresh_pass || @transient_error || @aged_out_recheck_yield || @conditions_cut_short&.include?(condition.id)
+
+    # The lock reloads the row and its trigger, so a feed removed or edited during the pass is seen here.
+    retired = condition.with_lock do
+      condition.fed_by_mcp_event? && condition.update!(configuration: condition.configuration.merge("channel_timestamps" => {}))
+    end
+    return unless retired
+
+    Rails.logger.info "[SlackTriggerPollerJob] Condition #{condition.id} is fed by MCP events; not polling it any more"
   end
 
   def process_condition(condition)

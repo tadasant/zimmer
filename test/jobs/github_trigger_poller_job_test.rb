@@ -1557,13 +1557,13 @@ class GithubTriggerPollerJobTest < ActiveJob::TestCase
     # 1. First poll — the BASELINE write path.
     un_baseline!(@label_condition)
     GithubSearchService.stub(:search_issues, ->(*, **) { labelled }) do
-      assert_nothing_raised { job.send(:process_condition, @label_condition) }
+      assert_nothing_raised { job.send(:process_condition, @label_condition, @label_condition.github_repos) }
     end
     assert_equal [ "tadasant/zimmer#5:ready to merge" ], @label_condition.reload.github_seen_items
 
     # 2. Second poll — the STEADY-STATE write path (a different write_state call site).
     GithubSearchService.stub(:search_issues, ->(*, **) { labelled }) do
-      assert_nothing_raised { job.send(:process_condition, @label_condition) }
+      assert_nothing_raised { job.send(:process_condition, @label_condition, @label_condition.github_repos) }
     end
     assert_equal [ "tadasant/zimmer#5:ready to merge" ], @label_condition.reload.github_seen_items
   end
@@ -1575,7 +1575,7 @@ class GithubTriggerPollerJobTest < ActiveJob::TestCase
     # 1. First poll — the BASELINE write path (sets the cursor, fires nothing).
     un_baseline!(@issue_condition)
     GithubSearchService.stub(:search_issues, ->(*, **) { issue }) do
-      assert_nothing_raised { job.send(:process_condition, @issue_condition) }
+      assert_nothing_raised { job.send(:process_condition, @issue_condition, @issue_condition.github_repos) }
     end
     assert_not_nil @issue_condition.reload.github_last_issue_at
 
@@ -1588,7 +1588,7 @@ class GithubTriggerPollerJobTest < ActiveJob::TestCase
       "issue_repo_baselines" => {}
     ))
     GithubSearchService.stub(:search_issues, ->(*, **) { issue }) do
-      assert_nothing_raised { job.send(:process_condition, @issue_condition) }
+      assert_nothing_raised { job.send(:process_condition, @issue_condition, @issue_condition.github_repos) }
     end
     assert_equal "2026-07-12T09:00:00Z", @issue_condition.reload.github_last_issue_at
   end

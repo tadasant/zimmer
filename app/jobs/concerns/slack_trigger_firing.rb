@@ -253,9 +253,9 @@ module SlackTriggerFiring
   #
   # +via+ is "poll", "webhook" or "mcp_event_passive". A webhook or MCP-event fire always claims its
   # messages in TriggerEventClaim before it spawns; a poll fire does so while the webhook path is
-  # switched on, and always for a passive-listening condition, which McpEvents::SlackPassive can
-  # race whatever Slack's ingest mode is. Otherwise, with Slack on `poll`, the poller takes no lock
-  # and lets no claim decide anything. The claim happens in the same transaction as the spawn, so a
+  # switched on, and always for a passive-listening condition, which McpEvents::SlackPassive also
+  # fires while a condition moves from one to the other, whatever Slack's ingest mode is. Otherwise,
+  # with Slack on `poll`, the poller takes no lock and lets no claim decide anything. The claim happens in the same transaction as the spawn, so a
   # message the other path already fired is not fired again, and a fire that raises releases its
   # claim with its rollback.
   #
@@ -360,7 +360,7 @@ module SlackTriggerFiring
         # message's session, so nothing is claimed for it or recorded on it.
         turned_away = session.present? && trigger.last_follow_up_turned_away?
         session = nil if turned_away
-        held = burst_notice || (session.nil? && held_by_burst?(trigger) && !releases_unspawned_claims?(via))
+        held = burst_notice || (session.nil? && held_by_burst?(trigger))
         hold_for_burst_digest!(condition, rendered, channel_id: channel_id, dm: dm) if held
 
         if session && !burst_notice
@@ -394,10 +394,10 @@ module SlackTriggerFiring
               via: "poll_record", group_key: coalescing_group_key(message, channel_id), anchor_ts: message.ts, session_id: session.id
             )
           end
-        elsif session.nil? && (releases_unspawned_claims?(via) || (turned_away && !held))
-          # A message a re-used session did not take has not been handled, and one the passive push
-          # spawned nothing for is the poller's to decide. Either way the claims go back, and the
-          # poller, which owns the cursors, takes the messages it has not passed yet at its next pass.
+        elsif turned_away && !held
+          # A message a re-used session did not take has not been handled, so the claims go back, and
+          # the path that owns the cursor (the Slack poller, or for a passive feed the MCP event
+          # poll) brings the messages it has not passed yet at its next pass.
           TriggerEventClaim.where(
             trigger_condition_id: condition.id,
             event_key: fired.map { |fired_message| TriggerEventClaim.slack_event_key(channel_id, fired_message.ts) }
@@ -424,21 +424,16 @@ module SlackTriggerFiring
     # `skip_if_pending_session` DROPS the message outside a burst: a session this trigger already
     # spawned is still queued, so the message it would have spawned a second session for is covered
     # by that one.
-    #
-    # The MCP-event push for passive listening is the exception (#releases_unspawned_claims?): it
-    # runs ahead of the poller, so it gives the message back rather than settling it, and the
-    # poller's own fire, which asks burst control and the pending session again, decides.
     if session.nil?
       reason = if turned_away then trigger.last_fire_drop_explanation
       elsif trigger.last_fire_skipped_for_pending_session? then "session #{trigger.last_fire_pending_session.id} is still pending"
       else "burst-suppressed"
       end
-      outcome = if releases_unspawned_claims?(via) then "leaving it to the poller"
-      elsif held then "holding it for the session that starts when the burst ends"
+      outcome = if held then "holding it for the session that starts when the burst ends"
+      elsif turned_away then "leaving it for the next poll"
       else "dropping it"
       end
-      # A held message has a session coming. A dropped one does not, and one left to the poller is
-      # acknowledged by the poller's own fire, so neither is acknowledged here.
+      # A held message has a session coming. A dropped one does not, so it is not acknowledged.
       acknowledge_slack_messages(condition, rendered.messages, channel_id: channel_id) if held
       Rails.logger.info "#{slack_log_tag} Trigger #{trigger.id} spawned nothing for message #{head.ts}#{" (+#{folded_count} coalesced)" if folded_count.positive?} (#{reason}) — #{outcome}"
       return nil
@@ -494,16 +489,6 @@ module SlackTriggerFiring
   # (SlackAcknowledgementJob). Makes no Slack call here.
   def acknowledge_slack_messages(condition, messages, channel_id:)
     SlackAcknowledgementJob.acknowledge(condition, channel_id: channel_id, timestamps: messages.map(&:ts))
-  end
-
-  # Whether a fire through +via+ that spawned nothing gives its claims back. Only the passive push
-  # (McpEvents::SlackPassive) does: the poller has not reached its messages yet, so keeping the claim
-  # would lose a message the poller would have fired. The Slack webhook keeps its claim: it is built
-  # to replace the poller (webhook_with_poll_fallback is the step before `webhook`, where no poller
-  # runs), so its decision is final: a message it held for the burst's digest is not also replayed
-  # one pass later.
-  def releases_unspawned_claims?(via)
-    via == McpEvents::SlackPassive::CLAIM_VIA
   end
 
   # Whether a fire that delivered nothing did so during a burst, so its message is held. The cap is

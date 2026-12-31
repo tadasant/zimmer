@@ -34,8 +34,9 @@
 #     who may fire a trigger stays decided here even when the server also filters. `coalesce_key`
 #     (optional) names a payload field: events with the same value for it, within the trigger's
 #     coalesce window, fire one session instead of one each. `"serves" => "slack_passive"` makes
-#     the condition a push feed for its trigger's passive-listening Slack conditions instead of a
-#     firing condition of its own (McpEvents::SlackPassive).
+#     the condition a feed for its trigger's passive-listening Slack conditions instead of a
+#     firing condition of its own (McpEvents::SlackPassive), and SlackTriggerPollerJob stops
+#     polling the ones it covers (#fed_by_mcp_event?).
 #
 # Both GitHub types are polled by GithubTriggerPollerJob, which owns the runtime keys
 # it stores back into `configuration` (GITHUB_POLL_STATE_KEYS). See that job for the
@@ -123,7 +124,7 @@ class TriggerCondition < ApplicationRecord
   # them — see #preserve_github_poll_state for why they are merged back in.
   GITHUB_POLL_STATE_KEYS = %w[
     seen_items seen_missing_counts baseline_scope last_issue_at seen_issue_keys
-    issue_repo_baselines label_removals
+    issue_repo_baselines label_removals last_full_sweep_at full_sweep_owed_at full_sweep_owed_since
   ].freeze
 
   # How long after a webhook reports a watched label REMOVED the poller keeps its hands off that
@@ -155,8 +156,22 @@ class TriggerCondition < ApplicationRecord
   # an edit like SLACK_POLL_STATE_KEYS. `cursor` is the server's opaque cursor — absent means the
   # condition has not been baselined; `next_poll_at` is when the server asked to be polled next
   # (`nextPollMs`); `failures` counts polls in a row that raised; `last_truncated_at` is the last
-  # time the server said it skipped events.
-  MCP_EVENT_POLL_STATE_KEYS = %w[cursor next_poll_at failures last_truncated_at].freeze
+  # time the server said it skipped events; `held_since` is when an event of a Slack passive feed
+  # began to hold the cursor where it is, blank while nothing does, and `held_reported_at` when that
+  # was last reported; `poll_asked_at` is when a pushed event of such a feed last asked for a poll
+  # ahead of the catch-up one (#ask_for_mcp_event_poll!), blank once a poll has answered it.
+  MCP_EVENT_POLL_STATE_KEYS = %w[cursor next_poll_at failures last_truncated_at held_since held_reported_at poll_asked_at].freeze
+
+  # When a Slack passive feed that covers its conditions counts as broken (#mcp_event_feed_trouble):
+  # an event has held its cursor this long, longer than Slack takes to settle what it says about a
+  # new message (SlackTriggerPollerJob::CHANNEL_ACCESS_ERROR_GRACE), or it has gone this long without
+  # a poll the server answered, three times its slowest cadence.
+  MCP_EVENT_HELD_LIMIT = 30.minutes
+  MCP_EVENT_SILENT_LIMIT = 45.minutes
+
+  # The subscription arguments a Slack passive feed may carry and still be read as covering a
+  # condition (#feeds?). One not listed could narrow the stream in a way Zimmer does not know.
+  SLACK_FEED_ARGUMENTS = %w[addressed_to_bot thread_ts top_level_only channel_ids include_dms include_bot_authors].freeze
 
   # What an `mcp_event` condition's subscription is: changing any of these is a different stream of
   # events, so the cursor is dropped and the new one baselined rather than replayed.
@@ -495,6 +510,68 @@ class TriggerCondition < ApplicationRecord
   # Slack message its server announces goes to McpEvents::SlackPassive, never to a session of its own.
   def serves_slack_passive?
     condition_type == "mcp_event" && mcp_event_serves == "slack_passive"
+  end
+
+  # Whether this passive-listening Slack condition gets every message it could fire on from an
+  # `mcp_event` condition on its own trigger, so SlackTriggerPollerJob has nothing to poll for it.
+  # A feed counts once it has a cursor: from then on its own poll brings whatever a webhook did not,
+  # so whether push is healthy does not matter here.
+  def fed_by_mcp_event?
+    return false unless passive_listen?
+
+    trigger.trigger_conditions.any? { |feed| feed.serves_slack_passive? && feed.feeds?(self) } &&
+      McpEvents::Firing.fireable?(trigger)
+  end
+
+  # Whether this feed brings +passive+ every message it could fire on. Anything that narrows the feed
+  # below the condition says no, and the condition is polled as if there were no feed.
+  def feeds?(passive)
+    return false if mcp_event_cursor.nil? || !McpEvents::SlackMessage.source?(mcp_event_server, mcp_event_name)
+
+    arguments = mcp_event_arguments
+    return false unless (arguments.keys - SLACK_FEED_ARGUMENTS).empty?
+    return false unless arguments["addressed_to_bot"] == false && arguments["thread_ts"].blank?
+    return false if arguments["top_level_only"] && passive.passive_threads?
+
+    channels = Array(arguments["channel_ids"])
+    return false if channels.any? && !channels.include?(passive.channel_id)
+
+    filters = mcp_event_payload_filters
+    return true if filters.empty?
+
+    filters.keys == %w[user_id] && !passive.allow_all_users? && (passive.allowed_user_ids - filters["user_id"]).empty?
+  end
+
+  # What is wrong with this Slack passive feed, in a few words, or nil. The poller does not poll the
+  # conditions a feed covers, so while a feed is broken nothing hears them. A feed with no cursor
+  # covers nothing, and the poller is still listening.
+  def mcp_event_feed_trouble(now: Time.current)
+    return nil unless serves_slack_passive? && mcp_event_cursor
+
+    failures = configuration["failures"].to_i
+    if failures >= McpEventTriggerPollerJob::MAX_FAILURES_BEFORE_REPORT
+      "its server has failed #{failures} polls in a row"
+    elsif last_polled_at.nil? || last_polled_at < now - MCP_EVENT_SILENT_LIMIT
+      last_polled_at ? "it was last polled at #{last_polled_at.utc.iso8601}" : "it has never been polled"
+    elsif mcp_event_held_since && mcp_event_held_since < now - MCP_EVENT_HELD_LIMIT
+      "an event has held it since #{mcp_event_held_since.utc.iso8601}"
+    end
+  end
+
+  # When an event of a Slack passive feed began to hold its cursor, or nil.
+  def mcp_event_held_since
+    Time.zone.parse(configuration["held_since"].to_s)
+  rescue ArgumentError
+    nil
+  end
+
+  # Have the feed polled as soon as its server allows, not at the catch-up interval. Kept under its own
+  # key, so a poll already running cannot answer for an event it did not see. A feed deleted meanwhile
+  # has nothing to poll.
+  def ask_for_mcp_event_poll!
+    with_lock { update_columns(configuration: configuration.merge("poll_asked_at" => Time.current.iso8601(6))) }
+  rescue ActiveRecord::RecordNotFound
+    nil
   end
 
   # The server's opaque cursor; nil until the condition is baselined.
@@ -846,6 +923,85 @@ class TriggerCondition < ApplicationRecord
     end
   end
 
+  # The webhook fired +seen_key+ (a label key, or an issue's "owner/repo#number"). Record it as the
+  # poller would have, so the poller's state, and not only a claim, says the event has fired. A claim
+  # alone does not last: a sweep whose search misses the item releases a label's
+  # (GithubTriggerPollerJob#release_orphaned_label_claims), and on `poll` nothing reads claims at all.
+  #
+  # Only while the claim still stands. An `unlabeled` or `closed` delivery releases it under this same
+  # lock (#record_github_label_removal!), and recording the key after that would swallow the next add.
+  # The issue cursor is not touched: it speaks for every watched repository, and one delivery cannot.
+  # Returns whether the key was recorded.
+  def record_github_webhook_fire!(seen_key, claim_key:)
+    field = condition_type == "github_label" ? "seen_items" : "seen_issue_keys"
+
+    transaction do
+      lock!
+      baselined = condition_type == "github_label" ? github_baselined? && !github_baseline_retargeted? : github_last_issue_at
+      next false unless baselined && TriggerEventClaim.exists?(trigger_condition_id: id, event_key: claim_key)
+
+      now = Time.current
+      update_columns(
+        configuration: configuration.merge(field => (Array(configuration[field]) | [ seen_key ]).sort),
+        last_triggered_at: now, updated_at: now
+      )
+      true
+    end
+  end
+
+  # When the last sweep that searched this condition's whole scope, and settled everything it found,
+  # STARTED. nil until one has. See GithubTriggerSweepPlan.
+  def github_last_full_sweep_at
+    parse_github_state_time("last_full_sweep_at")
+  end
+
+  # When a webhook delivery last left something for the poller to look for.
+  def github_full_sweep_owed_at
+    parse_github_state_time("full_sweep_owed_at")
+  end
+
+  # Whether something is still waiting for a full sweep. The one that settles it must have STARTED
+  # INDEX_LAG_GRACE after it was asked for: until then GitHub's search may not return the item, and a
+  # search that found nothing would settle a debt it knew nothing about.
+  def github_full_sweep_owed?
+    owed = github_full_sweep_owed_at
+    owed.present? && !github_full_sweep_since?(owed)
+  end
+
+  # How long a sweep has been owed, however often one was asked for since. nil when none is.
+  def github_full_sweep_owed_since
+    return unless github_full_sweep_owed?
+
+    since = parse_github_state_time("full_sweep_owed_since")
+    since && !github_full_sweep_since?(since) ? since : github_full_sweep_owed_at
+  end
+
+  # Record a settled full sweep of +scope+ that started at +started_at+. An edit that landed while it
+  # ran changed what there is to sweep, so nothing is recorded and the next sweep is a full one.
+  def record_github_full_sweep!(started_at:, scope:)
+    merge_github_sweep_state! { { "last_full_sweep_at" => started_at.utc.iso8601(6) } if github_sweep_scope == scope }
+  end
+
+  # Make the poller's next sweeps of this condition full ones, until one settles it
+  # (#github_full_sweep_owed?). Compared with the sweep's start time rather than clearing
+  # `last_full_sweep_at`, so a sweep already running cannot mark it paid.
+  def owe_github_full_sweep!
+    now = Time.current
+    merge_github_sweep_state! do
+      { "full_sweep_owed_at" => now.utc.iso8601(6),
+        "full_sweep_owed_since" => (github_full_sweep_owed_since || now).utc.iso8601(6) }
+    end
+  end
+
+  # Forget the last full sweep, so that when the webhook is next switched on, the poller starts with
+  # one: whatever arrived between its last sweep and the switch reached no webhook.
+  def forget_github_full_sweep!
+    transaction do
+      lock!
+      update_columns(configuration: configuration.except("last_full_sweep_at"), updated_at: Time.current)
+    end
+  end
+
   # What the seen-set is a baseline OF: the repos, target and labels that were being
   # watched when the poller last wrote it. Recorded because the seen-set alone cannot
   # answer the question a widened scope asks — "is this item new, or has it been sitting
@@ -939,6 +1095,12 @@ class TriggerCondition < ApplicationRecord
   # discard a live cursor for nothing — the one direction that loses real issues.
   def github_watch_scope
     [ github_repos.sort, github_target, github_labels.sort ]
+  end
+
+  # Everything a full sweep searched by. #github_watch_scope leaves `exclude_labels` out because an
+  # edit to it re-baselines nothing, but an issue it had been hiding is still one no sweep has seen.
+  def github_sweep_scope
+    github_watch_scope + [ github_exclude_labels.sort ]
   end
 
   # Persist poller state without disturbing the user-facing configuration keys.
@@ -1513,8 +1675,44 @@ class TriggerCondition < ApplicationRecord
       configuration[key] = configuration_was[key] if configuration_was.key?(key)
     end
 
+    configuration.delete("last_full_sweep_at") if github_watch_changed?
     backfill_github_baseline_scope if condition_type == "github_label"
     rebase_github_issue_cursor if condition_type == "github_issue" && github_issue_scope_widened?
+  end
+
+  # Whether this edit changes what the poller searches for. The next sweep is then a full one:
+  # until it has baselined a new repo or label, a delivery from there fires nothing.
+  def github_watch_changed?
+    %w[repos target labels exclude_labels].any? { |key| configuration[key].presence != configuration_was[key].presence }
+  end
+
+  # Locked, because the poller and GithubEventJob both write this row, and update_columns so
+  # bookkeeping neither validates nor passes through #preserve_github_poll_state. The block runs under
+  # the lock and returns the state to merge, or nil to write nothing.
+  def merge_github_sweep_state!
+    transaction do
+      lock!
+      state = yield
+      next false if state.nil?
+
+      update_columns(configuration: configuration.merge(state), updated_at: Time.current)
+      true
+    end
+  end
+
+  # A time in the future is no time at all: an API caller can send this state, and a full sweep
+  # "recorded" next year would put off every daily check until then.
+  def parse_github_state_time(key)
+    time = Time.iso8601(configuration[key].to_s)
+    time unless time > 5.minutes.from_now
+  rescue ArgumentError
+    nil
+  end
+
+  # Whether a full sweep started late enough after +at+ to have seen what was on GitHub then.
+  def github_full_sweep_since?(at)
+    last = github_last_full_sweep_at
+    last.present? && last >= at + GithubTriggerPollerJob::INDEX_LAG_GRACE
   end
 
   # Stamp what the existing seen-set covers, for a condition baselined before

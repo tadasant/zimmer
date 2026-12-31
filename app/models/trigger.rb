@@ -333,6 +333,10 @@ class Trigger < ApplicationRecord
   # the enable is the later arming and must win.
   after_update :rearm_schedule_conditions_on_enable
 
+  # A webhook delivery fires only enabled triggers, so whatever arrived while this one was off is
+  # the poller's to find. Have it look at its next interval rather than at its daily check.
+  after_update :owe_github_sweeps_on_enable
+
   # When a trigger is created with a target session and a one-time schedule,
   # automatically transition the target session into the waiting (dormant)
   # state. This is the "per-session wake-up" path: API callers can schedule a
@@ -2904,6 +2908,13 @@ class Trigger < ApplicationRecord
 
     now = Time.current
     trigger_conditions.schedule.update_all(armed_at: now, updated_at: now)
+    trigger_conditions.reset
+  end
+
+  def owe_github_sweeps_on_enable
+    return unless saved_change_to_status? && enabled?
+
+    trigger_conditions.github.each(&:owe_github_full_sweep!)
     trigger_conditions.reset
   end
 

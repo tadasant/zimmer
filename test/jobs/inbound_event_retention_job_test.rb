@@ -21,11 +21,20 @@ class InboundEventRetentionJobTest < ActiveJob::TestCase
 
   test "deletes GitHub PR signals nobody has repeated for a day" do
     now = Time.current
-    GithubPrSignal.signal!([ %w[tadasant/zimmer delivery] ], at: now - GithubPrSignal::RETENTION - 1.hour)
-    GithubPrSignal.signal!([ [ "https://github.com/tadasant/zimmer/pull/1", "status" ] ], at: now - 1.hour)
+    GithubPrSignal.signal!([ [ "https://github.com/tadasant/zimmer/pull/1", "status" ] ], at: now - GithubPrSignal::RETENTION - 1.hour)
+    GithubPrSignal.signal!([ [ "https://github.com/tadasant/zimmer/pull/2", "status" ] ], at: now - 1.hour)
 
     assert_equal 1, InboundEventRetentionJob.perform_now(now: now)[:github_pr_signals]
-    assert_equal %w[status], GithubPrSignal.pluck(:kind)
+    assert_equal [ "https://github.com/tadasant/zimmer/pull/2" ], GithubPrSignal.pluck(:subject)
+  end
+
+  test "a repo's delivery row outlives the PR signals, because it is what says the repo has a webhook" do
+    now = Time.current
+    GithubPrSignal.signal!([ [ "tadasant/quiet", GithubPrSignal::DELIVERY ] ], at: now - GithubPrSignal::RETENTION - 1.day)
+    GithubPrSignal.signal!([ [ "tadasant/gone", GithubPrSignal::DELIVERY ] ], at: now - GithubPrSignal::DELIVERY_RETENTION - 1.hour)
+
+    assert_equal 1, InboundEventRetentionJob.perform_now(now: now)[:github_pr_signals]
+    assert_equal %w[tadasant/quiet], GithubPrSignal.pluck(:subject)
   end
 
   test "a second run deletes nothing" do

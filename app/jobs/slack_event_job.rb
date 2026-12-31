@@ -8,10 +8,8 @@
 #
 # Which conditions it serves. Every enabled `slack` condition whose event type is in
 # SERVED_EVENT_TYPES — new_message (channel or thread), bot_mention (one channel, every channel
-# the bot is in, one thread, and DMs) and dm_message. Passive listening is not served: whether a
-# reply continues a conversation Zimmer is in depends on participation state
-# (participating_threads, bot_activity_timestamps) that only the poller learns. Their push path
-# is an `mcp_event` condition that serves `slack_passive` (McpEvents::SlackPassive), not this job.
+# the bot is in, one thread, and DMs) and dm_message. Passive listening is not served: its push
+# path is an `mcp_event` condition that serves `slack_passive` (McpEvents::SlackPassive).
 #
 # What it does not do is move a condition's cursor. In webhook_with_poll_fallback mode the
 # poller owns the cursors; advancing one past a message the webhook saw would hide from the
