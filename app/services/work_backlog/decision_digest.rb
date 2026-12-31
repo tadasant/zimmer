@@ -48,7 +48,8 @@ module WorkBacklog
     # Without this, losing that race would stretch a weekly digest to eight days.
     TICK_SLACK = 1.hour
 
-    # A phone shows a few lines of this. Every reason is in full on the Issues page.
+    # A phone shows a few lines of this. Every reason is in full on the Issues page. It limits the
+    # words and not the links (LinkSafeTruncation): a reason ends with where the decision is laid out.
     REASON_LIMIT = 160
 
     # Web push payloads top out around 4KB once encrypted, and the service answers
@@ -131,7 +132,7 @@ module WorkBacklog
         end
       end
 
-      def line_for(row) = "#{row.key}: #{row.hold_reason.squish.truncate(REASON_LIMIT)}"
+      def line_for(row) = "#{row.key}: #{LinkSafeTruncation.call(row.hold_reason.squish, REASON_LIMIT)}"
 
       # The tag is unique to the day because a notification that shares a tag
       # replaces the one showing, silently, and neither another Zimmer push nor last

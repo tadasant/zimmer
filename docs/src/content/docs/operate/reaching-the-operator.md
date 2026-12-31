@@ -48,6 +48,10 @@ to DM and when not to. A session that was already running keeps the prompt it st
 next turn. `send_push_notification` leaves the tool list. A client that still calls it gets an error
 naming `send_operator_dm`, and `POST /api/v1/notifications/push` answers 409.
 
+Zimmer shortens long text in its own DMs, such as an MCP server's approval request or a failure's
+error. It shortens the words and keeps each link whole, moving links from the part it cut to the end
+(`LinkSafeTruncation`). It leaves a link out only when they add more than 2,000 characters.
+
 ## `send_operator_dm`
 
 Every session has this MCP tool, on the injected `zimmer-self-session` server and on the full one. It

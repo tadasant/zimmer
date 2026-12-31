@@ -226,6 +226,29 @@ class WorkBacklog::DecisionDigestTest < ActiveSupport::TestCase
     assert_match(/\A\*1 decision waiting on you\*\n.*\n<.*\/issues\|/m, @posts.sole[:text])
   end
 
+  test "a long reason reaches the operator's DM with its link whole" do
+    link = "https://github.com/example-org/example-repo/issues/12#issuecomment-1234567890"
+    question = "Decide: keep the nightly export on the old schedule, yes or no? Yes closes this one, and " \
+               "no means a new job that somebody has to write and watch. Options:"
+    held = held_row(reason: "#{question} #{link}")
+    extend OperatorDmTestHelpers
+    set_up_operator
+    turn_push_off
+
+    assert_operator held.hold_reason.length, :>, WorkBacklog::DecisionDigest::REASON_LIMIT
+    WorkBacklog::DecisionDigest.deliver!
+
+    assert_includes @posts.sole[:text], "#{held.key}: #{question} #{link}\n"
+  end
+
+  test "a reason that is all links still fits, so it cannot block the list" do
+    held_row(reason: "#{'決' * 200} #{'https://example.com/abc ' * 74}".strip)
+    channel = FakeChannel.new
+
+    assert_equal 1, deliver(channel).renewed
+    assert_operator channel.payloads.sole[:body].bytesize, :<=, WorkBacklog::DecisionDigest::BODY_MAX_BYTES
+  end
+
   test "with push off and no way to DM, nothing is renewed and the ERROR says why" do
     held_row
     AppSetting.editable.update!(push_notifications_enabled: false)
