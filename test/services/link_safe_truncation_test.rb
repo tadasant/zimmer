@@ -41,7 +41,8 @@ class LinkSafeTruncationTest < ActiveSupport::TestCase
   test "a link is kept to its real end" do
     [
       "https://example.com/watch/abcdefghij_", "https://example.com/café/menu", "https://example.com/決定/page?x=1",
-      "https://example.com/wiki/A_(b_(c))_d", "HTTPS://EXAMPLE.COM/foo/bar", "https://example.com/a?ids[]=1&b=2"
+      "https://example.com/wiki/A_(b_(c))_d", "HTTPS://EXAMPLE.COM/foo/bar", "https://example.com/a?ids[]=1&b=2",
+      "https://example.com/wiki/A–B_theory", "https://example.com/a😀/b"
     ].each do |link|
       assert_equal "Go to #{link} ...", cut("Go to #{link} and then some more words", 18)
       assert_equal "word... #{link}", cut("word word word (see #{link}), then more", 10)
@@ -50,6 +51,7 @@ class LinkSafeTruncationTest < ActiveSupport::TestCase
 
   test "what surrounds a link is not taken for part of it" do
     assert_equal "word... https://example.com/a", cut("word word word <https://example.com/a|Doc>", 10)
+    assert_equal "word... https://example.com/a", cut('word word word {\"url\":\"https://example.com/a\"}', 10)
     assert_equal "word... https://example.com/a", cut("word word word _https://example.com/a_", 10)
     assert_equal "word... https://example.com/a", cut("word word word [https://example.com/a].", 10)
     assert_equal "word... https://example.com/a https://example.com/b",
@@ -58,6 +60,21 @@ class LinkSafeTruncationTest < ActiveSupport::TestCase
 
   test "a link is not lost with the unfinished word after it" do
     assert_equal "See... https://example.com/a", cut("See (https://example.com/a),and-then more words", 32)
+  end
+
+  test "blank lines at the end do not get past the limit" do
+    assert_equal "Approve?", cut("Approve?#{"\n" * 5000}", 150)
+  end
+
+  test "a link the scan stops inside is left out whole" do
+    scan = LinkSafeTruncation::SCAN_LIMIT
+
+    (scan - 30..scan).each do |start|
+      result = cut("#{'word ' * (start / 5)}#{' ' * (start % 5)}https://example.com/abc.d", 10)
+      assert_includes [ "word...", "word... https://example.com/abc.d" ], result
+    end
+    assert_equal "See...", cut("See https://example.com/#{'a' * (scan * 2)}", 20)
+    assert_equal "word... https://example.com/a", cut("#{'word ' * 1_994} https://example.com/abc"[0, scan].sub(/\S+\z/, "").ljust(scan - 21) + "https://example.com/a", 10)
   end
 
   test "links past the room for them are left out whole" do

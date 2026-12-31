@@ -15,13 +15,14 @@ class LinkSafeTruncation
   # takes six bytes, and it has a hard size limit.
   LINK_ROOM = 1_800
 
-  # More links than any limit here plus LINK_ROOM can show. It bounds the work on hostile text.
-  MAX_LINKS = 1_000
+  # How far into the text to look for links, well past any limit here. It bounds the work on
+  # hostile text.
+  SCAN_LIMIT = 10_000
 
   # Everything a web address could contain. `spans` takes off the end what belongs to the
   # sentence around it.
-  LINK = %r{https?://[!-~\p{L}\p{M}\p{N}&&[^<>"|`]]+}i
-  SENTENCE_END = /[.,;:!?'*(\[]+\z/
+  LINK = %r{https?://[!-~\p{L}\p{M}\p{N}\p{So}–&&[^<>"|`\\]]+}i
+  SENTENCE_END = /[.,;:!?'*(\[–]+\z/
   BRACKETS = { ")" => "(", "]" => "[" }.freeze
 
   # The end of an unfinished word, which could be a web address with no scheme. Bounded, so text
@@ -44,7 +45,7 @@ class LinkSafeTruncation
         stop = past <= room ? split.last : split.first
         room -= past if stop == split.last
       end
-      return text if text[stop..].blank?
+      return text.rstrip if text[stop..].blank?
 
       head = (split ? text[0...stop] : whole_words(text, stop)).rstrip
       later = later_links(text, links, head.length, room)
@@ -57,11 +58,15 @@ class LinkSafeTruncation
 
     private
 
-    # Where each link starts and ends.
-    def spans(text)
+    # Where each link starts and ends. One that runs into SCAN_LIMIT is incomplete, so it is not
+    # listed, unless it is already too long for LINK_ROOM and will be left out for that.
+    def spans(full_text)
+      text = full_text[0, SCAN_LIMIT]
       found = []
       position = 0
-      while found.size < MAX_LINKS && (match = text.match(LINK, position))
+      while (match = text.match(LINK, position))
+        break if full_text.length > SCAN_LIMIT && match.end(0) == SCAN_LIMIT && match[0].length <= LINK_ROOM
+
         from = match.begin(0)
         position = from + without_sentence(match[0], before: from.zero? ? nil : text[from - 1]).length
         found << [ from, position ]
