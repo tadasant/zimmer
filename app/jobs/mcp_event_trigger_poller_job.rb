@@ -179,7 +179,11 @@ class McpEventTriggerPollerJob < ApplicationJob
         break unless held && outcome == :held
       end
 
-      moved = advance!(condition, subscription, cursor, settled ? result.cursor : cursor, result.next_poll_ms, held: held, asked_at: asked_at)
+      # The event that asked for this poll can be on any page, so only the last page answers it. A held
+      # one is polled for by `held_since`.
+      answered = held || (settled && !result.has_more)
+      moved = advance!(condition, subscription, cursor, settled ? result.cursor : cursor, result.next_poll_ms,
+        held: held, asked_at: (asked_at if answered))
       break unless moved && settled && result.has_more
 
       cursor = result.cursor
@@ -207,8 +211,8 @@ class McpEventTriggerPollerJob < ApplicationJob
   # false when the condition was edited mid-poll, in which case nothing is written.
   #
   # +held+ says an event of a Slack passive feed kept the cursor where it is; `held_since` is when
-  # that began. +asked_at+ is the `poll_asked_at` this poll answers; one written since is left for the
-  # next.
+  # that began. +asked_at+ is the `poll_asked_at` this page answers, or nil; one written since is left
+  # for the next poll.
   def advance!(condition, subscription, cursor, new_cursor, next_poll_ms, held: false, asked_at: nil)
     moved = false
     report_held_since = nil

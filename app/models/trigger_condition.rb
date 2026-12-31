@@ -566,9 +566,12 @@ class TriggerCondition < ApplicationRecord
   end
 
   # Have the feed polled as soon as its server allows, not at the catch-up interval. Kept under its own
-  # key, so a poll already running cannot answer for an event it did not see.
+  # key, so a poll already running cannot answer for an event it did not see. A feed deleted meanwhile
+  # has nothing to poll.
   def ask_for_mcp_event_poll!
     with_lock { update_columns(configuration: configuration.merge("poll_asked_at" => Time.current.iso8601(6))) }
+  rescue ActiveRecord::RecordNotFound
+    nil
   end
 
   # The server's opaque cursor; nil until the condition is baselined.

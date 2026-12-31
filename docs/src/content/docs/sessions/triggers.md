@@ -1053,7 +1053,7 @@ and never its secret:
 | --- | --- | --- |
 | `poll-only` | The event type offers no webhook, or subscribing failed or has not happened yet. `last_error` says which, as an error name or one of the SEP's categories, never the server's text | every minute |
 | `subscribed` | `events/subscribe` succeeded, and no signed request has reached the URL yet | every minute |
-| `verified` | A signed request (the challenge or a delivery) reached the URL within the last seven hours, so the route through Cloudflare works. Older proof reads as `subscribed` again | every 15 minutes, as catch-up |
+| `verified` | A signed request (the challenge or a delivery) reached the URL within the last seven hours, so the route through Cloudflare works. Older proof reads as `subscribed` again | every 15 minutes, as catch-up. A [passive feed](#passive-listening-from-pushed-events) with an event waiting to be settled is polled every minute |
 | `suspended` | The server's last refresh reported an ongoing delivery failure (`lastError` with `failedSince`), or that it had suspended delivery after repeated failures, or the grant ran out | every minute |
 
 ##### Cloudflare Access on the receiver

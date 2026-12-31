@@ -362,6 +362,39 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
     McpEvents::Client.define_method(:poll, poll_server) if poll_server
   end
 
+  test "a push that could not settle is still polled for when the poll fails before reaching it" do
+    hand_over
+    row = McpEventWebhookSubscription.build_for(@feed.reload, base_url: "https://zimmer.test")
+    row.assign_attributes(state: "verified", verified_at: Time.current, subscribed_at: Time.current, refresh_before: 2.days.from_now)
+    row.save!
+    say("one") # never delivered, so it is on the page before the pushed one
+    push_while_slack_is_down(row, "two")
+    @server.page_size = 1
+
+    poll_server = McpEvents::Client.instance_method(:poll)
+    pages = 0
+    McpEvents::Client.define_method(:poll) do |**arguments|
+      pages += 1
+      raise McpApps::Client::Error, "timed out" if pages == 2
+
+      poll_server.bind_call(self, **arguments)
+    end
+    feed_poll
+    assert_equal %w[before one], fired
+
+    travel(2.minutes) { feed_poll }
+    assert_equal %w[before one two], fired
+  ensure
+    McpEvents::Client.define_method(:poll, poll_server) if poll_server
+  end
+
+  test "a push that could not settle for a feed deleted meanwhile asks for nothing" do
+    add_feed
+    TriggerCondition.where(id: @feed.id).delete_all
+
+    assert_nothing_raised { @feed.ask_for_mcp_event_poll! }
+  end
+
   test "a feed removed during the poller's last pass leaves the condition polled" do
     add_feed
     feed_poll
