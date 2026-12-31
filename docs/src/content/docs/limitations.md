@@ -6864,11 +6864,11 @@ asks Slack about each message as it arrives, and the poller no longer polls the 
 What that costs:
 
 - **An event Slack will not answer for keeps the feed's cursor where it is**, until the event is
-  settled or is 24 hours old. The poll brings the same page again every minute and fires the events
-  behind it, and a claim stops any of them firing twice. Only one page is read past a held event, so on
-  a server with small pages and no webhook, messages after that page wait. While Slack is down or
-  throttling, all of them wait. A cause that does not clear by itself, such as a revoked token, logs an
-  ERROR each time.
+  settled or is 24 hours old. The poll brings the same page again, every minute or as often as the server's
+  `nextPollMs` allows, and fires the events behind it, and a claim stops any of them firing twice. Only one page is read past a held event, so on
+  a server with small pages and no webhook, messages after that page wait. While Slack is down,
+  throttling or refusing Zimmer's bot token, all of them wait. A cause that does not clear by itself,
+  such as a revoked token, logs an ERROR on each poll.
 - **The poller is not a second net.** If the MCP server never publishes a message at all, no other
   path finds it. The feed's own poll covers a lost webhook, not a hole in the server's event log. If
   the server is down, or taken out of the catalog, passive listening stops until it is back. The feed

@@ -22,8 +22,8 @@ module McpEvents
   # subtype and the bot flags are Slack's own answer to Zimmer's bot token (SlackService.get_message).
   #
   # Nothing is lost: an event this could not settle (Slack would not answer, the fire raised, a
-  # re-used session was busy) comes back as :held, or as :unavailable when Slack itself is down or
-  # throttling. Either keeps the feed's cursor where it is, so McpEventTriggerPollerJob brings the
+  # re-used session was busy) comes back as :held, or as :unavailable when Slack itself is down,
+  # throttling or refusing Zimmer's token. Either keeps the feed's cursor where it is, so McpEventTriggerPollerJob brings the
   # event again. After :held the poll goes on with the rest of the page, so one bad message does not
   # hold up the ones behind it. An event stops being retried once its message is older than
   # SlackTriggerPollerJob::THREAD_BACKFILL_HORIZON, as in the poller.
@@ -56,7 +56,11 @@ module McpEvents
 
     # Decisions Slack was asked for and that leave no claim behind. Remembered for as long as an event
     # is retried, so a page the poll reads again and again behind a held event costs Slack nothing.
-    REMEMBERED = %i[not_candidate not_in_conversation].freeze
+    REMEMBERED = %i[gone mismatch not_candidate not_in_conversation].freeze
+
+    # Slack's answers that refuse Zimmer's bot token itself, whatever it is asked. `missing_scope` is
+    # not one: a token can lack the scope for private channels and still read public ones.
+    TOKEN_REFUSED_CODES = %w[account_inactive invalid_auth not_authed token_expired token_revoked].freeze
 
     def self.serve(feed, occurrences, log_tag:)
       outcomes = Array(occurrences).map { |occurrence| new(feed, log_tag: log_tag).serve(occurrence) }
@@ -132,7 +136,16 @@ module McpEvents
       (outcomes & UNSETTLED).first || outcomes.first
     rescue SlackService::SlackError => e
       note_unreadable(occurrence, e)
-      e.is_a?(SlackService::TransientError) ? :unavailable : :unreadable
+      slack_wide?(e) ? :unavailable : :unreadable
+    end
+
+    # Whether +error+ would meet the next message as well.
+    def slack_wide?(error)
+      case error
+      when SlackService::TransientError, SlackService::ConfigurationError then true
+      when SlackService::ApiError then TOKEN_REFUSED_CODES.include?(error.code.to_s)
+      else false
+      end
     end
 
     # Whether +condition+ listens to messages of this kind in this channel. Reads the pointer only.

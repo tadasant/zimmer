@@ -812,9 +812,12 @@ class SlackTriggerPollerJob < ApplicationJob
   def retire!(condition)
     return if @fresh_pass || @transient_error || @aged_out_recheck_yield || @conditions_cut_short&.include?(condition.id)
 
-    condition.with_lock do
-      condition.update!(configuration: condition.configuration.merge("channel_timestamps" => {}))
+    # The lock reloads the row and its trigger, so a feed removed or edited during the pass is seen here.
+    retired = condition.with_lock do
+      condition.fed_by_mcp_event? && condition.update!(configuration: condition.configuration.merge("channel_timestamps" => {}))
     end
+    return unless retired
+
     Rails.logger.info "[SlackTriggerPollerJob] Condition #{condition.id} is fed by MCP events; not polling it any more"
   end
 

@@ -67,8 +67,8 @@ class GithubEventJob < ApplicationJob
   # and nothing else. `repository_url` is the one the poller derives the repository from, and
   # `state` is the poller's `is:open`.
   #
-  # `updated_at` is the one field the poller does not read: an `unlabeled` delivery's is when the
-  # label came off (TriggerCondition#record_github_label_removal!).
+  # `updated_at` is the one field the poller does not read: it is when the change being delivered was
+  # made (#changed_at).
   ITEM_FIELDS = %w[number title body html_url repository_url created_at updated_at state].freeze
 
   # The item in the shape GithubTriggerSearch reads a search-API item in.
@@ -182,7 +182,7 @@ class GithubEventJob < ApplicationJob
 
       condition.github_labels.select { |watched| names.include?(searched_label(watched)) }.each do |configured|
         key = "#{item_key(item)}:#{configured}"
-        if condition.record_github_label_removal!(key, at: removed_at(item))
+        if condition.record_github_label_removal!(key, at: changed_at(item))
           Rails.logger.info "[GithubEventJob] Condition #{condition.id} re-armed #{key} on GitHub delivery #{delivery_id}: " \
                             "#{reason}, so its next add fires"
         else
@@ -213,9 +213,17 @@ class GithubEventJob < ApplicationJob
                       "the daily check still covers it"
   end
 
-  # When the label came off: the item's `updated_at` in the delivery, which GitHub stamps with the
-  # change. A delivery without one is treated as happening now.
-  def removed_at(item)
+  # Whether the session +condition+ already fired for this label came after the change +item+'s
+  # delivery reports, and so covers it. An item opened with its label on sends both `opened` and
+  # `labeled`, and the second finds the first one's claim.
+  def fired_since?(condition, item, label)
+    TriggerEventClaim.where(trigger_condition_id: condition.id, event_key: github_claim_key(condition, item, label))
+      .where(created_at: changed_at(item)..).exists?
+  end
+
+  # When the change a delivery reports was made: the item's `updated_at`, which GitHub stamps with
+  # it. A delivery without one is treated as happening now.
+  def changed_at(item)
     Time.iso8601(item["updated_at"].to_s)
   rescue ArgumentError
     Time.current
@@ -315,13 +323,14 @@ class GithubEventJob < ApplicationJob
 
       # `current_keys - seen` in #process_label_condition. A key already held is not a new event —
       # which includes one whose removal is still inside the removal grace (GithubTriggerPollCadence),
-      # where the poller does not fire a re-add either. GitHub does not order deliveries, though, so
-      # this may be a re-add that overtook its own removal, which will drop the key and find nothing
-      # left to fire. The poller is asked to look once the removal is in. Compared case-insensitively like every clause
+      # where the poller does not fire a re-add either. Compared case-insensitively like every clause
       # around it: the two paths read the repository's casing from different fields, and the
       # direction this would fail in is a duplicate session.
       if seen.include?("#{item_key(item)}:#{configured}".downcase)
-        leave_to_poller(condition)
+        # GitHub does not order deliveries, so this may be a re-add that overtook its own removal,
+        # which will drop the key and find nothing left to fire. The poller is asked to look once the
+        # removal is in.
+        leave_to_poller(condition) unless fired_since?(condition, item, configured)
         next
       end
 

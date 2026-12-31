@@ -348,6 +348,18 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     assert_not_nil @condition.last_triggered_at
   end
 
+  test "an item opened with its label on, delivered as opened and as labeled, fires once and asks for no sweep" do
+    watch_labels
+    sweep
+    pull_request = labelled(68)
+    assert_equal 1, deliver_labelled(pull_request, event: "pull_request.opened", label: nil)
+    assert_equal 0, deliver_labelled(pull_request)
+
+    assert_not @condition.reload.github_full_sweep_owed?
+    assert_equal 0, sweep
+    assert_empty @searched
+  end
+
   # --- deliveries out of order ------------------------------------------------------------------
 
   test "a re-add delivered before its own removal fires at the next intervals, once" do
@@ -357,7 +369,7 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     assert_equal 1, deliver_labelled(pull_request)
     travel 1.hour
     removed_at = Time.current.utc.iso8601(6)
-    assert_equal 0, deliver_labelled(pull_request)
+    assert_equal 0, deliver_labelled(pull_request.merge("updated_at" => removed_at))
     deliver_labelled(pull_request.merge("updated_at" => removed_at), event: "pull_request.unlabeled")
 
     assert_equal 1, 6.times.sum { sweep }
@@ -372,7 +384,7 @@ class GithubDailySafetyCheckTest < ActiveJob::TestCase
     assert_equal 1, deliver_labelled(pull_request)
     travel 1.hour
     closed_at = Time.current.utc.iso8601(6)
-    assert_equal 0, deliver_labelled(pull_request, event: "pull_request.reopened", label: nil)
+    assert_equal 0, deliver_labelled(pull_request.merge("updated_at" => closed_at), event: "pull_request.reopened", label: nil)
     deliver_labelled(pull_request.merge("state" => "closed", "updated_at" => closed_at), event: "pull_request.closed", label: nil)
 
     assert_equal 1, 6.times.sum { sweep }

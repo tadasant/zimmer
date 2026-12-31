@@ -140,6 +140,13 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
       .map { |session| session.prompt[/Message: (?:.*\n)*?.*?\b(before|one|two|three|four|five|six)\b/, 1] }
   end
 
+  def push_while_slack_is_down(row, text)
+    say(text)
+    @workspace.down = true
+    McpEventWebhookJob.perform_now(row.id, @server.last_event.slice("eventId", "name", "timestamp", "data"))
+    @workspace.down = false
+  end
+
   def polled?(condition) = condition.reload.channel_timestamps.present?
 
   def hand_over
@@ -315,10 +322,59 @@ class SlackPassiveHandoverTest < ActiveJob::TestCase
 
     ErrorReporter.expects(:report_message).with("Slack passive feed is held on an event it cannot settle", anything).twice
     travel(31.minutes) { feed_poll }
-    travel(32.minutes) { feed_poll }
+    travel(32.minutes) do
+      McpEventWebhookJob.perform_now(row.id, @server.last_event.slice("eventId", "name", "timestamp", "data"))
+      feed_poll # the event pushed again does not have the hold reported again
+    end
     travel(32.minutes) { assert_match "an event has held it since", @feed.reload.mcp_event_feed_trouble(now: Time.current) }
     travel(6.hours + 31.minutes) { feed_poll }
     travel(6.hours + 32.minutes) { feed_poll }
+  end
+
+  test "a push that could not settle while a poll was running is still polled for" do
+    hand_over
+    row = McpEventWebhookSubscription.build_for(@feed.reload, base_url: "https://zimmer.test")
+    row.assign_attributes(state: "verified", verified_at: Time.current, subscribed_at: Time.current, refresh_before: 2.days.from_now)
+    row.save!
+    @feed.update_columns(last_polled_at: 1.hour.ago)
+
+    # The event is published and pushed once the poll has its answer, so that poll never sees it.
+    poll_server = McpEvents::Client.instance_method(:poll)
+    pushed = false
+    test = self
+    McpEvents::Client.define_method(:poll) do |**arguments|
+      result = poll_server.bind_call(self, **arguments)
+      unless pushed
+        pushed = true
+        test.push_while_slack_is_down(row, "one")
+      end
+      result
+    end
+    feed_poll
+    assert_equal %w[before], fired
+
+    travel(1.minute) { feed_poll }
+    assert_equal %w[before one], fired
+    polls = @server.polls.size
+    travel(2.minutes) { feed_poll }
+    assert_equal polls, @server.polls.size, "answered, so back to the catch-up interval"
+  ensure
+    McpEvents::Client.define_method(:poll, poll_server) if poll_server
+  end
+
+  test "a feed removed during the poller's last pass leaves the condition polled" do
+    add_feed
+    feed_poll
+    feed = @feed
+    history = @workspace.method(:conversations_history)
+    @workspace.define_singleton_method(:conversations_history) do |**arguments|
+      TriggerCondition.where(id: feed.id).delete_all
+      history.call(**arguments)
+    end
+    poll
+
+    assert polled?(@thread)
+    assert polled?(@channel)
   end
 
   test "a pushed event fires on arrival, and one lost on the way is fired by the feed's own poll" do

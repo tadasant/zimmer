@@ -26,7 +26,8 @@
 #      tick polls the same page again and the claims skip what already fired. Unlike Slack, burst
 #      control DEFERS an event rather than dropping it: the server holds it, so nothing is lost by
 #      waiting. A Slack passive feed goes on past a held event with the rest of the page, unless
-#      Slack itself is down, and is polled every tick until its cursor moves again.
+#      Slack itself is down or refusing Zimmer's token, and is not left to its catch-up poll until
+#      its cursor moves again.
 #
 # `truncated: true` — the server saying events were skipped (a cursor older than its retention,
 # say) — is reported once an hour per condition and stamped on the condition. A server that cannot
@@ -119,11 +120,16 @@ class McpEventTriggerPollerJob < ApplicationJob
     return false unless next_at.nil? || next_at <= Time.current
 
     # A verified webhook subscription is carrying the events; poll only to catch up.
-    if condition.mcp_event_cursor && condition.last_polled_at && condition.mcp_event_push_healthy? && condition.mcp_event_held_since.nil?
+    if condition.mcp_event_cursor && condition.last_polled_at && condition.mcp_event_push_healthy? && !waiting?(condition)
       return condition.last_polled_at <= PUSH_CATCH_UP_INTERVAL.ago
     end
 
     true
+  end
+
+  # Whether an event of a Slack passive feed is known to be waiting for a poll.
+  def waiting?(condition)
+    condition.mcp_event_held_since.present? || condition.configuration["poll_asked_at"].present?
   end
 
   # Returns true when the server answered.
@@ -146,6 +152,7 @@ class McpEventTriggerPollerJob < ApplicationJob
     return true if condition.trigger.reload.bursting? && !condition.serves_slack_passive?
 
     fires = 0
+    asked_at = condition.configuration["poll_asked_at"]
     MAX_PAGES.times do
       result = client.poll(name: condition.mcp_event_name, arguments: condition.mcp_event_arguments, cursor: cursor)
       note_truncation(condition, subscription, cursor) if result.truncated
@@ -167,12 +174,12 @@ class McpEventTriggerPollerJob < ApplicationJob
         held = condition.serves_slack_passive?
         # Stop at the first event that did not settle: the ones after it would fire ahead of it,
         # and a cause that holds or breaks one usually holds or breaks the next. For a passive feed
-        # that is only true of Slack being down. Otherwise the cause is one message's own, and the
+        # that is only true of Slack being down or refusing our token. Otherwise the cause is one message's own, and the
         # others are different conversations nothing else is listening to.
         break unless held && outcome == :held
       end
 
-      moved = advance!(condition, subscription, cursor, settled ? result.cursor : cursor, result.next_poll_ms, held: held)
+      moved = advance!(condition, subscription, cursor, settled ? result.cursor : cursor, result.next_poll_ms, held: held, asked_at: asked_at)
       break unless moved && settled && result.has_more
 
       cursor = result.cursor
@@ -200,33 +207,44 @@ class McpEventTriggerPollerJob < ApplicationJob
   # false when the condition was edited mid-poll, in which case nothing is written.
   #
   # +held+ says an event of a Slack passive feed kept the cursor where it is; `held_since` is when
-  # that began.
-  def advance!(condition, subscription, cursor, new_cursor, next_poll_ms, held: false)
+  # that began. +asked_at+ is the `poll_asked_at` this poll answers; one written since is left for the
+  # next.
+  def advance!(condition, subscription, cursor, new_cursor, next_poll_ms, held: false, asked_at: nil)
     moved = false
-    held_since = nil
-    last_polled_at = nil
+    report_held_since = nil
     ActiveRecord::Base.transaction do
       condition.lock!
       raise ActiveRecord::Rollback if condition.mcp_event_subscription != subscription || condition.mcp_event_cursor != cursor
 
-      last_polled_at = condition.last_polled_at
-      held_since = (condition.mcp_event_held_since || Time.current) if held
       state = { "cursor" => new_cursor, "failures" => 0, "next_poll_at" => next_poll_at(next_poll_ms)&.iso8601 }
       # Nil rather than no key: the model puts back a poll-state key that a save leaves out.
-      state["held_since"] = held_since&.iso8601 if held_since || condition.configuration.key?("held_since")
+      state["poll_asked_at"] = nil if asked_at && condition.configuration["poll_asked_at"] == asked_at
+      if held
+        held_since = condition.mcp_event_held_since || Time.current
+        state["held_since"] = held_since.iso8601
+        if held_report_due?(held_since, condition.configuration["held_reported_at"])
+          report_held_since = held_since
+          state["held_reported_at"] = Time.current.iso8601
+        end
+      elsif condition.configuration["held_since"]
+        state.merge!("held_since" => nil, "held_reported_at" => nil)
+      end
       condition.update!(last_polled_at: Time.current, configuration: condition.configuration.merge(state))
       moved = true
     end
-    report_held(condition, held_since, last_polled_at) if held_since
+    report_held(condition, report_held_since) if report_held_since
     moved
   end
 
-  # Report a passive feed whose cursor has been held past the limit: on the poll that crosses it,
-  # and on the first one in each FEED_REPORT_INTERVAL after that.
-  def report_held(condition, held_since, last_polled_at)
-    due = ->(at) { at ? ((at - held_since - TriggerCondition::MCP_EVENT_HELD_LIMIT) / FEED_REPORT_INTERVAL).floor : -1 }
-    return unless due.call(Time.current) > [ due.call(last_polled_at), -1 ].max
+  # Whether a passive feed's hold is past the limit and has not been reported in the last
+  # FEED_REPORT_INTERVAL.
+  def held_report_due?(held_since, reported_at)
+    return false if held_since > TriggerCondition::MCP_EVENT_HELD_LIMIT.ago
 
+    reported_at.blank? || Time.zone.parse(reported_at) <= FEED_REPORT_INTERVAL.ago
+  end
+
+  def report_held(condition, held_since)
     Rails.logger.error "[McpEventTriggerPollerJob] Slack passive feed #{condition.id} has been held on an event since #{held_since.iso8601}"
     ErrorReporter.report_message(
       "Slack passive feed is held on an event it cannot settle",

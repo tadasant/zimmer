@@ -421,6 +421,19 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     assert_difference(-> { spawned.count }, 1) { push(occurrence) }
   end
 
+  test "Slack refusing the bot token stops the page, and refusing one message does not" do
+    occurrence = reply
+    refusals = McpEvents::SlackPassive::TOKEN_REFUSED_CODES.map { |code| SlackService::ApiError.new(code, code: code) }
+    refusals << SlackService::ConfigurationError.new("no token")
+    refusals.each do |error|
+      SlackService.stubs(:posted_in_thread?).raises(error)
+      assert_equal :unavailable, push(occurrence), error.message
+    end
+
+    SlackService.stubs(:posted_in_thread?).raises(SlackService::ApiError.new("missing_scope", code: "missing_scope"))
+    assert_equal :held, push(occurrence)
+  end
+
   test "a message Slack does not return is held until it is older than the grace, then passed over" do
     McpEvents::SlackMessage.stubs(:pause)
     recent = reply(slack_ts(5.seconds))
@@ -437,6 +450,24 @@ class McpEvents::SlackPassiveTest < ActiveJob::TestCase
     SlackService.expects(:get_message).never
 
     assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence)
+  end
+
+  test "a message that is gone, or is in another thread, is not asked about again" do
+    cache = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    McpEvents::SlackMessage.stubs(:pause)
+    gone = reply(slack_ts(SlackTriggerPollerJob::CHANNEL_ACCESS_ERROR_GRACE + 1.minute))
+    SlackService.stubs(:get_message).returns(nil)
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(gone)
+
+    moved = reply
+    SlackService.stubs(:get_message).returns(OpenStruct.new(ts: moved.data["ts"], thread_ts: "1.000001"))
+    assert_equal McpEvents::SlackPassive::OUTCOME, push(moved)
+
+    SlackService.expects(:get_message).never
+    [ gone, moved ].each { |occurrence| assert_equal McpEvents::SlackPassive::OUTCOME, push(occurrence) }
+  ensure
+    Rails.cache = cache
   end
 
   test "a message Slack has ruled out is not asked about again" do

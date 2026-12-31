@@ -157,8 +157,10 @@ class TriggerCondition < ApplicationRecord
   # condition has not been baselined; `next_poll_at` is when the server asked to be polled next
   # (`nextPollMs`); `failures` counts polls in a row that raised; `last_truncated_at` is the last
   # time the server said it skipped events; `held_since` is when an event of a Slack passive feed
-  # began to hold the cursor where it is, blank while nothing does.
-  MCP_EVENT_POLL_STATE_KEYS = %w[cursor next_poll_at failures last_truncated_at held_since].freeze
+  # began to hold the cursor where it is, blank while nothing does, and `held_reported_at` when that
+  # was last reported; `poll_asked_at` is when a pushed event of such a feed last asked for a poll
+  # ahead of the catch-up one (#ask_for_mcp_event_poll!), blank once a poll has answered it.
+  MCP_EVENT_POLL_STATE_KEYS = %w[cursor next_poll_at failures last_truncated_at held_since held_reported_at poll_asked_at].freeze
 
   # When a Slack passive feed that covers its conditions counts as broken (#mcp_event_feed_trouble):
   # an event has held its cursor this long, longer than Slack takes to settle what it says about a
@@ -561,6 +563,12 @@ class TriggerCondition < ApplicationRecord
     Time.zone.parse(configuration["held_since"].to_s)
   rescue ArgumentError
     nil
+  end
+
+  # Have the feed polled as soon as its server allows, not at the catch-up interval. Kept under its own
+  # key, so a poll already running cannot answer for an event it did not see.
+  def ask_for_mcp_event_poll!
+    with_lock { update_columns(configuration: configuration.merge("poll_asked_at" => Time.current.iso8601(6))) }
   end
 
   # The server's opaque cursor; nil until the condition is baselined.

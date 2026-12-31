@@ -8,8 +8,8 @@
 # session, one whose spawn raised, or one that arrives while the trigger is bursting gives its
 # claim back (or never takes one). The condition's poll cursor has not moved past it, because only
 # a settled poll moves the cursor, so the next poll fires it. A passive feed (McpEvents::SlackPassive)
-# takes its messages into an open burst's digest instead, and one it could not settle makes the
-# feed's poll due at once rather than at its catch-up. Push makes an event fire sooner, and
+# takes its messages into an open burst's digest instead, and one it could not settle asks for the
+# feed's poll ahead of its catch-up. Push makes an event fire sooner, and
 # polling is what keeps delivery at-least-once.
 class McpEventWebhookJob < ApplicationJob
   queue_as :default
@@ -34,9 +34,6 @@ class McpEventWebhookJob < ApplicationJob
     # The row's own copy of the subscription: an edit landing before the lock rolls the fire back.
     outcome = McpEvents::Firing.settle(condition, [ subscription.server, subscription.event_name, subscription.arguments ], occurrence,
       via: "mcp_event_webhook", log_tag: self.class.name)
-    return unless condition.serves_slack_passive? && %i[held unavailable].include?(outcome)
-
-    catch_up_at = McpEventTriggerPollerJob::PUSH_CATCH_UP_INTERVAL.ago
-    TriggerCondition.where(id: condition.id).where("last_polled_at > ?", catch_up_at).update_all(last_polled_at: catch_up_at)
+    condition.ask_for_mcp_event_poll! if condition.serves_slack_passive? && %i[held unavailable].include?(outcome)
   end
 end

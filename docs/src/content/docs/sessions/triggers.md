@@ -439,8 +439,9 @@ Such a condition fires no session of its own. Every event it receives, by webhoo
 
 An event that cannot be settled is not passed over. If Slack does not answer, does not have the
 message yet, or the fire raises, the feed's cursor stays where it is and its own poll brings the event
-again, every minute until the cursor moves. The poll goes on with the events behind it, unless Slack
-itself is down or throttling, in which case they would fail too. Slack saying the message or the
+again until the cursor moves: every minute, or as often as the server's `nextPollMs` allows, rather
+than at the 15-minute catch-up. The poll goes on with the events behind it, unless Slack itself is
+down, throttling or refusing Zimmer's bot token, in which case they would fail too. Slack saying the message or the
 channel does not exist is believed once the message is 15 minutes old, and a message still undecided 24
 hours after it was posted is passed over with a WARN.
 
@@ -1863,8 +1864,8 @@ one:
 - a delivery matched but started nothing: burst control, a pending session, or an error. It releases
   its claim and asks for the sweep (`TriggerCondition#owe_github_full_sweep!`), which fires the event
   if it can by then;
-- a `labeled` or `reopened` delivery arrived for a label the condition already holds, or an `unlabeled`
-  one arrived too late to act on. Either can mean a removal was lost, and the search settles it;
+- a `labeled` or `reopened` delivery arrived for a label the condition already holds, from a change
+  newer than the session it fired, or an `unlabeled` one arrived too late to act on. Either can mean a removal was lost, and the search settles it;
 - the last one left something unfinished: a search that failed, an item that did not fire, or a label
   waiting out its [removal grace](#the-poll-interval).
 
