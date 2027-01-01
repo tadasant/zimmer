@@ -19,6 +19,8 @@ class OperatingCosts::RecorderTest < ActiveSupport::TestCase
   end
 
   test "re-recording a figure with a new amount moves its USD amount and its daily series with it" do
+    # Mid-month: on the 1st, yesterday is in a month the fixture has an invoice for, and the invoice outranks the figure.
+    travel_to Time.zone.local(2026, 3, 16, 12)
     seed_operating_costs!
     item = { "account" => "examplecloud-gw-app", "metric" => "daily_cost", "as_of_date" => (Date.current - 1).iso8601,
              "amount" => 5, "source" => "manual", "confidence" => "metered" }
