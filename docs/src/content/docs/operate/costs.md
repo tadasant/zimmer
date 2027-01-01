@@ -243,6 +243,12 @@ for the Anthropic models on OpenRouter those rates *are* the published ones, so 
 reproduces the cost Pi recorded beside the volumes to the cent. Measured across the three
 production Pi sessions that existed when this shipped: $0.582929 either way.
 
+A model on [your own inference gateway](/sessions/runtimes/#your-own-inference-gateway) has its tokens
+recorded as `inference-gateway/<id>`. What the gateway charges is not known here. An id that matches
+no rate shows tokens and no cost, under the label "Pi via OpenRouter" that every unpriced Pi model
+gets. An id containing a Claude family name, such as `opus`, is priced at
+that family's list rate and counted with Pi's OpenRouter spend, though OpenRouter never billed it.
+
 :::note[Pi's non-Anthropic models are priced by alias]
 `ModelCatalog` also offers Pi OpenRouter's GPT-mini, Gemini, Grok, Kimi and GLM aliases
 (`openrouter/~openai/gpt-mini-latest` and so on). `TokenPricing::RATES` carries a row per alias at

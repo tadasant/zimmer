@@ -3032,6 +3032,26 @@ Two smaller edges of the same ingestion path, both counted rather than silent:
   its own rollout event with no billing figure attached and the row's `web_search_requests` stays
   zero. On a runtime whose models are unpriced anyway, that costs nothing today.
 
+### A Pi session on your own inference gateway runs on assumed model limits
+
+Zimmer does not ask the gateway what an `inference-gateway/*` model supports:
+
+- **The default limits are a guess.** Without an entry in
+  [`INFERENCE_GATEWAY_MODEL_LIMITS`](/sessions/runtimes/#model-limits), Pi is told 128,000 tokens of
+  context, 16,384 of output and text only. A model with a larger context is compacted early and its
+  images are not sent. A model with a smaller one can refuse a long session.
+- **No thinking levels.** A `:high` suffix changes nothing.
+- **A tool call cut off by the output limit can still run.** Pi refuses one only when the reply
+  finishes as `length`. If the gateway finishes it as `tool_calls`, Pi runs the call with whatever
+  arguments arrived.
+- **Chat completions only.** The output limit is sent as `max_completion_tokens`. A gateway that
+  accepts only `max_tokens` needs a change to `lib/pi/inference_gateway.mjs`.
+- **The id is checked on the first turn**, not when you add it.
+- **The key's state is not shown.** The Inference page's Pi tab and the CLI status check cover
+  `OPENROUTER_API_KEY` only. A missing gateway setting shows up in the session's log when it fails to
+  start, and a missing base URL also in the note on Settings → Models.
+- **Cost is a guess.** See [Pi's token usage](/operate/costs/#pis-token-usage).
+
 ### A Pi session's status summary always takes the cheap path
 
 🟡 `SessionStatusSummaryGenerator#pool_exhausted?` asks the runtime's auth provider whether
@@ -8366,6 +8386,10 @@ that relies on them, with nothing to replace them yet:
   deployment puts `OPENROUTER_MANAGEMENT_KEY` in its store and sets `PI_OPENROUTER_SESSION_KEYS=on`,
   Pi still gets the long-lived key. With `on_with_fallback`, a failed mint still gives one turn the
   long-lived key. That fallback is reported, but it is a breach of the invariant for that turn.
+- **Your inference gateway's key.** A Pi session on an `inference-gateway/*` model gets the long-lived
+  `INFERENCE_GATEWAY_API_KEY` in its process environment, for the same reason. There is no short-lived
+  form of it. No other session gets it. As with the OpenRouter key, an extension in the clone's
+  `.pi/extensions` can read it, and can point the provider at another address.
 
 The Connectors page also still resolves through the full chain. A server whose `${VAR}` lives only
 in the store reads as configured there, and a session that selects it fails with

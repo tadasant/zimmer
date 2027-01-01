@@ -261,8 +261,9 @@ A pool of accounts (`ClaudeAccount` — misleadingly named; it serves the two ru
 pool, discriminated by a `runtime` column) with automatic OAuth refresh and automatic rotation when
 one hits its quota.
 
-Pi is outside all of it: it resolves a provider API key (`OPENROUTER_API_KEY`) per request from the
-session environment, so there is no account row, nothing to refresh and nothing to rotate.
+Pi is outside all of it: it resolves a provider API key (`OPENROUTER_API_KEY`, or
+`INFERENCE_GATEWAY_API_KEY` on [your own gateway](/sessions/runtimes/#your-own-inference-gateway)) per
+request from the session environment, so there is no account row, nothing to refresh and nothing to rotate.
 
 → [Agent harness credentials](/auth/harness/) · [Runtimes](/sessions/runtimes/)
 

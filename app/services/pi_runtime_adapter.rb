@@ -140,7 +140,7 @@ class PiRuntimeAdapter
       append_system_prompt: append_system_prompt,
       model: model
     )
-    spawn_process(command, working_dir: working_dir, prompt: prompt.presence)
+    spawn_process(command, working_dir: working_dir, prompt: prompt.presence, model: model)
   end
 
   # Resume an existing Pi session with an optional follow-up prompt.
@@ -169,7 +169,7 @@ class PiRuntimeAdapter
       append_system_prompt: append_system_prompt,
       model: model
     )
-    spawn_process(command, working_dir: working_dir, prompt: prompt.presence)
+    spawn_process(command, working_dir: working_dir, prompt: prompt.presence, model: model)
   end
 
   # The CLI binary this adapter spawns. Part of the RuntimeCliAdapter contract.
@@ -233,6 +233,7 @@ class PiRuntimeAdapter
     cmd << "--append-system-prompt" << prompt_file if prompt_file
 
     PiExtensions.resolved_paths(file_system: @file_system).each { |path| cmd << "-e" << path }
+    cmd << "-e" << PiInferenceGateway::EXTENSION_PATH if PiInferenceGateway.model?(model)
 
     # The prompt is not here: `pi -p` takes piped stdin as the message, and an argv is
     # readable by every process in the container (PromptStdin).
@@ -275,7 +276,7 @@ class PiRuntimeAdapter
   # its own group (pgroup: true) so the whole tree can be terminated, and
   # stdin/stdout are detached (the transcript pipeline reads Pi's session JSONL
   # rather than stdout).
-  def spawn_process(command, working_dir:, prompt: nil)
+  def spawn_process(command, working_dir:, prompt: nil, model: nil)
     self.class.validate_working_dir!(working_dir)
 
     @logger.info "Spawning Pi CLI: #{command.join(' ')}"
@@ -317,7 +318,11 @@ class PiRuntimeAdapter
     env_vars = apply_elicitation_env(env_vars)
     # The provider credential Pi resolves per request. Without this the key set on
     # the Inference page's Pi tab reaches the store and stops there.
-    env_vars = apply_provider_key(env_vars)
+    env_vars = if PiInferenceGateway.model?(model)
+      apply_inference_gateway(env_vars, model)
+    else
+      apply_provider_key(env_vars)
+    end
     # After the clone's env file and every extension, so neither can turn it off.
     env_vars = apply_mcp_config_mode(env_vars)
     # Last, so the clone's env file cannot override it. SessionUid does not
@@ -398,6 +403,24 @@ class PiRuntimeAdapter
     # better failure than a session that never starts.
     @logger.warn "Could not resolve #{PiAuthProvider::OPENROUTER_API_KEY} for this Pi session: #{e.class}"
     env_vars
+  end
+
+  # The gateway's address, key and model id, for a session on an
+  # `inference-gateway/*` model only. Such a session calls no OpenRouter model, so
+  # it gets this key instead of that one.
+  #
+  # Unlike #apply_provider_key, a missing setting fails the spawn: without the base
+  # URL Pi does not know the provider at all, and its own error would not say which
+  # setting is missing.
+  def apply_inference_gateway(env_vars, model)
+    gateway_env = PiInferenceGateway.spawn_env(model, own_key: env_vars[PiInferenceGateway::API_KEY_VARIABLE])
+    @logger.info "Set #{gateway_env.keys.to_sentence} for this Pi session"
+    # nil unsets a copy inherited from the Rails process.
+    env_vars.merge(gateway_env, PiAuthProvider::OPENROUTER_API_KEY => nil)
+  rescue PiInferenceGateway::ConfigurationError => e
+    raise PiCliError, "Cannot run #{model}: #{e.message}. #{PiInferenceGateway::BASE_URL_VARIABLE} and " \
+                      "#{PiInferenceGateway::API_KEY_VARIABLE} belong in Zimmer's secret store, where " \
+                      "#{PiAuthProvider::OPENROUTER_API_KEY} is kept."
   end
 
   # A short-lived, spend-capped key minted for this spawn, or nil to take the

@@ -110,6 +110,8 @@ class ModelCatalogCliCheck
     def check_pi(model_id)
       provider, _rest = model_id.split("/", 2)
       version = version_of("pi")
+      return gateway_result(version) if PiInferenceGateway.model?(model_id)
+
       stdout = run!([ "pi", "--offline", "--list-models" ], env: pi_env(provider))
       ids = pi_listed_ids(stdout)
       provider_ids = ids.select { |id| id.start_with?("#{provider}/") }
@@ -134,6 +136,18 @@ class ModelCatalogCliCheck
       end
     rescue CommandFailed => e
       unreadable("pi", version, e.message)
+    end
+
+    # The gateway's ids are its own, and Zimmer declares whichever one the session
+    # runs, so listing it here would only repeat the question.
+    def gateway_result(version)
+      outcome = begin
+        PiInferenceGateway.base_url!
+        "The gateway accepts or refuses the id on the session's first turn."
+      rescue PiInferenceGateway::ConfigurationError => e
+        "#{e.message}, so a session on this model cannot start yet."
+      end
+      Result.new(listed: nil, cli_version: version, note: "Pi has no list of the inference gateway's models. #{outcome}")
     end
 
     # `provider  model  context  max-out  thinking  images`, one row per model,

@@ -13,8 +13,10 @@
 # secret takes. There is no Zimmer-managed Pi identity, nothing to mark current,
 # and nothing to rotate to.
 #
-# The key is `OPENROUTER_API_KEY`: every Pi model ModelCatalog offers is an
+# The key is `OPENROUTER_API_KEY`: every built-in Pi model in ModelCatalog is an
 # `openrouter/*` id, so one key covers the whole list rather than one per vendor.
+# A model an operator added as `inference-gateway/*` runs on that gateway's own key
+# instead (PiInferenceGateway).
 # `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` still drive the direct ids kept in that
 # catalog, and nothing here stops them — they are simply not what this
 # deployment supplies. The Inference page's Pi tab says whether the key is set

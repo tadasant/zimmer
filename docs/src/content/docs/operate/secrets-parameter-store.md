@@ -894,7 +894,10 @@ name within the 10-second negative TTL. No redeploy.
 ## Secrets Zimmer itself depends on
 
 Some values in this store are for Zimmer's own use, not for an MCP server:
-`OPENROUTER_API_KEY`, the provider key every Pi session runs on;
+`OPENROUTER_API_KEY`, the provider key Pi sessions run on;
+`INFERENCE_GATEWAY_BASE_URL` and `INFERENCE_GATEWAY_API_KEY`, the address and key of [your own
+inference gateway](/sessions/runtimes/#your-own-inference-gateway), for Pi sessions on its models, with
+`INFERENCE_GATEWAY_MODEL_LIMITS` optionally describing them;
 `OPENROUTER_MANAGEMENT_KEY`, the OpenRouter management key that mints [short-lived keys for
 Pi](#short-lived-keys-for-pi) (store-only: Zimmer ignores a copy anywhere else);
 `LIVE_OPENAI_API_KEY`, the OpenAI key behind [`/live`](/sessions/live/#the-openai-key);
@@ -967,6 +970,11 @@ environment, **for Pi sessions only**. An inference key authorises spend and a
 Claude Code or Codex session has no use for it, so it is not published
 process-wide. A value in the clone's own `.env` still wins, like every other step
 there.
+
+A session on an `inference-gateway/*` model gets `INFERENCE_GATEWAY_BASE_URL` and
+`INFERENCE_GATEWAY_API_KEY` by the same route, in place of the OpenRouter key
+(`PiRuntimeAdapter#apply_inference_gateway`). There a missing value or an unreachable
+store fails the spawn, and only the key, never the base URL, can come from the clone's `.env`.
 
 `OpenaiClient` reads `LIVE_OPENAI_API_KEY` through the same chain.
 `CliStatusService` reads `OPENROUTER_API_KEY` through it too, rather than bare

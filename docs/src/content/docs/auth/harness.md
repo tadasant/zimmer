@@ -57,6 +57,8 @@ token-refresh dispatcher and the auth warm-up fan-out, and a runtime with no tok
 no business in either sweep.
 
 What Pi needs instead is one environment variable, `OPENROUTER_API_KEY`, in the Parameter Store.
+(A session on [your own inference gateway](/sessions/runtimes/#your-own-inference-gateway) needs that
+gateway's two settings instead.)
 A human sets it in the secrets console the Inference page's Pi tab links; Zimmer does not write it.
 It lives in the store rather than in an account row, which is why setting it is a store write and
 not an account activation. `PiRuntimeAdapter#apply_provider_key`

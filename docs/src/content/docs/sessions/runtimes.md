@@ -145,7 +145,9 @@ pinned CLIs only know the models their release bundled. So `add` checks what it 
   `codex debug models --bundled` and Pi from `pi --offline --list-models`, both offline and without refreshing their lists. Pi only lists a
   provider whose key resolves, so the check sets a placeholder key for the provider in the id. The
   network is never called, so the placeholder never leaves the box. Claude Code has no list, so its
-  ids are saved unchecked against the CLI. The two calls are bounded at 5s and 10s, because they run
+  ids are saved unchecked against the CLI. Pi has no list of [your own inference
+  gateway's](#your-own-inference-gateway) models either, so those ids are saved unchecked, with a note
+  saying whether the gateway's base URL is set. The two calls are bounded at 5s and 10s, because they run
   inside the request that adds the model.
 
 **An id the CLI does not list is refused unless the caller says to add it anyway**
@@ -236,6 +238,53 @@ logged rather than fatal: the session spawns and Pi reports its own `not_ready`.
 It is served by `GET /api/v1/clis/status` and `get_system_health(include_cli_status: true)`, so a session
 can learn whether the key is set without any surface being able to tell it what the key is.
 
+### Your own inference gateway
+
+Pi can also run on a private OpenAI-compatible service that answers chat completions. Nothing about
+it is on until you set it up:
+
+1. Put `INFERENCE_GATEWAY_BASE_URL` (the address, including `/v1`) and `INFERENCE_GATEWAY_API_KEY` in
+   the Parameter Store, [where `OPENROUTER_API_KEY` is
+   kept](/operate/secrets-parameter-store/#secrets-zimmer-itself-depends-on). Zimmer reads them within a
+   minute, with no deploy.
+2. Add the model on **Settings → Models**: runtime Pi, id `inference-gateway/<id>`. `<id>` is the
+   gateway's own name for the model, and may contain slashes: `inference-gateway/vendor/model`
+   asks the gateway for `vendor/model`.
+3. Start a Pi session on that model.
+
+`PiRuntimeAdapter` loads `lib/pi/inference_gateway.mjs` with `-e` for those sessions only. It is a Pi
+extension that registers the `inference-gateway` provider with the one model the session runs, so no
+`models.json` is written. The session gets the base URL and the key, and does not get
+`OPENROUTER_API_KEY`. Every other session spawns exactly as it does without a gateway.
+
+If either setting is missing, the spawn fails and the session's log names the setting. A key in the
+clone's own `.env` wins over the store's, and a base URL there is ignored. That does not protect the key
+from a hostile repository: Pi runs the extensions in a clone's `.pi/extensions`, and one can read the
+key or send it elsewhere.
+
+#### Model limits
+
+Pi needs to know how much context a model takes, and Zimmer does not ask the gateway. Unless you say
+otherwise it tells Pi 128,000 tokens of context, 16,384 of output and text only. Those are cautious
+defaults, not the model's real limits: a model with a larger context works, but Pi compacts its
+session early.
+
+To give a model its real limits, put `INFERENCE_GATEWAY_MODEL_LIMITS` in the Parameter Store beside the
+other two. It is JSON, keyed by the gateway's own model id:
+
+```json
+{
+  "vendor/model": { "context": 1000000, "output": 64000, "images": true },
+  "vendor/other": { "context": 256000 }
+}
+```
+
+A field you leave out keeps its default, and a default output never exceeds `context`. `context` is what Pi compacts to fit, so if the gateway caps
+the prompt lower than the whole window, use the prompt's cap. An entry Zimmer cannot use fails the
+spawn, and the session's log says so. Every turn reads the setting again, so an edit applies from a
+session's next turn.
+See [the limits that remain](/limitations/#a-pi-session-on-your-own-inference-gateway-runs-on-assumed-model-limits).
+
 ## What differs at spawn
 
 | | Claude Code | Codex | Pi |
@@ -284,7 +333,8 @@ CI has no `pi`, so run the live tests before changing any version there:
 ```sh
 npm ci --prefix <dir>   # with config/pi-extensions/package*.json copied into <dir>
 PI_E2E=1 PI_EXTENSIONS_DIR=<dir> bin/rails test \
-  test/integration/pi_mcp_live_test.rb test/integration/pi_hooks_and_plugins_live_test.rb
+  test/integration/pi_mcp_live_test.rb test/integration/pi_hooks_and_plugins_live_test.rb \
+  test/integration/pi_inference_gateway_live_test.rb
 ```
 
 Two consequences follow for the reader rather than the implementer.
