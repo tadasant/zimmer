@@ -23,9 +23,9 @@ module PiInferenceGateway
   # The model the extension declares, as JSON. Zimmer's own, set per spawn.
   MODEL_VARIABLE = "ZIMMER_PI_GATEWAY_MODEL"
 
-  # What Pi is told about a model MODEL_LIMITS_VARIABLE does not describe. Not any
-  # model's real limits: low enough to be safe on most, at the cost of compacting a
-  # larger model early.
+  # What Pi is told about a model when neither MODEL_LIMITS_VARIABLE nor the
+  # gateway's own list describes it. Not any model's real limits: low enough to be
+  # safe on most, at the cost of compacting a larger model early.
   DEFAULT_LIMITS = { "context" => 128_000, "output" => 16_384, "images" => false }.freeze
 
   EXTENSION_PATH = Rails.root.join("lib/pi/inference_gateway.mjs").to_s
@@ -33,6 +33,10 @@ module PiInferenceGateway
   # A setting that is missing, unusable or unreadable. The message names the
   # variable and never a value.
   class ConfigurationError < StandardError; end
+
+  # A required setting that every store answered for and none holds. A store that
+  # could not be read is the plain ConfigurationError: the setting may well exist.
+  class NotConfiguredError < ConfigurationError; end
 
   class << self
     # @param model [String, nil] a session's model, e.g. "inference-gateway/vendor/model"
@@ -47,6 +51,21 @@ module PiInferenceGateway
     end
 
     # @param model [String] a model for which #model? is true
+    # @return [String] its id on the gateway, without a `:<thinking>` suffix
+    def gateway_id(model)
+      model.delete_prefix("#{PROVIDER}/").sub(ModelCatalogCliCheck::PI_THINKING_SUFFIX, "")
+    end
+
+    # Calls the gateway. InferenceGatewayModelList.refresh! is the one caller:
+    # everything else reads the list it stored.
+    #
+    # @return [Array<Hash>] see InferenceGatewayModelsClient#models
+    # @raise [ConfigurationError, InferenceGatewayModelsClient::Error]
+    def listed_models
+      InferenceGatewayModelsClient.new(base_url: base_url!, api_key: setting!(API_KEY_VARIABLE)).models
+    end
+
+    # @param model [String] a model for which #model? is true
     # @param own_key [String, nil] a key the clone's `.env` supplies, which wins
     # @return [Hash{String => String}]
     # @raise [ConfigurationError]
@@ -54,7 +73,7 @@ module PiInferenceGateway
       {
         BASE_URL_VARIABLE => base_url!,
         API_KEY_VARIABLE => own_key.presence || setting!(API_KEY_VARIABLE),
-        MODEL_VARIABLE => declaration(model.delete_prefix("#{PROVIDER}/").sub(ModelCatalogCliCheck::PI_THINKING_SUFFIX, "")).to_json
+        MODEL_VARIABLE => declaration(gateway_id(model)).to_json
       }
     end
 
@@ -82,20 +101,23 @@ module PiInferenceGateway
       }
     end
 
-    # A mistake fails the spawn rather than falling back: a typo that quietly ran a
-    # model on the defaults would look like the setting had no effect.
+    # MODEL_LIMITS_VARIABLE first, then what the gateway listed, then the defaults,
+    # field by field. A mistake in the setting fails the spawn rather than falling
+    # back: a typo that quietly ran a model on other limits would look like the
+    # setting had no effect.
     def limits_for(id)
       raw = setting(MODEL_LIMITS_VARIABLE)
-      return DEFAULT_LIMITS unless raw
+      return listed_limits(id) unless raw
 
       all = JSON.parse(raw)
       raise ConfigurationError, "#{MODEL_LIMITS_VARIABLE} is not a JSON object" unless all.is_a?(Hash)
-      return DEFAULT_LIMITS unless all.key?(id)
+      return listed_limits(id) unless all.key?(id)
 
       own = all[id]
-      limits = DEFAULT_LIMITS.merge(own) if own.is_a?(Hash)
-      # An entry that gives only a small context keeps an output that fits in it.
-      limits["output"] = [ limits["output"], own["context"] ].min if limits && !own.key?("output") && own["context"].is_a?(Integer)
+      limits = listed_limits(id).merge(own) if own.is_a?(Hash)
+      # Only an output the entry did not set is cut to the context. One it did set is
+      # the operator's, so an output that cannot fit is a mistake to report.
+      limits = fit(limits) if limits && !own.key?("output")
       return limits if limits && valid_limits?(limits)
 
       raise ConfigurationError, "#{MODEL_LIMITS_VARIABLE} has an unusable entry for #{id} " \
@@ -103,6 +125,17 @@ module PiInferenceGateway
                                 "and \"images\" as true or false)"
     rescue JSON::ParserError
       raise ConfigurationError, "#{MODEL_LIMITS_VARIABLE} is not a JSON object"
+    end
+
+    def listed_limits(id)
+      listed = InferenceGatewayModelList.current.find_model(id) || {}
+      fit(DEFAULT_LIMITS.merge(listed.slice(*DEFAULT_LIMITS.keys).compact))
+    end
+
+    def fit(limits)
+      return limits unless limits.values_at("context", "output").all?(Integer)
+
+      limits.merge("output" => [ limits["output"], limits["context"] ].min)
     end
 
     def valid_limits?(limits)
@@ -113,7 +146,7 @@ module PiInferenceGateway
     end
 
     def setting!(name)
-      setting(name) || raise(ConfigurationError, "#{name} is not set")
+      setting(name) || raise(NotConfiguredError, "#{name} is not set")
     end
 
     def setting(name)

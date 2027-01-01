@@ -102,6 +102,21 @@ class ModelCatalogEntry < ApplicationRecord
     cli_listed == false
   end
 
+  # Whether the CLI or the gateway lists the id. The CLI's answer is the one
+  # stored when the model was added. The inference gateway's is read from its
+  # current list, because what it serves changes without a deploy.
+  #
+  # @param gateway_list [InferenceGatewayModelList, nil] when the caller has it
+  # @return [ModelCatalogCliCheck::Result]
+  def cli_check(gateway_list = nil)
+    if runtime == "pi" && PiInferenceGateway.model?(model_id)
+      current = ModelCatalogCliCheck.gateway_result(model_id, cli_version, list: gateway_list || InferenceGatewayModelList.current)
+      return current unless current.listed.nil?
+    end
+
+    ModelCatalogCliCheck::Result.new(listed: cli_listed, cli_version: cli_version, note: cli_note)
+  end
+
   # For the error on a refused destroy, which callers render.
   def destroy_refusal
     errors[:base].first
@@ -143,12 +158,14 @@ class ModelCatalogEntry < ApplicationRecord
     errors.add(:model_id, "must be provider-qualified, like openrouter/<vendor>/<model> or inference-gateway/<model>")
   end
 
-  # AppSetting re-validates its default model on every save, so removing the model
-  # it names would break every later settings write, including ones that have
-  # nothing to do with models. Change the setting first. A row shadowed by a
-  # built-in entry is exempt: the id stays valid without it.
+  # Removing the model the Settings default names would leave new sessions on the
+  # runtime's own default with nobody having chosen that. Change the setting first.
+  # A row whose id is also built in, or on the gateway's list, is exempt: the id
+  # stays valid without it.
   def refuse_while_a_setting_uses_it
     return if shadowed_by_built_in?
+    return if runtime == "pi" && InferenceGatewayModelList.current.lists?(model_id)
+
     setting = AppSetting.current(context: "ModelCatalogEntry#destroy")
     default_runtime = setting.default_runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME
 

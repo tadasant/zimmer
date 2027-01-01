@@ -21,6 +21,7 @@ class SettingsController < ApplicationController
 
     @selected_runtime = @app_setting.default_runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME
     @selected_model = @app_setting.default_model.presence || ModelCatalog.default_for(@selected_runtime)
+    @default_model_unavailable = @app_setting.default_model_unavailable?
 
     # The "Experimental" section is rendered entirely from
     # ExperimentalSettingsRegistry — the first-class AppSetting-backed toggles and

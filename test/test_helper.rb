@@ -378,6 +378,7 @@ module ActiveSupport
     include ContainerTestHelpers
     include CodexRolloutFixtures
     include PiSessionFixtures
+    include InferenceGatewayHelpers
 
     # The sessions dashboard shows `needs_input` only until the user filters. A
     # test that is about something else — pagination, card chrome, category

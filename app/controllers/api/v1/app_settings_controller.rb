@@ -184,6 +184,8 @@ class Api::V1::AppSettingsController < Api::BaseController
         model: model,
         runtime_overridden: setting.default_runtime.present?,
         model_overridden: setting.default_model.present?,
+        model_unavailable: setting.default_model_unavailable?,
+        effective_model: setting.resolved_default_model_for(runtime),
         built_in: { runtime: RuntimeRegistry::DEFAULT_RUNTIME, model: ModelCatalog.default_for(RuntimeRegistry::DEFAULT_RUNTIME) }
       },
       runtimes: AgentRootsConfig.available_runtimes.map do |id|

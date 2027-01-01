@@ -1,0 +1,56 @@
+<%# The models the operator's inference gateway serves (InferenceGatewayModelList).
+    Collapsed: a gateway can list hundreds. Locals: list. %>
+<div id="inference-gateway" class="bg-white shadow-sm rounded-lg border border-gray-200">
+  <div class="px-4 py-5 sm:px-6 border-b border-gray-200">
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+      <div class="min-w-0">
+        <h2 class="text-lg font-medium text-gray-900">Inference gateway</h2>
+        <p class="mt-1 text-sm text-gray-500">
+          Every model your own inference gateway serves is offered for Pi. Zimmer reads the gateway's list
+          every 15 minutes, so models come and go here as they do there.
+        </p>
+      </div>
+      <div class="shrink-0">
+        <%= button_to "Refresh now", refresh_inference_gateway_models_path, method: :post,
+              data: { turbo_submits_with: "Refreshing…" },
+              class: "inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50" %>
+      </div>
+    </div>
+    <p class="mt-3 rounded-md px-3 py-2 text-sm break-words <%= list.status == "failed" ? "bg-amber-50 text-amber-900" : "bg-gray-50 text-gray-700" %>"><%= list.summary %></p>
+    <% if list.status == "not_configured" %>
+      <p class="mt-2 text-sm text-gray-500">
+        To connect one, save <code class="bg-gray-100 px-1 rounded break-all"><%= PiInferenceGateway::BASE_URL_VARIABLE %></code> and
+        <code class="bg-gray-100 px-1 rounded break-all"><%= PiInferenceGateway::API_KEY_VARIABLE %></code> in the Parameter Store.
+      </p>
+    <% end %>
+  </div>
+  <% if list.loaded? %>
+    <details data-controller="list-filter">
+      <summary class="cursor-pointer px-4 py-3 sm:px-6 text-sm font-medium text-gray-700 hover:bg-gray-50">
+        Show <%= pluralize(list.models.size, "model") %>
+      </summary>
+      <div class="px-4 pb-3 sm:px-6">
+        <input type="search" data-list-filter-target="input" data-action="input->list-filter#apply"
+               placeholder="Filter models…" aria-label="Filter the gateway's models"
+               autocomplete="off" autocapitalize="off" spellcheck="false"
+               class="block w-full rounded-md border border-gray-300 px-3 py-2 text-sm shadow-sm focus:ring-indigo-500 focus:border-indigo-500">
+        <p data-list-filter-target="count" aria-live="polite" class="mt-1 text-xs text-gray-500 empty:hidden"></p>
+      </div>
+      <ul class="max-h-96 overflow-y-auto divide-y divide-gray-200 border-t border-gray-200">
+        <% list.models.each do |model| %>
+          <li data-list-filter-target="item" data-list-filter-name="<%= PiInferenceGateway.qualify(model["id"]) %>" class="px-4 py-2 sm:px-6">
+            <span class="font-mono text-sm text-gray-900 break-all"><%= PiInferenceGateway.qualify(model["id"]) %></span>
+            <% facts = [
+                 ("#{number_with_delimiter(model["context"])} tokens of context" if model["context"]),
+                 ("#{number_with_delimiter(model["output"])} out" if model["output"]),
+                 ("takes images" if model["images"])
+               ].compact %>
+            <% if facts.any? %>
+              <span class="block text-xs text-gray-500"><%= facts.join(" · ") %></span>
+            <% end %>
+          </li>
+        <% end %>
+      </ul>
+    </details>
+  <% end %>
+</div>

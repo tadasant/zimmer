@@ -243,7 +243,7 @@ module Mcp
           return "Valid runtimes: #{AgentRootsConfig.available_runtimes.join(', ')}."
         end
 
-        "Valid models for `#{runtime}`: #{ModelCatalog.model_ids_for(runtime).join(', ')}."
+        "Valid models for `#{runtime}`: #{ModelCatalog.model_ids_sentence(runtime)}."
       end
 
       def set_decision_model(args)

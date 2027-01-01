@@ -174,6 +174,12 @@ module CronSchedule
       description: "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned",
       environments: %i[production staging development]
     },
+    inference_gateway_models_refresh: {
+      cron: "30 11-59/15 * * * *", # Every 15 minutes; no network call while the gateway is not configured
+      class: "RefreshInferenceGatewayModelsJob",
+      description: "Reload the list of models the inference gateway serves, which Zimmer offers for Pi",
+      environments: %i[production staging development]
+    },
     github_app_session_token_refresh: {
       cron: "30 6-59/10 * * * *", # Every 10 minutes; one EXISTS query while nothing is minted
       class: "GithubAppSessionTokenRefreshJob",

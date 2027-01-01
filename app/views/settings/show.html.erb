@@ -40,6 +40,14 @@
               / <span class="font-mono"><%= ModelCatalog.default_for(RuntimeRegistry::DEFAULT_RUNTIME) %></span>).
             <% end %>
           </div>
+          <% if @default_model_unavailable %>
+            <div id="default-model-unavailable" class="mb-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 break-words">
+              <%= RuntimeRegistry.label_for(@selected_runtime) %> does not offer
+              <span class="font-mono break-all"><%= @selected_model %></span> right now, so new sessions use
+              <span class="font-mono break-all"><%= @app_setting.resolved_default_model_for(@selected_runtime) %></span>
+              instead. Pick another model, or leave it to return if the model does.
+            </div>
+          <% end %>
 
           <%= form_with url: app_settings_path, method: :patch, data: { turbo: false } do %>
             <div class="space-y-4">
@@ -68,14 +76,21 @@
                    data-model-select-runtime-value="<%= @selected_runtime %>">
                 <label for="app_setting_default_model" class="block text-sm font-medium text-gray-700 mb-1">Model</label>
                 <input type="hidden" name="app_setting[default_model]" value="<%= @selected_model %>" data-model-select-target="hiddenField">
+                <div data-controller="option-filter">
+                <%= render "shared/option_filter" %>
                 <select id="app_setting_default_model"
                         data-model-select-target="select"
+                        data-option-filter-target="select"
                         data-action="change->model-select#updateHiddenField"
                         class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2">
+                  <% if @default_model_unavailable %>
+                    <option value="<%= @selected_model %>" selected><%= @selected_model %> (not offered)</option>
+                  <% end %>
                   <% @runtime_models[@selected_runtime].each do |model_name| %>
                     <option value="<%= model_name %>" <%= "selected" if model_name == @selected_model %>><%= model_name %></option>
                   <% end %>
                 </select>
+                </div>
               </div>
             </div>
 

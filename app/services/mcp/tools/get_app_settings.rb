@@ -81,9 +81,11 @@ module Mcp
           "#{setting.default_runtime.present? ? "operator override" : "shipped default, no override set"}",
           "- **Model:** `#{model}` — " \
           "#{setting.default_model.present? ? "operator override" : "that runtime's own default, no override set"}",
+          *(setting.default_model_unavailable? ? [ "- ⚠️ `#{runtime}` no longer offers `#{model}`, so new sessions use " \
+            "`#{setting.resolved_default_model_for(runtime)}` instead." ] : []),
           "- **Valid choices:**",
           *AgentRootsConfig.available_runtimes.map do |id|
-            models = ModelCatalog.model_ids_for(id).map { |m| "`#{m}`" }.join(", ")
+            models = ModelCatalog.model_ids_sentence(id, quote: "`")
             "  - `#{id}` (#{RuntimeRegistry.label_for(id)}): #{models} — default `#{ModelCatalog.default_for(id)}`"
           end
         ]

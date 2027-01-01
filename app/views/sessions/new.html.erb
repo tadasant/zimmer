@@ -137,14 +137,18 @@
             Model
           </label>
           <input type="hidden" name="model" value="<%= @default_model %>" data-model-select-target="hiddenField">
+          <div data-controller="option-filter">
+          <%= render "shared/option_filter" %>
           <select id="session_model"
                   data-model-select-target="select"
+                  data-option-filter-target="select"
                   data-action="change->model-select#updateHiddenField"
                   class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2">
             <% @available_models.each do |model_name| %>
               <option value="<%= model_name %>" <%= 'selected' if model_name == @default_model %>><%= model_name %></option>
             <% end %>
           </select>
+          </div>
         </div>
 
         <!-- Reasoning Effort -->

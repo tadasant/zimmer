@@ -78,13 +78,16 @@
           runtime's catalog default. The default is NAMED in the blank option
           rather than preselected: a tab left open across a Settings change
           would otherwise post yesterday's default as if someone had chosen it. %>
+      <div data-controller="option-filter" class="mt-1">
+      <%= render "shared/option_filter" %>
       <%= select_tag :model,
             options_for_select(options.model_options_for(default_runtime)),
             include_blank: default_model.present? ? "Default (#{default_model})" : "Default",
             id: model_id,
-            data: { quick_router_advanced_target: "model" }.reverse_merge(targets.fetch(:model, {})),
+            data: { quick_router_advanced_target: "model", option_filter_target: "select" }.reverse_merge(targets.fetch(:model, {})),
             aria: { describedby: help_id },
-            class: "mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500" %>
+            class: "block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500" %>
+      </div>
       <p id="<%= help_id %>" class="mt-1 text-xs leading-snug text-gray-500">
         Leave both on Default and the router agent root's own harness and model apply.
         The models offered follow the harness.

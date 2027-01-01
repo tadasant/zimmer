@@ -615,6 +615,14 @@ class AppSetting < ApplicationRecord
     hours.positive? ? hours.hours : nil
   end
 
+  # Whether the saved default model is one its runtime no longer offers, so that
+  # new sessions are getting #resolved_default_model_for's fallback instead.
+  def default_model_unavailable?
+    return false if default_model.blank?
+
+    !ModelCatalog.valid_model?(default_runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME, default_model)
+  end
+
   # The configured model when it is valid for `runtime`, otherwise the runtime's
   # own catalog default. Keeps a global model pinned to one runtime from leaking
   # into an incompatible one (e.g. global gpt-5.5 must not be handed to a root
@@ -713,8 +721,13 @@ class AppSetting < ApplicationRecord
     errors.add(:default_runtime, SessionUid.refusal_message(default_runtime))
   end
 
+  # Only when the pair changes. What a runtime offers can change under a saved
+  # default (the inference gateway stops serving the model), and that must not
+  # refuse every later save of settings that have nothing to do with models.
+  # #resolved_default_model_for falls back to the runtime's own default meanwhile.
   def default_model_valid_for_runtime
     return if default_model.blank?
+    return unless new_record? || default_model_changed? || default_runtime_changed?
 
     runtime = default_runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME
     return if ModelCatalog.valid_model?(runtime, default_model)

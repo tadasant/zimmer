@@ -53,8 +53,9 @@ class Api::V1::ConfigsController < Api::BaseController
   # Returns selectable model metadata grouped by runtime. `effort_levels` are
   # the `config.effort` values the model takes (empty when it takes none) and
   # `default_effort` the level it runs at when none is set. `source` is
-  # "built_in" or "added" (see /api/v1/model_catalog_entries); an added model
-  # also carries the CLI check stored when it was added.
+  # "built_in", "added" (see /api/v1/model_catalog_entries) or "gateway" (see
+  # /api/v1/inference_gateway_models). An added model also carries its CLI check,
+  # and a gateway one the limits the gateway gave, null where it gave none.
   def runtime_models_data
     ModelCatalog.runtimes.index_with do |runtime|
       {
@@ -69,9 +70,11 @@ class Api::V1::ConfigsController < Api::BaseController
             effort_levels: model[:effort_levels] || [],
             default_effort: model[:default_effort]
           }
-          next data unless model[:source] == "added"
-
-          data.merge(cli_listed: model[:cli_listed], cli_version: model[:cli_version], cli_note: model[:cli_note])
+          case model[:source]
+          when "added" then data.merge(model.slice(:cli_listed, :cli_version, :cli_note))
+          when "gateway" then data.merge(model.slice(:context_tokens, :max_output_tokens, :images))
+          else data
+          end
         end
       }
     end

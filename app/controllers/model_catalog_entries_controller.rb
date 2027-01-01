@@ -50,7 +50,10 @@ class ModelCatalogEntriesController < ApplicationController
 
   def load_page
     @runtimes = ModelCatalog.runtimes
-    @models_by_runtime = @runtimes.index_with { |runtime| ModelCatalog.models_for(runtime) }
+    # The gateway's models have a card of their own.
+    @gateway_list = InferenceGatewayModelList.current
+    @models_by_runtime = ModelCatalog.models_by_runtime(@runtimes)
+      .transform_values { |models| models.reject { |model| model[:source] == "gateway" } }
     @defaults_by_runtime = @runtimes.index_with { |runtime| ModelCatalog.default_for(runtime) }
     @entries_by_key = ModelCatalogEntry.all.index_by { |entry| [ entry.runtime, entry.model_id ] }
     @shadowed_entries = ModelCatalogEntry.ordered.select(&:shadowed_by_built_in?)

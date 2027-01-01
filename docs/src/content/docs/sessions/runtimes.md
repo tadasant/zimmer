@@ -145,9 +145,9 @@ pinned CLIs only know the models their release bundled. So `add` checks what it 
   `codex debug models --bundled` and Pi from `pi --offline --list-models`, both offline and without refreshing their lists. Pi only lists a
   provider whose key resolves, so the check sets a placeholder key for the provider in the id. The
   network is never called, so the placeholder never leaves the box. Claude Code has no list, so its
-  ids are saved unchecked against the CLI. Pi has no list of [your own inference
-  gateway's](#your-own-inference-gateway) models either, so those ids are saved unchecked, with a note
-  saying whether the gateway's base URL is set.
+  ids are saved unchecked against the CLI. An id on [your own inference
+  gateway](#your-own-inference-gateway) is looked up in the gateway's own list instead. Those models
+  are offered without being added, so you would only add one the gateway does not list.
 - **Whether Pi knows the provider.** When Pi lists nothing for the provider in the id, the check asks
   `pi auth check --provider <name>`. If Pi has no such provider, the id is refused and the message
   gives the forms that work: `gh/some-model` should be `inference-gateway/gh/some-model` when it is on
@@ -169,9 +169,9 @@ An added model never becomes a runtime's fallback default and never supplies `me
 Both are read into constants at boot and stay in `MODELS`. To make an added model the default for
 new sessions, pick it under Session Defaults on the Settings page.
 
-Removing an added model stops new sessions picking it. A session already on it keeps it. Removal is
-refused while the Settings page's session default names the model, because `AppSetting`
-re-validates it on every save. If a later deploy makes an added id built-in,
+Removing an added model stops new sessions picking it, unless your inference gateway lists it too. A
+session already on it keeps it. Removal is refused while the Settings page's session default names the
+model, because `AppSetting` re-validates it on every save. If a later deploy makes an added id built-in,
 the built-in entry wins and Settings → Models lists the redundant row for removal.
 
 ### Choosing a harness and a model on the Quick Router
@@ -254,10 +254,11 @@ it is on until you set it up:
    the Parameter Store, [where `OPENROUTER_API_KEY` is
    kept](/operate/secrets-parameter-store/#secrets-zimmer-itself-depends-on). Zimmer reads them within a
    minute, with no deploy.
-2. Add the model on **Settings → Models**: runtime Pi, id `inference-gateway/<id>`. `<id>` is the
+2. Wait up to 15 minutes, or press **Refresh now** under Inference gateway on **Settings → Models**.
+   Every model the gateway lists is then offered for Pi, as `inference-gateway/<id>`. `<id>` is the
    gateway's own name for the model, and may contain slashes: `inference-gateway/vendor/model`
    asks the gateway for `vendor/model`.
-3. Start a Pi session on that model.
+3. Start a Pi session on one of them.
 
 `PiRuntimeAdapter` loads `lib/pi/inference_gateway.mjs` with `-e` for those sessions only. It is a Pi
 extension that registers the `inference-gateway` provider with the one model the session runs, so no
@@ -269,14 +270,40 @@ clone's own `.env` wins over the store's, and a base URL there is ignored. That 
 from a hostile repository: Pi runs the extensions in a clone's `.pi/extensions`, and one can read the
 key or send it elsewhere.
 
+#### The gateway's model list
+
+`RefreshInferenceGatewayModelsJob` asks the gateway for `GET <base URL>/models` every 15 minutes and
+stores the answer in one row, `InferenceGatewayModelList`. Everything that offers models reads that
+row, and nothing but a refresh calls the gateway. A gateway that is slow or down therefore never
+holds up a page or a session start.
+
+- **Models follow the gateway.** One it starts serving appears after the next refresh, and one it stops
+  serving goes away. A session already on a model that went away keeps it. If it was the default on the
+  Settings page, the page says so and new sessions use Pi's own default until you pick another or the
+  model returns.
+- **A failed refresh keeps the last list.** That covers a gateway that is unreachable, takes more than
+  20 seconds in all, redirects, answers with an error or something that is not a model list, or
+  lists nothing Zimmer can use. The reason is shown with the list.
+- **Removing either setting empties the list.** No session could start on those models.
+- **A model you added by hand stays.** When the gateway lists it too, it is shown once, as the added one.
+- **Everything listed is offered,** including models that are not for chat, such as embeddings. An id
+  Zimmer cannot pass to Pi, longer than 100 characters with its prefix, or ending like a Pi thinking
+  level (`:high`) is left out and counted. So is anything past the first 2,000 models.
+
+Settings → Models shows the list, when it was read and what went wrong if it could not be. So do
+`GET /api/v1/inference_gateway_models` ([REST](/extend/rest-api/#inference-gateway-models)) and
+`manage_models` (`list`, and `refresh_gateway` to read it again). A model picker with more than 25
+models has a box to filter it.
+
 #### Model limits
 
-Pi needs to know how much context a model takes, and Zimmer does not ask the gateway. Unless you say
-otherwise it tells Pi 128,000 tokens of context, 16,384 of output and text only. Those are cautious
-defaults, not the model's real limits: a model with a larger context works, but Pi compacts its
-session early.
+Pi needs to know how much context a model takes. Zimmer uses what the gateway's list says:
+`context_length` (or `max_input_tokens`, when that is smaller), `max_output_tokens`, and whether
+`input_modalities` has `image` or `capabilities.vision` is true. For anything the list leaves out, it
+tells Pi 128,000 tokens of context, 16,384 of output and text only. Those are cautious defaults, not the
+model's real limits: a model with a larger context works, but Pi compacts its session early.
 
-To give a model its real limits, put `INFERENCE_GATEWAY_MODEL_LIMITS` in the Parameter Store beside the
+To override what a model gets, put `INFERENCE_GATEWAY_MODEL_LIMITS` in the Parameter Store beside the
 other two. It is JSON, keyed by the gateway's own model id:
 
 ```json
@@ -286,11 +313,12 @@ other two. It is JSON, keyed by the gateway's own model id:
 }
 ```
 
-A field you leave out keeps its default, and a default output never exceeds `context`. `context` is what Pi compacts to fit, so if the gateway caps
+A field you leave out keeps the gateway's value or the default, and an output you did not set never
+exceeds `context`. `context` is what Pi compacts to fit, so if the gateway caps
 the prompt lower than the whole window, use the prompt's cap. An entry Zimmer cannot use fails the
 spawn, and the session's log says so. Every turn reads the setting again, so an edit applies from a
 session's next turn.
-See [the limits that remain](/limitations/#a-pi-session-on-your-own-inference-gateway-runs-on-assumed-model-limits).
+See [the limits that remain](/limitations/#a-pi-session-on-your-own-inference-gateway-can-run-on-assumed-model-limits).
 
 ## What differs at spawn
 

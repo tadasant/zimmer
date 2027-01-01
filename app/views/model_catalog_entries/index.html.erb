@@ -13,7 +13,8 @@
       <p class="text-sm text-gray-600">
         The models each runtime offers on the new-session form, the session model editor, the API and
         <code class="bg-gray-100 px-1 rounded">start_session</code>. Built-in models ship with Zimmer.
-        Models you add here are offered alongside them right away, with no deploy.
+        Models you add here are offered alongside them right away, with no deploy, and so is everything your
+        inference gateway serves.
       </p>
       <p class="mt-2 text-sm text-gray-600">
         Adding a model does not install anything. The CLI already in the image has to be able to run it,
@@ -27,8 +28,8 @@
           <h2 class="text-lg font-medium text-gray-900">Add a model</h2>
           <p class="mt-1 text-sm text-gray-500">
             Use the id exactly as the CLI takes it. Pi ids name their provider, like
-            <code class="bg-gray-100 px-1 rounded">openrouter/google/gemini-3.5-pro</code>, or
-            <code class="bg-gray-100 px-1 rounded">inference-gateway/your-model</code> for your own inference gateway.
+            <code class="bg-gray-100 px-1 rounded break-all">openrouter/google/gemini-3.5-pro</code>. Models on your own
+            inference gateway need no adding: they are listed below.
           </p>
         </div>
         <div class="px-4 py-5 sm:px-6">
@@ -91,6 +92,8 @@
         </div>
       </div>
 
+      <%= render "inference_gateway", list: @gateway_list %>
+
       <% if @shadowed_entries.any? %>
         <div class="rounded-lg border border-gray-300 bg-white px-4 py-4 sm:px-6 text-sm text-gray-700">
           <p class="font-medium text-gray-900">Added models that are now built in</p>
@@ -114,6 +117,9 @@
             <p class="mt-1 text-sm text-gray-500">
               Runtime <code class="bg-gray-100 px-1 rounded"><%= runtime %></code>.
               <%= pluralize(@models_by_runtime[runtime].count { |m| m[:source] == "added" }, "added model") %>.
+              <% if runtime == PiAuthProvider::RUNTIME && @gateway_list.loaded? %>
+                Also every model listed under <a href="#inference-gateway" class="text-indigo-600 hover:text-indigo-500">Inference gateway</a>.
+              <% end %>
             </p>
           </div>
           <ul class="divide-y divide-gray-200">
@@ -129,10 +135,10 @@
                       <% end %>
                       <% if entry %>
                         <span class="inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">Added</span>
-                        <% if entry.cli_listed == true %>
-                          <span class="inline-flex rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">CLI lists it</span>
-                        <% elsif entry.cli_listed == false %>
-                          <span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Not in the CLI's list</span>
+                        <% if model[:cli_listed] == true %>
+                          <span class="inline-flex rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800"><%= PiInferenceGateway.model?(model[:id]) ? "Gateway lists it" : "CLI lists it" %></span>
+                        <% elsif model[:cli_listed] == false %>
+                          <span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Not in the <%= PiInferenceGateway.model?(model[:id]) ? "gateway's" : "CLI's" %> list</span>
                         <% else %>
                           <span class="inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">Not checked</span>
                         <% end %>
@@ -147,7 +153,7 @@
                       <p class="mt-0.5 text-xs text-gray-500 break-words"><%= model[:label] %></p>
                     <% end %>
                     <% if entry %>
-                      <p class="mt-1 text-xs text-gray-600 break-words"><%= entry.cli_note %></p>
+                      <p class="mt-1 text-xs text-gray-600 break-words"><%= model[:cli_note] %></p>
                       <p class="mt-0.5 text-xs text-gray-400">
                         Added <%= entry.created_at.utc.strftime("%Y-%m-%d %H:%M UTC") %> via <%= entry.added_via.tr("_", " ") %>
                       </p>

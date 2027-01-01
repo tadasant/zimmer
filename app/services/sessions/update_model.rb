@@ -57,8 +57,7 @@ module Sessions
       new_model = ModelCatalog.canonical_model_id(session.agent_runtime, model.strip.first(MAX_LENGTH))
 
       unless ModelCatalog.valid_model?(session.agent_runtime, new_model)
-        allowed = ModelCatalog.model_ids_for(session.agent_runtime)
-        raise InvalidModel, "model #{new_model.inspect} is not valid for runtime #{session.agent_runtime}. Valid models: #{allowed.join(', ')}"
+        raise InvalidModel, "model #{new_model.inspect} is not valid for runtime #{session.agent_runtime}. Valid models: #{ModelCatalog.model_ids_sentence(session.agent_runtime)}"
       end
 
       # Compared against the stored value, not the in-memory one: a write that

@@ -897,7 +897,7 @@ Some values in this store are for Zimmer's own use, not for an MCP server:
 `OPENROUTER_API_KEY`, the provider key Pi sessions run on;
 `INFERENCE_GATEWAY_BASE_URL` and `INFERENCE_GATEWAY_API_KEY`, the address and key of [your own
 inference gateway](/sessions/runtimes/#your-own-inference-gateway), for Pi sessions on its models, with
-`INFERENCE_GATEWAY_MODEL_LIMITS` optionally describing them;
+`INFERENCE_GATEWAY_MODEL_LIMITS` optionally overriding the limits it lists for them;
 `OPENROUTER_MANAGEMENT_KEY`, the OpenRouter management key that mints [short-lived keys for
 Pi](#short-lived-keys-for-pi) (store-only: Zimmer ignores a copy anywhere else);
 `LIVE_OPENAI_API_KEY`, the OpenAI key behind [`/live`](/sessions/live/#the-openai-key);

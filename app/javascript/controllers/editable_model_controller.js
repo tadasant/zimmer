@@ -21,6 +21,7 @@ export default class extends Controller {
     this.editorTarget.classList.remove("hidden")
 
     // Set the select to current model value
+    this.selectTarget.dispatchEvent(new CustomEvent("option-filter:reset"))
     this.selectTarget.value = this.modelValue || ""
   }
 
