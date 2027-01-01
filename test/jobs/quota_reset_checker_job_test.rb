@@ -517,6 +517,24 @@ class QuotaResetCheckerJobTest < ActiveSupport::TestCase
     end
   end
 
+  test "a refusal recorded while the sweep was probing is not overwritten" do
+    travel_to Time.utc(2027, 1, 1, 10, 30) do
+      reset = Time.utc(2027, 1, 1, 13)
+      account = refused_for_the_week!(reset: reset)
+      account.update!(quota_refused_until: 1.minute.ago, quota_refused_window: nil)
+      reading = QuotaCheckService.check_with_token("tok")
+      QuotaCheckService.stubs(:check_with_token).with do
+        ClaudeAccount.find(account.id).record_quota_refusal!("You've hit your weekly limit · resets 1pm (UTC)", snapshot: nil)
+        true
+      end.returns(reading)
+
+      QuotaResetCheckerJob.perform_now
+
+      assert account.reload.quota_exceeded?
+      assert_equal reset, account.quota_refused_until
+    end
+  end
+
   test "a new account wakes parked sessions while the refused one stays out" do
     travel_to Time.utc(2027, 1, 1, 10, 30) do
       account = refused_for_the_week!(reset: Time.utc(2027, 1, 1, 13))

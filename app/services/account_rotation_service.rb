@@ -241,8 +241,11 @@ class AccountRotationService
       return
     end
 
-    current.mark_quota_exceeded!
-    current.record_quota_refusal!(refusal_message, snapshot: snapshot || current.latest_snapshot) if refused
+    # One transaction: the label without the refusal is a row the next sweep restores.
+    ClaudeAccount.transaction do
+      current.mark_quota_exceeded!
+      current.record_quota_refusal!(refusal_message, snapshot: snapshot || current.latest_snapshot) if refused
+    end
     @logger.info("Marked account as quota_exceeded",
       email: current.email, reason: reason, reading_condemns: reading_condemns,
       refused_until: current.quota_refused_until&.iso8601)

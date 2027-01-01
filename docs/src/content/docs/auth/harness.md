@@ -745,7 +745,8 @@ gives one:
 1. The reset in the account's own reading that matches the time in Claude's message. The message is
    rounded (*"resets 1pm (UTC)"*); the reading is exact.
 2. The time in the message.
-3. The reset of a window the reading has at 90% or more.
+3. The reset of the window the reading says ran out: one it marks `rejected`, or one at 90% or more.
+   If the other window is at 80% or more it could be either, and the earlier reset wins.
 4. One hour from now. A message nobody can read, or one about a single model's limit, never strands
    an account for days.
 

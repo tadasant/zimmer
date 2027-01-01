@@ -51,8 +51,7 @@ class QuotaResetCheckerJob < ApplicationJob
     ClaudeAccount.quota_exceeded.for_runtime(ClaudeAuthProvider::RUNTIME).find_each do |account|
       snapshot = fetch_fresh_snapshot(account, logger) || account.latest_snapshot
 
-      if account.quota_recovered?(snapshot)
-        account.update!(status: :active)
+      if account.restore_from_quota!(snapshot)
         logger.info("Restored account to active",
           email: account.email,
           utilization_5h: snapshot&.utilization_5h,

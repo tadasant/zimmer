@@ -184,9 +184,8 @@ class ClaudeAccountActions
       ClaudeAccount.quota_exceeded.for_runtime(runtime).each do |account|
         snapshot = snapshots[account.id]
         next unless snapshot
-        next unless account.quota_recovered?(snapshot)
+        next unless account.restore_from_quota!(snapshot)
 
-        account.update!(status: :active)
         Rails.logger.info "[#{log_tag}] Restored #{account.email} to active: both windows are clear " \
           "(5h #{snapshot.utilization_5h.inspect}/#{snapshot.status_5h.inspect}, " \
           "7d #{snapshot.utilization_7d.inspect}/#{snapshot.status_7d.inspect}, " \

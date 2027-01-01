@@ -3413,9 +3413,9 @@ mean joining every availability check to the latest snapshot per account and act
 that may be minutes old, which is the wrong trade for the path that hands an identity to a session.
 
 Two edges of the same asymmetry are worth knowing. A page load restores the **account** but does not
-resume the sessions parked on it — only `QuotaResetCheckerJob` calls
-`AuthOutageParkService.wake_parked_sessions!`, so those sessions wait for the sweep or their own
-timer. And the derivation needs a reading to work from, which a **Codex account has only when Codex
+resume the sessions parked on it — only `QuotaResetCheckerJob` and its follow-up
+`ParkedSessionWakeJob` call `AuthOutageParkService.wake_parked_sessions!`, so those sessions wait for
+the sweep or their own timer. And the derivation needs a reading to work from, which a **Codex account has only when Codex
 recorded one with the refusal** — see [A Codex quota refusal with no rate-limit reading is never
 restored automatically](#a-codex-quota-refusal-with-no-rate-limit-reading-is-never-restored-automatically).
 Without it, a Codex account marked `quota_exceeded` on rotation keeps the label and stays out of its

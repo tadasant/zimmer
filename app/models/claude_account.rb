@@ -583,6 +583,21 @@ class ClaudeAccount < ApplicationRecord
     snapshot.windows_clear?
   end
 
+  # Put a recovered `quota_exceeded` account back in rotation.
+  #
+  # Decided on the locked, reloaded row. The caller's copy can be seconds old by the
+  # time its probe answers, and a refusal another session recorded in between would
+  # otherwise be overwritten, and cleared, by the restore.
+  #
+  # @return [Boolean] whether this call restored it
+  def restore_from_quota!(snapshot)
+    with_lock do
+      next false unless quota_exceeded? && quota_recovered?(snapshot)
+
+      update!(status: :active)
+    end
+  end
+
   # Used share below which a reading ends a refusal early. Far under the cap, because a
   # reading just under it is what a refused account shows. A window this empty was given
   # back: Anthropic reset it, or the plan grew.

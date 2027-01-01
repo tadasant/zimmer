@@ -5,8 +5,9 @@ require "test_helper"
 class QuotaRefusalTest < ActiveSupport::TestCase
   NOW = Time.utc(2027, 1, 1, 10, 30)
 
-  def reading(five: 0.1, reset_5h: nil, seven: 0.1, reset_7d: nil)
-    ClaudeAccountQuotaSnapshot.new(utilization_5h: five, reset_5h: reset_5h, utilization_7d: seven, reset_7d: reset_7d)
+  def reading(five: 0.1, reset_5h: nil, seven: 0.1, reset_7d: nil, status_5h: nil)
+    ClaudeAccountQuotaSnapshot.new(utilization_5h: five, reset_5h: reset_5h, status_5h: status_5h,
+      utilization_7d: seven, reset_7d: reset_7d)
   end
 
   def hold(message, snapshot: nil, now: NOW)
@@ -72,9 +73,21 @@ class QuotaRefusalTest < ActiveSupport::TestCase
     end
   end
 
-  test "one model's limit never benches the account for that model's week" do
-    result = hold("You've hit your Opus limit · resets Jan 6, 3pm (UTC)", snapshot: reading(seven: 0.95, reset_7d: Time.utc(2027, 1, 6, 15)))
+  test "when either window could have run out, a guess takes the earlier reset" do
+    five_hour_end = NOW + 1.hour + 5.minutes
+    [ reading(five: 0.89, reset_5h: five_hour_end, seven: 0.92, reset_7d: NOW + 6.days),
+      reading(five: 0.6, status_5h: "rejected", reset_5h: five_hour_end, seven: 0.95, reset_7d: NOW + 6.days) ].each do |snapshot|
+      assert_equal five_hour_end, hold("You've hit your limit", snapshot: snapshot).ends_at
+    end
+  end
 
-    assert_equal NOW + 1.hour, result.ends_at
+  test "one model's limit never benches the account for that model's week" do
+    snapshot = reading(seven: 0.95, reset_7d: Time.utc(2027, 1, 6, 15))
+
+    [ "Opus limit", "weekly limit for Sonnet", "limit for Opus" ].each do |limit|
+      assert_equal NOW + 1.hour, hold("You've hit your #{limit} · resets Jan 6, 3pm (UTC)", snapshot: snapshot).ends_at, limit
+    end
+    assert_equal Time.utc(2027, 1, 6, 15),
+      hold("You've hit your weekly limit · resets Jan 6, 3pm (UTC) · /model sonnet", snapshot: snapshot).ends_at
   end
 end

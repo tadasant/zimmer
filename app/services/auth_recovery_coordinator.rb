@@ -402,7 +402,7 @@ class AuthRecoveryCoordinator
       # The display already derives this answer from the reading, but account
       # selection reads the sticky status column. Converge it before #inject so
       # the same account the probe just proved healthy is not skipped as stale.
-      current.update!(status: :active) if current.quota_exceeded?
+      current.restore_from_quota!(snapshot) if current.quota_exceeded?
     elsif !probe.unreachable?
       return nil
     end

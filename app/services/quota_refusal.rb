@@ -13,7 +13,8 @@
 #   1. the reset in the account's own reading that matches the time in the message:
 #      the message is rounded, and the reading also says which window it is
 #   2. the time in the message
-#   3. the reset of a window the reading has near its cap
+#   3. the reset of the window the reading says ran out: one it marks `rejected`, or
+#      one near its cap. When both windows could be it, the one that resets first
 #   4. UNKNOWN_HOLD from now, so a message nobody can read never strands an account
 #
 # ClaudeAccount#record_quota_refusal! stores the answer and
@@ -30,6 +31,10 @@ class QuotaRefusal
 
   # A window at or past this when Claude refuses is taken as the one that ran out.
   NEAR_CAP = 0.9
+
+  # When one window is near its cap, the other is a suspect too from here up. A guess
+  # between them takes the earlier reset, so a wrong one costs hours and not days.
+  SUSPECT = 0.8
 
   UNKNOWN_HOLD = 1.hour
 
@@ -51,7 +56,7 @@ class QuotaRefusal
 
   # "You've hit your Opus limit": the account still serves every other model, so this
   # is not a window of the account's and its reset date must not bench the account.
-  MODEL_LIMIT = /hit your\s+(?:\w+\s+)?(?:opus|sonnet|haiku|fable)\b/i
+  MODEL_LIMIT = /hit your\b[^·\n]*\b(?:opus|sonnet|haiku|fable)\b/i
 
   # @param message [String, nil] Claude's refusal, as it was shown
   # @param snapshot [ClaudeAccountQuotaSnapshot, nil] the account's latest reading
@@ -82,13 +87,14 @@ class QuotaRefusal
     stated = times.select { |time| time > @now }.min
     return Hold.new(ends_at: stated, window: nil) if stated && stated <= @now + longest_window
 
-    near_cap = @windows.select(&:near_cap?).min_by(&:reset)
-    near_cap ? hold_on(near_cap) : unknown
+    spent = window_that_ran_out
+    spent ? hold_on(spent) : unknown
   end
 
   private
 
-  Window = Data.define(:name, :utilization, :reset) do
+  Window = Data.define(:name, :utilization, :reset, :status) do
+    def rejected? = status == "rejected"
     def near_cap? = utilization >= NEAR_CAP
   end
   private_constant :Window
@@ -99,11 +105,19 @@ class QuotaRefusal
     return [] unless snapshot
 
     [
-      Window.new(name: FIVE_HOUR, utilization: snapshot.utilization_5h.to_f, reset: snapshot.reset_5h),
-      Window.new(name: SEVEN_DAY, utilization: snapshot.utilization_7d.to_f, reset: snapshot.reset_7d)
+      Window.new(name: FIVE_HOUR, utilization: snapshot.utilization_5h.to_f, reset: snapshot.reset_5h, status: snapshot.status_5h),
+      Window.new(name: SEVEN_DAY, utilization: snapshot.utilization_7d.to_f, reset: snapshot.reset_7d, status: snapshot.status_7d)
     ].select do |window|
       (@named_window.nil? || window.name == @named_window) && window.reset && window.reset > @now
     end
+  end
+
+  def window_that_ran_out
+    rejected = @windows.select(&:rejected?)
+    return rejected.min_by(&:reset) if rejected.any?
+    return if @windows.none?(&:near_cap?)
+
+    @windows.select { |window| window.utilization >= SUSPECT }.min_by(&:reset)
   end
 
   def hold_on(window)

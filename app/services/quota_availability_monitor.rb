@@ -46,7 +46,7 @@
 #
 # The two readings drift apart because they measure different things. `accounts`
 # go back to `available` when Anthropic's own windows clear (QuotaResetCheckerJob
-# restores them on ClaudeAccountQuotaSnapshot#windows_clear?), while the gate
+# restores them on ClaudeAccount#quota_recovered?), while the gate
 # compares the pool's spend against the OPERATOR's reserve and pacing curve. A
 # pool whose accounts are all unflagged but whose weekly spot budget is spent
 # reads available and held at the same instant, every fifteen minutes, for days.
