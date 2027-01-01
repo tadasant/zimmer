@@ -116,6 +116,19 @@ class AuthOutageParkServiceTest < ActiveSupport::TestCase
       "next weekly rollover is not a recovery time, and neither is a 'now' it cannot deliver"
   end
 
+  test "an account Claude refused sets the estimate, however much room its reading shows" do
+    account = create_account(email: "refused@example.com", status: :quota_exceeded)
+    ClaudeAccountQuotaSnapshot.create!(claude_account: account, status_5h: "allowed", status_7d: "allowed",
+      reset_5h: 26.minutes.from_now, reset_7d: 10.hours.from_now,
+      utilization_5h: 0.35, utilization_7d: 0.99)
+    account.update!(quota_refused_until: 10.hours.from_now, quota_refused_window: "7d")
+
+    park!
+
+    recorded = Time.iso8601(@session.reload.metadata["auth_outage_pool_recovers_at"])
+    assert_in_delta 10.hours.from_now, recorded, 5
+  end
+
   test "a pool whose every exceeded account reads clear records no estimate at all" do
     account = create_account(email: "mislabelled@example.com", status: :quota_exceeded)
     ClaudeAccountQuotaSnapshot.create!(claude_account: account, status_5h: "allowed", status_7d: "allowed",
@@ -527,6 +540,33 @@ class AuthOutageParkServiceTest < ActiveSupport::TestCase
 
     assert_equal 3, AuthOutageParkService.wake_parked_sessions!,
       "the next sweep takes the ones that were held"
+  end
+
+  # Production, 2027-01-01: an account came back with room, a sweep woke five, and the
+  # sessions behind them waited another fifteen minutes for the next one.
+  test "a pass that holds sessions back enqueues the next batch, and that batch drains them" do
+    create_account(email: "restored@example.com", status: :active)
+    Array.new(AuthOutageParkService::MAX_WAKES_PER_SWEEP + 2) do
+      AuthOutageParkService.new(parked_peer).park!(reason: AuthOutageParkService::QUOTA_EXHAUSTED)
+    end
+
+    assert_enqueued_with(job: ParkedSessionWakeJob) { AuthOutageParkService.wake_parked_sessions! }
+    assert_equal 2, AuthOutageParkService.parked_sessions.count
+
+    assert_no_enqueued_jobs(only: ParkedSessionWakeJob) { ParkedSessionWakeJob.perform_now }
+    assert_equal 0, AuthOutageParkService.parked_sessions.count
+  end
+
+  test "the next batch wakes nobody and ends the chain when the first one drained the pool" do
+    account = create_account(email: "restored@example.com", status: :active)
+    Array.new(AuthOutageParkService::MAX_WAKES_PER_SWEEP + 2) do
+      AuthOutageParkService.new(parked_peer).park!(reason: AuthOutageParkService::QUOTA_EXHAUSTED)
+    end
+    AuthOutageParkService.wake_parked_sessions!
+    account.mark_quota_exceeded!
+
+    assert_no_enqueued_jobs(only: ParkedSessionWakeJob) { ParkedSessionWakeJob.perform_now }
+    assert_equal 2, AuthOutageParkService.parked_sessions.count
   end
 
   # The cap guards one POOL against being re-drained by everything parked on it,

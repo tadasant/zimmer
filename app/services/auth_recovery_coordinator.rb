@@ -390,7 +390,7 @@ class AuthRecoveryCoordinator
 
     if probe.success?
       snapshot = QuotaSnapshotService.save_snapshot(current, probe, trigger: "auth_recovery")
-      unless snapshot.windows_clear?
+      unless current.quota_recovered?(snapshot)
         # Preserve this definitive result before AccountRotationService performs
         # its own best-effort outgoing probe. If that second request is
         # unreachable, the already-saved five-hour-cap evidence must still make
@@ -402,7 +402,7 @@ class AuthRecoveryCoordinator
       # The display already derives this answer from the reading, but account
       # selection reads the sticky status column. Converge it before #inject so
       # the same account the probe just proved healthy is not skipped as stale.
-      current.update!(status: :active) if current.quota_exceeded?
+      current.restore_from_quota!(snapshot) if current.quota_exceeded?
     elsif !probe.unreachable?
       return nil
     end

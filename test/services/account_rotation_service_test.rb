@@ -336,29 +336,6 @@ class AccountRotationServiceTest < ActiveSupport::TestCase
     assert result.active?
   end
 
-  test "parse_quota_reset_time parses simple time" do
-    result = AccountRotationService.parse_quota_reset_time("You've hit your limit · resets 5pm (UTC)")
-    assert_not_nil result
-    assert_equal 17, result.hour # 5pm = 17:00
-  end
-
-  test "parse_quota_reset_time parses time with date" do
-    result = AccountRotationService.parse_quota_reset_time("resets Mar 6, 3am (UTC)")
-    assert_not_nil result
-    assert_equal 3, result.hour
-    assert_equal 3, result.month
-  end
-
-  test "parse_quota_reset_time returns nil for unparsable string" do
-    result = AccountRotationService.parse_quota_reset_time("some random error")
-    assert_nil result
-  end
-
-  test "parse_quota_reset_time returns nil for blank string" do
-    assert_nil AccountRotationService.parse_quota_reset_time(nil)
-    assert_nil AccountRotationService.parse_quota_reset_time("")
-  end
-
   test "rotate! refreshes expired tokens for incoming account" do
     # Make secondary have expired tokens
     secondary = claude_accounts(:secondary)
@@ -827,6 +804,32 @@ class AccountRotationServiceTest < ActiveSupport::TestCase
 
     assert_equal 1, old.reload.quota_hit_count
     assert current.reload.is_current?
+  end
+
+  test "a left-behind wall records the refusal on an account already out of rotation, without a probe or a second hit" do
+    old, current = claude_accounts(:primary), claude_accounts(:secondary)
+    move_pool_to(current)
+    old.mark_quota_exceeded!
+    hits = old.quota_hit_count
+    old.quota_snapshots.create!(utilization_5h: 0.2, utilization_7d: 0.99, status_7d: "allowed",
+      reset_5h: 1.hour.from_now, reset_7d: 2.days.from_now, trigger: "usage_sample")
+    QuotaCheckService.expects(:check_with_token).never
+
+    @service.rotate!(reason: "quota_exceeded", expected_current_email: old.email, refusal_message: nil)
+
+    assert_in_delta 2.days.from_now, old.reload.quota_refused_until, 5
+    assert_equal "7d", old.quota_refused_window
+    assert_equal hits, old.quota_hit_count
+    assert_nil current.reload.quota_refused_until
+  end
+
+  test "a rotation for an auth failure records no quota refusal" do
+    current = claude_accounts(:primary)
+    current.mark_current!
+
+    @service.rotate!(reason: "auth_recovery")
+
+    assert_nil current.reload.quota_refused_until
   end
 
   test "a left-behind wall does not end a manual hold" do

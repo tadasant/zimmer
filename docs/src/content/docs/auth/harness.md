@@ -575,10 +575,13 @@ So the outgoing account is labelled only when something observed says so:
 | the caller rotated **for** a quota wall (`reason: "quota_exceeded"`) | `quota_exceeded` — it watched the runtime refuse the request, which is evidence even when the probe could not be taken |
 | anything else | left `active` |
 
+The third row also records the refusal, and so does a wall charged to an account already
+`quota_exceeded`. See [A refusal outlasts the reading](#a-refusal-outlasts-the-reading).
+
 A reason the list does not recognise falls in the last row. Over-labelling is the failure this rule
 exists to prevent, so a new rotation reason has to opt in rather than be assumed in.
 
-The reading is asked as `!windows_clear?` — the same predicate `effective_status` renders and
+The reading is asked as `!windows_clear?` — the same reading rule `effective_status` renders and
 `QuotaResetCheckerJob` restores on — so a label rotation writes is one the rest of the app honours.
 The narrower `five_hour_window_spent?` would write labels `windows_clear?` immediately overrules: a
 mark nothing acts on, over an account every spawn path still refuses.
@@ -719,12 +722,51 @@ older than the ones it already holds.
 The lock is re-entrant with the outer `account.with_lock` in
 `RuntimeAuthProvider#recover_needs_reauth` and in the sweep, so nesting is safe.
 
-`QuotaResetCheckerJob` (every 15 min, **Claude only**) restores `quota_exceeded` accounts when
-`ClaudeAccountQuotaSnapshot#windows_clear?` says both windows have cleared: each window's reset time
-has passed, or its utilization has dropped below 100% — except that a weekly window the API is still
-*rejecting* is never counted as clear, however far its counter has drifted. It then calls
-`AuthOutageParkService.wake_parked_sessions!` so the sessions that were blocked on those accounts
-resume in the same sweep — see [When the pool runs dry](#when-the-pool-runs-dry).
+`QuotaResetCheckerJob` (every 15 min) restores a `quota_exceeded` Claude account when
+`ClaudeAccount#quota_recovered?` says so. Two things have to hold: no refusal stands against the
+account (next section), and `ClaudeAccountQuotaSnapshot#windows_clear?` says both windows have
+cleared. A window is clear once its reset time has passed or its utilization is below 100% — except
+that one the API is still *rejecting* is never counted as clear, however far its counter has drifted.
+The job then calls `AuthOutageParkService.wake_parked_sessions!` so the sessions that were blocked on
+those accounts resume in the same sweep — see [When the pool runs dry](#when-the-pool-runs-dry).
+
+### A refusal outlasts the reading
+
+The quota probe is a one-token request. An account can read 99% and `allowed` on its week while
+Claude refuses every real request on it. On 2027-01-01 the last account with any week left did that
+for over two hours: each sweep restored it on the 99% reading and woke five parked sessions, and all
+of them hit the same weekly limit and parked again.
+
+So when Claude refuses a real request for quota, rotation records on the account until when it is out
+(`claude_accounts.quota_refused_until`) and which window ran out (`quota_refused_window`). Until then
+no reading just under the cap restores it. `QuotaRefusal` picks the end, from the first of these that
+gives one:
+
+1. The reset in the account's own reading that matches the time in Claude's message. The message is
+   rounded (*"resets 1pm (UTC)"*); the reading is exact.
+2. The time in the message.
+3. The reset of the window the reading says ran out: one it marks `rejected`, or one at 90% or more.
+   If the other window is at 80% or more it could be either, and the earlier reset wins.
+4. One hour from now. A message nobody can read, or one about a single model's limit, never strands
+   an account for days.
+
+A message naming a reset that has already passed records nothing, and a second refusal never brings
+a recorded end forward.
+
+The refusal ends when:
+
+- **its time passes.** The next sweep probes the account and restores it if the reading is clear. An
+  account with no reading at all is restored on the time alone.
+- **the window it named reads under 50%.** Anthropic gave the quota back early, or the plan grew.
+  This needs `quota_refused_window`, which is recorded only when the reading had that window at 90%
+  or more at the time.
+- **someone puts the account back.** Authenticating it on `/inference`, or setting its status to
+  active in `/supervisor`, clears both columns.
+
+Refreshing a `needs_reauth` account's token does not end one: a working login says nothing about
+quota, so the account comes back as `quota_exceeded`. While a refusal stands, the account's card on
+`/inference` says so and gives the time, and the pool counts the account as having no capacity. Codex
+needs none of this: it records each refusal as a `rejected` reading with its reset time.
 
 ### The status column is sticky; the badge on Inference is not
 
@@ -743,13 +785,13 @@ routinely leave it stale:
   ([#426](https://github.com/tadasant/zimmer/issues/426)) froze every label with them.
 
 So the page does not render the column unquestioned. `ClaudeAccount#effective_status` derives what an
-account *presents* from `windows_clear?` on its own latest snapshot — the same predicate the sweep
+account *presents* from `quota_recovered?` on its own latest snapshot — the same predicate the sweep
 restores on — and the account-level badge and the pool tallies both read that. It is the
 account-level counterpart of the staleness rule `InferenceHelper#window_status_badge` already applies
 per window: a recorded status describes the window that was open when the reading was taken.
 
 The derivation runs one way, and only one. It softens `quota_exceeded` to `active` when the reading
-says the windows have cleared, and does nothing else: it never marks a healthy account, never touches
+says the windows have cleared and no refusal stands, and does nothing else: it never marks a healthy account, never touches
 `needs_reauth` — which only a human clears — and falls back to the column whenever there is no
 snapshot to judge by, which is every Codex account.
 
@@ -763,7 +805,7 @@ sweep's `wake_parked_sessions!` or their own timer, because resuming sessions is
 page render should do.
 
 Two decisions read the evidence instead, through `ClaudeAccount.serviceable_for` — the same
-`windows_clear?` rule, applied to the whole pool at once. See [One predicate for "is the pool
+`quota_recovered?` rule, applied to the whole pool at once. See [One predicate for "is the pool
 drained"](#one-predicate-for-is-the-pool-drained).
 
 ### A dead account tells you so
@@ -1048,9 +1090,10 @@ it to decide what an account contributes, `QuotaSnapshotService` reads it to mar
 `rejected`-but-under-100% edge, which meant the page called an account spent while the healer called
 it clear.
 
-Its counterpart is `#windows_clear?`, on the same model for the same reason: `QuotaResetCheckerJob`
-restores an account on it, `InferenceController#auto_heal_accounts` heals one on it, and
-`ClaudeAccount#effective_status` decides what badge /inference renders from it. It applies the
+Its counterpart is `#windows_clear?`, on the same model for the same reason. `QuotaResetCheckerJob`,
+`InferenceController#auto_heal_accounts` and the badge from `ClaudeAccount#effective_status` all reach
+it through `ClaudeAccount#quota_recovered?`, which first checks that [no refusal
+stands](#a-refusal-outlasts-the-reading). It applies the
 status-outranks-the-counter rule to **both** windows. The 5-hour one was counter-only until the badge
 started deriving from this predicate, at which point a window the API reports as `rejected` at 90%
 would have rendered "Rejected" beside an account badge reading "Active".
@@ -1688,8 +1731,8 @@ transaction for the same reason: a job that ran before the level committed would
 delivered, re-arm against a stale `false`, and silently lose the edge.
 
 `auth_outage_pool_recovers_at` survives as an **estimate** for the banner, and only for a quota park:
-`QuotaResetCheckerJob` clears an account only when both windows are clear, so an account frees up at
-the later of its two future resets and the pool at the earliest such account. Nothing reads it back
+`QuotaResetCheckerJob` clears an account only when both windows are clear and no refusal stands, so an
+account frees up at the latest of those times and the pool at the earliest such account. Nothing reads it back
 and nothing fires at it. An auth outage has no published reset clock, so it records nothing.
 
 ### The park has to survive the paths that do not know about it
@@ -1770,9 +1813,13 @@ re-parked together.
 
 So a sweep resumes at most `MAX_WAKES_PER_SWEEP` (5) **per runtime**, oldest park first, and logs
 how many it held. Per runtime because the hazard is per pool: a fleet of `claude_code` parks must
-not hold back the `codex` sessions whose own pool just recovered. The throttle closes its own loop —
-the next sweep is 15 minutes away and re-reads the pool, so if the batch that went first drained it
-again, nobody else is woken. Held sessions lose nothing: each leads the next sweep's queue. The
+not hold back the `codex` sessions whose own pool just recovered.
+
+A pass that held sessions back enqueues `ParkedSessionWakeJob`, which runs the next pass three minutes
+later. It re-reads the pool, so if the batch that went first drained it again, nobody else is woken and
+the chain ends. Otherwise it repeats until nobody is held. Held sessions lose nothing: each leads the
+next pass's queue. Without it they waited for the next 15-minute sweep: on 2027-01-01 an account came
+back with its week almost unused, and the sessions sixth and later in line stayed parked. The
 ordering is a lexicographic sort over `auth_outage_parked_at`, which is why that stamp is written
 explicitly in UTC.
 

@@ -102,7 +102,8 @@ class ClaudeAuthProvider < RuntimeAuthProvider
   # Accounts may be recoverable after manual re-authentication or if the original
   # failure was transient and a rotation cascade prematurely marked them.
   #
-  # @return [Boolean] true if the account was recovered to active
+  # @return [Boolean] true if the account's login works again. It is then active, or
+  #   quota_exceeded when a quota refusal still stands against it
   def recover_needs_reauth(account)
     return false unless account.needs_reauth? && account.can_refresh_token?
     return false if account.access_disabled?
@@ -118,6 +119,8 @@ class ClaudeAuthProvider < RuntimeAuthProvider
       # dead until a human re-auths) at .info instead of re-tripping the ERROR alert.
       if account.refresh_token!(recovery_probe: true)
         recovered = true
+        # A working token says nothing about the quota Claude refused it on.
+        account.update_columns(status: ClaudeAccount.statuses[:quota_exceeded]) if account.quota_refusal_standing?
       else
         # Refresh failed — restore needs_reauth (refresh_token! may already have
         # set it for a permanent failure).
@@ -134,11 +137,12 @@ class ClaudeAuthProvider < RuntimeAuthProvider
 
   # Rotate to the next available account after the current one stopped working.
   # @return [Hash] { success:, account: } or { success: false, reason: }
-  def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil)
+  def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil, refusal_message: nil)
     AccountRotationService.new.rotate!(
       reason: reason,
       triggered_by: triggered_by,
-      expected_current_email: expected_current_email
+      expected_current_email: expected_current_email,
+      refusal_message: refusal_message
     )
   end
 end

@@ -216,6 +216,15 @@ module InferenceHelper
     end
   end
 
+  # Why an account is out of rotation while the bars under it show room: Claude
+  # refused a real request on it, and that outranks the reading (QuotaRefusal).
+  def quota_refusal_line(account, snapshot)
+    return unless account.quota_exceeded? && account.quota_refusal_standing?(snapshot)
+
+    tag.p(safe_join([ "Claude refused a request here for quota. Out of rotation until ",
+      pool_reset_time(account.quota_refused_until), "." ]), class: "mb-3 text-xs text-gray-500")
+  end
+
   def quota_status_badge(status)
     if status == "allowed"
       tag.span("Allowed",

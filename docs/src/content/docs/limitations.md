@@ -3379,6 +3379,23 @@ Login attempts are the opposite shape and worth not confusing with this: `Cleanu
 hard-deletes every terminal attempt after a day, detached or not, so that history outlives its
 account by at most 24 hours.
 
+### A quota refusal is read from an English sentence
+
+🟡 When Claude refuses a request for quota, Zimmer takes the end of the refusal from the message
+(*"resets 1pm (UTC)"*) and the account's own reading, and keeps the account out of rotation until then
+([A refusal outlasts the reading](/auth/harness/#a-refusal-outlasts-the-reading)). Three edges follow:
+
+- **A message Zimmer cannot read, on an account with no window at 90% or more, holds for one hour.** If
+  the real window runs longer, sessions are woken into the refusal about once an hour instead of every
+  15 minutes.
+- **A limit on one model takes the whole account out for an hour.** Rotation is per account, so there is
+  nowhere to record that the account still serves other models.
+- **Recovery is noticed by the 15-minute sweep.** An account whose window resets at 13:00 is back at the
+  next sweep, not at 13:00. Authenticating an account wakes parked sessions at once.
+
+To put an account back sooner, authenticate it again on `/inference` or set its status to active in
+`/supervisor`.
+
 ### An account whose label has drifted is back on the page before it is back in the pool
 
 🟡 `/inference` derives the badge it shows for an account from that account's own latest reading
@@ -3396,9 +3413,9 @@ mean joining every availability check to the latest snapshot per account and act
 that may be minutes old, which is the wrong trade for the path that hands an identity to a session.
 
 Two edges of the same asymmetry are worth knowing. A page load restores the **account** but does not
-resume the sessions parked on it — only `QuotaResetCheckerJob` calls
-`AuthOutageParkService.wake_parked_sessions!`, so those sessions wait for the sweep or their own
-timer. And the derivation needs a reading to work from, which a **Codex account has only when Codex
+resume the sessions parked on it — only `QuotaResetCheckerJob` and its follow-up
+`ParkedSessionWakeJob` call `AuthOutageParkService.wake_parked_sessions!`, so those sessions wait for
+the sweep or their own timer. And the derivation needs a reading to work from, which a **Codex account has only when Codex
 recorded one with the refusal** — see [A Codex quota refusal with no rate-limit reading is never
 restored automatically](#a-codex-quota-refusal-with-no-rate-limit-reading-is-never-restored-automatically).
 Without it, a Codex account marked `quota_exceeded` on rotation keeps the label and stays out of its

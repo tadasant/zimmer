@@ -9,6 +9,8 @@ class ClaudeAccountDashboard < Administrate::BaseDashboard
     is_current: Field::Boolean,
     priority: Field::Number,
     quota_hit_count: Field::Number,
+    quota_refused_until: Field::DateTime,
+    quota_refused_window: Field::String,
     stale_refresh_failures: Field::Number,
     last_stale_refresh_failure_at: Field::DateTime,
     last_rotated_to_at: Field::DateTime,

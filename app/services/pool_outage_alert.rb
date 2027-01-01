@@ -106,7 +106,7 @@ class PoolOutageAlert
 
   def reset_suffix(account)
     snapshot = account.latest_snapshot
-    reset = [ snapshot&.reset_5h, snapshot&.reset_7d ].compact.select { |t| t > Time.current }.max
+    reset = [ snapshot&.reset_5h, snapshot&.reset_7d, account.quota_refused_until ].compact.select { |t| t > Time.current }.max
     reset ? " until #{reset.utc.iso8601}" : ""
   rescue
     ""

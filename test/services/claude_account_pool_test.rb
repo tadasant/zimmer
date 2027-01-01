@@ -46,6 +46,17 @@ class ClaudeAccountPoolTest < ActiveSupport::TestCase
     assert_equal 2, ClaudeAccountPool.measure.read_count
   end
 
+  test "an account Claude refused has no capacity until the refusal ends, whatever its reading shows" do
+    refused = account("refused@example.com", status: :quota_exceeded)
+    refused.update!(quota_refused_until: 3.hours.from_now, quota_refused_window: "7d")
+    seed(refused, five_hour: 0.10, weekly: 0.99, reset_7d: 3.hours.from_now)
+
+    measure = ClaudeAccountPool.measure
+
+    assert_not measure.capacity_now?
+    assert_in_delta 3.hours.from_now, measure.next_capacity_at, 5
+  end
+
   test "a quota_exceeded account is in the pool too" do
     seed(account("serving@example.com"), five_hour: 0.20, weekly: 0.40)
     seed(account("spent@example.com", status: :quota_exceeded), five_hour: 0.80, weekly: 0.60)

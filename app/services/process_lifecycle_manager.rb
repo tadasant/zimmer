@@ -2472,7 +2472,10 @@ class ProcessLifecycleManager
       # lets everyone after the first collapse onto that rotation instead of
       # burning one more account each (#242), and charges the wall to the account
       # that hit it when the pool has moved since.
-      expected_current_email: @session&.metadata&.dig(AuthRecoveryCoordinator::IDENTITY_KEY)
+      expected_current_email: @session&.metadata&.dig(AuthRecoveryCoordinator::IDENTITY_KEY),
+      # Written by ApiErrorRetryService as it answered :quota_exceeded, on its own copy
+      # of the row.
+      refusal_message: @session&.reload&.metadata&.dig("last_quota_limit_message")
     )
 
     # Losing the lock race is not an exhausted pool. Another process is mid-rotation

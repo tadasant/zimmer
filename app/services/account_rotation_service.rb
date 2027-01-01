@@ -61,12 +61,14 @@ class AccountRotationService
   # @param triggered_by [String] what triggered the rotation (e.g., "session:123")
   # @param expected_current_email [String, nil] the identity the caller was running
   #   as. When the pool has already moved off it, the caller's complaint is stale.
+  # @param refusal_message [String, nil] what Claude said when it refused the request.
+  #   It decides how long the account it was about stays out (QuotaRefusal).
   # @return [Hash] { success: true, account: ClaudeAccount } or { success: false, reason: String }.
   #   `collapsed: true` when the pool did not move, and `charged:` names the
   #   account the wall was charged to when that is not the one the pool was on
-  def rotate!(reason: "quota_exceeded", triggered_by: nil, expected_current_email: nil)
+  def rotate!(reason: "quota_exceeded", triggered_by: nil, expected_current_email: nil, refusal_message: nil)
     result = ClaudeAccount.with_pool_lock(ClaudeAuthProvider::RUNTIME) do
-      [ rotate_under_lock(reason, triggered_by, expected_current_email) ]
+      [ rotate_under_lock(reason, triggered_by, expected_current_email, refusal_message) ]
     end
 
     return result.first if result
@@ -93,7 +95,7 @@ class AccountRotationService
   private :collapse_onto?
 
   # The body of #rotate!, run with the pool lock held.
-  private def rotate_under_lock(reason, triggered_by, expected_current_email)
+  private def rotate_under_lock(reason, triggered_by, expected_current_email, refusal_message)
     # Re-read under the lock: a racer that queued behind another rotation must
     # see the pool as it is now, not as it was when it decided to rotate.
     current = ClaudeAccount.current_account
@@ -101,7 +103,7 @@ class AccountRotationService
     left_behind = quota_wall && expected_current_email.present? && current&.email != expected_current_email
 
     if left_behind
-      charged = charge_left_behind_wall!(expected_current_email, reason)
+      charged = charge_left_behind_wall!(expected_current_email, reason, refusal_message)
       if ready_to_serve?(current)
         @logger.info("Quota wall belongs to an account the pool has already left, resuming on the current one",
           expected: expected_current_email, current: current.email)
@@ -119,7 +121,7 @@ class AccountRotationService
 
       # A left-behind wall is evidence about the account it was charged to and
       # none about this one, which only its own reading can condemn.
-      mark_outgoing!(current, left_behind ? "left_behind_wall" : reason, snapshot)
+      mark_outgoing!(current, left_behind ? "left_behind_wall" : reason, snapshot, refusal_message)
     end
 
     # A quota wall is the moment the pool's ranking is most out of date, so it
@@ -157,14 +159,16 @@ class AccountRotationService
   # whose limit was hit, whether the pool moved a second or an hour ago.
   #
   # Every turn left on the old account hits the same wall, so an account already
-  # out of service is not probed or counted again.
+  # out of service is not probed or counted again. The refusal is still recorded: what
+  # took the account out may have been a reading that says less about when it is back.
   #
   # @return [ClaudeAccount, nil] nil when the account has since been deleted
-  private def charge_left_behind_wall!(email, reason)
+  private def charge_left_behind_wall!(email, reason, refusal_message)
     account = ClaudeAccount.for_runtime(ClaudeAuthProvider::RUNTIME).find_by(email: email)
     return nil unless account
 
-    mark_outgoing!(account, reason, take_snapshot(account, trigger: "rotation")) if account.active?
+    snapshot = take_snapshot(account, trigger: "rotation") if account.active?
+    mark_outgoing!(account, reason, snapshot, refusal_message)
     account
   end
 
@@ -190,12 +194,12 @@ class AccountRotationService
   # So label on evidence, in this order:
   #
   #   * needs_reauth, or already quota_exceeded — the caller (or this account's
-  #     own reading, via QuotaSnapshotService) has already diagnosed it. Leave it
-  #     alone: the two statuses drive different recoveries, and marking twice
+  #     own reading, via QuotaSnapshotService) has already diagnosed it. Leave the
+  #     label alone: the two statuses drive different recoveries, and marking twice
   #     would count one wall as two quota hits on the page.
   #   * the reading this rotation just took says the account cannot serve — the
   #     strongest evidence available, and it condemns the account whatever the
-  #     rotation was for. Asked as `!windows_clear?`, the SAME predicate
+  #     rotation was for. Asked as `!windows_clear?`, the SAME reading
   #     ClaudeAccount#effective_status renders and QuotaResetCheckerJob restores
   #     on, so a label this writes is one the rest of the app will honour. The
   #     narrower `five_hour_window_spent?` would write labels `windows_clear?`
@@ -207,32 +211,44 @@ class AccountRotationService
   # Anything else leaves the account active, because nothing observed says
   # otherwise.
   #
+  # A rotation FOR a quota wall also records the refusal, label or no label, so the
+  # next reading just under the cap does not restore the account (QuotaRefusal).
+  #
   # @param current [ClaudeAccount] the account being rotated away from
   # @param reason [String] why the caller rotated; see QUOTA_ROTATION_REASONS
   # @param snapshot [ClaudeAccountQuotaSnapshot, nil] the reading #take_snapshot
   #   just took, or nil when the account could not be probed
-  def mark_outgoing!(current, reason, snapshot)
+  # @param refusal_message [String, nil] see #rotate!
+  def mark_outgoing!(current, reason, snapshot, refusal_message)
     if current.needs_reauth?
       @logger.info("Rotating away from account already marked needs_reauth", email: current.email)
       return
     end
 
+    refused = QUOTA_ROTATION_REASONS.include?(reason)
+
     if current.quota_exceeded?
+      current.record_quota_refusal!(refusal_message, snapshot: snapshot || current.latest_snapshot) if refused
       @logger.info("Account was already marked quota_exceeded by its own quota reading", email: current.email)
       return
     end
 
     reading_condemns = snapshot.present? && !snapshot.windows_clear?
 
-    unless reading_condemns || QUOTA_ROTATION_REASONS.include?(reason)
+    unless reading_condemns || refused
       @logger.info("Rotated away without quota evidence — leaving the account active",
         email: current.email, reason: reason, probed: snapshot.present?)
       return
     end
 
-    current.mark_quota_exceeded!
+    # One transaction: the label without the refusal is a row the next sweep restores.
+    ClaudeAccount.transaction do
+      current.mark_quota_exceeded!
+      current.record_quota_refusal!(refusal_message, snapshot: snapshot || current.latest_snapshot) if refused
+    end
     @logger.info("Marked account as quota_exceeded",
-      email: current.email, reason: reason, reading_condemns: reading_condemns)
+      email: current.email, reason: reason, reading_condemns: reading_condemns,
+      refused_until: current.quota_refused_until&.iso8601)
   end
   private :mark_outgoing!
 
@@ -336,37 +352,6 @@ class AccountRotationService
     Rails.logger.info "[AccountRotationService] Re-ranked the pool: " +
       ranking.entries.map { |entry| "#{entry.account.email}=rank #{entry.rank || 'none'}" }.join(", ")
     ranked
-  end
-
-  # Parse quota reset time from the error message.
-  # Handles formats like:
-  #   "resets 5pm (UTC)"
-  #   "resets 11pm (UTC)"
-  #   "resets Mar 6, 3am (UTC)"
-  #
-  # @param error_message [String] the quota error message
-  # @return [Time, nil] parsed reset time in UTC, or nil if unparsable
-  def self.parse_quota_reset_time(error_message)
-    return nil if error_message.blank?
-
-    # Match "resets <time> (UTC)" patterns
-    match = error_message.match(/resets\s+(.+?)\s*\(UTC\)/i)
-    return nil unless match
-
-    time_str = match[1].strip
-
-    begin
-      # Try parsing with month+day: "Mar 6, 3am"
-      if time_str.match?(/[A-Za-z]+\s+\d+/)
-        Time.parse("#{time_str} UTC")
-      else
-        # Simple time: "5pm", "11pm"
-        today = Time.current.utc.to_date
-        Time.parse("#{today} #{time_str} UTC")
-      end
-    rescue ArgumentError
-      nil
-    end
   end
 
   private

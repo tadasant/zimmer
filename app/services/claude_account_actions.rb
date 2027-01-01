@@ -169,7 +169,7 @@ class ClaudeAccountActions
     end
 
     # Converge the status column of every quota-exceeded account in `runtime`
-    # whose latest reading says its windows have cleared. Same predicate
+    # that has recovered (ClaudeAccount#quota_recovered?). Same predicate
     # QuotaResetCheckerJob restores on, logged the same way: a status flipping
     # without a line saying which reading did it is not something anyone can
     # reconstruct afterwards.
@@ -184,9 +184,8 @@ class ClaudeAccountActions
       ClaudeAccount.quota_exceeded.for_runtime(runtime).each do |account|
         snapshot = snapshots[account.id]
         next unless snapshot
-        next unless snapshot.windows_clear?
+        next unless account.restore_from_quota!(snapshot)
 
-        account.update!(status: :active)
         Rails.logger.info "[#{log_tag}] Restored #{account.email} to active: both windows are clear " \
           "(5h #{snapshot.utilization_5h.inspect}/#{snapshot.status_5h.inspect}, " \
           "7d #{snapshot.utilization_7d.inspect}/#{snapshot.status_7d.inspect}, " \
