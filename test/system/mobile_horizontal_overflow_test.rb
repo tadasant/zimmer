@@ -2216,6 +2216,22 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
       started_session: create_session(title: "Implement zimmer#501 (finished)", status: :archived),
       started_at: 6.hours.ago, payload: {}
     )
+    # A stranded row and a held one, which carry Hold and Remove on a line under
+    # the row.
+    stranded, held = [ 502, 503 ].map do |number|
+      ended = create_session(title: "Implement zimmer##{number} (stranded)", status: :archived)
+      ended.update!(archived_at: 9.days.ago)
+      WorkBacklogItem.create!(
+        key: "zimmer##{number}", issue_url: "https://github.com/tadasant/zimmer/issues/#{number}",
+        repo: "tadasant/zimmer", surface: "zimmer", title: LONG_TOKEN_TITLE, kind: "bug",
+        scope_direction: "convergent", estimated_cost: "small", gate_verdict: "auto-proceed",
+        decided_at: Date.current, added_at: Time.current, added_by: "issue-work-gate",
+        added_via: WorkBacklogItem::IMPORT, precedence: 3000, status: WorkBacklogItem::STARTED,
+        started_session: ended, started_at: 10.days.ago, payload: {},
+        liveness_state: WorkBacklogItem::LIVENESS_PR_MERGED_ISSUE_OPEN, liveness_checked_at: 1.hour.ago
+      )
+    end
+    held.hold_for_decision!(reason: "Keep it or drop it: #{LONG_TOKEN_TITLE}", by: "human")
 
     snapshot = Issues::GithubSnapshot::Snapshot.new(
       fetched_at: Time.current, errors: {},
@@ -2261,6 +2277,17 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
           })()
         JS
         assert right, "the queue rendered no #{label} to measure"
+        assert_operator right, :<=, MOBILE_WIDTH,
+          "the #{label} ends #{right - MOBILE_WIDTH}px past the #{MOBILE_WIDTH}px viewport"
+      end
+
+      # The same for the two sections of rows that left the queue.
+      {
+        "stranded Hold" => "form[action*='/#{stranded.id}/hold'] input[type=submit]",
+        "stranded Remove" => "form[action*='/#{stranded.id}/remove'] input[type=submit]",
+        "held Remove" => "form[action*='/#{held.id}/remove'] input[type=submit]"
+      }.each do |label, selector|
+        right = page.evaluate_script("Math.round(document.querySelector(#{selector.to_json}).getBoundingClientRect().right)")
         assert_operator right, :<=, MOBILE_WIDTH,
           "the #{label} ends #{right - MOBILE_WIDTH}px past the #{MOBILE_WIDTH}px viewport"
       end

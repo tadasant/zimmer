@@ -811,6 +811,9 @@ Rails.application.routes.draw do
   # because it costs two `gh` calls per watched repo and must not be re-run by a
   # prefetch.
   #
+  # `remove` also takes a stranded or held row, which its REST twin refuses
+  # (WorkBacklog::Remove).
+  #
   # The page's four writes are the work backlog's four human-only operations —
   # promote, pin, unpin, remove — and every one of them is browser-only by design:
   # each controller is an ApplicationController descendant, so no API key and no

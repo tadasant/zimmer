@@ -2211,7 +2211,7 @@ mirrors `hold_work_backlog_item_for_decision` through `WorkBacklog::Hold`.
 | `POST /work_backlog_items/:id/start_now` | Spawn a **`priority`** session for a queued item right now. The "promote" button's server half |
 | `PATCH /work_backlog_items/:id/pin` | Body: `precedence`. Hand-place the item and pin it there |
 | `PATCH /work_backlog_items/:id/unpin` | Release the pin; the item is re-ranked into its cost band |
-| `POST /work_backlog_items/:id/remove` | Body: `reason` (free text), optional `removed_by` (default `human`). Off the queue; the row stays as history |
+| `POST /work_backlog_items/:id/remove` | Body: `reason` (free text), optional `removed_by` (default `human`). Off the queue; the row stays as history. Queued items only: a stranded or held row is [removed in the Issues view](/operate/work-backlog/#removing-a-stranded-or-held-row), because this API key is shared by the fleet |
 | `POST /work_backlog_items/:id/hold` | Body: `reason` (required), `acting_session_id` (self-declared). Hold a stranded row for a human decision, as `hold_work_backlog_item_for_decision` does: out of `stranded` and the alert, and into the [decision digest](/operate/work-backlog/#the-decision-digest), until the hold lapses or its evidence changes. A moving open PR suspends the hold rather than voiding it. `422` for a row that is not stranded, has no liveness evidence yet, or is already held |
 
 A filter or an enum outside the vocabulary is a `422` rather than an empty result — an empty queue

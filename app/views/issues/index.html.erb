@@ -41,9 +41,10 @@
       Each queued row carries the work backlog's four human-only operations: <strong>Promote</strong> spawns a
       <code class="text-[11px]">priority</code> session immediately, <strong>Pin</strong> hand-places the item at a
       precedence an agent will never re-rank, <strong>Unpin</strong> releases that, and <strong>Remove</strong> takes
-      the item off the queue with a reason and keeps the row as history. All four are reachable only from this browser
-      surface — no API key and no MCP tool can pull these levers — but Zimmer's web UI authenticates nobody, so that
-      boundary means "came in through a browser", not "a person clicked it".
+      the item off the queue with a reason and keeps the row as history. Stranded and held rows carry
+      <strong>Remove</strong> too, and it never changes the GitHub issue. No MCP tool can do any of this, and
+      removing a stranded or held row works only from this page, not with an API key. But Zimmer's web UI
+      authenticates nobody, so that boundary means "came in through a browser", not "a person clicked it".
     </p>
 
     <% if @promoted_session %>
@@ -129,7 +130,7 @@
       Awaiting your decision
       <span class="font-normal text-gray-500">— <%= number_with_delimiter(@board.counts[:awaiting_decision]) %> stranded, held for a human decision, not paging until the hold lapses<%= ", showing the #{@board.awaiting_decision_rows.length} soonest to lapse" if @board.awaiting_decision_truncated? %></span>
     </h2>
-    <%= render "started_rows", rows: @board.awaiting_decision_rows, liveness: true,
+    <%= render "started_rows", rows: @board.awaiting_decision_rows, liveness: true, query_params: @query_params,
         empty_message: "No stranded row is waiting on a decision." %>
 
     <h2 class="text-sm font-semibold text-gray-900 mb-2">In GitHub, not on the queue</h2>

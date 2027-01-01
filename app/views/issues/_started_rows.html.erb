@@ -11,10 +11,13 @@
     Deliberately NOT narrowed by the filter bar — "what is the fleet working on"
     is a fixed question, and a repo filter that emptied this list would read as
     "nothing is running". %>
-<%# `hold_form` adds the "hold for a decision" control under each row's verdict
+<%# `hold_form` adds the "hold for a decision" control under each row
     — on the Stranded list only. A row whose hold is in force shows the hold
     instead, and a row whose hold lapsed shows what it said, with no form until
-    the sweep has seen the lapse (WorkBacklog::Hold refuses it until then). %>
+    the sweep has seen the lapse (WorkBacklog::Hold refuses it until then).
+
+    Every `liveness` row also carries Remove, whatever the sweep or a hold says
+    about it: taking the row off the backlog needs no evidence, only a person. %>
 <% liveness = local_assigns.fetch(:liveness, false) %>
 <% hold_form = local_assigns.fetch(:hold_form, false) %>
 <div class="bg-white border border-gray-200 rounded-lg overflow-hidden mb-6">
@@ -33,7 +36,7 @@
       </thead>
       <tbody class="divide-y divide-gray-100">
         <% rows.each do |row| %>
-          <tr class="hover:bg-gray-50 align-top">
+          <tr class="align-top <%= liveness ? "border-b-0" : "hover:bg-gray-50" %>">
             <td class="px-2 sm:px-3 py-2 min-w-0">
               <div class="text-gray-900 font-medium wrap-anywhere line-clamp-2"><%= row.item.title %></div>
               <% if row.issue_url.present? %>
@@ -62,7 +65,7 @@
                   <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-semibold wrap-anywhere">
                     <%= row.item.liveness_state.tr("_", " ") %>
                   </span>
-                  <div class="text-[11px] text-gray-500 whitespace-nowrap">
+                  <div class="text-[11px] text-gray-500 sm:whitespace-nowrap">
                     <%= time_ago_in_words(row.item.liveness_checked_at) %> ago
                   </div>
                 <% else %>
@@ -74,12 +77,23 @@
                     by <%= row.item.held_by %>: <%= row.item.hold_reason %>
                   </div>
                 <% end %>
-                <% if hold_form && row.item.held_at.nil? && row.item.liveness_state.present? && row.item.liveness_state != WorkBacklogItem::LIVENESS_UNKNOWN %>
-                  <%= render "hold", row: row, query_params: local_assigns.fetch(:query_params, {}) %>
-                <% end %>
               </td>
             <% end %>
           </tr>
+          <%# The controls get a line of their own: inside the last column they
+              are wider than a phone leaves it, and the buttons end off screen. %>
+          <% if liveness %>
+            <tr>
+              <td colspan="5" class="px-2 sm:px-3 pb-2">
+                <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
+                  <% if hold_form && row.item.held_at.nil? && row.item.liveness_state.present? && row.item.liveness_state != WorkBacklogItem::LIVENESS_UNKNOWN %>
+                    <%= render "hold", row: row, query_params: local_assigns.fetch(:query_params, {}) %>
+                  <% end %>
+                  <%= render "remove", row: row, query_params: local_assigns.fetch(:query_params, {}) %>
+                </div>
+              </td>
+            </tr>
+          <% end %>
         <% end %>
         <% if rows.empty? %>
           <tr><td colspan="<%= liveness ? 5 : 4 %>" class="px-3 py-6 text-center text-sm text-gray-500"><%= empty_message %></td></tr>

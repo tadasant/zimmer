@@ -316,13 +316,24 @@ module WorkBacklog
       # marker, and the merged PR, and the old row is recorded superseded. True
       # when a fresh row now carries the key. An append the ranking refuses (a
       # full band) leaves the row stranded, which pages: honest, and not silent.
+      #
+      # Not for a row a person removed while this pass was probing GitHub: they
+      # took the work off the backlog, and a fresh row would put it back. Checked
+      # under the lock the removal takes.
       def continue_slice(item, state, probe, now, logger)
         return false unless item.multi_slice? && state == WorkBacklogItem::LIVENESS_PR_MERGED_ISSUE_OPEN
 
         slice = merged_since_left(item, probe)
         return false unless slice
 
-        result = Append.call(next_slice_attributes(item, slice), added_via: WorkBacklogItem::SWEEP)
+        result = Ranking.with_lock do
+          next if WorkBacklogItem.removed.where.not(removal_reason: WorkBacklogItem::PROVISIONAL_REMOVAL_REASONS)
+                                 .exists?(id: item.id)
+
+          Append.call(next_slice_attributes(item, slice), added_via: WorkBacklogItem::SWEEP)
+        end
+        return false unless result
+
         record(item, WorkBacklogItem::LIVENESS_SUPERSEDED, now, logger)
         logger.info("[WorkBacklog::LivenessSweep] #{item.key}: slice #{slice.url || "##{slice.number}"} merged; " \
                     "#{result.created? ? "queued the next slice as item #{result.item.id}" : "the next slice was already queued"}")

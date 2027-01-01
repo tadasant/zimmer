@@ -7567,6 +7567,11 @@ issueless item needs a human behind it is one string away for any REST caller. T
 agent-login primitive the gate ledger's feedback boundary is waiting on ([#371](https://github.com/tadasant/zimmer/issues/371),
 [#220](https://github.com/tadasant/zimmer/issues/220)) is what would make either claim verifiable.
 
+The Issues page authenticates nobody either. **Remove** there takes a stranded or held row off the
+backlog for good, which ends its share of the stranded-rows page, and records the removal as `human`
+whoever sent the request. And if the session of a removed row is unarchived later, nothing puts the
+row back, so that session is not counted in `in_flight`.
+
 ### Work stranded with no backlog row at all is invisible to the liveness re-check
 
 [`WorkBacklog::LivenessSweep`](/operate/work-backlog/#when-a-row-leaves-the-queue-and-goes-nowhere)
