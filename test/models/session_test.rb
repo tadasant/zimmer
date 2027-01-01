@@ -3668,6 +3668,16 @@ class SessionTest < ActiveSupport::TestCase
     assert_no_match(/\ASafeguards flagged\z/, summary)
   end
 
+  test "failure_summary says to change the model for unknown_model" do
+    session = Session.create!(
+      git_root: "https://github.com/test/repo.git", prompt: "Test", status: :failed,
+      metadata: { "failure_reason" => "unknown_model" }
+    )
+
+    assert_match(/does not know this session's model/, session.failure_summary)
+    assert_match(/change the model/, session.failure_summary)
+  end
+
   test "failure_summary says a larger window did not help for compaction_thrashing" do
     session = Session.create!(
       git_root: "https://github.com/test/repo.git", prompt: "Test", status: :failed,

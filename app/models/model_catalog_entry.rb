@@ -140,7 +140,7 @@ class ModelCatalogEntry < ApplicationRecord
     return unless runtime == "pi" && model_id.present?
     return if model_id.match?(%r{\A[^/]+/.+\z})
 
-    errors.add(:model_id, "must be provider-qualified, like openrouter/<vendor>/<model>")
+    errors.add(:model_id, "must be provider-qualified, like openrouter/<vendor>/<model> or inference-gateway/<model>")
   end
 
   # AppSetting re-validates its default model on every save, so removing the model

@@ -23,10 +23,16 @@ require "json"
 # accepts or refuses it on the session's first turn.
 #
 # An id missing from a list is not proof it will fail. Codex passes an unknown
-# slug to the API, and Pi warns and uses it as a custom model id, so the provider
-# decides at the first turn. The check reports that as `listed: false` with a note
-# saying so. ModelCatalogEntry.add refuses such an id unless the caller says to add
-# it anyway.
+# slug to the API, and Pi warns and uses it as a custom model id when it knows the
+# provider, so the provider decides at the first turn. The check reports that as
+# `listed: false` with a note saying so. ModelCatalogEntry.add refuses such an id
+# unless the caller says to add it anyway.
+#
+# A provider Pi does not know is different: Pi exits before the first turn with
+# `Model "..." not found` (PiRetryStrategy::UNKNOWN_MODEL_PATTERN). It is also
+# `listed: false`, with a note naming the prefixes to use instead. `--list-models`
+# prints nothing both for that provider and for a known one whose credentials the
+# placeholder does not satisfy, so `pi auth check --provider` tells them apart.
 #
 # Never raises. A CLI that is missing, times out or prints something unparseable
 # gives `listed: nil` and a note naming what went wrong, and the model can still
@@ -36,11 +42,13 @@ class ModelCatalogCliCheck
 
   class CommandFailed < StandardError; end
 
-  # Bounds for the two calls, which run inside a web request: together they stay
-  # well under kamal-proxy's 30s response timeout. Both answer in under a second
-  # on the pinned CLIs.
+  # Bounds for the calls, which run inside a web request: together they stay under
+  # kamal-proxy's 30s response timeout. Each answers in about a second on the
+  # pinned CLIs. PROVIDER_TIMEOUT applies up to twice, for a Pi id whose provider
+  # lists no models.
   VERSION_TIMEOUT = 5
   TIMEOUT = 10
+  PROVIDER_TIMEOUT = 4
 
   # Pi's variable per provider, where it is not `<PROVIDER>_API_KEY`. From the
   # provider table in the pinned Pi's docs/providers.md.
@@ -117,6 +125,8 @@ class ModelCatalogCliCheck
       provider_ids = ids.select { |id| id.start_with?("#{provider}/") }
 
       if provider_ids.empty?
+        return unknown_provider_result(model_id, provider, version) if pi_provider_unknown?(provider)
+
         return Result.new(
           listed: nil,
           cli_version: version,
@@ -136,6 +146,32 @@ class ModelCatalogCliCheck
       end
     rescue CommandFailed => e
       unreadable("pi", version, e.message)
+    end
+
+    def unknown_provider_result(model_id, provider, version)
+      Result.new(
+        listed: false,
+        cli_version: version,
+        note: "#{named("pi", version)} has no provider named #{provider}, so a session on this id would most likely " \
+              "stop before its first turn. Put the provider first: #{PiInferenceGateway.qualify(model_id)} for your " \
+              "inference gateway, or openrouter/#{model_id} for OpenRouter."
+      )
+    end
+
+    # True only when Pi says so. Any other answer, and a check that fails, leaves
+    # the id unchecked. Pi matches the provider in a model id without regard to
+    # case, but this command does not, so the lower-case name is asked about too.
+    def pi_provider_unknown?(provider)
+      [ provider, provider.downcase ].uniq.all? do |name|
+        stdout, _stderr, _status = BoundedSubprocess.run(
+          [ "pi", "auth", "check", "--provider", name, "--no-refresh", "--json" ],
+          timeout: PROVIDER_TIMEOUT, env: pi_env(name)
+        )
+        answer = JSON.parse(stdout.to_s.scrub)
+        answer.is_a?(Hash) && answer["reason"] == "provider_not_found"
+      end
+    rescue JSON::ParserError, BoundedSubprocess::TimeoutError, SystemCallError
+      false
     end
 
     # The gateway's ids are its own, and Zimmer declares whichever one the session

@@ -7639,14 +7639,16 @@ cannot do is prove the installed CLI will run it:
 - **An unlisted Codex or Pi id is a warning, not an answer.** The check reads the model list bundled
   with the pinned CLI, offline. A model released after that CLI is missing from the list and may
   still work, because both CLIs pass an unknown id to the provider. So the check can only refuse it
-  until the caller says to add it anyway, and then the first turn decides.
+  until the caller says to add it anyway, and then the first turn decides. A Pi id whose provider Pi
+  does not know is refused the same way, and if it is added anyway the session fails naming the model.
 - **The stored answer ages.** `cli_listed` and `cli_version` record the check when the model was
   added. A deploy that bumps the CLI does not re-run it, so the badge keeps naming the old version
   until the model is removed and added again.
 - **A Pi id for a provider Zimmer has no key variable for is unchecked.** Pi only lists a provider
   whose key resolves, and the placeholder key is named from Pi's provider table
   (`ModelCatalogCliCheck::PI_KEY_VARIABLES`, else `<PROVIDER>_API_KEY`). Cloudflare's two providers
-  also need an account id to list anything, so their ids are always unchecked.
+  also need an account id to list anything, so their ids are always unchecked. The check does tell
+  these apart from a provider Pi has never heard of, which it refuses.
 
 Adding a runtime, changing a built-in model, a runtime's fallback default, or the quota probe's
 `messages_api_id` is a change to `ModelCatalog::MODELS` and a deploy.

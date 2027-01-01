@@ -458,6 +458,12 @@ class ProcessLifecycleManager
         return ExitDecision.new(action: :aborted)
       end
 
+      # The runtime does not know the session's model, so it never started. Ahead of
+      # every retry: an older turn's error may still sit in the transcript.
+      if (model = unknown_model)
+        return handle_unknown_model(model)
+      end
+
       # Failed-resume recovery for runtimes that signal a missing/expired resume
       # target with a NON-zero exit. Codex's `exec resume <thread-id>` exits 1 with
       # a "no rollout found ... -32600" stderr when the rollout is gone. The Claude
@@ -722,6 +728,12 @@ class ProcessLifecycleManager
     # continue with the user's task instead of waiting for manual input
     if session.metadata&.dig("pending_compact_continuation")
       return handle_compact_continuation(working_dir)
+    end
+
+    # The runtime does not know the session's model, so it wrote nothing and a
+    # restart would do the same.
+    if (model = unknown_model)
+      return handle_unknown_model(model)
     end
 
     # Check for context length errors - route to compact/retry system
@@ -1579,6 +1591,14 @@ class ProcessLifecycleManager
     false
   end
 
+  # The model id the runtime refused to start on, or nil. Only Pi's strategy
+  # answers this.
+  def unknown_model
+    return nil unless retry_strategy.respond_to?(:unknown_model)
+
+    retry_strategy.unknown_model(stderr_log_path: @stderr_log_path)
+  end
+
   # An initial spawn asserts `--session-id <id>`, which the runtime accepts only
   # for an id no transcript file holds. If one already holds it and that file
   # carries no conversation, the id is unusable by BOTH flags — "already in use"
@@ -1940,6 +1960,37 @@ class ProcessLifecycleManager
 
     @mutex.synchronize { @state = :idle }
     ExitDecision.new(action: :failed, error_message: guidance + TranscriptRedactor.redact(terminal.text).truncate(300))
+  end
+
+  # The prefix every unknown-model failure's exit_status starts with.
+  # AgentSessionJob buckets on it (`unknown_model`).
+  UNKNOWN_MODEL_PREFIX = "Pi does not know the model"
+
+  # A session whose model Pi cannot resolve (PiRetryStrategy::UNKNOWN_MODEL_PATTERN).
+  # Fails it at once, naming the model and the fix, with no retry and no page: the
+  # wording is known, every respawn would stop the same way, and the model is the
+  # human's to change.
+  #
+  # ModelCatalogEntry.add refuses such an id, so what reaches here is an id added
+  # with `allow_unlisted`, or a row saved without that check.
+  #
+  # Production session 36927 (issue #1990).
+  def handle_unknown_model(model)
+    fix =
+      if PiInferenceGateway.model?(model)
+        "Zimmer's inference gateway provider did not load, so check the log above for why."
+      else
+        "Change this session's model, then send your message again. A model id starts with a provider Pi knows: " \
+          "use #{PiInferenceGateway.qualify(model)} if this model is on your inference gateway."
+      end
+    message = TranscriptRedactor.redact("#{UNKNOWN_MODEL_PREFIX} #{model}, so the turn did not run. #{fix}")
+    add_log(message, level: "error")
+    surface_stderr_to_session_log
+    @log_buffer&.flush
+    @logger.warn("Pi does not know the session's model", model: model)
+
+    @mutex.synchronize { @state = :idle }
+    ExitDecision.new(action: :failed, error_message: message)
   end
 
   # The prefix every unrecovered compaction-thrashing failure's exit_status starts

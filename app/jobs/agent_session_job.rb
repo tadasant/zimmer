@@ -5211,6 +5211,10 @@ class AgentSessionJob < ApplicationJob
       # ProcessLifecycleManager#handle_invalid_tool_name_rejection: the API refused
       # a tool name the transcript replays, so a resume cannot clear it (#1603).
       "invalid_tool_name"
+    when /\A#{Regexp.escape(ProcessLifecycleManager::UNKNOWN_MODEL_PREFIX)}/i
+      # ProcessLifecycleManager#handle_unknown_model: Pi stopped before the turn
+      # because it cannot resolve the session's model (#1990).
+      "unknown_model"
     when /\A#{Regexp.escape(ProcessLifecycleManager::COMPACTION_THRASHING_PREFIX)}/i
       # ProcessLifecycleManager#handle_compaction_thrashing: raising the context
       # window did not stop the context refilling, or there was no room to raise it.

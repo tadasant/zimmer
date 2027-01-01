@@ -234,6 +234,27 @@ class PiRetryStrategyTest < ActiveSupport::TestCase
     assert @strategy.classifies_exits?
   end
 
+  # Verbatim stderr from pi 0.84.4, `pi -p --mode json --session-id <id> --model gh/x`.
+  test "unknown_model names the model Pi refused to start on" do
+    assert_equal "gh/claude-opus-5-high:high", unknown_model(<<~STDERR)
+      Warning: No project session found with id '11111111-1111-4111-8111-111111111111'; creating a new session with that id.
+      Error: Model "gh/claude-opus-5-high:high" not found. Use --list-models to see available models.
+    STDERR
+  end
+
+  test "unknown_model matches nothing but Pi's refusal" do
+    [
+      "",
+      "Warning: Model \"madeup\" not found for provider \"anthropic\". Using custom model id.\nNo API key found for anthropic.",
+      "Error: Model \"gh/x\" not found.",
+      "Error: Model \"llama\" is ambiguous across providers: a/llama, b/llama. Use --provider or provider/model.",
+      "Error: extension said: Model \"gh/x\" not found. Use --list-models to see available models.",
+      "Error: something new"
+    ].each { |stderr| assert_nil unknown_model(stderr), stderr }
+    assert_nil @strategy.unknown_model(stderr_log_path: nil)
+    assert_nil @strategy.unknown_model(stderr_log_path: "/missing.log")
+  end
+
   # The five predicates ProcessLifecycleManager depends on. Implementing fewer
   # surfaces as a production NoMethodError on an already-failing session.
   test "implements every predicate the retry contract requires" do
@@ -254,6 +275,11 @@ class PiRetryStrategyTest < ActiveSupport::TestCase
   end
 
   private
+
+  def unknown_model(stderr)
+    @file_system.write("/tmp/pi_stderr.log", stderr)
+    @strategy.unknown_model(stderr_log_path: "/tmp/pi_stderr.log")
+  end
 
   # Write the transcript where PiTranscriptSource locates it: the per-clone
   # session directory, under the `<timestamp>_<session id>.jsonl` name Pi uses.

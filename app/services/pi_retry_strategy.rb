@@ -89,8 +89,22 @@
 # naming the provider's own words WITHOUT paging: they are known failures with a
 # deliberate disposition, not unknown ones.
 #
-# None of this reads stderr. Pi writes nothing there for a provider failure.
+# None of the above reads stderr. Pi writes nothing there for a provider failure.
+#
+# == A model id Pi cannot resolve ==
+#
+# The one question answered from stderr. Given a model whose provider it does not
+# know, Pi 0.84.4 exits 1 before it opens the session, with an empty stdout, no
+# transcript, and this line on stderr:
+#
+#   Error: Model "gh/some-model" not found. Use --list-models to see available models.
+#
+# A known provider with an unlisted model is a different line, `Warning: Model "x"
+# not found for provider "y". Using custom model id.`, and the turn goes on. So
+# #unknown_model matches the whole line and nothing looser.
 class PiRetryStrategy
+  UNKNOWN_MODEL_PATTERN = /^Error: Model "([^"\n]+)" not found\. Use --list-models to see available models\.\s*$/
+
   # The PiTurnError kinds ApiErrorRetryService owns.
   API_ERROR_KINDS = %i[retryable quota].freeze
 
@@ -198,6 +212,18 @@ class PiRetryStrategy
     )
   rescue => e
     @logger.error("Error checking the Pi transcript for a terminal turn error", error: e.message)
+    nil
+  end
+
+  # The model id Pi refused to start on, or nil. See the class docstring.
+  #
+  # @return [String, nil]
+  def unknown_model(stderr_log_path:)
+    return nil unless stderr_log_path && @file_system.exists?(stderr_log_path)
+
+    @file_system.read(stderr_log_path).to_s.scrub[UNKNOWN_MODEL_PATTERN, 1]
+  rescue => e
+    @logger.error("Error reading Pi's stderr for an unknown model", error: e.message)
     nil
   end
 

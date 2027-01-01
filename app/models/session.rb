@@ -2418,6 +2418,11 @@ class Session < ApplicationRecord
       # not work.
       "The API rejected a tool name this conversation replays, so the turn did not run. Resuming " \
         "sends the same name again — fork it, or start a new session"
+    when "unknown_model"
+      # ProcessLifecycleManager#handle_unknown_model. exit_status names the model
+      # and the id to use instead.
+      "Pi does not know this session's model, so the turn did not run — change the model, then send " \
+        "your message again"
     when "compaction_thrashing"
       # ProcessLifecycleManager#handle_compaction_thrashing. exit_status says which
       # limit it hit.
