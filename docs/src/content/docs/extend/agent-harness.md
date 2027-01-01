@@ -407,7 +407,7 @@ caching](/air/mcp-servers/#timeouts-and-caching).
 Codex both pool subscription accounts that Zimmer rotates; Pi resolves a provider
 credential per request from the session environment, so `PiAuthProvider` pools
 nothing and every one of its methods is a documented no-op. The credential Zimmer
-supplies is `OPENROUTER_API_KEY`: every Pi model in `ModelCatalog` is an
+supplies is `OPENROUTER_API_KEY`: every built-in Pi model in `ModelCatalog` is an
 `openrouter/*` id, so one key covers the whole list rather than one per vendor.
 `openrouter` is a first-class provider in the catalog bundled with the pinned Pi
 — no `models.json` custom-provider entry is needed — and the ids carry the vendor
@@ -421,6 +421,11 @@ reaches the process through `PiRuntimeAdapter#apply_provider_key`, which resolve
 it from the `${VAR}` chain into the spawn environment — see [How the key reaches
 a Pi session](/operate/secrets-parameter-store/#how-the-key-reaches-a-pi-session)
 for why that step is Pi's own rather than the session `.env` writer's.
+
+A model added as `inference-gateway/<id>` runs on the operator's own OpenAI-compatible
+service instead, with that service's key. Pi does not ship that provider, so Zimmer
+registers it with a Pi extension of its own. See [Your own inference
+gateway](/sessions/runtimes/#your-own-inference-gateway).
 
 Note when refreshing that list: `pi --list-models` only prints providers whose
 credential currently resolves, so run it with `OPENROUTER_API_KEY` set or the

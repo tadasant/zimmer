@@ -111,6 +111,10 @@ module TranscriptRedactor
   # knows, so exact-value matching is the only way to catch one.
   ZIMMER_API_KEY_VARIABLES = %w[ZIMMER_PROD_API_KEY ZIMMER_STAGING_API_KEY ZIMMER_LOCAL_API_KEY].freeze
 
+  # A key Zimmer hands a Pi process that no catalog entry names and no shape in
+  # PATTERNS covers, so only its exact value can catch it.
+  PROVIDER_KEY_VARIABLES = [ PiInferenceGateway::API_KEY_VARIABLE ].freeze
+
   # A session's agent process inherits most of the Rails process's environment
   # (CliSpawnEnv strips only a few names), so `env` or `printenv` in a session
   # prints its credential-named variables — SECRET_KEY_BASE, RAILS_MASTER_KEY,
@@ -1169,6 +1173,7 @@ module TranscriptRedactor
       collect_catalog_variables(values)
       collect_session_secret_bundle(values)
       collect_zimmer_api_keys(values)
+      collect_provider_keys(values)
       collect_sensitive_process_env(values)
       collect_stored_oauth_tokens(values)
       add_escaped_forms(values)
@@ -1202,6 +1207,12 @@ module TranscriptRedactor
       end
     rescue StandardError => e
       warn_degraded("Zimmer API keys", e)
+    end
+
+    def collect_provider_keys(values)
+      PROVIDER_KEY_VARIABLES.each { |name| remember_variable(values, name, resolve_variable(name)) }
+    rescue StandardError => e
+      warn_degraded("provider keys", e)
     end
 
     # The Rails process's own credential-named environment. See
