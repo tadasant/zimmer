@@ -93,6 +93,13 @@ class Mcp::Tools::ManageModelsTest < ActiveSupport::TestCase
     assert_match(/comes from the inference gateway's own list/, error.message)
   end
 
+  test "remove says when the gateway still offers the model" do
+    ModelCatalogEntry.create!(runtime: "pi", model_id: "inference-gateway/acme/model-1", added_via: "mcp")
+    store_gateway_list(gateway_model("acme/model-1"))
+
+    assert_match(/can still pick it/, @tool.call("action" => "remove", "runtime" => "pi", "model_id" => "inference-gateway/acme/model-1"))
+  end
+
   test "refresh_gateway says why the gateway could not be read" do
     PiInferenceGateway.stubs(:listed_models).raises(InferenceGatewayModelsClient::Error, "The gateway did not answer in time")
 

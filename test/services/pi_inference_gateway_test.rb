@@ -91,7 +91,7 @@ class PiInferenceGatewayTest < ActiveSupport::TestCase
   end
 
   test "unusable limits fail the spawn rather than falling back" do
-    [ "{", "[]", *[ 1, { contxt: 1 }, { context: "1M" }, { output: 0 }, { context: 1000, output: 2000 }, { images: "yes" } ]
+    [ "{", "[]", *[ 1, { contxt: 1 }, { context: "1M" }, { output: 0 }, { context: 1000, output: 2000 }, { output: 200_000 }, { images: "yes" } ]
       .map { |entry| { "acme/vendor/model-1" => entry }.to_json } ].each do |raw|
       error = assert_raises(PiRuntimeAdapter::PiCliError, raw) do
         spawn_with(SETTINGS.merge("INFERENCE_GATEWAY_MODEL_LIMITS" => raw), model: MODEL)

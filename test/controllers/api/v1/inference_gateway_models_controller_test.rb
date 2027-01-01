@@ -55,4 +55,20 @@ class Api::V1::InferenceGatewayModelsControllerTest < ActionDispatch::Integratio
     list = response.parsed_body["inference_gateway_models"]
     assert_equal [ "failed", "The gateway did not answer in time", [ MODEL ] ], [ list["status"], list["error"], list["models"].map { |m| m["id"] } ]
   end
+
+  test "app settings name the model new sessions get when the gateway drops the default" do
+    store_gateway_list(gateway_model("acme/model-1"))
+    AppSetting.editable.update!(default_runtime: "pi", default_model: MODEL)
+    assert_equal [ MODEL, false, MODEL ], session_default
+
+    store_gateway_list(gateway_model("acme/other"))
+    assert_equal [ MODEL, true, ModelCatalog.default_for("pi") ], session_default
+  end
+
+  private
+
+  def session_default
+    get "/api/v1/app_settings", headers: @headers
+    response.parsed_body.dig("app_settings", "session_defaults").values_at("model", "model_unavailable", "effective_model")
+  end
 end

@@ -14,6 +14,9 @@
 class InferenceGatewayModelList < ApplicationRecord
   ROW_ID = 1
   STATUSES = %w[ok failed not_configured].freeze
+  # Every page with a model picker carries the whole list, so a gateway that lists
+  # an unreasonable number cannot make those pages unusable.
+  MAX_MODELS = 2_000
 
   validates :id, inclusion: { in: [ ROW_ID ] }
   validates :status, inclusion: { in: STATUSES }
@@ -37,8 +40,13 @@ class InferenceGatewayModelList < ApplicationRecord
     # @return [InferenceGatewayModelList]
     def refresh!
       attributes = begin
-        offerable, skipped = PiInferenceGateway.listed_models.partition { |model| offerable?(model["id"]) }
-        { models: offerable, skipped_count: skipped.size, status: "ok", error: nil, fetched_at: Time.current }
+        listed = PiInferenceGateway.listed_models
+        offered = listed.select { |model| offerable?(model["id"]) }.first(MAX_MODELS)
+        # Far likelier a gateway in trouble than one that serves nothing, so it is
+        # not allowed to empty every picker.
+        raise InferenceGatewayModelsClient::Error, "The gateway listed no model Zimmer can use" if offered.empty?
+
+        { models: offered, skipped_count: listed.size - offered.size, status: "ok", error: nil, fetched_at: Time.current }
       rescue PiInferenceGateway::NotConfiguredError => e
         { models: [], skipped_count: 0, status: "not_configured", error: e.message, fetched_at: nil }
       rescue PiInferenceGateway::ConfigurationError, InferenceGatewayModelsClient::Error => e
@@ -66,9 +74,13 @@ class InferenceGatewayModelList < ApplicationRecord
 
     # What ModelCatalogEntry asks of an id typed by hand, for the same reasons: it
     # goes on Pi's command line, and the session model editors cut a longer one.
+    # An id that ends like a thinking level is out too: Pi would read `:high` as
+    # the level and ask the gateway for the rest.
     def offerable?(id)
       qualified = PiInferenceGateway.qualify(id)
-      qualified.length <= ModelCatalogEntry::MAX_MODEL_ID_LENGTH && qualified.match?(ModelCatalogEntry::MODEL_ID_FORMAT)
+      qualified.length <= ModelCatalogEntry::MAX_MODEL_ID_LENGTH &&
+        qualified.match?(ModelCatalogEntry::MODEL_ID_FORMAT) &&
+        !id.match?(ModelCatalogCliCheck::PI_THINKING_SUFFIX)
     end
   end
 
@@ -78,7 +90,7 @@ class InferenceGatewayModelList < ApplicationRecord
     case status
     when "ok"
       "Offering #{counted(models.size)}, read from the gateway #{at(fetched_at)}." \
-        "#{" Left out #{counted(skipped_count)} whose id Zimmer cannot use." if skipped_count.positive?}"
+        "#{" Left out #{counted(skipped_count)} #{skipped_reason}." if skipped_count.positive?}"
     when "failed"
       "The refresh #{at(attempted_at)} failed: #{error}. " +
         (loaded? ? "Still offering the #{counted(models.size)} read #{at(fetched_at)}." : "No list has been read yet.")
@@ -98,6 +110,17 @@ class InferenceGatewayModelList < ApplicationRecord
     models.find { |model| model["id"] == id }
   end
 
+  # Whether this exact id is offered. One with a `:<thinking>` suffix is not, even
+  # when its model is: see #offers?.
+  #
+  # @param model_id [String] a Pi model id
+  # @return [Boolean]
+  def lists?(model_id)
+    PiInferenceGateway.model?(model_id) && find_model(model_id.delete_prefix("#{PiInferenceGateway::PROVIDER}/")).present?
+  end
+
+  # Whether the gateway serves the model this id runs, `:<thinking>` suffix or not.
+  #
   # @param model_id [String] a Pi model id, e.g. "inference-gateway/vendor/model"
   # @return [Boolean]
   def offers?(model_id)
@@ -105,6 +128,12 @@ class InferenceGatewayModelList < ApplicationRecord
   end
 
   private
+
+  def skipped_reason
+    return "whose id Zimmer cannot use" if models.size < MAX_MODELS
+
+    "because Zimmer keeps the first #{MAX_MODELS} it can use"
+  end
 
   def counted(number) = "#{number} #{"model".pluralize(number)}"
 

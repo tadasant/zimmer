@@ -54,6 +54,15 @@ class ModelCatalogGatewayTest < ActiveSupport::TestCase
     assert_equal MODEL, AppSetting.editable.resolved_default_model_for("pi")
   end
 
+  test "an added default with a thinking suffix cannot be removed just because its model is listed" do
+    store_gateway_list(gateway_model("acme/model-1"))
+    entry = ModelCatalogEntry.add(runtime: "pi", model_id: "#{MODEL}:high", added_via: "web_ui")
+    assert entry.persisted?, entry.errors.full_messages.to_sentence
+    AppSetting.editable.update!(default_runtime: "pi", default_model: "#{MODEL}:high")
+
+    refute entry.destroy
+  end
+
   test "adding an id the gateway does not list is refused unless allowed" do
     store_gateway_list(gateway_model("acme/other"))
 

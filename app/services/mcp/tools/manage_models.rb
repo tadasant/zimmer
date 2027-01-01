@@ -21,7 +21,7 @@ module Mcp
         - **add**: Add a model (requires "runtime" and "model_id"; optional "label", "requires_oauth", "allow_unlisted"). Use the id exactly as the CLI takes it. Pi ids name their provider, like `openrouter/google/gemini-3.5-pro`. A model on the operator's own inference gateway needs no adding. Claude Code ids must be floating aliases, not versions, and no runtime takes a dated snapshot.
 
           Before saving, Zimmer asks the CLI in the image whether it knows the id: Codex and Pi each have a model list, and Claude Code has none, so a Claude Code id is saved unchecked. **An id the CLI does not list is refused** unless "allow_unlisted" is true. Adding a model installs nothing. Codex and Pi still pass an unlisted id to the provider, which accepts or refuses it on the session's first turn. The exception is a Pi id whose provider Pi does not know, like `gh/<id>`: Pi almost always refuses to start on it, and the error says what to use instead. So only set "allow_unlisted" for a model you know the provider serves, such as one released after the CLI in the image.
-        - **remove**: Remove an added model (requires "runtime" and "model_id"). New sessions can no longer pick it, and sessions already on it keep it. Refused while the Settings page's session default names it, unless the inference gateway still lists it.
+        - **remove**: Remove an added model (requires "runtime" and "model_id"). New sessions can no longer pick it, unless the inference gateway lists it too, and sessions already on it keep it. Refused while the Settings page's session default names it, unless the inference gateway still lists it.
         - **refresh_gateway**: Read the inference gateway's model list again now, rather than waiting for the run every 15 minutes. Says how many models it offers, or why the gateway could not be read.
       DESC
 
@@ -138,7 +138,9 @@ module Mcp
 
         raise ToolError, entry.destroy_refusal unless entry.destroy
 
-        "Removed `#{model_id}` from `#{runtime}`. New sessions can no longer pick it."
+        still_offered = runtime == "pi" && InferenceGatewayModelList.current.lists?(model_id)
+        "Removed `#{model_id}` from `#{runtime}`. " +
+          (still_offered ? "New sessions can still pick it, because the inference gateway lists it." : "New sessions can no longer pick it.")
       end
 
       def format_model(model, default:)

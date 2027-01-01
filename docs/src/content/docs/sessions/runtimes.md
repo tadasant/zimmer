@@ -169,9 +169,9 @@ An added model never becomes a runtime's fallback default and never supplies `me
 Both are read into constants at boot and stay in `MODELS`. To make an added model the default for
 new sessions, pick it under Session Defaults on the Settings page.
 
-Removing an added model stops new sessions picking it. A session already on it keeps it. Removal is
-refused while the Settings page's session default names the model, because `AppSetting`
-re-validates it on every save. If a later deploy makes an added id built-in,
+Removing an added model stops new sessions picking it, unless your inference gateway lists it too. A
+session already on it keeps it. Removal is refused while the Settings page's session default names the
+model, because `AppSetting` re-validates it on every save. If a later deploy makes an added id built-in,
 the built-in entry wins and Settings → Models lists the redundant row for removal.
 
 ### Choosing a harness and a model on the Quick Router
@@ -283,11 +283,12 @@ holds up a page or a session start.
   model returns.
 - **A failed refresh keeps the last list.** That covers a gateway that is unreachable, takes more than
   20 seconds in all, redirects, answers with an error or something that is not a model list, or
-  lists nothing. The reason is shown with the list.
+  lists nothing Zimmer can use. The reason is shown with the list.
 - **Removing either setting empties the list.** No session could start on those models.
 - **A model you added by hand stays.** When the gateway lists it too, it is shown once, as the added one.
 - **Everything listed is offered,** including models that are not for chat, such as embeddings. An id
-  Zimmer cannot pass to Pi, or longer than 100 characters with its prefix, is left out and counted.
+  Zimmer cannot pass to Pi, longer than 100 characters with its prefix, or ending like a Pi thinking
+  level (`:high`) is left out and counted. So is anything past the first 2,000 models.
 
 Settings → Models shows the list, when it was read and what went wrong if it could not be. So do
 `GET /api/v1/inference_gateway_models` ([REST](/extend/rest-api/#inference-gateway-models)) and

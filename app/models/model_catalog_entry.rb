@@ -164,7 +164,7 @@ class ModelCatalogEntry < ApplicationRecord
   # stays valid without it.
   def refuse_while_a_setting_uses_it
     return if shadowed_by_built_in?
-    return if runtime == "pi" && InferenceGatewayModelList.current.offers?(model_id)
+    return if runtime == "pi" && InferenceGatewayModelList.current.lists?(model_id)
 
     setting = AppSetting.current(context: "ModelCatalogEntry#destroy")
     default_runtime = setting.default_runtime.presence || RuntimeRegistry::DEFAULT_RUNTIME

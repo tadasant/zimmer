@@ -115,8 +115,9 @@ module PiInferenceGateway
 
       own = all[id]
       limits = listed_limits(id).merge(own) if own.is_a?(Hash)
-      # An entry that gives only one of the two keeps an output that fits in the context.
-      limits = fit(limits) if limits && !(own.key?("output") && own.key?("context"))
+      # Only an output the entry did not set is cut to the context. One it did set is
+      # the operator's, so an output that cannot fit is a mistake to report.
+      limits = fit(limits) if limits && !own.key?("output")
       return limits if limits && valid_limits?(limits)
 
       raise ConfigurationError, "#{MODEL_LIMITS_VARIABLE} has an unusable entry for #{id} " \

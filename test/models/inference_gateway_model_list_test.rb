@@ -62,11 +62,28 @@ class InferenceGatewayModelListTest < ActiveSupport::TestCase
   end
 
   test "an id Pi or the session editors could not take is left out and counted" do
-    list = refresh_with([ "acme/ok", "acme/has space", "x" * 90 ])
+    list = refresh_with([ "acme/ok", "acme/has space", "acme/ok:high", "x" * 90 ])
 
     assert_equal [ "inference-gateway/acme/ok" ], offered
-    assert_equal 2, list.skipped_count
-    assert_match(/Left out 2 models/, list.summary)
+    assert_equal 3, list.skipped_count
+    assert_match(/Left out 3 models whose id Zimmer cannot use/, list.summary)
+  end
+
+  test "a list with no usable model is a failure that keeps the last list" do
+    refresh_with(%w[acme/a])
+
+    [ [], [ "acme/has space" ] ].each do |ids|
+      list = refresh_with(ids)
+      assert_equal [ "failed", "The gateway listed no model Zimmer can use" ], [ list.status, list.error ]
+      assert_equal [ "inference-gateway/acme/a" ], offered
+    end
+  end
+
+  test "a list past the cap is cut, and the summary says so" do
+    list = refresh_with(Array.new(List::MAX_MODELS + 5) { |i| "acme/m#{i}" })
+
+    assert_equal [ List::MAX_MODELS, 5 ], [ list.models.size, list.skipped_count ]
+    assert_match(/Left out 5 models because Zimmer keeps the first 2000/, list.summary)
   end
 
   test "an unreadable table reads as an empty list" do

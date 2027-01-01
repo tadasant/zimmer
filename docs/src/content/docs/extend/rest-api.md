@@ -2089,9 +2089,11 @@ row but are the fleet's quota posture, read with `get_spot_policy`.
 | `GET /app_settings` | `{app_settings: {session_defaults, runtimes, experimental, mcp_apps, decision_models, push_notifications, prewarming}}` |
 | `PATCH /app_settings` | Change any subset; only the keys sent are touched. Answers as `GET` does, after the save |
 
-`session_defaults` is `{runtime, model, runtime_overridden, model_overridden, built_in: {runtime,
-model}}`: the effective pair, whether each half is an operator override, and the shipped pair an
-empty value falls back to. `runtimes` lists each runtime with `label`, `default_model` and its
+`session_defaults` is `{runtime, model, runtime_overridden, model_overridden, model_unavailable,
+effective_model, built_in: {runtime, model}}`: the configured pair, whether each half is an operator
+override, whether the runtime has stopped offering `model`, the model new sessions get (`model`, or the
+runtime's own default while `model_unavailable` is true), and the shipped pair an empty value falls
+back to. `runtimes` lists each runtime with `label`, `default_model` and its
 `models`. `experimental` is one `{key, title, description, enabled, default_enabled, extension}` per
 toggle, in the page's order. `mcp_apps` is `{enabled, allowed_servers, eligible_servers: [{name,
 title}]}`; the allowlist can only name an eligible server, and anything else sent is dropped rather
@@ -2152,8 +2154,8 @@ listed with the added ones under `runtime_models` in `GET /configs`. Settings â†
 An entry is `{id, runtime, model_id, label, requires_oauth, cli_listed, cli_version, cli_note,
 shadowed_by_built_in, added_via, created_at}`. `label` falls back to `model_id`. `cli_listed` is
 what the installed CLI said when the model was added: `true`, `false`, or `null` when the runtime
-has no model list (Claude Code) or the check could not run. For an `inference-gateway/` id, `cli_listed` and `cli_note` say whether the
-gateway's current list has it. `shadowed_by_built_in` is true once a
+has no model list (Claude Code) or the check could not run. For an
+`inference-gateway/` id, `cli_listed` and `cli_note` say whether the gateway's current list has it. `shadowed_by_built_in` is true once a
 deploy has made the id built-in, and then the row does nothing. `added_via` is `web_ui`, `api` or
 `mcp`.
 
@@ -2186,8 +2188,8 @@ last read them. All of them can be used for Pi without being added.
 Both answer 200 with `{inference_gateway_models: {status, error, attempted_at, fetched_at,
 skipped_count, models}}`. `status` is `ok`, `failed`, `not_configured`, or `null` before the first
 refresh. A failed refresh is still a 200: `error` says what went wrong, and `models` is the last list
-that was read, at `fetched_at`. `skipped_count` is how many listed models have an id Zimmer cannot
-use. A model is `{id, context_tokens, max_output_tokens, images}`. `id` is the one to
+that was read, at `fetched_at`. `skipped_count` is how many listed models were left out, for
+an id Zimmer cannot use or for being past the first 2,000. A model is `{id, context_tokens, max_output_tokens, images}`. `id` is the one to
 start a session with, `inference-gateway/` included, and the other three are `null` when the gateway
 does not say.
 
