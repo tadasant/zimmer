@@ -36,7 +36,7 @@
       </thead>
       <tbody class="divide-y divide-gray-100">
         <% rows.each do |row| %>
-          <tr class="hover:bg-gray-50 align-top <%= "border-b-0" if liveness %>">
+          <tr class="align-top <%= liveness ? "border-b-0" : "hover:bg-gray-50" %>">
             <td class="px-2 sm:px-3 py-2 min-w-0">
               <div class="text-gray-900 font-medium wrap-anywhere line-clamp-2"><%= row.item.title %></div>
               <% if row.issue_url.present? %>

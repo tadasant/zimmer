@@ -460,6 +460,10 @@ turn real partials into `no_pr` and drop the evidence a triager needs. The cost 
 can still void a hold whose verdict it changes: a row held at `no_pr` reads `pr_merged_issue_open`
 once a mentioning PR merges. See [limitations](/limitations/#a-hold-for-a-decision-is-voided-by-a-change-of-verdict-not-by-every-change).
 
+`WorkBacklog::Hold` refuses a row that is not stranded (queued, in flight, parked or resolved), a
+row the sweep has not read yet (no `liveness_state`, or `unknown`), a row a newer row has
+superseded, a row already held, and a row whose lapsed hold the sweep has not cleared yet.
+
 #### Removing a stranded or held row
 
 A person can take a stranded or held row off the backlog for good with **Remove**, in the row's own
@@ -471,17 +475,13 @@ never looks at it again: it re-checks a removed row only when the reason is `iss
 
 `WorkBacklog::Remove` reads the row again under the ranking lock and refuses one that is no longer
 stranded or held. That covers a row whose session is live again, one a newer row has taken over, and
-one the sweep has since resolved.
+one the sweep has since resolved, which includes a held row an open PR is moving on.
 
 There is no MCP tool for it, and the REST `remove` action stays queued-only. The fleet shares one API
 key, so either would let an agent silence the alert by removing the rows it is about. A row that
 nobody has removed or held keeps paging.
 
-#### What a hold refuses
-
-`WorkBacklog::Hold` refuses a row that is not stranded (queued, in flight, parked or resolved), a
-row the sweep has not read yet (no `liveness_state`, or `unknown`), a row a newer row has
-superseded, a row already held, and a row whose lapsed hold the sweep has not cleared yet.
+#### What a pass checks first, and what it logs
 
 Settled rows go last because the candidate population only grows: a row whose issue closed stays
 a candidate for good. In a plain least-recently-checked round-robin, most of each pass's 200 would

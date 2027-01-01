@@ -20,6 +20,9 @@ module WorkBacklog
   # session can come back to life, or triage can append a fresh row for the key.
   # Removing over live work takes it out of `in_flight` while its session runs on,
   # so the WIP ceiling undercounts and the fleet over-spawns.
+  #
+  # The session row is not locked: a session unarchived just after the removal
+  # leaves the same state as one unarchived a day later, which no lock prevents.
   class Remove
     class Refused < StandardError; end
 
@@ -47,6 +50,8 @@ module WorkBacklog
       raise Refused, refusal if refusal
 
       notice
+    rescue ActiveRecord::RecordInvalid => e
+      raise Refused, "That item could not be removed: #{e.record.errors.full_messages.to_sentence}."
     end
 
     class << self
@@ -59,6 +64,9 @@ module WorkBacklog
 
         refused = "#{item.key} is #{item.status}, so it cannot be removed"
         return "#{refused}: a newer row has taken it over." if item.superseded?
+        if item.hold_active?(now: now) && item.liveness_state == WorkBacklogItem::LIVENESS_PR_OPEN
+          return "#{refused}: an open PR is moving on it. Its hold stays in force until that PR lands or goes quiet."
+        end
         unless WorkBacklogItem.unresolved(now: now).exists?(id: item.id)
           return "#{refused}: it is not stranded or held for a decision."
         end

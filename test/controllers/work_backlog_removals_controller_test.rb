@@ -225,6 +225,29 @@ class WorkBacklogRemovalsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a held row an open PR is moving on is refused, and keeps its hold" do
+    row = stranded_row("zimmer#600")
+    row.hold_for_decision!(reason: "pick one", by: "human")
+    row.record_liveness!(WorkBacklogItem::LIVENESS_PR_OPEN)
+
+    post remove_work_backlog_item_path(row), params: { reason: "dropped" }
+
+    assert row.reload.started?
+    assert row.hold_active?
+    assert_match(/an open PR is moving on it/, flash[:alert])
+  end
+
+  test "a row that cannot be saved is a message, not an error page" do
+    row = stranded_row("zimmer#600")
+    row.update_columns(kind: "")
+
+    post remove_work_backlog_item_path(row), params: { reason: "dropped" }
+
+    assert_response :redirect
+    assert row.reload.started?
+    assert_match(/could not be removed: Kind/, flash[:alert])
+  end
+
   # The page showed it stranded; by the time the click takes the lock its session
   # is running again. Judging the page's reading would remove it over live work.
   test "a stranded row whose session comes back while the click is in flight is refused" do

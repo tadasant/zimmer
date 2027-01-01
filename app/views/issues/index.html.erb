@@ -42,9 +42,9 @@
       <code class="text-[11px]">priority</code> session immediately, <strong>Pin</strong> hand-places the item at a
       precedence an agent will never re-rank, <strong>Unpin</strong> releases that, and <strong>Remove</strong> takes
       the item off the queue with a reason and keeps the row as history. Stranded and held rows carry
-      <strong>Remove</strong> too, and it never changes the GitHub issue. All four are reachable only from this browser
-      surface — no API key and no MCP tool can pull these levers — but Zimmer's web UI authenticates nobody, so that
-      boundary means "came in through a browser", not "a person clicked it".
+      <strong>Remove</strong> too, and it never changes the GitHub issue. No MCP tool can do any of this, and
+      removing a stranded or held row works only from this page, not with an API key. But Zimmer's web UI
+      authenticates nobody, so that boundary means "came in through a browser", not "a person clicked it".
     </p>
 
     <% if @promoted_session %>

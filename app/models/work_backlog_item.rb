@@ -578,8 +578,8 @@ class WorkBacklogItem < ApplicationRecord
     update!(status: STARTED, started_session: session, started_by_session: by, started_at: now)
   end
 
-  # Take the item off the queue. `by` names who — "human" from the REST action,
-  # the pulling session or "api"/"mcp" from a pull — and `reason` says why. A
+  # Take the item off the backlog. `by` names who — "human" from the Issues page
+  # and, by default, the REST action, the pulling session or "api"/"mcp" from a pull — and `reason` says why. A
   # human's reason is free text; an agent's is one of MECHANICAL_REMOVAL_REASONS,
   # which WorkBacklog::Pull enforces before it gets here. A hold goes with it: the
   # decision it was waiting on has been made.

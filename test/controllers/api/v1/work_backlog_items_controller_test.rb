@@ -315,6 +315,30 @@ class Api::V1::WorkBacklogItemsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "superseded by the rewrite", body.dig("work_backlog_item", "removal_reason")
     assert_equal 1, WorkBacklogItem.count
   end
+
+  # The fleet shares this key, and removing a stranded row silences its page.
+  test "remove refuses a stranded row and a held one" do
+    sessions(:archived).update!(archived_at: 3.days.ago)
+    stranded, held = %w[zimmer#81 zimmer#82].map do |key|
+      backlog_item(key: key).tap do |item|
+        item.mark_started!(session: sessions(:archived), by: nil, now: 4.days.ago)
+        item.record_liveness!(WorkBacklogItem::LIVENESS_NO_PR)
+      end
+    end
+    held.hold_for_decision!(reason: "pick one", by: "human")
+    assert_includes WorkBacklogItem.stranded, stranded
+    assert_includes WorkBacklogItem.awaiting_decision, held
+
+    [ stranded, held ].each do |item|
+      post remove_api_v1_work_backlog_item_path(item.id), params: { reason: "not wanted" }, headers: @headers, as: :json
+
+      assert_response :unprocessable_entity
+      assert item.reload.started?
+      assert_nil item.removal_reason
+    end
+    assert held.hold_active?
+  end
+
   test "hold records a decision owed on a stranded row, mirroring the MCP tool" do
     sessions(:archived).update!(archived_at: 3.days.ago)
     gate = sessions(:running)
