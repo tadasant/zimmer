@@ -1,16 +1,14 @@
 # frozen_string_literal: true
 
-# The lock discipline every discretionary write on /issues follows.
+# The lock discipline the pin and unpin writes on /issues follow. Remove follows
+# the same one in WorkBacklog::Remove, which also takes rows that left the queue.
 #
 # THE GUARD HAS TO BE INSIDE THE LOCK, and it is easy to get wrong: reading an
 # item, checking it is `queued`, and only then taking WorkBacklog::Ranking's
 # advisory lock leaves a window the groomer's pull fits straight through. The
 # pull holds the lock, starts the very item the reader clicked, and releases —
 # and the click, whose guard passed against a snapshot taken before any of that,
-# now writes over a row with a live session against it. A remove is the bad one:
-# the item goes to `removed` while its session keeps running, so it leaves
-# `in_flight`, the WIP ceiling undercounts, and the fleet over-spawns against a
-# number that is quietly wrong.
+# now writes over a row with a live session against it.
 #
 # So the check is a re-read under the lock, with a row lock — exactly what
 # WorkBacklog::Start does (`WorkBacklogItem.lock.find` then `queued?`) and what
@@ -32,8 +30,7 @@ module WorkBacklogQueuedWrite
   # removed or deleted between the page render and the click is reported instead,
   # and nothing is written.
   #
-  # `verb` is the past participle the refusal reads with: "pinned", "unpinned",
-  # "removed".
+  # `verb` is the past participle the refusal reads with: "pinned", "unpinned".
   def write_to_queued_item(verb)
     notice, alert = WorkBacklog::Ranking.with_lock do
       item = WorkBacklogItem.lock.find_by(id: params[:id].to_s)

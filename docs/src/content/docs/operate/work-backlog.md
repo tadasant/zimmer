@@ -90,7 +90,8 @@ once serialise instead of both computing "10 below the lowest peer" from the sam
 | Append a cleared issue | the issue work gate | `append_work_backlog_item`, `POST /api/v1/work_backlog_items` |
 | Pull the top N into spot sessions, removing dead ones for a mechanical reason | the groomer | `pull_work_backlog_items`, `POST /api/v1/work_backlog_items/pull` |
 | Pin or hand-place an item | a human | `PATCH …/:id/pin`, `PATCH …/:id/unpin`, or the row's Pin / Unpin controls on [`/issues`](/operate/issues-view/#the-four-human-only-operations) — **no MCP tool** |
-| Remove an item by judgement | a human | `POST …/:id/remove`, or the row's Remove control on `/issues` — **no MCP tool** |
+| Remove a queued item by judgement | a human | `POST …/:id/remove`, or the row's Remove control on `/issues` — **no MCP tool** |
+| Remove a stranded or held row by judgement | a human | the row's Remove control on `/issues` only — **no REST action, no MCP tool** |
 | Start an item now, as a `priority` session | a human | `POST …/:id/start_now`, or the row's Promote control on `/issues` — **no MCP tool** |
 
 The mechanical operations are agent-callable and the discretionary ones are not, and that split is
@@ -346,7 +347,8 @@ re-checked when the alert is computed, as long as there are fewer than `MAX_EXAM
 ### Held for a human decision
 
 Triage of a stranded row has three outcomes. Work left: put it back with `append_work_backlog_item`.
-Nothing left: a human closes the issue or removes the row. The third is **what remains is a person's
+Nothing left, or nothing anyone will do: a human closes the issue or
+[removes the row](#removing-a-stranded-or-held-row). The third is **what remains is a person's
 call** — pick one of three overlapping issues, seed a secret only a human holds, rule on a declined
 PR. Before [#1225](https://github.com/tadasant/zimmer/issues/1225) a triager had no way to write
 that down. Appending would re-queue work that must not be worked, and closing or removing is the
@@ -354,7 +356,7 @@ human's. So the row stayed stranded, aged into a new week band every seven days,
 triage chain that could only re-confirm it. `zimmer#79` did that three times.
 
 A **hold** records the third outcome on the row: `hold_work_backlog_item_for_decision` over MCP,
-`POST /api/v1/work_backlog_items/:id/hold`, or the **Hold** form under a row's verdict in the
+`POST /api/v1/work_backlog_items/:id/hold`, or the **Hold** form under a row in the
 Stranded section. All three go through `WorkBacklog::Hold`. A hold takes a required `reason` (the
 decision owed, who owes it, and where it is laid out) and stamps who recorded it and when. It is not
 a removal and does not change `status`. The row moves out of `stranded`, and out of the alert's
@@ -457,6 +459,25 @@ deliberate partial fixes are worded freely ("Addresses #419"). Counting only cer
 turn real partials into `no_pr` and drop the evidence a triager needs. The cost is that a mention
 can still void a hold whose verdict it changes: a row held at `no_pr` reads `pr_merged_issue_open`
 once a mentioning PR merges. See [limitations](/limitations/#a-hold-for-a-decision-is-voided-by-a-change-of-verdict-not-by-every-change).
+
+#### Removing a stranded or held row
+
+A person can take a stranded or held row off the backlog for good with **Remove**, in the row's own
+section of the Issues view. Use it when the issue should stay open but the backlog is done with it.
+It asks for a free-text reason, which stays on the row with who removed it and when, and it clears
+any hold. The GitHub issue is not changed. The row stops counting towards the alert, and the sweep
+never looks at it again: it re-checks a removed row only when the reason is `issue_has_open_pr` or
+`session_already_working`, so **Remove** refuses those two words on a row that has left the queue.
+
+`WorkBacklog::Remove` reads the row again under the ranking lock and refuses one that is no longer
+stranded or held. That covers a row whose session is live again, one a newer row has taken over, and
+one the sweep has since resolved.
+
+There is no MCP tool for it, and the REST `remove` action stays queued-only. The fleet shares one API
+key, so either would let an agent silence the alert by removing the rows it is about. A row that
+nobody has removed or held keeps paging.
+
+#### What a hold refuses
 
 `WorkBacklog::Hold` refuses a row that is not stranded (queued, in flight, parked or resolved), a
 row the sweep has not read yet (no `liveness_state`, or `unknown`), a row a newer row has

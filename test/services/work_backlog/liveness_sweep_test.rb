@@ -310,6 +310,37 @@ class WorkBacklog::LivenessSweepTest < ActiveSupport::TestCase
     assert fresh.session_prompt.start_with?(item.issue_url)
   end
 
+  # A person can remove a stranded row while a pass is out reading GitHub. The
+  # pass still holds the row it loaded, and must not put the work back.
+  test "a multi_slice row a person removes mid-pass is not re-queued" do
+    item = started_row(continuation: WorkBacklogItem::CONTINUATION_MULTI_SLICE)
+    probed = { 1 => probe(references: [ merged_pr(merged_at: 1.day.ago, number: 610) ]) }
+    stub = lambda do |**|
+      WorkBacklog::Remove.call(id: item.id, reason: "dropped", by: "human")
+      probed
+    end
+
+    Github::IssueLinkProbe.stub(:call, stub) { WorkBacklog::LivenessSweep.sweep! }
+
+    assert item.reload.removed?
+    assert_empty WorkBacklogItem.queued
+  end
+
+  # What a removal may and may not silence: the row it names, and no other.
+  test "a removed row leaves the page's count, and the rows nobody removed still page" do
+    removed = started_row(key: "zimmer#1", number: 1, started_at: 20.days.ago)
+    started_row(key: "zimmer#2", number: 2, started_at: OVER_A_WEEK.ago)
+    WorkBacklog::Remove.call(id: removed.id, reason: "dropped", by: "human")
+
+    with_alerts do |alerts|
+      sweep(probes: { 1 => probe(number: 1), 2 => probe(number: 2) })
+
+      assert_equal 1, alerts.pages.size
+      assert_includes alerts.pages.first.to_s, "zimmer#2"
+      assert_not_includes alerts.pages.first.to_s, "zimmer#1"
+    end
+  end
+
   test "the next slice's prompt does not grow a line per slice, and keeps a human's own prompt" do
     item = started_row(continuation: WorkBacklogItem::CONTINUATION_MULTI_SLICE,
                        payload: { "prompt" => "Start with the API half." })

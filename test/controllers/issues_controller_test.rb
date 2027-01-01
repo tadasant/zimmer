@@ -103,6 +103,13 @@ class IssuesControllerTest < ActionDispatch::IntegrationTest
     assert_match "Held until #{held.held_until.to_date.iso8601}", response.body
     assert_select "form[action=?]", hold_work_backlog_item_path(loose)
     assert_select "form[action=?]", hold_work_backlog_item_path(held), count: 0
+    # Both can be taken off the backlog, and each control names its own row.
+    [ held, loose ].each do |item|
+      assert_select "form[action^=?][method=post]", remove_work_backlog_item_path(item), count: 1 do
+        assert_select "[data-turbo-confirm^=?]", "Remove #{item.key} from the backlog?"
+        assert_select "input[name=reason][required]"
+      end
+    end
     assert_select "div", text: "Stranded" do |labels|
       assert_equal "1", labels.first.parent.at_css("div.tabular-nums").text.strip
     end

@@ -18,8 +18,9 @@
 #   queued  → the item is waiting. The only status the ranking looks at.
 #   started → a pull or a "start now" spawned a session for it; `started_session`
 #             is that session, `started_by_session` the session that pulled.
-#   removed → taken off the queue without being started: an issue that died before
-#             its turn, or a human's decision. `removal_reason` says which and
+#   removed → taken off the backlog: an issue that died before its turn, or a
+#             human's decision, which may also be about a row that was started and
+#             then stranded. `removal_reason` says which and
 #             `removed_by` says who. "Removed" still means gone from the queue.
 #
 # The file deleted a pulled item, so the history of what got started lived only
@@ -31,8 +32,9 @@
 # Appending, pulling, and the mechanical re-ranking those imply are agent work
 # and reachable over MCP (the `work_backlog` tool group). Pinning an item, hand-
 # placing it, and removing it by judgement are a human's, and have no MCP path
-# at all — they exist only on the session-authenticated REST controller, whose
-# form the Issues view will grow. The one removal an agent may make is the
+# at all — they exist only on the Issues view and the REST controller. Removing a
+# row that already left the queue, stranded or held, is the Issues view's alone
+# (WorkBacklog::Remove). The one removal an agent may make is the
 # mechanical one: an item whose issue is found dead at pull time, with the reason
 # drawn from MECHANICAL_REMOVAL_REASONS rather than typed.
 #
@@ -579,9 +581,10 @@ class WorkBacklogItem < ApplicationRecord
   # Take the item off the queue. `by` names who — "human" from the REST action,
   # the pulling session or "api"/"mcp" from a pull — and `reason` says why. A
   # human's reason is free text; an agent's is one of MECHANICAL_REMOVAL_REASONS,
-  # which WorkBacklog::Pull enforces before it gets here.
+  # which WorkBacklog::Pull enforces before it gets here. A hold goes with it: the
+  # decision it was waiting on has been made.
   def remove!(reason:, by:, now: Time.current)
-    update!(status: REMOVED, removal_reason: reason, removed_by: by, removed_at: now)
+    update!(status: REMOVED, removal_reason: reason, removed_by: by, removed_at: now, **CLEARED_HOLD)
   end
 
   # Write down what the liveness re-check concluded, without moving the item.

@@ -61,7 +61,7 @@ verdict is as old as the sweep's last pass over the row, so the section is check
 live GitHub read as the rest of the page: a row whose issue that read shows closed is not listed or
 counted. See [the limitation](/limitations/#stranded-reads-outside-the-issues-view-lag-by-up-to-a-sweep-pass).
 
-Each stranded row whose evidence the sweep has read carries a **Hold** form under its verdict: type
+Each stranded row whose evidence the sweep has read carries a **Hold** form under it: type
 the decision owed and the row moves to **Awaiting your decision**. That section lists stranded rows a
 person or an agent held because what remains is a human's call, with the reason and the date the
 hold lapses, soonest first. A held row does not page, and a push carries it to you every week until
@@ -70,6 +70,10 @@ anyone the hold lapses and it goes back to Stranded. The failed push has already
 lapse pages too if no page has covered the row yet. A row whose hold is voided because the sweep
 read new evidence on it goes back to Stranded and pages. See [Held for a human
 decision](/operate/work-backlog/#held-for-a-human-decision).
+
+Every row in both sections also carries **Remove**. Give a reason, and the row leaves the backlog for
+good while its GitHub issue stays as it is. See [Removing a stranded or held
+row](/operate/work-backlog/#removing-a-stranded-or-held-row).
 
 **In GitHub, not on the queue** is every open issue across the six repos with no live backlog row —
 held by the gate, unrated, or simply not picked up yet. This is the half that makes the page "what
@@ -131,7 +135,9 @@ the [band boundaries](/operate/work-backlog/#ranking). Unpinning re-ranks the it
 band. A pinned row shows **Unpin** and no precedence field; move a pinned item by unpinning it and
 pinning it again.
 
-**Remove** takes the item off the queue with a free-text reason. This is the *discretionary* removal —
+**Remove** takes the item off the queue with a free-text reason. It is the one control of the four
+that [stranded and held rows](/operate/work-backlog/#removing-a-stranded-or-held-row) carry too. This
+is the *discretionary* removal —
 `WorkBacklog::Pull` already removes items an agent can observe are dead, with a reason drawn from a
 fixed vocabulary, but only when the groomer reaches them, so an item near the bottom of the queue
 whose issue closed months ago can sit there indefinitely. The row is not deleted: it stays as
@@ -140,8 +146,8 @@ confirmation names the key it is about to remove and the flash names the key it 
 GitHub says the issue is closed, the reason field arrives pre-filled with `issue_closed`, the same
 word the pull would eventually have used.
 
-All three writes go through `WorkBacklog::Ranking`'s advisory lock and re-rank, exactly as the REST
-actions do; nothing here reimplements the ranking.
+All three writes go through `WorkBacklog::Ranking`'s advisory lock, and every write to a queued row
+re-ranks, exactly as the REST actions do; nothing here reimplements the ranking.
 
 The controls post to `WorkBacklogPromotionsController`, `WorkBacklogPinsController` and
 `WorkBacklogRemovalsController`, all `ApplicationController` descendants. That is the point:

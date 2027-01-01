@@ -135,8 +135,142 @@ class WorkBacklogRemovalsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to issues_path
   end
 
+  # --- rows that already left the queue (#1994) ------------------------------
+
+  test "a stranded row is removed with the reason, and stops being stranded for good" do
+    target = stranded_row("zimmer#600")
+    other = stranded_row("zimmer#601")
+    target.update!(stranded_paged_at: 1.day.ago)
+
+    post remove_work_backlog_item_path(target), params: { reason: "parked: the issue stays open, nobody is working it" }
+
+    assert_redirected_to issues_path
+    assert_equal [ target.id ], WorkBacklogItem.removed.pluck(:id)
+    target.reload
+    assert_equal "parked: the issue stays open, nobody is working it", target.removal_reason
+    assert_equal WorkBacklogRemovalsController::REMOVED_BY, target.removed_by
+    assert_equal sessions(:archived), target.started_session, "what the row started stays on the record"
+    assert_equal [ other.id ], WorkBacklogItem.stranded.pluck(:id)
+    assert_match(/Removed zimmer#600 from the backlog/, flash[:notice])
+
+    travel 60.days do
+      assert_equal [ other.id ], WorkBacklogItem.liveness_candidates.pluck(:id),
+                   "a free-text removal is not provisional, so nothing re-checks it"
+    end
+  end
+
+  test "a held row is removed along with its hold" do
+    held = stranded_row("zimmer#600")
+    held.hold_for_decision!(reason: "keep it or drop it", by: "human")
+
+    post remove_work_backlog_item_path(held), params: { reason: "decided: dropped" }
+
+    assert held.reload.removed?
+    assert_nil held.held_at
+    assert_not held.as_api_json[:awaiting_decision]
+    assert_empty WorkBacklogItem.awaiting_decision
+    assert_empty WorkBacklogItem.decision_owed
+    assert_empty WorkBacklogItem.stranded
+  end
+
+  test "a row the sweep has not read yet, and one whose hold lapsed, can be removed" do
+    unread = stranded_row("zimmer#600", state: nil)
+    lapsed = stranded_row("zimmer#601")
+    lapsed.hold_for_decision!(reason: "keep it or drop it", by: "human", now: 30.days.ago)
+
+    [ unread, lapsed ].each { |row| post remove_work_backlog_item_path(row), params: { reason: "dropped" } }
+
+    assert_equal [ unread.id, lapsed.id ].sort, WorkBacklogItem.removed.pluck(:id).sort
+  end
+
+  test "a row stranded by an expired provisional removal is removed for good" do
+    row = backlog_item(key: "zimmer#600")
+    row.remove!(reason: "issue_has_open_pr", by: "session:1", now: 4.days.ago)
+    assert_includes WorkBacklogItem.stranded, row
+
+    post remove_work_backlog_item_path(row), params: { reason: "dropped" }
+
+    assert_equal "dropped", row.reload.removal_reason
+    assert_empty WorkBacklogItem.liveness_candidates
+  end
+
+  test "a stranded row cannot be removed under a reason the sweep re-checks" do
+    row = stranded_row("zimmer#600")
+
+    WorkBacklogItem::PROVISIONAL_REMOVAL_REASONS.each do |reason|
+      post remove_work_backlog_item_path(row), params: { reason: " #{reason} " }
+
+      assert row.reload.started?
+      assert_match(/would strand again/, flash[:alert])
+    end
+  end
+
+  test "a stranded row needs a reason" do
+    row = stranded_row("zimmer#600")
+
+    post remove_work_backlog_item_path(row), params: { reason: " " }
+
+    assert row.reload.started?
+    assert_match(/needs a reason/, flash[:alert])
+  end
+
+  test "a row the sweep resolved is not stranded, so it is refused" do
+    WorkBacklogItem::RESOLVED_LIVENESS_STATES.each_with_index do |state, i|
+      row = stranded_row("zimmer##{600 + i}", state: state)
+
+      post remove_work_backlog_item_path(row), params: { reason: "dropped" }
+
+      assert row.reload.started?, "#{state} was removed"
+      assert_match(/not stranded or held/, flash[:alert])
+    end
+  end
+
+  # The page showed it stranded; by the time the click takes the lock its session
+  # is running again. Judging the page's reading would remove it over live work.
+  test "a stranded row whose session comes back while the click is in flight is refused" do
+    row = stranded_row("zimmer#600")
+
+    before_the_lock(-> { sessions(:archived).update!(status: :running, archived_at: nil) }) do
+      post remove_work_backlog_item_path(row), params: { reason: "dropped" }
+    end
+
+    assert row.reload.started?
+    assert_nil row.removal_reason
+    assert_includes WorkBacklogItem.in_flight, row
+    assert_match(/is started, so it cannot be removed/, flash[:alert])
+  end
+
+  test "a stranded row whose work was re-queued while the click is in flight is refused" do
+    row = stranded_row("zimmer#600")
+
+    before_the_lock(-> { backlog_item(key: "zimmer#600") }) do
+      post remove_work_backlog_item_path(row), params: { reason: "dropped" }
+    end
+
+    assert row.reload.started?
+    assert_equal [ "zimmer#600" ], queued_keys, "the fresh row is untouched"
+    assert_match(/a newer row has taken it over/, flash[:alert])
+  end
+
   test "the browser route carries no API key of its own" do
     assert_operator WorkBacklogRemovalsController, :<, ApplicationController
     assert_not WorkBacklogRemovalsController <= Api::BaseController
+  end
+
+  private
+
+  def stranded_row(key, state: WorkBacklogItem::LIVENESS_PR_MERGED_ISSUE_OPEN)
+    sessions(:archived).update!(archived_at: 3.days.ago)
+    item = backlog_item(key: key)
+    item.mark_started!(session: sessions(:archived), by: nil, now: 4.days.ago)
+    item.record_liveness!(state) if state
+    item
+  end
+
+  # Runs `change` once the click holds the lock and before it reads the row.
+  def before_the_lock(change)
+    real = WorkBacklog::Ranking.method(:with_lock)
+    stub = ->(&block) { real.call { change.call; block.call } }
+    WorkBacklog::Ranking.stub(:with_lock, stub) { yield }
   end
 end
