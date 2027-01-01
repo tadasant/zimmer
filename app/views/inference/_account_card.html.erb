@@ -70,6 +70,8 @@
       </div>
     </div>
 
+    <%= quota_refusal_line(account, snapshot) %>
+
     <% if account.codex? %>
       <!-- Codex authenticates statically (API key) or via OAuth; there is no
            usage-quota probe, so no utilization bars or refresh affordance. -->

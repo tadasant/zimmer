@@ -224,6 +224,11 @@ class ClaudeAccount < ApplicationRecord
   # needs_reauth recovery sweep restores with `update_columns`, so it cannot.
   before_save :clear_access_disabled_on_reactivation
 
+  # The same rule for a quota refusal: whatever puts the account back in rotation
+  # through a callback-running save — the sweep once the refusal is over, a login, an
+  # operator in /supervisor — ends it, so it cannot speak against a later window.
+  before_save :clear_quota_refusal_on_reactivation
+
   # How long a single account's needs_reauth event stays suppressed after one is
   # emitted. Not a nicety: plenty of machinery writes `active` back onto a
   # needs_reauth row with no human involved — the auto-heal sweep on /inference, a
@@ -559,7 +564,57 @@ class ClaudeAccount < ApplicationRecord
     return status unless quota_exceeded?
     return status if snapshot.nil?
 
-    snapshot.windows_clear? ? "active" : status
+    quota_recovered?(snapshot) ? "active" : status
+  end
+
+  # Whether a `quota_exceeded` account can go back in rotation: no refusal stands
+  # against it, and its reading says both windows are clear.
+  #
+  # The one rule for that. QuotaResetCheckerJob, ClaudeAccountActions.heal,
+  # AuthRecoveryCoordinator and #effective_status all ask it, because any one of them
+  # restoring on the reading alone undoes the refusal for all of them.
+  #
+  # With no reading at all, a refusal whose time is up is enough: that time was the
+  # only thing known against the account.
+  def quota_recovered?(snapshot = latest_snapshot)
+    return false if quota_refusal_standing?(snapshot)
+    return quota_refused_until.present? if snapshot.nil?
+
+    snapshot.windows_clear?
+  end
+
+  # Used share below which a reading ends a refusal early. Far under the cap, because a
+  # reading just under it is what a refused account shows. A window this empty was given
+  # back: Anthropic reset it, or the plan grew.
+  QUOTA_GIVEN_BACK_BELOW = 0.5
+
+  # Whether Claude's last refusal of a real request still speaks for this account.
+  # Outranks a reading that says "allowed". See QuotaRefusal.
+  def quota_refusal_standing?(snapshot = latest_snapshot)
+    return false if quota_refused_until.nil? || quota_refused_until <= Time.current
+
+    used =
+      case quota_refused_window
+      when QuotaRefusal::FIVE_HOUR
+        snapshot && ClaudeAccountQuotaSnapshot.effective_utilization(snapshot.utilization_5h, snapshot.reset_5h)
+      when QuotaRefusal::SEVEN_DAY
+        snapshot && ClaudeAccountQuotaSnapshot.effective_utilization(snapshot.utilization_7d, snapshot.reset_7d)
+      end
+    used.nil? || used >= QUOTA_GIVEN_BACK_BELOW
+  end
+
+  # Keep this account out of rotation until the window Claude refused on is over.
+  # Never brings an end that already stands forward: a second refusal on another window
+  # does not give the first one back.
+  #
+  # @param message [String, nil] Claude's refusal, as it was shown
+  # @param snapshot [ClaudeAccountQuotaSnapshot, nil] the latest reading
+  def record_quota_refusal!(message, snapshot: latest_snapshot)
+    hold = QuotaRefusal.hold(message, snapshot: snapshot)
+    return if hold.nil?
+    return if quota_refused_until && quota_refused_until >= hold.ends_at
+
+    update!(quota_refused_until: hold.ends_at, quota_refused_window: hold.window)
   end
 
   # Bench this account because the runtime refused it for a reason about the
@@ -1332,6 +1387,14 @@ class ClaudeAccount < ApplicationRecord
   # See the before_save that calls this.
   def clear_access_disabled_on_reactivation
     self.access_disabled_at = nil if will_save_change_to_status? && active?
+  end
+
+  # See the before_save that calls this.
+  def clear_quota_refusal_on_reactivation
+    return unless will_save_change_to_status? && active?
+
+    self.quota_refused_until = nil
+    self.quota_refused_window = nil
   end
 
   # See the before_save that calls this.

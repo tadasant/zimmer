@@ -92,7 +92,7 @@ class ClaudeAuthProviderTest < ActiveSupport::TestCase
     expected = { success: true, account: claude_accounts(:secondary) }
     AccountRotationService.any_instance
       .expects(:rotate!)
-      .with(reason: "quota_exceeded", triggered_by: "session:42", expected_current_email: nil)
+      .with(reason: "quota_exceeded", triggered_by: "session:42", expected_current_email: nil, refusal_message: nil)
       .returns(expected)
 
     assert_equal expected, @provider.rotate_for_quota!(triggered_by: "session:42")
@@ -106,7 +106,7 @@ class ClaudeAuthProviderTest < ActiveSupport::TestCase
     expected = { success: true, account: claude_accounts(:secondary) }
     AccountRotationService.any_instance
       .expects(:rotate!)
-      .with(reason: "auth_recovery", triggered_by: "session:42", expected_current_email: "stale@example.com")
+      .with(reason: "auth_recovery", triggered_by: "session:42", expected_current_email: "stale@example.com", refusal_message: nil)
       .returns(expected)
 
     assert_equal expected, @provider.rotate_for_quota!(
@@ -127,6 +127,18 @@ class ClaudeAuthProviderTest < ActiveSupport::TestCase
     account.stubs(:refresh_token!).returns(true)
 
     assert @provider.recover_needs_reauth(account)
+  end
+
+  test "recover_needs_reauth keeps an account Claude refused for quota out of rotation" do
+    account = claude_accounts(:secondary)
+    account.update!(status: :needs_reauth, quota_refused_until: 2.hours.from_now)
+    account.stubs(:can_refresh_token?).returns(true)
+    account.stubs(:refresh_token!).returns(true)
+
+    assert @provider.recover_needs_reauth(account)
+
+    assert account.reload.quota_exceeded?
+    assert account.quota_refused_until.future?
   end
 
   test "recover_needs_reauth leaves the account in needs_reauth when refresh fails" do

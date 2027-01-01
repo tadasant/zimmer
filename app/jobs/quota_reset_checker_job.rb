@@ -3,7 +3,8 @@
 # Periodic job that checks if quota-exceeded accounts can be restored to active.
 #
 # Probes each exceeded Claude Code account for a fresh reading and restores the
-# ones whose windows have cleared, per ClaudeAccountQuotaSnapshot#windows_clear?.
+# ones that have recovered, per ClaudeAccount#quota_recovered?: both windows clear in
+# the reading, and no refusal of a real request still standing (QuotaRefusal).
 # Exceeded Codex accounts are restored on the same predicate, read from the
 # reading Codex recorded when it refused them (#restore_codex_accounts). Runs
 # every 15 minutes in production.
@@ -38,7 +39,7 @@
 # whose windows have cleared must not PRESENT as exceeded on /inference even when
 # this job has not run — the deploy that froze every queue for ten hours (#426)
 # is what that looks like — so the badge derives its own answer from the same
-# ClaudeAccountQuotaSnapshot#windows_clear? this job restores on. See
+# ClaudeAccount#quota_recovered? this job restores on. See
 # ClaudeAccount#effective_status.
 class QuotaResetCheckerJob < ApplicationJob
   include SingletonSweep
@@ -49,16 +50,22 @@ class QuotaResetCheckerJob < ApplicationJob
     # Claude Code accounts are probed: Anthropic's quota API gives a fresh reading.
     ClaudeAccount.quota_exceeded.for_runtime(ClaudeAuthProvider::RUNTIME).find_each do |account|
       snapshot = fetch_fresh_snapshot(account, logger) || account.latest_snapshot
-      next unless snapshot
 
-      if snapshot.windows_clear?
+      if account.quota_recovered?(snapshot)
         account.update!(status: :active)
         logger.info("Restored account to active",
           email: account.email,
-          utilization_5h: snapshot.utilization_5h,
-          utilization_7d: snapshot.utilization_7d,
-          reset_5h: snapshot.reset_5h&.iso8601,
-          reset_7d: snapshot.reset_7d&.iso8601)
+          utilization_5h: snapshot&.utilization_5h,
+          utilization_7d: snapshot&.utilization_7d,
+          reset_5h: snapshot&.reset_5h&.iso8601,
+          reset_7d: snapshot&.reset_7d&.iso8601)
+      elsif account.quota_refusal_standing?(snapshot)
+        logger.info("Left account out of rotation: Claude refused it until its window resets",
+          email: account.email,
+          refused_until: account.quota_refused_until.iso8601,
+          window: account.quota_refused_window,
+          utilization_5h: snapshot&.utilization_5h,
+          utilization_7d: snapshot&.utilization_7d)
       end
     end
 

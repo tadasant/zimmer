@@ -390,7 +390,7 @@ class AuthRecoveryCoordinator
 
     if probe.success?
       snapshot = QuotaSnapshotService.save_snapshot(current, probe, trigger: "auth_recovery")
-      unless snapshot.windows_clear?
+      unless current.quota_recovered?(snapshot)
         # Preserve this definitive result before AccountRotationService performs
         # its own best-effort outgoing probe. If that second request is
         # unreachable, the already-saved five-hour-cap evidence must still make

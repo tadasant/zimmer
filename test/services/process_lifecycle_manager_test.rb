@@ -4228,7 +4228,7 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
     def refresh_proves_serviceable?(_account) = false
     def inject_for_session!(_session = nil, _working_directory = nil) = @inject
 
-    def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil)
+    def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil, refusal_message: nil)
       @rotation_reasons << reason
       return { success: false, reason: "no_available_accounts" } unless @rotate_to
 
@@ -4313,7 +4313,7 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
   # provider whose rotate_for_quota! reports a successful rotation to `account`.
   def stub_quota_rotation_returning(account)
     provider = Object.new
-    provider.define_singleton_method(:rotate_for_quota!) do |triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil|
+    provider.define_singleton_method(:rotate_for_quota!) do |triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil, refusal_message: nil|
       { success: true, account: account }
     end
     RuntimeAuthProvider.stubs(:for).returns(provider)
@@ -4468,6 +4468,18 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
                  "continuation is what carries a real session across a compaction"
   end
 
+  test "account rotation passes on what Claude said, as written by the retry service's own copy of the row" do
+    manager = create_manager
+    Session.find(@session.id).merge_metadata!("last_quota_limit_message" => "You've hit your weekly limit · resets 1pm (UTC)")
+    provider = mock
+    provider.expects(:rotate_for_quota!)
+      .with(has_entries(refusal_message: "You've hit your weekly limit · resets 1pm (UTC)"))
+      .returns({ success: false, reason: "no_available_accounts" })
+    RuntimeAuthProvider.stubs(:for).returns(provider)
+
+    manager.send(:rotate_and_continue, "/tmp/test")
+  end
+
   test "account rotation continuation still logs at error when the clone exists but the resume genuinely fails" do
     stub_quota_rotation_returning(fake_account("rotated@example.com"))
 
@@ -4494,7 +4506,7 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
 
   test "quota exhaustion with no rotation target parks the session" do
     provider = Object.new
-    provider.define_singleton_method(:rotate_for_quota!) do |triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil|
+    provider.define_singleton_method(:rotate_for_quota!) do |triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil, refusal_message: nil|
       { success: false, reason: "no_available_accounts" }
     end
     RuntimeAuthProvider.stubs(:for).returns(provider)

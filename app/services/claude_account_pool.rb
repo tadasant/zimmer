@@ -243,11 +243,14 @@ class ClaudeAccountPool
 
       # Either window being spent takes the account out of service, and both
       # have to have room again before it comes back — which is why this is one
-      # question about the account rather than two about its windows.
-      next unless five_spent || weekly_spent
+      # question about the account rather than two about its windows. So does a
+      # refusal that still stands, whatever room the reading shows.
+      refused = account.quota_exceeded? && account.quota_refusal_standing?(snapshot)
+      next unless five_spent || weekly_spent || refused
 
       blocked_count += 1
-      servable_at = capacity_at(snapshot, five_spent: five_spent, weekly_spent: weekly_spent)
+      servable_at = capacity_at(snapshot, five_spent: five_spent, weekly_spent: weekly_spent) if five_spent || weekly_spent
+      servable_at = [ servable_at, account.quota_refused_until ].compact.max if refused
       capacity_times << servable_at if servable_at
     end
 

@@ -196,8 +196,11 @@ class CodexAuthProvider < RuntimeAuthProvider
   # Serialized and collapsed on the Codex pool exactly as AccountRotationService#rotate!
   # is on the Claude pool — the single-use-refresh-token race that drains a pool
   # under a stampede is not Claude-specific.
+  #
+  # `refusal_message` goes unused: Codex records when a refused window resets, and
+  # ApiErrorRetryService keeps that as the account's reading.
   # @return [Hash] { success:, account: } or { success: false, reason: }
-  def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil)
+  def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil, refusal_message: nil)
     result = ClaudeAccount.with_pool_lock(RUNTIME) do
       [ rotate_under_lock(triggered_by, reason, expected_current_email) ]
     end

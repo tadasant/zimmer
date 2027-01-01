@@ -455,6 +455,117 @@ class QuotaResetCheckerJobTest < ActiveSupport::TestCase
   end
 
   # ===========================================================================
+  # A refusal outlasts a reading just under the cap
+  #
+  # Production, 2027-01-01: the only account with a week left read 99% and "allowed"
+  # on every sweep while refusing every real request. Each sweep restored it, woke a
+  # batch of parked sessions into the same refusal, and parked them again.
+  # ===========================================================================
+
+  # A pool of one, refused for the week through the real rotation path.
+  def refused_for_the_week!(reset:, message: "You've hit your weekly limit · resets #{reset.utc.strftime('%-l%P')} (UTC)")
+    ClaudeAccountQuotaSnapshot.delete_all
+    ClaudeAccount.for_runtime("claude_code").destroy_all
+    account = ClaudeAccount.create!(email: "refused@example.com", status: :active, is_current: true,
+      runtime: "claude_code", oauth_config: { "credentials_json" => { "claudeAiOauth" => {
+        "accessToken" => "tok", "refreshToken" => "ref", "expiresAt" => 1.day.from_now.to_i * 1000 } } })
+    probe_reads(weekly: 0.99, reset_7d: reset)
+    AccountRotationService.new.rotate!(reason: "quota_exceeded", expected_current_email: account.email,
+      refusal_message: message)
+    assert account.reload.quota_exceeded?
+    account
+  end
+
+  def probe_reads(weekly:, reset_7d:)
+    QuotaCheckService.stubs(:check_with_token).returns(QuotaCheckService::Result.new(
+      success: true, subscription_type: "claude_max", rate_limit_tier: "tier_4",
+      utilization_5h: 0.1, utilization_7d: weekly, status_5h: "allowed", status_7d: "allowed",
+      reset_5h: 1.hour.from_now, reset_7d: reset_7d))
+  end
+
+  test "a 99% reading before the reset neither restores the refused account nor wakes its parked sessions" do
+    travel_to Time.utc(2027, 1, 1, 10, 30) do
+      @account = refused_for_the_week!(reset: Time.utc(2027, 1, 1, 13))
+      @parked = create_parked_session
+      assert @account.latest_snapshot.windows_clear?, "the reading alone says the account is back"
+    end
+
+    [ "10:39", "11:54", "12:54" ].each do |clock|
+      travel_to Time.utc(2027, 1, 1, *clock.split(":").map(&:to_i)) do
+        QuotaResetCheckerJob.perform_now
+
+        assert @account.reload.quota_exceeded?, "restored at #{clock}, before its window reset"
+        assert AuthOutageParkService.parked?(@parked.reload), "woken at #{clock} into the same refusal"
+      end
+    end
+  end
+
+  test "the first sweep after the refused window resets restores the account and wakes its sessions" do
+    travel_to Time.utc(2027, 1, 1, 10, 30) do
+      @account = refused_for_the_week!(reset: Time.utc(2027, 1, 1, 13))
+      @parked = create_parked_session
+    end
+
+    travel_to Time.utc(2027, 1, 1, 13, 9) do
+      probe_reads(weekly: 0.02, reset_7d: Time.utc(2027, 1, 8, 13))
+      QuotaResetCheckerJob.perform_now
+
+      assert @account.reload.active?
+      assert_nil @account.quota_refused_until
+      assert_nil @account.quota_refused_window
+      assert_not AuthOutageParkService.parked?(@parked.reload)
+    end
+  end
+
+  test "a new account wakes parked sessions while the refused one stays out" do
+    travel_to Time.utc(2027, 1, 1, 10, 30) do
+      account = refused_for_the_week!(reset: Time.utc(2027, 1, 1, 13))
+      parked = create_parked_session
+      ClaudeAccount.create!(email: "new@example.com", status: :active, runtime: "claude_code",
+        oauth_config: { "credentials_json" => { "claudeAiOauth" => { "accessToken" => "new" } } })
+
+      QuotaResetCheckerJob.perform_now
+
+      assert account.reload.quota_exceeded?
+      assert_not AuthOutageParkService.parked?(parked.reload)
+    end
+  end
+
+  test "a refusal nobody can read does not strand the account" do
+    travel_to Time.utc(2027, 1, 1, 10, 30) do
+      @account = refused_for_the_week!(reset: nil, message: "You've hit your weekly limit")
+      QuotaResetCheckerJob.perform_now
+      assert @account.reload.quota_exceeded?
+    end
+
+    travel_to Time.utc(2027, 1, 1, 11, 39) do
+      QuotaResetCheckerJob.perform_now
+      assert @account.reload.active?
+    end
+  end
+
+  test "an expired refusal restores an account that has no reading at all" do
+    account = ClaudeAccount.create!(email: "noreading@example.com", status: :quota_exceeded,
+      quota_refused_until: 1.minute.ago)
+
+    QuotaResetCheckerJob.perform_now
+
+    assert account.reload.active?
+  end
+
+  test "a window given back before its reset ends the refusal" do
+    travel_to Time.utc(2027, 1, 1, 10, 30) do
+      account = refused_for_the_week!(reset: Time.utc(2027, 1, 1, 13))
+      assert_equal "7d", account.quota_refused_window
+      probe_reads(weekly: 0.1, reset_7d: Time.utc(2027, 1, 8, 10))
+
+      QuotaResetCheckerJob.perform_now
+
+      assert account.reload.active?
+    end
+  end
+
+  # ===========================================================================
   # The sweep's own `quota_available` edge, against the spot gate (#611)
   #
   # The 2026-08-22T18:12:59Z shape, end to end: sessions park on quota carrying a

@@ -1214,7 +1214,8 @@ API. A connection that names no session is recorded as that.
 - **A label that would undo it is checked first.** A session start moves off a current account whose
   status is not `active`. So an account marked `quota_exceeded` gets a fresh reading before the switch: if
   its quota has been reset it is restored and accepted, and otherwise it is refused, as is one marked
-  `needs_reauth`.
+  `needs_reauth`. An account [Claude refused a request on](/auth/harness/#a-refusal-outlasts-the-reading)
+  stays refused until that window resets, and both tools say when.
 - **It holds for 24 hours against [rebalancing](/auth/harness/#proactive-rebalancing), not against a
   quota wall.** If the account runs out, or is within 15 minutes of it, the pool moves on, and that ends the hold. Choosing the account
   that is already current adds no history and starts no hold.

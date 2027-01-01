@@ -1784,7 +1784,9 @@ column against the reading on file, as opening the page does.
 
 - `accounts` — each account as its card renders it: `email`, `priority`, `is_current`, `status`
   (the sticky column) and `effective_status` (the badge, which the latest reading can outrank),
-  `quota_hit_count`, `api_key_account`, `credentials` (`state` one of `none`, `unverified`,
+  `quota_hit_count`, `quota_refused_until` (until when [a refused
+  request](/auth/harness/#a-refusal-outlasts-the-reading) keeps the account out of rotation, `null` when
+  none stands), `api_key_account`, `credentials` (`state` one of `none`, `unverified`,
   `verified`, `rejected`; `stored`, `refused`, `rejected_at`, `rejection_reason`, `verified_at`),
   `quota` (`null` for Codex, which has no probe: `taken_at`, `trigger`, `subscription_type`,
   `rate_limit_tier`, `five_hour` and `seven_day` each `{utilization, effective_utilization, status,

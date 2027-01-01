@@ -323,7 +323,7 @@ backwards and a session's real history is thrown away; leave it unimplemented an
   `credential_key_for(server_name, server_config)`.
 - **`RuntimeAuthProvider`** — `accounts`, `current_account`, `select_account_for`, `refresh!`,
   `inject_for_session!`, `activate!`, `rotation_interval`, and
-  `rotate_for_quota!(triggered_by:, reason:)`. The last one is the pool's only move-off-this-account
+  `rotate_for_quota!(triggered_by:, reason:, refusal_message:)`. The last one is the pool's only move-off-this-account
   seam: both the quota path and `AuthRecoveryCoordinator` go through it, and `reason` is what
   distinguishes their `AccountRotationEvent` rows. A runtime that doesn't pool accounts inherits the
   base class's no-op, which parks its sessions instead of rotating them. `pools_accounts?` (default

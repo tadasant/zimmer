@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -359,6 +359,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_180000) do
     t.datetime "credential_rejected_at"
     t.string "credential_rejection_reason"
     t.datetime "access_disabled_at"
+    t.datetime "quota_refused_until"
+    t.string "quota_refused_window"
     t.index ["email", "runtime"], name: "index_claude_accounts_on_email_and_runtime", unique: true
     t.index ["is_current"], name: "index_claude_accounts_on_is_current"
     t.index ["runtime"], name: "index_claude_accounts_on_runtime"

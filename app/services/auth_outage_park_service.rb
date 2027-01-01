@@ -139,10 +139,10 @@ class AuthOutageParkService
   # Resuming all of them in one pass put the whole population back on a pool with
   # one account in it, which they re-drained in seconds and re-parked together.
   #
-  # A batch instead. The throttle closes its own loop: the next sweep is 15
-  # minutes away and re-reads the pool, so if the batch that went first drained
-  # it again, nobody else is woken. Held sessions lose nothing — each keeps its
-  # place at the front of the next sweep's queue.
+  # A batch instead. The throttle closes its own loop: the next pass is
+  # ParkedSessionWakeJob::WAIT away and re-reads the pool, so if the batch that went
+  # first drained it again, nobody else is woken. Held sessions lose nothing — each
+  # keeps its place at the front of the next pass's queue.
   MAX_WAKES_PER_SWEEP = 5
 
   # What the park log says when the stop was a turn that never reached the runtime,
@@ -430,6 +430,14 @@ class AuthOutageParkService
     false
   end
 
+  # Best effort, like .request_prompt_wake!: the scheduled sweep is the backstop.
+  def self.request_next_batch!(logger)
+    ParkedSessionWakeJob.set(wait: ParkedSessionWakeJob::WAIT).perform_later
+  rescue => e
+    logger.warn("Could not enqueue the next batch of parked sessions", error: e.message)
+  end
+  private_class_method :request_next_batch!
+
   # Which park a pool with no usable access token gets.
   #
   # QUOTA_EXHAUSTED when nothing can serve and something is merely over quota: the
@@ -698,6 +706,7 @@ class AuthOutageParkService
     if held.positive?
       logger.info("Held parked sessions past the per-sweep wake cap",
         resumed: resumed, held: held, cap: MAX_WAKES_PER_SWEEP)
+      request_next_batch!(logger)
     end
 
     if fleet_owned_eligible.positive?
@@ -1055,9 +1064,9 @@ class AuthOutageParkService
   # An ESTIMATE for the banner, and nothing else — no timer fires at it. Each
   # quota_exceeded account's latest snapshot carries reset_5h / reset_7d, and
   # QuotaResetCheckerJob considers an account clear only when BOTH windows are
-  # clear, so an account frees up at the LATER of its two future resets; the pool
-  # frees up at the EARLIEST such account time. An auth outage has no published
-  # clock, so it records nothing.
+  # clear and no refusal stands (ClaudeAccount#quota_refused_until), so an account
+  # frees up at the LATEST of those; the pool frees up at the EARLIEST such account
+  # time. An auth outage has no published clock, so it records nothing.
   def earliest_pool_reset
     accounts = ClaudeAccount.quota_exceeded.for_runtime(session.agent_runtime).to_a
     return nil if accounts.empty?
@@ -1067,6 +1076,9 @@ class AuthOutageParkService
 
     per_account = accounts.filter_map do |account|
       snapshot = snapshots[account.id]
+      refused_until = account.quota_refused_until if account.quota_refusal_standing?(snapshot)
+      # A clear reading, or none, leaves the refusal as the only thing to wait for.
+      next refused_until if refused_until && (snapshot.nil? || snapshot.windows_clear?)
       next unless snapshot
 
       # This account is not waiting for anything: its own reading says both
@@ -1077,7 +1089,7 @@ class AuthOutageParkService
       # promise a recovery the accounts that ARE blocked cannot deliver.
       next if snapshot.windows_clear?
 
-      future = [ snapshot.reset_5h, snapshot.reset_7d ].compact.select { |t| t > Time.current }.max
+      future = [ snapshot.reset_5h, snapshot.reset_7d, refused_until ].compact.select { |t| t > Time.current }.max
       next future if future
 
       # A spent window carrying no future reset stamp — a real reading, and one

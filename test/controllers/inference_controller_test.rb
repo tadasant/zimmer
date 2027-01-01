@@ -109,6 +109,22 @@ class InferenceControllerTest < ActionDispatch::IntegrationTest
     assert account.reload.quota_exceeded?, "an account that cannot serve must stay out of the pool"
   end
 
+  test "show neither heals nor relabels an account Claude refused, and says how long it is out" do
+    account = claude_accounts(:exceeded)
+    account.quota_snapshots.create!(trigger: "scheduled", status_5h: "allowed", status_7d: "allowed",
+      utilization_5h: 0.1, reset_5h: 1.hour.from_now, utilization_7d: 0.99, reset_7d: 3.hours.from_now)
+    account.update!(quota_refused_until: 3.hours.from_now, quota_refused_window: "7d")
+
+    get inference_path
+
+    assert_response :success
+    assert account.reload.quota_exceeded?
+    assert_select "p", text: /Claude refused a request here for quota\. Out of rotation until/, count: 1
+
+    json = InferenceReport.account_json(account, snapshot: account.latest_snapshot, is_current: false)
+    assert_equal [ "quota_exceeded", account.quota_refused_until.iso8601 ], json.values_at(:effective_status, :quota_refused_until)
+  end
+
   test "show never softens needs_reauth, which only a human clears" do
     account = claude_accounts(:exceeded)
     account.update!(status: :needs_reauth)

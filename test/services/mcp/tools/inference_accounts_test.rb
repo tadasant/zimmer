@@ -53,6 +53,13 @@ class Mcp::Tools::InferenceAccountsTest < ActiveSupport::TestCase
     assert_no_match(/test_access_token|test_refresh_token|codex_access_token|codex_refresh_token|sk-codex/, output)
   end
 
+  test "says until when an account Claude refused is out of rotation" do
+    account = claude_accounts(:exceeded)
+    account.update!(quota_refused_until: 3.hours.from_now)
+
+    assert_match(/exceeded@example\.com.*`quota_exceeded`; refused for quota, out of rotation until #{Regexp.escape(account.quota_refused_until.iso8601)}/, list)
+  end
+
   test "never shows an in-flight login's link or code" do
     @secondary.runtime_login_attempts.create!(runtime: "claude_code", status: "awaiting_code",
       verification_url: "https://login.example.com/device", verification_code: "ABCD-1234")
@@ -137,6 +144,17 @@ class Mcp::Tools::InferenceAccountsTest < ActiveSupport::TestCase
     error = assert_refused(claude_accounts(:exceeded))
 
     assert_match(/out of quota.*7-day 100% used/, error)
+  end
+
+  test "an account Claude refused is not restored by a reading just under the cap, and says when it is back" do
+    account = claude_accounts(:exceeded)
+    account.update!(quota_refused_until: 3.hours.from_now, quota_refused_window: "7d")
+    stub_reading(utilization_7d: 0.99)
+
+    error = assert_refused(account)
+
+    assert account.reload.quota_exceeded?
+    assert_match(/7-day 99% used.*keeps it out until #{Regexp.escape(account.quota_refused_until.iso8601)}/, error)
   end
 
   test "a re-read that fails is named in the refusal" do

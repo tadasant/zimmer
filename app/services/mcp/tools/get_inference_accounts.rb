@@ -21,7 +21,8 @@ module Mcp
         Read this before `switch_inference_account`, which takes the account id listed here.
 
         - **Status** is `active`, `quota_exceeded` or `needs_reauth` (a person has to log it in again on
-          the Inference page).
+          the Inference page). An account Claude refused a request on says until when it is out of rotation;
+          that outranks a reading that shows a little room.
         - **Quota** is the latest reading on file, with its time. This call does not take a new one, so an
           account whose quota was just reset can still show the old figures; `switch_inference_account`
           takes a fresh reading of an account marked `quota_exceeded` before it decides. Codex accounts
@@ -81,6 +82,7 @@ module Mcp
         parts = [ "- **#{account[:email]}** — account_id #{account[:id]}" ]
         parts << "**current**" if account[:is_current]
         parts << "status `#{account[:effective_status]}`"
+        parts << "refused for quota, out of rotation until #{account[:quota_refused_until]}" if account[:quota_refused_until]
         parts << "no credentials stored" unless account[:credentials][:stored]
         parts << "credential refused" if account[:credentials][:refused]
         parts << "quota: #{self.class.quota_line(account[:quota])}" unless account[:runtime] == CodexAuthProvider::RUNTIME

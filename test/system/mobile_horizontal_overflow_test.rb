@@ -1394,8 +1394,15 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
       )
     end
 
+    # A refused account: its card carries the sentence saying how long it is out.
+    refused = claude_accounts(:exceeded)
+    refused.quota_snapshots.create!(utilization_5h: 0.1, reset_5h: 1.hour.from_now, status_5h: "allowed",
+      utilization_7d: 0.99, reset_7d: 3.days.from_now, status_7d: "allowed", trigger: "scheduled")
+    refused.update!(quota_refused_until: 3.days.from_now, quota_refused_window: "7d")
+
     visit inference_path
     assert_selector "h1"
+    assert_selector "#account_card_#{refused.id}", text: /Claude refused a request here for quota/
     assert_selector "#spot-gate-pool-note"
     # The top-up card's four-up knob row and four-up reading row are the two
     # blocks on it that have to collapse below `sm`.

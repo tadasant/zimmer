@@ -77,7 +77,7 @@
 #
 # == Quota-rotation hook (called by ProcessLifecycleManager) ==
 #
-# rotate_for_quota!(triggered_by:, reason:) -> Hash
+# rotate_for_quota!(triggered_by:, reason:, refusal_message:) -> Hash
 #   Rotate away from the current account, activating the next available account
 #   in the pool. Returns { success:, account: } on success or
 #   { success: false, reason: } when no account is available. `reason` is
@@ -232,8 +232,10 @@ class RuntimeAuthProvider
   # @param expected_current_email [String, nil] the identity the caller was running
   #   as. Lets a rotation that another session already performed collapse instead
   #   of burning a second account — see AccountRotationService#rotate!.
+  # @param refusal_message [String, nil] the runtime's own words when it refused the
+  #   request for quota. Claude's name the time the window resets (QuotaRefusal).
   # @return [Hash] { success:, account: } or { success: false, reason: }
-  def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil)
+  def rotate_for_quota!(triggered_by: nil, reason: "quota_exceeded", expected_current_email: nil, refusal_message: nil)
     { success: false, reason: "rotation_not_supported" }
   end
 

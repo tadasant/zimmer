@@ -45,7 +45,8 @@ module Mcp
         **Refusals** come back as errors with the reason, and the current account stays as it was: no
         stored credentials, a login that no longer works, or an account marked `quota_exceeded` or
         `needs_reauth`. One marked `quota_exceeded` is re-read first, so it is accepted if its quota has been
-        reset. A switch that goes through but will not last says so in its answer.
+        reset. One Claude refused a request on stays refused until the window it named resets, even if the
+        reading shows a little room. A switch that goes through but will not last says so in its answer.
       DESC
 
       input_schema({
@@ -103,6 +104,9 @@ module Mcp
 
         message = "Cannot switch to #{account.email} — it is out of quota, so the next session start would move off it."
         message += " Latest reading: #{quota_line(account)}." unless account.codex?
+        if account.quota_refusal_standing?
+          message += " Claude refused a request on it for quota, which keeps it out until #{account.quota_refused_until.iso8601}."
+        end
         message += " A fresh reading failed: #{@probe_error}." if @probe_error
         raise ToolError, message
       end

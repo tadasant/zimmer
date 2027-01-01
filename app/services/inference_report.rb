@@ -44,6 +44,9 @@ class InferenceReport
       status: account.status,
       effective_status: account.effective_status(snapshot),
       quota_hit_count: account.quota_hit_count,
+      # Until when a refused request keeps the account out of rotation, whatever room
+      # `quota` shows. Null when no refusal stands.
+      quota_refused_until: (account.quota_refused_until.iso8601 if account.quota_exceeded? && account.quota_refusal_standing?(snapshot)),
       api_key_account: api_key_account,
       credentials: {
         state: account.credential_state,
