@@ -518,7 +518,8 @@ module Mcp
       end
 
       def format_models(runtime)
-        ModelCatalog.models_for(runtime).map do |model|
+        gateway, named = ModelCatalog.models_for(runtime).partition { |model| model[:source] == "gateway" }
+        line = named.map do |model|
           notes = []
           notes << "default" if model[:default]
           notes << "requires OAuth" if model[:requires_oauth]
@@ -528,6 +529,13 @@ module Mcp
           end
           "`#{model[:id]}`#{notes.any? ? " (#{notes.join(', ')})" : ""}"
         end.join(", ")
+        return line if gateway.empty?
+
+        # Every id, because this is where a caller learns what to pass, but the
+        # prefix once: there can be hundreds.
+        prefix = PiInferenceGateway.qualify("")
+        "#{line}; and #{gateway.size} on the inference gateway, each used as `#{prefix}<id>`: " \
+          "#{gateway.map { |model| model[:id].delete_prefix(prefix) }.join(", ")}"
       end
     end
   end

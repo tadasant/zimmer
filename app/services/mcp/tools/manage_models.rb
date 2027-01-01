@@ -7,7 +7,7 @@ module Mcp
     # surfaces write through ModelCatalogEntry.add, so the validation and the CLI
     # check are the same wherever a model is added.
     class ManageModels < Tool
-      ACTIONS = %w[list add remove].freeze
+      ACTIONS = %w[list add remove refresh_gateway].freeze
 
       tool_name "manage_models"
 
@@ -17,11 +17,12 @@ module Mcp
         Built-in models ship with Zimmer and cannot be changed here. Added models are offered alongside them as soon as they are added, with no deploy.
 
         **Actions:**
-        - **list**: Every runtime's models, built-in and added. Each added model shows what the installed CLI said about it when it was added.
-        - **add**: Add a model (requires "runtime" and "model_id"; optional "label", "requires_oauth", "allow_unlisted"). Use the id exactly as the CLI takes it. Pi ids name their provider, like `openrouter/google/gemini-3.5-pro`, or `inference-gateway/<id>` for a model on the operator's own inference gateway. Claude Code ids must be floating aliases, not versions, and no runtime takes a dated snapshot.
+        - **list**: Every runtime's models, built-in and added. Each added model shows what the installed CLI said about it when it was added. Models the operator's inference gateway serves are offered for Pi without being added, and are listed with their limits and when they were read.
+        - **add**: Add a model (requires "runtime" and "model_id"; optional "label", "requires_oauth", "allow_unlisted"). Use the id exactly as the CLI takes it. Pi ids name their provider, like `openrouter/google/gemini-3.5-pro`. A model on the operator's own inference gateway needs no adding. Claude Code ids must be floating aliases, not versions, and no runtime takes a dated snapshot.
 
           Before saving, Zimmer asks the CLI in the image whether it knows the id: Codex and Pi each have a model list, and Claude Code has none, so a Claude Code id is saved unchecked. **An id the CLI does not list is refused** unless "allow_unlisted" is true. Adding a model installs nothing. Codex and Pi still pass an unlisted id to the provider, which accepts or refuses it on the session's first turn. The exception is a Pi id whose provider Pi does not know, like `gh/<id>`: Pi almost always refuses to start on it, and the error says what to use instead. So only set "allow_unlisted" for a model you know the provider serves, such as one released after the CLI in the image.
-        - **remove**: Remove an added model (requires "runtime" and "model_id"). New sessions can no longer pick it, and sessions already on it keep it. Refused while the Settings page's session default names it.
+        - **remove**: Remove an added model (requires "runtime" and "model_id"). New sessions can no longer pick it, and sessions already on it keep it. Refused while the Settings page's session default names it, unless the inference gateway still lists it.
+        - **refresh_gateway**: Read the inference gateway's model list again now, rather than waiting for the run every 15 minutes. Says how many models it offers, or why the gateway could not be read.
       DESC
 
       input_schema({
@@ -62,6 +63,7 @@ module Mcp
         when "list" then list
         when "add" then add(args)
         when "remove" then remove(args)
+        when "refresh_gateway" then refresh_gateway
         else
           raise ToolError, "Unknown action \"#{args["action"]}\". Valid actions: #{ACTIONS.join(', ')}"
         end
@@ -79,7 +81,15 @@ module Mcp
           end
           lines << ""
         end
-        lines.join("\n").rstrip
+        lines << "### Inference gateway" << "" << InferenceGatewayModelList.current.summary
+        lines.join("\n")
+      end
+
+      def refresh_gateway
+        list = InferenceGatewayModelList.refresh!
+        raise ToolError, list.summary if list.status == "failed"
+
+        list.summary
       end
 
       def add(args)
@@ -119,6 +129,10 @@ module Mcp
             ModelCatalog.built_in_models_for(runtime).any? { |model| model[:id] == model_id }
           raise ToolError, "`#{model_id}` is a built-in #{runtime} model; only added models can be removed." if built_in
 
+          if runtime == "pi" && InferenceGatewayModelList.current.offers?(model_id)
+            raise ToolError, "`#{model_id}` comes from the inference gateway's own list; only added models can be removed."
+          end
+
           raise ToolError, "No added #{runtime} model `#{model_id}`. Call with action \"list\" to see them."
         end
 
@@ -130,7 +144,10 @@ module Mcp
       def format_model(model, default:)
         notes = []
         notes << "default" if default
-        notes << (model[:source] == "added" ? "added" : "built in")
+        notes << model[:source].tr("_", " ")
+        notes << "#{model[:context_tokens]} tokens of context" if model[:context_tokens]
+        notes << "#{model[:max_output_tokens]} out" if model[:max_output_tokens]
+        notes << "takes images" if model[:images]
         notes << "requires OAuth" if model[:requires_oauth]
         label = model[:label].present? && model[:label] != model[:id] ? " — #{model[:label]}" : ""
         line = "- `#{model[:id]}` (#{notes.join(', ')})#{label}"

@@ -19,6 +19,9 @@ require "json"
 #          models.json from PiHome, as a session does, so a custom provider
 #          declared there counts.
 #
+# A Pi id on the operator's inference gateway is looked up in the list the gateway
+# gave Zimmer (InferenceGatewayModelList), because Pi has none for it.
+#
 # Claude Code has no model list to ask. It passes the id to Anthropic, which
 # accepts or refuses it on the session's first turn.
 #
@@ -89,6 +92,30 @@ class ModelCatalogCliCheck
       end
     end
 
+    # Pi only knows the gateway model Zimmer declares to it, so the gateway's own
+    # list is what answers, when Zimmer holds one. Reads nothing but that stored list
+    # and the settings.
+    def gateway_result(model_id, version, list: InferenceGatewayModelList.current)
+      if list.loaded?
+        return Result.new(listed: true, cli_version: version, note: "Listed by your inference gateway.") if list.offers?(model_id)
+
+        return Result.new(
+          listed: false,
+          cli_version: version,
+          note: "Not in your inference gateway's model list, read #{list.fetched_at.utc.strftime("%Y-%m-%d %H:%M UTC")}. " \
+                "The gateway accepts or refuses the id on the session's first turn."
+        )
+      end
+
+      outcome = begin
+        PiInferenceGateway.base_url!
+        "The gateway accepts or refuses the id on the session's first turn."
+      rescue PiInferenceGateway::ConfigurationError => e
+        "#{e.message}, so a session on this model cannot start yet."
+      end
+      Result.new(listed: nil, cli_version: version, note: "Zimmer has no model list from the inference gateway. #{outcome}")
+    end
+
     private
 
     def check_codex(model_id)
@@ -119,7 +146,7 @@ class ModelCatalogCliCheck
     def check_pi(model_id)
       provider, _rest = model_id.split("/", 2)
       version = version_of("pi")
-      return gateway_result(version) if PiInferenceGateway.model?(model_id)
+      return gateway_result(model_id, version) if PiInferenceGateway.model?(model_id)
 
       stdout = run!([ "pi", "--offline", "--list-models" ], env: pi_env(provider))
       ids = pi_listed_ids(stdout)
@@ -181,18 +208,6 @@ class ModelCatalogCliCheck
       end
     rescue JSON::ParserError, BoundedSubprocess::TimeoutError, SystemCallError
       false
-    end
-
-    # The gateway's ids are its own, and Zimmer declares whichever one the session
-    # runs, so listing it here would only repeat the question.
-    def gateway_result(version)
-      outcome = begin
-        PiInferenceGateway.base_url!
-        "The gateway accepts or refuses the id on the session's first turn."
-      rescue PiInferenceGateway::ConfigurationError => e
-        "#{e.message}, so a session on this model cannot start yet."
-      end
-      Result.new(listed: nil, cli_version: version, note: "Pi has no list of the inference gateway's models. #{outcome}")
     end
 
     # `provider  model  context  max-out  thinking  images`, one row per model,

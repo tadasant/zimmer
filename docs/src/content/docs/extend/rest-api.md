@@ -2152,7 +2152,8 @@ listed with the added ones under `runtime_models` in `GET /configs`. Settings �
 An entry is `{id, runtime, model_id, label, requires_oauth, cli_listed, cli_version, cli_note,
 shadowed_by_built_in, added_via, created_at}`. `label` falls back to `model_id`. `cli_listed` is
 what the installed CLI said when the model was added: `true`, `false`, or `null` when the runtime
-has no model list (Claude Code) or the check could not run. `shadowed_by_built_in` is true once a
+has no model list (Claude Code) or the check could not run. For an `inference-gateway/` id, `cli_listed` and `cli_note` say whether the
+gateway's current list has it. `shadowed_by_built_in` is true once a
 deploy has made the id built-in, and then the row does nothing. `added_via` is `web_ui`, `api` or
 `mcp`.
 
@@ -2171,6 +2172,24 @@ curl -X POST "$BASE_URL/model_catalog_entries" \
   -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
   -d '{"runtime": "codex", "model_id": "gpt-5.7", "allow_unlisted": true}'
 ```
+
+### Inference gateway models
+
+The models [your own inference gateway](/sessions/runtimes/#the-gateways-model-list) serves, as Zimmer
+last read them. All of them can be used for Pi without being added.
+
+| Endpoint | |
+| --- | --- |
+| `GET /inference_gateway_models` | The stored list. Never calls the gateway |
+| `POST /inference_gateway_models/refresh` | Read the gateway again now, then return the list. Takes up to about 20 seconds |
+
+Both answer 200 with `{inference_gateway_models: {status, error, attempted_at, fetched_at,
+skipped_count, models}}`. `status` is `ok`, `failed`, `not_configured`, or `null` before the first
+refresh. A failed refresh is still a 200: `error` says what went wrong, and `models` is the last list
+that was read, at `fetched_at`. `skipped_count` is how many listed models have an id Zimmer cannot
+use. A model is `{id, context_tokens, max_output_tokens, images}`. `id` is the one to
+start a session with, `inference-gateway/` included, and the other three are `null` when the gateway
+does not say.
 
 ## Work backlog
 
@@ -2301,7 +2320,7 @@ curl "$BASE_URL/gate_decisions?gate=pr_merge&surface=zimmer&decision=hold&per_pa
 | **Enqueued messages** | CRUD + `PATCH :id/reorder` (`position` ≥ 1) + `POST :id/interrupt` (pauses a running session first). `content` ≤ 500,000 chars, optional `goal`; `status` ∈ `pending · processing · sent · undelivered`; the read payload also carries `origin` ∈ `caller · automated_pr_merged · automated_merge_conflict · automated_recovery_nudge`, which records who wrote the row. No request can set it: every create site sets `origin` from a literal in code and no `permit` list mentions it. Zimmer assigns it, and on one internal path (`SpotSessionHold`, for a refused turn it is re-queueing) derives it from the prompt body. Archiving a session is **refused** (422) while any row is `pending`, since the archive would discard it; `force: true` on the archive overrides that and retires the rows to `undelivered` — see [lifecycle](/sessions/lifecycle/). Deleting one re-numbers the positions behind it, under the same queue lock a reorder takes; a message already gone by the time the delete gets that lock is a 404 |
 | **CLIs** | `GET /clis/status` · `POST /clis/refresh` · `POST /clis/clear_cache` |
 | **Transcript archive** | `GET /transcript_archive/download` (zip) · `/status`. `status` returns `{state, generated_at, session_count, file_size_bytes, stale, stale_reason, complete, deferred_count, incomplete_reason}` where `state` is `present`. `complete` is false while the job is still draining a backlog — a partial archive is freshly written, so `stale` is false and `complete` is the only thing that distinguishes it; a 404 carries `state` `never_built` or `missing` plus the `archive_path` it looked at, so "no archive" is a fact you can check rather than a promise to wait. The download's `X-Archive-*` headers carry the same generated-at, session count and staleness. **Not the way to search conversations** — use `/sessions/search?search_contents=true`; the zip is many gigabytes on a busy deployment and up to about forty minutes stale |
-| **Config (read-only)** | `GET /configs` → `{mcp_servers, agent_roots, runtime_models, goals}`, where each root is the full `AgentRootsConfig::Root#to_h` (see [Agent roots](/air/agent-roots/)) and `runtime_models` is grouped by runtime with each model's `id`, `label`, `default`, `requires_oauth`, `effort_levels`, `default_effort` and `source` (`built_in` or `added`; an added model also carries `cli_listed`, `cli_version` and `cli_note`, see [Models](#models)) · each goal is `{id, name, description, checks}`, where `checks` names the [goal check](/sessions/goals/#how-a-goal-is-checked) criteria · `GET /mcp_servers` → `{name, title, scope, description, unavailable, unavailable_reason, startup_timeout_sec}` · `GET /skills` · `GET /hooks` → `{id, name, qualified_name, title, description}` · `GET /plugins` → `{id, qualified_name, title, description, version, skills, mcp_servers, hooks, keywords}` |
+| **Config (read-only)** | `GET /configs` → `{mcp_servers, agent_roots, runtime_models, goals}`, where each root is the full `AgentRootsConfig::Root#to_h` (see [Agent roots](/air/agent-roots/)) and `runtime_models` is grouped by runtime with each model's `id`, `label`, `default`, `requires_oauth`, `effort_levels`, `default_effort` and `source` (`built_in`, `added` or `gateway`; an added model also carries `cli_listed`, `cli_version` and `cli_note`, see [Models](#models), and a gateway one `context_tokens`, `max_output_tokens` and `images`, see [Inference gateway models](#inference-gateway-models)) · each goal is `{id, name, description, checks}`, where `checks` names the [goal check](/sessions/goals/#how-a-goal-is-checked) criteria · `GET /mcp_servers` → `{name, title, scope, description, unavailable, unavailable_reason, startup_timeout_sec}` · `GET /skills` · `GET /hooks` → `{id, name, qualified_name, title, description}` · `GET /plugins` → `{id, qualified_name, title, description, version, skills, mcp_servers, hooks, keywords}` |
 
 **Every artifact also says which AIR catalog it came from.** A server carries `scope`, and a root
 and a skill carry `qualified_name`, so two artifacts that a composed catalog contributes under the

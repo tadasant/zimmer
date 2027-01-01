@@ -1,0 +1,14 @@
+<%# The text box half of option_filter_controller.js. The caller wraps this and its
+    <select data-option-filter-target="select"> in data-controller="option-filter".
+    Hidden until the controller finds the list long enough to need it. The input has
+    no name, so it is never submitted. %>
+<div data-option-filter-target="box" class="hidden mb-2">
+  <input type="search"
+         data-option-filter-target="input"
+         data-action="input->option-filter#apply keydown.enter->option-filter#ignoreEnter"
+         placeholder="Filter models…"
+         aria-label="Filter models"
+         autocomplete="off" autocapitalize="off" spellcheck="false"
+         class="block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500">
+  <p data-option-filter-target="count" aria-live="polite" class="mt-1 text-xs text-gray-500 empty:hidden"></p>
+</div>

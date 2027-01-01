@@ -8,8 +8,9 @@ require "timeout"
 require "tmpdir"
 
 # Drives a REAL `pi` on an `inference-gateway/*` model against a local stand-in for the gateway,
-# and asserts what reaches the wire. The model is added through Settings → Models and picked on
-# the new-session form, so the id goes the way an operator's does.
+# and asserts what reaches the wire. One model is added by hand on Settings → Models and the other
+# comes from the gateway's own list. Both are picked on the new-session form, so the id goes the way
+# an operator's does.
 #
 #   PI_E2E=1 bin/rails test test/integration/pi_inference_gateway_live_test.rb
 #
@@ -40,9 +41,7 @@ class PiInferenceGatewayLiveTest < ActionDispatch::IntegrationTest
   MODEL_IDS.each do |id|
     test "#{id}: the key and the full id arrive on every call of a first turn and a resumed one" do
       model = "inference-gateway/#{id}"
-      limits = { MODEL_IDS.last => { context: 1_000_000, output: 64_000, images: true } }
-      with_settings("INFERENCE_GATEWAY_BASE_URL" => "http://127.0.0.1:#{@port}/v1", "INFERENCE_GATEWAY_API_KEY" => KEY,
-                    "INFERENCE_GATEWAY_MODEL_LIMITS" => limits.to_json) do
+      with_settings("INFERENCE_GATEWAY_BASE_URL" => "http://127.0.0.1:#{@port}/v1", "INFERENCE_GATEWAY_API_KEY" => KEY) do
         session = session_on(model)
         run_turn(:execute, session)
         run_turn(:resume, session)
@@ -53,7 +52,7 @@ class PiInferenceGatewayLiveTest < ActionDispatch::IntegrationTest
         assert_equal [ "POST /v1/chat/completions" ], requests.map { |r| r["request"] }.uniq
         assert_equal [ "Bearer #{KEY}" ], requests.map { |r| r["authorization"] }.uniq
         assert_equal [ id ], requests.map { |r| r["model"] }.uniq
-        # Pi sends the output limit it was given for this model.
+        # Pi sends the output limit the gateway listed, or the default for the model it does not list.
         assert_equal [ id == MODEL_IDS.last ? 64_000 : 16_384 ], requests.map { |r| r["max_completion_tokens"] }.uniq
         assert_equal [ false, true, true ], requests.map { |r| r["roles"].include?("tool") }
         assert_includes transcript, "ran-42", "the tool call was not executed"
@@ -77,8 +76,14 @@ class PiInferenceGatewayLiveTest < ActionDispatch::IntegrationTest
   private
 
   def session_on(model)
-    post model_catalog_entries_path, params: { model_catalog_entry: { runtime: "pi", model_id: model, allow_unlisted: "0" } }
-    assert_redirected_to model_catalog_entries_path
+    if model.end_with?(MODEL_IDS.first)
+      post model_catalog_entries_path, params: { model_catalog_entry: { runtime: "pi", model_id: model, allow_unlisted: "0" } }
+      assert_redirected_to model_catalog_entries_path
+    else
+      post refresh_inference_gateway_models_path
+      assert_match(/Offering 1 model,/, flash[:notice])
+      assert_empty ModelCatalogEntry.all
+    end
 
     AgentSessionJob.stubs(:enqueue_new_session)
     get new_session_path
@@ -137,6 +142,8 @@ class PiInferenceGatewayLiveTest < ActionDispatch::IntegrationTest
       let raw = "";
       req.on("data", (d) => (raw += d));
       req.on("end", () => {
+        if (req.method === "GET") return res.writeHead(req.headers.authorization === "Bearer " + KEY ? 200 : 401).end(JSON.stringify(
+          { object: "list", data: [{ id: "own-host/model-2", context_length: 1000000, max_output_tokens: 64000, input_modalities: ["text", "image"] }] }));
         const body = JSON.parse(raw);
         const roles = body.messages.map((m) => m.role);
         appendFileSync(LOG, JSON.stringify({ request: req.method + " " + req.url,

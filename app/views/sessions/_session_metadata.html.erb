@@ -306,12 +306,16 @@
         <!-- Edit Mode -->
         <div data-editable-model-target="editor" class="hidden flex items-center gap-2">
           <strong class="text-gray-700">Model:</strong>
+          <div data-controller="option-filter" class="min-w-0">
+          <%= render "shared/option_filter" %>
           <select data-editable-model-target="select"
+                  data-option-filter-target="select"
                   class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm border-gray-300 rounded-md py-1 px-2 pr-7">
             <% available_models.each do |model_name| %>
               <option value="<%= model_name %>" <%= 'selected' if model_name == current_model %>><%= model_name %></option>
             <% end %>
           </select>
+          </div>
           <button type="button"
                   data-action="click->editable-model#save"
                   class="inline-flex items-center px-2 py-1 text-xs font-medium rounded bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-indigo-500">

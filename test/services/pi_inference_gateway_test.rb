@@ -68,6 +68,28 @@ class PiInferenceGatewayTest < ActiveSupport::TestCase
     assert_equal [ 8192, 8192, %w[text] ], limits_of(small, MODEL)
   end
 
+  test "the gateway's list supplies the limits, and the setting overrides them field by field" do
+    store_gateway_list(
+      { "id" => "acme/vendor/model-1", "context" => 400_000, "output" => 32_000, "images" => true },
+      { "id" => "acme/vendor/small", "context" => 8192, "output" => nil, "images" => nil }
+    )
+
+    assert_equal [ 400_000, 32_000, %w[text image] ], limits_of(SETTINGS, MODEL)
+    assert_equal [ 400_000, 32_000, %w[text image] ], limits_of(SETTINGS, "#{MODEL}:high")
+    assert_equal [ 8192, 8192, %w[text] ], limits_of(SETTINGS, "inference-gateway/acme/vendor/small")
+    assert_equal [ 128_000, 16_384, %w[text] ], limits_of(SETTINGS, "inference-gateway/acme/vendor/unlisted")
+
+    overridden = SETTINGS.merge("INFERENCE_GATEWAY_MODEL_LIMITS" => { "acme/vendor/model-1" => { context: 20_000 } }.to_json)
+    assert_equal [ 20_000, 20_000, %w[text image] ], limits_of(overridden, MODEL)
+    assert_equal [ 8192, 8192, %w[text] ], limits_of(overridden, "inference-gateway/acme/vendor/small")
+  end
+
+  test "a spawn never calls the gateway" do
+    InferenceGatewayModelsClient.expects(:new).never
+
+    spawn_with(SETTINGS, model: MODEL)
+  end
+
   test "unusable limits fail the spawn rather than falling back" do
     [ "{", "[]", *[ 1, { contxt: 1 }, { context: "1M" }, { output: 0 }, { context: 1000, output: 2000 }, { images: "yes" } ]
       .map { |entry| { "acme/vendor/model-1" => entry }.to_json } ].each do |raw|

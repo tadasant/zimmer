@@ -73,6 +73,7 @@ export default class extends Controller {
   }
 
   setModel(model) {
+    this.selectTarget.dispatchEvent(new CustomEvent("option-filter:reset"))
     this.selectTarget.value = model
     this.hiddenFieldTarget.value = model
     this.broadcastModel()

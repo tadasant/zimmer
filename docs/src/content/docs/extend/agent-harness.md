@@ -422,7 +422,7 @@ it from the `${VAR}` chain into the spawn environment — see [How the key reach
 a Pi session](/operate/secrets-parameter-store/#how-the-key-reaches-a-pi-session)
 for why that step is Pi's own rather than the session `.env` writer's.
 
-A model added as `inference-gateway/<id>` runs on the operator's own OpenAI-compatible
+A model named `inference-gateway/<id>` runs on the operator's own OpenAI-compatible
 service instead, with that service's key. Pi does not ship that provider, so Zimmer
 registers it with a Pi extension of its own. See [Your own inference
 gateway](/sessions/runtimes/#your-own-inference-gateway).

@@ -78,4 +78,25 @@ class Mcp::Tools::ManageModelsTest < ActiveSupport::TestCase
     end
     assert_match(/session default/, error.message)
   end
+
+  test "refresh_gateway loads the gateway's models, which list shows and remove explains" do
+    PiInferenceGateway.stubs(:listed_models).returns([ gateway_model("acme/model-1", images: true) ])
+
+    assert_match(/Offering 1 model/, @tool.call("action" => "refresh_gateway"))
+    listed = @tool.call("action" => "list")
+    assert_includes listed, "- `inference-gateway/acme/model-1` (gateway, 200000 tokens of context, 32000 out, takes images)"
+    assert_includes listed, "### Inference gateway\n\nOffering 1 model"
+
+    error = assert_raises(Mcp::ToolError) do
+      @tool.call("action" => "remove", "runtime" => "pi", "model_id" => "inference-gateway/acme/model-1")
+    end
+    assert_match(/comes from the inference gateway's own list/, error.message)
+  end
+
+  test "refresh_gateway says why the gateway could not be read" do
+    PiInferenceGateway.stubs(:listed_models).raises(InferenceGatewayModelsClient::Error, "The gateway did not answer in time")
+
+    error = assert_raises(Mcp::ToolError) { @tool.call("action" => "refresh_gateway") }
+    assert_match(/did not answer in time/, error.message)
+  end
 end

@@ -49,14 +49,16 @@
   <div class="bg-white shadow-sm rounded-lg border border-gray-200 p-4 sm:p-6">
     <h3 class="text-base font-medium text-gray-900">Models this key drives</h3>
     <p class="mt-1 text-sm text-gray-600">
-      Every Pi model Zimmer offers is one of OpenRouter's floating
+      Every Pi model built into Zimmer is one of OpenRouter's floating
       <code class="font-mono">openrouter/~…-latest</code> aliases, which always reach the newest model in
       its family. Raw <code class="font-mono">ANTHROPIC_API_KEY</code> /
       <code class="font-mono">OPENAI_API_KEY</code> still work if either is set — they are simply not
       what this deployment is set up for.
+      Models on your own inference gateway use that gateway's key, and are on
+      <%= link_to "Settings → Models", model_catalog_entries_path(anchor: "inference-gateway"), class: "text-indigo-600 hover:text-indigo-500" %>.
     </p>
     <ul class="mt-3 space-y-1 text-sm">
-      <% ModelCatalog.models_for(PiAuthProvider::RUNTIME).each do |model| %>
+      <% ModelCatalog.models_for(PiAuthProvider::RUNTIME).reject { |model| PiInferenceGateway.model?(model[:id]) }.each do |model| %>
         <li class="font-mono text-xs text-gray-700 break-all"><%= model[:id] %></li>
       <% end %>
     </ul>

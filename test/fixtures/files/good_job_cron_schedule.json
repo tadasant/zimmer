@@ -50,6 +50,11 @@
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
     },
+    "inference_gateway_models_refresh": {
+      "cron": "30 11-59/15 * * * *",
+      "class": "RefreshInferenceGatewayModelsJob",
+      "description": "Reload the list of models the inference gateway serves, which Zimmer offers for Pi"
+    },
     "github_app_session_token_refresh": {
       "cron": "30 6-59/10 * * * *",
       "class": "GithubAppSessionTokenRefreshJob",
@@ -475,6 +480,11 @@
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
     },
+    "inference_gateway_models_refresh": {
+      "cron": "30 11-59/15 * * * *",
+      "class": "RefreshInferenceGatewayModelsJob",
+      "description": "Reload the list of models the inference gateway serves, which Zimmer offers for Pi"
+    },
     "github_app_session_token_refresh": {
       "cron": "30 6-59/10 * * * *",
       "class": "GithubAppSessionTokenRefreshJob",
@@ -889,6 +899,11 @@
       "cron": "30 4-59/15 * * * *",
       "class": "PiProviderKeySweepJob",
       "description": "Delete the short-lived OpenRouter keys minted for Pi sessions that are expired, at rest, gone or orphaned"
+    },
+    "inference_gateway_models_refresh": {
+      "cron": "30 11-59/15 * * * *",
+      "class": "RefreshInferenceGatewayModelsJob",
+      "description": "Reload the list of models the inference gateway serves, which Zimmer offers for Pi"
     },
     "github_app_session_token_refresh": {
       "cron": "30 6-59/10 * * * *",

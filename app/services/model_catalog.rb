@@ -21,7 +21,7 @@
 # fails on a Claude model version in any Ruby literal elsewhere under app/,
 # config/ or lib/ (#85).
 #
-# A runtime's models come from two places (#85):
+# A runtime's models come from three places (#85):
 #
 # - MODELS, the literal below, is the built-in baseline a fresh install ships
 #   with. It alone decides each runtime's fallback default (#default_for) and the
@@ -30,6 +30,9 @@
 # - ModelCatalogEntry rows, which an operator adds from Settings → Models, from
 #   `POST /api/v1/model_catalog_entries` or with the `manage_models` MCP tool, and
 #   which #models_for appends after the built-in ones. No deploy is needed.
+# - InferenceGatewayModelList, for Pi only: every model the operator's inference
+#   gateway serves, as it last listed them. They follow the added ones, and an
+#   added model with the same id is the one shown.
 #
 # Most new Pi models arrive with a CLI bump, because Pi's pinned CLI only knows
 # the models its release bundled. An added id can name a model
@@ -226,7 +229,7 @@ class ModelCatalog
       built_in = built_in_models_for(key)
       built_in_ids = built_in.map { |model| model[:id] }
 
-      merge_added(built_in, built_in_ids, added_entries_for(key))
+      merge_added(built_in, built_in_ids, added_entries_for(key), gateway_list_for(key))
     end
 
     # @return [Array<Hash>] only the MODELS entries for the runtime
@@ -239,9 +242,23 @@ class ModelCatalog
       models_for(runtime).map { |m| m[:id] }
     end
 
+    # The runtime's model ids as one line of prose, for a message that says what is
+    # valid. The gateway's are counted rather than named: there can be hundreds.
+    #
+    # @return [String]
+    def model_ids_sentence(runtime, quote: "")
+      gateway, named = models_for(runtime).partition { |model| model[:source] == "gateway" }
+      ids = named.map { |model| "#{quote}#{model[:id]}#{quote}" }.join(", ")
+      return ids if gateway.empty?
+
+      "#{ids}, and #{gateway.size} on the inference gateway (#{quote}#{PiInferenceGateway::PROVIDER}/<id>#{quote}, " \
+        "listed by get_configs and GET /api/v1/configs)"
+    end
+
     # The same lists as #models_for, for several runtimes at once, on ONE read of
-    # the added-models table instead of one per runtime. Built by the same
-    # #merge_added as #models_for, so the two cannot disagree.
+    # the added-models table (and one of the gateway's list, for Pi) instead of one
+    # per runtime. Built by the same #merge_added as #models_for, so the two cannot
+    # disagree.
     #
     # The Quick Router's harness picker needs every registered runtime's models in
     # the same render, and the chat bubble renders on every page in the app — so
@@ -252,11 +269,12 @@ class ModelCatalog
     # @return [Hash{String=>Array<Hash>}] keyed by the identifiers as given
     def models_by_runtime(runtimes)
       added = all_added_entries.group_by(&:runtime)
+      gateway = gateway_list_for("pi") if runtimes.any? { |runtime| resolve(runtime) == "pi" }
 
       runtimes.index_with do |runtime|
         key = resolve(runtime)
         built_in = built_in_models_for(key)
-        merge_added(built_in, built_in.map { |m| m[:id] }, added.fetch(key, []))
+        merge_added(built_in, built_in.map { |m| m[:id] }, added.fetch(key, []), key == "pi" ? gateway : nil)
       end
     end
 
@@ -399,21 +417,50 @@ class ModelCatalog
       MODELS.fetch(resolve(runtime), []).find { |m| m[:id] == model.to_s }
     end
 
-    # An added model follows the built-in ones, and a deploy that promotes an added
-    # id to built-in drops the now-redundant row rather than listing it twice. The
-    # single implementation behind both #models_for and #models_by_runtime.
-    def merge_added(built_in, built_in_ids, added_entries)
-      built_in + added_entries.reject { |entry| built_in_ids.include?(entry.model_id) }.map do |entry|
+    # Added models follow the built-in ones, and the gateway's follow those. An id
+    # two of them carry is listed once, from the first: a deploy that promotes an
+    # added id to built-in, or a gateway that lists one added by hand. The single
+    # implementation behind both #models_for and #models_by_runtime.
+    def merge_added(built_in, built_in_ids, added_entries, gateway_list)
+      added = added_entries.reject { |entry| built_in_ids.include?(entry.model_id) }.map do |entry|
+        check = entry.cli_check(gateway_list)
         {
           id: entry.model_id,
           label: entry.display_label,
           requires_oauth: entry.requires_oauth,
           source: "added",
-          cli_listed: entry.cli_listed,
-          cli_version: entry.cli_version,
-          cli_note: entry.cli_note
+          cli_listed: check.listed,
+          cli_version: check.cli_version,
+          cli_note: check.note
         }
       end
+
+      built_in + added + gateway_models(gateway_list, except: built_in_ids + added.map { |model| model[:id] })
+    end
+
+    def gateway_models(list, except:)
+      return [] if list.nil?
+
+      taken = except.to_set
+      list.models.filter_map do |model|
+        id = PiInferenceGateway.qualify(model["id"])
+        next if taken.include?(id)
+
+        {
+          id: id,
+          label: id,
+          requires_oauth: false,
+          source: "gateway",
+          context_tokens: model["context"],
+          max_output_tokens: model["output"],
+          images: model["images"]
+        }
+      end
+    end
+
+    # nil for a runtime that cannot use the gateway, which spares it the read.
+    def gateway_list_for(key)
+      InferenceGatewayModelList.current if key == "pi"
     end
 
     # Added models are an overlay, so an unreadable table degrades to the built-in

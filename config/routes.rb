@@ -51,6 +51,8 @@ Rails.application.routes.draw do
     resources :agent_root_record_counters, only: [ :index, :show ]
     # Read-only: models are added and removed on /settings/models.
     resources :model_catalog_entries, only: [ :index, :show ]
+    # Read-only: RefreshInferenceGatewayModelsJob overwrites the one row.
+    resources :inference_gateway_model_lists, only: [ :index, :show ]
     # Read-only: every write to the queue goes through WorkBacklog::Ranking's
     # lock and re-rank (the API and MCP tools), and a row edited here would
     # skip both.
@@ -381,6 +383,10 @@ Rails.application.routes.draw do
       # Models added to a runtime's catalog at runtime (#85). The built-in ones
       # are read-only and listed under `runtime_models` in GET /configs.
       resources :model_catalog_entries, only: [ :index, :create, :destroy ]
+      # The models the inference gateway serves, and reading them again now.
+      resource :inference_gateway_models, only: [ :show ] do
+        post :refresh
+      end
       resources :mcp_servers, only: [ :index ]
       resources :skills, only: [ :index ]
       resources :hooks, only: [ :index ]
@@ -648,6 +654,7 @@ Rails.application.routes.draw do
   patch "settings/catalog_pins", to: "catalog_pins#update", as: :catalog_pins
   # Models added to a runtime's catalog without a deploy (#85). The REST sibling
   # is /api/v1/model_catalog_entries and the MCP one is `manage_models`.
+  post "settings/models/inference_gateway/refresh", to: "inference_gateway_models#refresh", as: :refresh_inference_gateway_models
   get "settings/models", to: "model_catalog_entries#index", as: :model_catalog_entries
   post "settings/models", to: "model_catalog_entries#create"
   delete "settings/models/:id", to: "model_catalog_entries#destroy", as: :model_catalog_entry

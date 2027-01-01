@@ -15,7 +15,8 @@ class Api::V1::ModelCatalogEntriesController < Api::BaseController
 
   # GET /api/v1/model_catalog_entries
   def index
-    render json: { model_catalog_entries: ModelCatalogEntry.ordered.map { |entry| entry_json(entry) } }
+    gateway_list = InferenceGatewayModelList.current
+    render json: { model_catalog_entries: ModelCatalogEntry.ordered.map { |entry| entry_json(entry, gateway_list) } }
   end
 
   # POST /api/v1/model_catalog_entries
@@ -67,16 +68,17 @@ class Api::V1::ModelCatalogEntriesController < Api::BaseController
 
   private
 
-  def entry_json(entry)
+  def entry_json(entry, gateway_list = nil)
+    check = entry.cli_check(gateway_list)
     {
       id: entry.id,
       runtime: entry.runtime,
       model_id: entry.model_id,
       label: entry.display_label,
       requires_oauth: entry.requires_oauth,
-      cli_listed: entry.cli_listed,
-      cli_version: entry.cli_version,
-      cli_note: entry.cli_note,
+      cli_listed: check.listed,
+      cli_version: check.cli_version,
+      cli_note: check.note,
       shadowed_by_built_in: entry.shadowed_by_built_in?,
       added_via: entry.added_via,
       created_at: entry.created_at.iso8601

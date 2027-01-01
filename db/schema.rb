@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_31_120000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -697,6 +697,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_31_120000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["session_id", "occurred_at", "id"], name: "index_human_messages_on_session_id_and_occurred_at_and_id"
+  end
+
+  create_table "inference_gateway_model_lists", force: :cascade do |t|
+    t.jsonb "models", default: [], null: false
+    t.integer "skipped_count", default: 0, null: false
+    t.string "status", null: false
+    t.text "error"
+    t.datetime "attempted_at", null: false
+    t.datetime "fetched_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
   end
 
   create_table "live_background_results", force: :cascade do |t|

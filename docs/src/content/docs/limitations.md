@@ -3032,11 +3032,11 @@ Two smaller edges of the same ingestion path, both counted rather than silent:
   its own rollout event with no billing figure attached and the row's `web_search_requests` stays
   zero. On a runtime whose models are unpriced anyway, that costs nothing today.
 
-### A Pi session on your own inference gateway runs on assumed model limits
+### A Pi session on your own inference gateway can run on assumed model limits
 
-Zimmer does not ask the gateway what an `inference-gateway/*` model supports:
+Zimmer knows about an `inference-gateway/*` model only what the gateway's model list says:
 
-- **The default limits are a guess.** Without an entry in
+- **The default limits are a guess.** When the list leaves one out, and there is no entry in
   [`INFERENCE_GATEWAY_MODEL_LIMITS`](/sessions/runtimes/#model-limits), Pi is told 128,000 tokens of
   context, 16,384 of output and text only. A model with a larger context is compacted early and its
   images are not sent. A model with a smaller one can refuse a long session.
@@ -3046,10 +3046,13 @@ Zimmer does not ask the gateway what an `inference-gateway/*` model supports:
   arguments arrived.
 - **Chat completions only.** The output limit is sent as `max_completion_tokens`. A gateway that
   accepts only `max_tokens` needs a change to `lib/pi/inference_gateway.mjs`.
-- **The id is checked on the first turn**, not when you add it.
+- **A listed model may still not work.** Zimmer offers everything on the list, including embedding and
+  image models that cannot hold a session. Those fail on the first turn.
+- **The list can be 15 minutes old**, and older while the gateway cannot be read. A model the gateway
+  has just dropped can still be picked, and fails on the first turn.
 - **The key's state is not shown.** The Inference page's Pi tab and the CLI status check cover
   `OPENROUTER_API_KEY` only. A missing gateway setting shows up in the session's log when it fails to
-  start, and a missing base URL also in the note on Settings → Models.
+  start, and under Inference gateway on Settings → Models.
 - **Cost is a guess.** See [Pi's token usage](/operate/costs/#pis-token-usage).
 
 ### A Pi session's status summary always takes the cheap path
@@ -7661,7 +7664,8 @@ cannot do is prove the installed CLI will run it:
   its first turn, naming the model.
 - **The stored answer ages.** `cli_listed` and `cli_version` record the check when the model was
   added. A deploy that bumps the CLI does not re-run it, so the badge keeps naming the old version
-  until the model is removed and added again.
+  until the model is removed and added again. An `inference-gateway/` id is the exception: its badge
+  follows the gateway's current list.
 - **A Pi id for a provider Zimmer has no key variable for is unchecked.** Pi only lists a provider
   whose key resolves, and the placeholder key is named from Pi's provider table
   (`ModelCatalogCliCheck::PI_KEY_VARIABLES`, else `<PROVIDER>_API_KEY`). Cloudflare's two providers
