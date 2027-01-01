@@ -4879,6 +4879,17 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
     assert_match(/Pi does not know the model gh\/claude-opus-5-high/, @session.logs.pluck(:content).join("\n"))
   end
 
+  test "an unknown Pi model wins over an older turn's retryable error" do
+    manager = pi_manager_with_stderr(UNKNOWN_PI_MODEL_STDERR)
+    PiRetryStrategy.any_instance.stubs(:api_error_for_retry?).returns(true)
+    PiRetryStrategy.any_instance.stubs(:context_length_error?).returns(true)
+
+    decision = manager.handle_exit(MockProcessManager::MockStatus.new(1), working_dir: "/tmp/test-clone")
+
+    assert_equal :failed, decision.action
+    assert_match(/\APi does not know the model/, decision.error_message)
+  end
+
   test "an inference gateway model Pi does not know is not told to add the prefix it has" do
     manager = pi_manager_with_stderr(
       "Error: Model \"inference-gateway/foo\" not found. Use --list-models to see available models.\n"

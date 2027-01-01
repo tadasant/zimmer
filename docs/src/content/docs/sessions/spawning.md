@@ -2049,11 +2049,13 @@ runtime to land before its failures are characterized.
 ### A model Pi does not know
 
 Pi takes the provider from the text before the first slash of a model id. When it does not know that
-provider, it exits 1 before the turn starts and prints
+provider, and no provider with credentials lists the whole id either, it exits 1 before the turn starts
+and prints
 `Error: Model "…" not found. Use --list-models to see available models.` Zimmer recognises that line on
 both exit doors, ahead of every retry, and fails the session at once under
-`failure_reason: unknown_model`. The failure names the model and the `inference-gateway/…` id to use if
-the model is on your own gateway. Change the session's model and send the message again.
+`failure_reason: unknown_model`. The failure names the model and the `inference-gateway/…` or `openrouter/…` id to use
+instead. Add that id under Settings → Models, change the session's model, and send the message again.
+If the session has no conversation yet, Restart sends its original prompt.
 
 It is not retried, because a respawn would stop the same way, and it does not page. Any other wording
 on a Pi exit 1 is still an unclassified failure, and pages. Settings → Models [refuses such an

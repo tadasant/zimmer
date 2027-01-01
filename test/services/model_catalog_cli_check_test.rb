@@ -133,6 +133,31 @@ class ModelCatalogCliCheckTest < ActiveSupport::TestCase
     assert_includes result.note, "inference-gateway/gh/claude-opus-5-high"
   end
 
+  test "pi: ModelCatalogEntry.add refuses an unknown provider, and allow_unlisted adds it" do
+    stub_version("pi", "0.84.4\n")
+    stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+    stub_provider("gh", "provider_not_found")
+    add = { runtime: "pi", model_id: "gh/claude-opus-5-high", added_via: "web_ui" }
+
+    refused = ModelCatalogEntry.add(**add)
+    assert_not refused.persisted?
+    assert_includes refused.errors.full_messages.join, "inference-gateway/gh/claude-opus-5-high"
+
+    assert ModelCatalogEntry.add(**add, allow_unlisted: true).persisted?
+  end
+
+  test "pi: the gateway prefix in the wrong case is corrected, not prefixed again" do
+    stub_version("pi", "0.84.4\n")
+    stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+    stub_provider("Inference-Gateway", "provider_not_found")
+    stub_provider("inference-gateway", "provider_not_found")
+
+    result = ModelCatalogCliCheck.check("pi", "Inference-Gateway/gh/foo")
+
+    assert_equal false, result.listed
+    assert_match(/ inference-gateway\/gh\/foo\./, result.note)
+  end
+
   test "pi: a known provider written in another case is unchecked, since Pi accepts it in a model id" do
     stub_version("pi", "0.84.4\n")
     stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)

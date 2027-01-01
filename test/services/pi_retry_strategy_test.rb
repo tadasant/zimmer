@@ -242,6 +242,10 @@ class PiRetryStrategyTest < ActiveSupport::TestCase
     STDERR
   end
 
+  test "unknown_model reads the line when Pi coloured it" do
+    assert_equal "gh/x", unknown_model("\e[31mError: Model \"gh/x\" not found. Use --list-models to see available models.\e[39m\n")
+  end
+
   test "unknown_model matches nothing but Pi's refusal" do
     [
       "",

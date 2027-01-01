@@ -29,7 +29,8 @@ require "json"
 # unless the caller says to add it anyway.
 #
 # A provider Pi does not know is different: Pi exits before the first turn with
-# `Model "..." not found` (PiRetryStrategy::UNKNOWN_MODEL_PATTERN). It is also
+# `Model "..." not found` (PiRetryStrategy::UNKNOWN_MODEL_PATTERN), unless the whole
+# id happens to be one that a provider with credentials lists. It is also
 # `listed: false`, with a note naming the prefixes to use instead. `--list-models`
 # prints nothing both for that provider and for a known one whose credentials the
 # placeholder does not satisfy, so `pi auth check --provider` tells them apart.
@@ -42,8 +43,8 @@ class ModelCatalogCliCheck
 
   class CommandFailed < StandardError; end
 
-  # Bounds for the calls, which run inside a web request: together they stay under
-  # kamal-proxy's 30s response timeout. Each answers in about a second on the
+  # Bounds for the calls, which run inside a web request: together they stay well
+  # under kamal-proxy's response timeout (`response_timeout` in config/deploy.yml). Each answers in about a second on the
   # pinned CLIs. PROVIDER_TIMEOUT applies up to twice, for a Pi id whose provider
   # lists no models.
   VERSION_TIMEOUT = 5
@@ -149,6 +150,14 @@ class ModelCatalogCliCheck
     end
 
     def unknown_provider_result(model_id, provider, version)
+      if provider.casecmp?(PiInferenceGateway::PROVIDER)
+        return Result.new(
+          listed: false,
+          cli_version: version,
+          note: "The inference gateway's prefix is lower case: #{PiInferenceGateway.qualify(model_id.split("/", 2).last)}."
+        )
+      end
+
       Result.new(
         listed: false,
         cli_version: version,

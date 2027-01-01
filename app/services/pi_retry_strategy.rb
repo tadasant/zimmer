@@ -101,8 +101,10 @@
 #
 # A known provider with an unlisted model is a different line, `Warning: Model "x"
 # not found for provider "y". Using custom model id.`, and the turn goes on. So
-# #unknown_model matches the whole line and nothing looser.
+# #unknown_model matches the whole line and nothing looser. Pi colours the line
+# when FORCE_COLOR is set, so the colour codes come off first.
 class PiRetryStrategy
+  COLOR_CODE = /\e\[[\d;]*m/
   UNKNOWN_MODEL_PATTERN = /^Error: Model "([^"\n]+)" not found\. Use --list-models to see available models\.\s*$/
 
   # The PiTurnError kinds ApiErrorRetryService owns.
@@ -221,7 +223,7 @@ class PiRetryStrategy
   def unknown_model(stderr_log_path:)
     return nil unless stderr_log_path && @file_system.exists?(stderr_log_path)
 
-    @file_system.read(stderr_log_path).to_s.scrub[UNKNOWN_MODEL_PATTERN, 1]
+    @file_system.read(stderr_log_path).to_s.scrub.gsub(COLOR_CODE, "")[UNKNOWN_MODEL_PATTERN, 1]
   rescue => e
     @logger.error("Error reading Pi's stderr for an unknown model", error: e.message)
     nil

@@ -43,6 +43,14 @@ class Sessions::RestartWithPromptTest < ActiveSupport::TestCase
     end
   end
 
+  test "re-sends the initial prompt when Pi did not know the model on the first turn" do
+    session = failed_session(metadata: { "failure_reason" => "unknown_model" })
+
+    assert_enqueued_with(job: AgentSessionJob, args: [ session.id, "Fix the auth bug" ]) do
+      assert Sessions::RestartWithPrompt.call(session, actor: :api).ok?
+    end
+  end
+
   # --- the key set ------------------------------------------------------------
   #
   # The whole reason the prompt choice and the key set cannot be separated: a

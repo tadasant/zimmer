@@ -1980,8 +1980,9 @@ class ProcessLifecycleManager
       if PiInferenceGateway.model?(model)
         "Zimmer's inference gateway provider did not load, so check the log above for why."
       else
-        "Change this session's model, then send your message again. A model id starts with a provider Pi knows: " \
-          "use #{PiInferenceGateway.qualify(model)} if this model is on your inference gateway."
+        "A model id starts with a provider Pi knows: use #{PiInferenceGateway.qualify(model)} if this model is on " \
+          "your inference gateway, or openrouter/#{model} if it is on OpenRouter. Add that id under Settings → " \
+          "Models, change this session's model to it, then send your message again."
       end
     message = TranscriptRedactor.redact("#{UNKNOWN_MODEL_PREFIX} #{model}, so the turn did not run. #{fix}")
     add_log(message, level: "error")

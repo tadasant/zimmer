@@ -3483,6 +3483,14 @@ class SessionTest < ActiveSupport::TestCase
     assert session.failed_before_initial_prompt?
   end
 
+  test "failed_before_initial_prompt? for unknown_model depends on whether a conversation exists" do
+    session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Test", agent_runtime: "pi", status: :failed, metadata: { "failure_reason" => "unknown_model" })
+    assert session.failed_before_initial_prompt?
+
+    session.update!(transcript: %({"type":"session"}\n))
+    assert_not session.failed_before_initial_prompt?
+  end
+
   test "failed_before_initial_prompt? returns false for process_failed" do
     session = Session.create!(git_root: "https://github.com/test/repo.git", prompt: "Test", status: :failed, metadata: { "failure_reason" => "process_failed" })
     assert_not session.failed_before_initial_prompt?
@@ -3675,7 +3683,7 @@ class SessionTest < ActiveSupport::TestCase
     )
 
     assert_match(/does not know this session's model/, session.failure_summary)
-    assert_match(/change the model/, session.failure_summary)
+    assert_match(/exit status says how to fix it/, session.failure_summary)
   end
 
   test "failure_summary says a larger window did not help for compaction_thrashing" do
