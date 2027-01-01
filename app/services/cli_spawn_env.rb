@@ -80,6 +80,10 @@ module CliSpawnEnv
     "INFERENCE_GATEWAY_API_KEY" =>
       "The operator's inference gateway key. PiRuntimeAdapter hands it to a Pi session on an " \
       "inference-gateway/* model; no other session calls the gateway.",
+    "INFERENCE_GATEWAY_BASE_URL" =>
+      "The gateway's private address, handed out with its key.",
+    "INFERENCE_GATEWAY_MODEL_LIMITS" =>
+      "Describes the gateway's models. Zimmer reads it and hands a session its own model's limits.",
     "X_OAUTH_CLIENT_SECRET" =>
       "The X app's OAuth client secret. Sessions get minted X tokens, never the client.",
     "ZIMMER_TOKEN_BROKER_ENABLED" =>

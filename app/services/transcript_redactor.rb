@@ -1210,7 +1210,8 @@ module TranscriptRedactor
     end
 
     def collect_provider_keys(values)
-      PROVIDER_KEY_VARIABLES.each { |name| remember_variable(values, name, resolve_variable(name)) }
+      # Stripped, because the session's copy is: a key saved with a trailing newline works.
+      PROVIDER_KEY_VARIABLES.each { |name| remember_variable(values, name, resolve_variable(name).to_s.strip) }
     rescue StandardError => e
       warn_degraded("provider keys", e)
     end

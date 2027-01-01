@@ -8388,7 +8388,8 @@ that relies on them, with nothing to replace them yet:
   long-lived key. That fallback is reported, but it is a breach of the invariant for that turn.
 - **Your inference gateway's key.** A Pi session on an `inference-gateway/*` model gets the long-lived
   `INFERENCE_GATEWAY_API_KEY` in its process environment, for the same reason. There is no short-lived
-  form of it. No other session gets it.
+  form of it. No other session gets it. As with the OpenRouter key, an extension in the clone's
+  `.pi/extensions` can read it, and can point the provider at another address.
 
 The Connectors page also still resolves through the full chain. A server whose `${VAR}` lives only
 in the store reads as configured there, and a session that selects it fails with

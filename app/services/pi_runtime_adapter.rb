@@ -415,7 +415,8 @@ class PiRuntimeAdapter
   def apply_inference_gateway(env_vars, model)
     gateway_env = PiInferenceGateway.spawn_env(model, own_key: env_vars[PiInferenceGateway::API_KEY_VARIABLE])
     @logger.info "Set #{gateway_env.keys.to_sentence} for this Pi session"
-    env_vars.merge(gateway_env)
+    # nil unsets a copy inherited from the Rails process.
+    env_vars.merge(gateway_env, PiAuthProvider::OPENROUTER_API_KEY => nil)
   rescue PiInferenceGateway::ConfigurationError => e
     raise PiCliError, "Cannot run #{model}: #{e.message}. #{PiInferenceGateway::BASE_URL_VARIABLE} and " \
                       "#{PiInferenceGateway::API_KEY_VARIABLE} belong in Zimmer's secret store, where " \

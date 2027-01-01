@@ -33,7 +33,9 @@ class PiInferenceGatewayTest < ActiveSupport::TestCase
     assert_equal "gateway-key-from-the-store", spawned[:env]["INFERENCE_GATEWAY_API_KEY"]
     assert_equal({ "id" => "acme/vendor/model-1", "contextWindow" => 128_000, "maxTokens" => 16_384, "input" => [ "text" ] },
       declared(spawned))
-    assert_nil spawned[:env]["OPENROUTER_API_KEY"], "a gateway session calls no OpenRouter model"
+    # Present and nil: absent would let the child inherit the Rails process's copy.
+    assert_equal [ nil ], spawned[:env].values_at("OPENROUTER_API_KEY")
+    assert spawned[:env].key?("OPENROUTER_API_KEY"), "a gateway session calls no OpenRouter model"
     refute_includes spawned[:command].join(" "), "gateway-key-from-the-store"
     assert File.exist?(PiInferenceGateway::EXTENSION_PATH)
   end
@@ -61,10 +63,13 @@ class PiInferenceGatewayTest < ActiveSupport::TestCase
     assert_equal [ 1_000_000, 64_000, %w[text image] ], limits_of(settings, MODEL)
     assert_equal [ 500_000, 16_384, %w[text] ], limits_of(settings, "inference-gateway/acme/vendor/big")
     assert_equal [ 128_000, 16_384, %w[text] ], limits_of(settings, "inference-gateway/acme/vendor/other")
+
+    small = SETTINGS.merge("INFERENCE_GATEWAY_MODEL_LIMITS" => { "acme/vendor/model-1" => { context: 8192 } }.to_json)
+    assert_equal [ 8192, 8192, %w[text] ], limits_of(small, MODEL)
   end
 
   test "unusable limits fail the spawn rather than falling back" do
-    [ "{", "[]", *[ 1, { contxt: 1 }, { context: "1M" }, { output: 0 }, { context: 1000 }, { images: "yes" } ]
+    [ "{", "[]", *[ 1, { contxt: 1 }, { context: "1M" }, { output: 0 }, { context: 1000, output: 2000 }, { images: "yes" } ]
       .map { |entry| { "acme/vendor/model-1" => entry }.to_json } ].each do |raw|
       error = assert_raises(PiRuntimeAdapter::PiCliError, raw) do
         spawn_with(SETTINGS.merge("INFERENCE_GATEWAY_MODEL_LIMITS" => raw), model: MODEL)
@@ -88,6 +93,19 @@ class PiInferenceGatewayTest < ActiveSupport::TestCase
       assert_nil spawned[:env]["INFERENCE_GATEWAY_API_KEY"]
       assert_nil spawned[:env]["INFERENCE_GATEWAY_BASE_URL"]
     end
+  end
+
+  test "a session switched between providers follows the model of each turn" do
+    with_settings(SETTINGS) do
+      [ MODEL, ModelCatalog.default_for("pi"), MODEL ].each do |model|
+        @adapter.resume(session_id: SESSION_ID, working_dir: WORKING_DIR, prompt: "go", model: model)
+      end
+    end
+
+    envs = @process_manager.spawned_processes.last(3).map { |spawned| spawned[:env] }
+    assert_equal [ nil, "sk-or-v1-from-the-store", nil ], envs.map { |env| env["OPENROUTER_API_KEY"] }
+    assert_equal [ "gateway-key-from-the-store", nil, "gateway-key-from-the-store" ],
+      envs.map { |env| env["INFERENCE_GATEWAY_API_KEY"] }
   end
 
   test "a clone may supply its own key but never where the key is sent" do
@@ -143,8 +161,8 @@ class PiInferenceGatewayTest < ActiveSupport::TestCase
     assert_match(/accepts or refuses the id on the session's first turn/, check.note)
   end
 
-  test "the key is redacted from a transcript by its exact value" do
-    with_settings(SETTINGS) do
+  test "the key is redacted by its exact value, even when it was saved with a trailing newline" do
+    with_settings(SETTINGS.merge("INFERENCE_GATEWAY_API_KEY" => "gateway-key-from-the-store\n")) do
       TranscriptRedactor.reset_known_secrets!
       assert_includes TranscriptRedactor.known_secrets, [ "gateway-key-from-the-store", "ENV:INFERENCE_GATEWAY_API_KEY" ]
     end

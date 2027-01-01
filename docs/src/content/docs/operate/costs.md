@@ -245,7 +245,8 @@ production Pi sessions that existed when this shipped: $0.582929 either way.
 
 A model on [your own inference gateway](/sessions/runtimes/#your-own-inference-gateway) has its tokens
 recorded as `inference-gateway/<id>`. What the gateway charges is not known here. An id that matches
-no rate shows tokens and no cost. An id containing a Claude family name, such as `opus`, is priced at
+no rate shows tokens and no cost, under the label "Pi via OpenRouter" that every unpriced Pi model
+gets. An id containing a Claude family name, such as `opus`, is priced at
 that family's list rate and counted with Pi's OpenRouter spend, though OpenRouter never billed it.
 
 :::note[Pi's non-Anthropic models are priced by alias]

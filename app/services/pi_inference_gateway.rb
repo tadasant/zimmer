@@ -10,7 +10,9 @@
 #
 # Both settings come from SecretProviders.chain, so they can be saved in the
 # Parameter Store with no deploy. The base URL is not a secret, but it is never
-# taken from a clone's `.env`: a repository must not choose where the key is sent.
+# taken from a clone's `.env`, which should not be able to redirect the key by
+# accident. That is not a boundary against a hostile repository: Pi runs a clone's
+# own `.pi/extensions`, and one can read the key or re-register the provider.
 module PiInferenceGateway
   PROVIDER = "inference-gateway"
   BASE_URL_VARIABLE = "INFERENCE_GATEWAY_BASE_URL"
@@ -86,10 +88,13 @@ module PiInferenceGateway
 
       own = all[id]
       limits = DEFAULT_LIMITS.merge(own) if own.is_a?(Hash)
+      # An entry that gives only a small context keeps an output that fits in it.
+      limits["output"] = [ limits["output"], own["context"] ].min if limits && !own.key?("output") && own["context"].is_a?(Integer)
       return limits if limits && valid_limits?(limits)
 
       raise ConfigurationError, "#{MODEL_LIMITS_VARIABLE} has an unusable entry for #{id} " \
-                                "(it takes \"context\" and \"output\" as token counts, and \"images\" as true or false)"
+                                "(it takes \"context\" and \"output\" as token counts, output no larger than context, " \
+                                "and \"images\" as true or false)"
     rescue JSON::ParserError
       raise ConfigurationError, "#{MODEL_LIMITS_VARIABLE} is not a JSON object"
     end

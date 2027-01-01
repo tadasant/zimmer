@@ -258,8 +258,9 @@ extension that registers the `inference-gateway` provider with the one model the
 `OPENROUTER_API_KEY`. Every other session spawns exactly as it does without a gateway.
 
 If either setting is missing, the spawn fails and the session's log names the setting. A key in the
-clone's own `.env` wins over the store's. A base URL there is ignored, because a repository must not
-choose where the key is sent.
+clone's own `.env` wins over the store's, and a base URL there is ignored. That does not protect the key
+from a hostile repository: Pi runs the extensions in a clone's `.pi/extensions`, and one can read the
+key or send it elsewhere.
 
 #### Model limits
 
@@ -278,7 +279,7 @@ other two. It is JSON, keyed by the gateway's own model id:
 }
 ```
 
-A field you leave out keeps its default. `context` is what Pi compacts to fit, so if the gateway caps
+A field you leave out keeps its default, and a default output never exceeds `context`. `context` is what Pi compacts to fit, so if the gateway caps
 the prompt lower than the whole window, use the prompt's cap. An entry Zimmer cannot use fails the
 spawn, and the session's log says so. Every turn reads the setting again, so an edit applies from a
 session's next turn.
