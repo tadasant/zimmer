@@ -786,7 +786,9 @@ lopsided until the phone reports Realtime too.
 The iOS app and CarPlay run `gpt_live_claude` over WebRTC (Google's libwebrtc, from the
 `stasel/WebRTC` binary package), because GPT-Live takes a WebSocket only from a server that holds
 the OpenAI key. CI compiles it, and the event handling is tested on Linux (`GptLiveConductorTests`),
-but no call has run on a phone or in a car.
+but no call has run on a phone or in a car. No CI test opens a WebRTC connection or plays its audio
+either, so a green run on a `stasel/WebRTC` update shows that the app builds and launches with it, and
+nothing about the voice.
 
 libwebrtc does not run its own audio unit. It is given a custom audio device
 (`LiveWebRTCAudioDevice`) built on the call's `LiveAudioEngine`. That engine's voice-processing input
