@@ -40,6 +40,12 @@ module PiInferenceGateway
       model.to_s.start_with?("#{PROVIDER}/")
     end
 
+    # @param id [String] a model's id on the gateway
+    # @return [String] the id Pi takes for it
+    def qualify(id)
+      "#{PROVIDER}/#{id}"
+    end
+
     # @param model [String] a model for which #model? is true
     # @param own_key [String, nil] a key the clone's `.env` supplies, which wins
     # @return [Hash{String => String}]

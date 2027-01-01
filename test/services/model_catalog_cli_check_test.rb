@@ -22,6 +22,15 @@ class ModelCatalogCliCheckTest < ActiveSupport::TestCase
       .returns([ stdout, "", fake_process_status ])
   end
 
+  # `reason` is what the real pi 0.84.4 answers: `provider_not_found` for a provider
+  # it does not know, `credentials_not_configured` for one it knows with no key.
+  def stub_provider(provider, reason)
+    BoundedSubprocess.stubs(:run).with(
+      [ "pi", "auth", "check", "--provider", provider, "--no-refresh", "--json" ],
+      has_entries(timeout: ModelCatalogCliCheck::PROVIDER_TIMEOUT, env: has_entries("PI_OFFLINE" => "1"))
+    ).returns([ { status: "not_ready", provider: provider, reason: reason }.to_json, "", fake_process_status(exitstatus: 1) ])
+  end
+
   test "codex: an id in `codex debug models` is listed" do
     stub_version("codex", "codex-cli 0.146.0\n")
     stub_run([ "codex", "debug", "models", "--bundled" ], stdout: CODEX_MODELS)
@@ -90,6 +99,8 @@ class ModelCatalogCliCheckTest < ActiveSupport::TestCase
       [ "pi", "--offline", "--list-models" ], has_entries(env: has_entries("GEMINI_API_KEY" => "zimmer-model-catalog-check"))
     ).returns([ PI_LIST, "", fake_process_status ])
 
+    stub_provider("google", "credentials_not_configured")
+
     result = ModelCatalogCliCheck.check("pi", "google/gemini-9")
 
     assert_nil result.listed
@@ -104,8 +115,78 @@ class ModelCatalogCliCheckTest < ActiveSupport::TestCase
         [ "pi", "--offline", "--list-models" ], has_entries(env: has_entries(variable => "zimmer-model-catalog-check"))
       ).returns([ "", "", fake_process_status ])
 
+      stub_provider(provider, "credentials_not_configured")
+
       assert_nil ModelCatalogCliCheck.check("pi", "#{provider}/some-model").listed
     end
+  end
+
+  test "pi: a provider Pi does not know is unlisted, and the note says what to type instead" do
+    stub_version("pi", "0.84.4\n")
+    stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+    stub_provider("gh", "provider_not_found")
+
+    result = ModelCatalogCliCheck.check("pi", "gh/claude-opus-5-high")
+
+    assert_equal false, result.listed
+    assert_match(/no provider named gh/, result.note)
+    assert_includes result.note, "inference-gateway/gh/claude-opus-5-high"
+  end
+
+  test "pi: ModelCatalogEntry.add refuses an unknown provider, and allow_unlisted adds it" do
+    stub_version("pi", "0.84.4\n")
+    stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+    stub_provider("gh", "provider_not_found")
+    add = { runtime: "pi", model_id: "gh/claude-opus-5-high", added_via: "web_ui" }
+
+    refused = ModelCatalogEntry.add(**add)
+    assert_not refused.persisted?
+    assert_includes refused.errors.full_messages.join, "inference-gateway/gh/claude-opus-5-high"
+
+    assert ModelCatalogEntry.add(**add, allow_unlisted: true).persisted?
+  end
+
+  test "pi: the gateway prefix in the wrong case is corrected, not prefixed again" do
+    stub_version("pi", "0.84.4\n")
+    stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+    stub_provider("Inference-Gateway", "provider_not_found")
+    stub_provider("inference-gateway", "provider_not_found")
+
+    result = ModelCatalogCliCheck.check("pi", "Inference-Gateway/gh/foo")
+
+    assert_equal false, result.listed
+    assert_match(/ inference-gateway\/gh\/foo\./, result.note)
+  end
+
+  test "pi: a known provider written in another case is unchecked, since Pi accepts it in a model id" do
+    stub_version("pi", "0.84.4\n")
+    stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+    stub_provider("OpenAI", "provider_not_found")
+    stub_provider("openai", "credentials_not_configured")
+
+    assert_nil ModelCatalogCliCheck.check("pi", "OpenAI/gpt-9").listed
+  end
+
+  test "pi: a provider check that gives no usable answer leaves the id unchecked" do
+    command = [ "pi", "auth", "check", "--provider", "gh", "--no-refresh", "--json" ]
+    answers = [ "not json", "[]", "", { status: "invalid", reason: "invalid_state" }.to_json ]
+    answers.each do |stdout|
+      BoundedSubprocess.unstub(:run)
+      stub_version("pi", "0.84.4\n")
+      stub_run([ "pi", "--offline", "--list-models" ], stdout: PI_LIST)
+      BoundedSubprocess.stubs(:run).with(command, anything).returns([ stdout, "", fake_process_status(exitstatus: 2) ])
+
+      assert_nil ModelCatalogCliCheck.check("pi", "gh/some-model").listed, stdout
+    end
+
+    BoundedSubprocess.stubs(:run).with(command, anything).raises(BoundedSubprocess::TimeoutError, "late")
+    assert_nil ModelCatalogCliCheck.check("pi", "gh/some-model").listed
+  end
+
+  test "pi: an inference gateway id is unchecked, without asking Pi about the provider" do
+    BoundedSubprocess.expects(:run).once.with([ "pi", "--version" ], anything).returns([ "0.84.4\n", "", fake_process_status ])
+
+    assert_nil ModelCatalogCliCheck.check("pi", "inference-gateway/gh/claude-opus-5-high").listed
   end
 
   test "pi: output that is not valid UTF-8 is still parsed" do

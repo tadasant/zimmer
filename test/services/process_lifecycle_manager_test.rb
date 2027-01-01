@@ -4831,4 +4831,92 @@ class ProcessLifecycleManagerTest < ActiveJob::TestCase
     JSONL
     @mock_file_system.write(File.join(transcript_dir, "#{@session.session_id}.jsonl"), transcript_content)
   end
+
+  # ===========================================================================
+  # A model Pi does not know (#1990, production session 36927): a known wording,
+  # failed naming the model and the fix, never retried, never paged.
+  # ===========================================================================
+
+  def pi_manager_with_stderr(stderr)
+    stderr_path = "/tmp/test-clone/pi_stderr.log"
+    @session.update!(agent_runtime: "pi", transcript: nil)
+    @mock_cli_adapter.stubs(:retry_strategy).returns(
+      PiRetryStrategy.new(
+        cli_adapter: @mock_cli_adapter, session: @session, file_system: @mock_file_system,
+        process_manager: @mock_process_manager, rate_limit_tracker: nil, logger: Rails.logger
+      )
+    )
+    @mock_file_system.write(stderr_path, stderr)
+    @mock_cli_adapter.execute_hook = ->(_opts) { { pid: 12345, stderr_log_path: stderr_path } }
+    create_manager.tap { |manager| manager.spawn(prompt: "Hello", working_dir: "/tmp/test-clone") }
+  end
+
+  UNKNOWN_PI_MODEL_STDERR =
+    "Error: Model \"gh/claude-opus-5-high\" not found. Use --list-models to see available models.\n"
+
+  test "both exit doors fail an unknown Pi model with the fix, without a retry or a page" do
+    {
+      "reaped" => ->(manager) { manager.handle_exit(MockProcessManager::MockStatus.new(1), working_dir: "/tmp/test-clone") },
+      "unreaped" => ->(manager) { manager.handle_unreaped_exit(working_dir: "/tmp/test-clone") }
+    }.each do |door, exit|
+      UnclassifiedFailureReporter.expects(:report).never
+      ErrorReporter.expects(:report_message).never
+      manager = pi_manager_with_stderr(UNKNOWN_PI_MODEL_STDERR)
+      spawns = @mock_cli_adapter.executed_commands.length
+
+      decision = exit.call(manager)
+
+      assert_equal :failed, decision.action, door
+      assert_equal spawns, @mock_cli_adapter.executed_commands.length, "#{door}: nothing may retry it"
+      assert_equal 0, @mock_cli_adapter.resumed_sessions.length, "#{door}: nothing may retry it"
+      assert_match(/\APi does not know the model gh\/claude-opus-5-high,/, decision.error_message)
+      assert_includes decision.error_message, "use inference-gateway/gh/claude-opus-5-high"
+      assert_equal "unknown_model", AgentSessionJob.new.send(:failure_reason_for, decision.error_message)
+      assert_equal :idle, manager.current_state
+    end
+
+    @log_buffer.flush
+    assert_match(/Pi does not know the model gh\/claude-opus-5-high/, @session.logs.pluck(:content).join("\n"))
+  end
+
+  test "an unknown Pi model wins over an older turn's retryable error" do
+    manager = pi_manager_with_stderr(UNKNOWN_PI_MODEL_STDERR)
+    PiRetryStrategy.any_instance.stubs(:api_error_for_retry?).returns(true)
+    PiRetryStrategy.any_instance.stubs(:context_length_error?).returns(true)
+
+    decision = manager.handle_exit(MockProcessManager::MockStatus.new(1), working_dir: "/tmp/test-clone")
+
+    assert_equal :failed, decision.action
+    assert_match(/\APi does not know the model/, decision.error_message)
+  end
+
+  test "an inference gateway model Pi does not know is not told to add the prefix it has" do
+    manager = pi_manager_with_stderr(
+      "Error: Model \"inference-gateway/foo\" not found. Use --list-models to see available models.\n"
+    )
+
+    decision = manager.handle_exit(MockProcessManager::MockStatus.new(1), working_dir: "/tmp/test-clone")
+
+    assert_equal :failed, decision.action
+    assert_match(/provider did not load/, decision.error_message)
+    assert_no_match(/inference-gateway\/inference-gateway/, decision.error_message)
+  end
+
+  test "a Pi exit 1 with any other wording still pages, a near miss included" do
+    [
+      "Error: Model \"gh/x\" could not be loaded.\n",
+      "Warning: Model \"x\" not found for provider \"anthropic\". Using custom model id.\nNo API key found for anthropic.\n",
+      "Error: a brand new way to die\n"
+    ].each do |stderr|
+      reported = []
+      ErrorReporter.stubs(:report_message).with { |message, **| reported << message }
+      manager = pi_manager_with_stderr(stderr)
+
+      decision = manager.handle_exit(MockProcessManager::MockStatus.new(1), working_dir: "/tmp/test-clone")
+
+      assert_equal :failed, decision.action
+      assert_includes reported, "Unclassified failure: process exit", stderr
+      assert_equal "process_failed", AgentSessionJob.new.send(:failure_reason_for, decision.error_message)
+    end
+  end
 end

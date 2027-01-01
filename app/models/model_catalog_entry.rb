@@ -76,7 +76,7 @@ class ModelCatalogEntry < ApplicationRecord
 
       if check.listed == false && !ActiveModel::Type::Boolean.new.cast(allow_unlisted)
         entry.errors.add(:base, :unlisted,
-          message: "#{check.note} Add it anyway only if you know the provider serves it.")
+          message: "#{check.note} Add it anyway only if you know it works.")
         return entry
       end
 
@@ -140,7 +140,7 @@ class ModelCatalogEntry < ApplicationRecord
     return unless runtime == "pi" && model_id.present?
     return if model_id.match?(%r{\A[^/]+/.+\z})
 
-    errors.add(:model_id, "must be provider-qualified, like openrouter/<vendor>/<model>")
+    errors.add(:model_id, "must be provider-qualified, like openrouter/<vendor>/<model> or inference-gateway/<model>")
   end
 
   # AppSetting re-validates its default model on every save, so removing the model

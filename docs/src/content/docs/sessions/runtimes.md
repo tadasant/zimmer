@@ -147,13 +147,20 @@ pinned CLIs only know the models their release bundled. So `add` checks what it 
   network is never called, so the placeholder never leaves the box. Claude Code has no list, so its
   ids are saved unchecked against the CLI. Pi has no list of [your own inference
   gateway's](#your-own-inference-gateway) models either, so those ids are saved unchecked, with a note
-  saying whether the gateway's base URL is set. The two calls are bounded at 5s and 10s, because they run
-  inside the request that adds the model.
+  saying whether the gateway's base URL is set.
+- **Whether Pi knows the provider.** When Pi lists nothing for the provider in the id, the check asks
+  `pi auth check --provider <name>`. If Pi has no such provider, the id is refused and the message
+  gives the forms that work: `gh/some-model` should be `inference-gateway/gh/some-model` when it is on
+  your own gateway. A provider Pi knows but has no credentials for is saved unchecked.
+
+Every call has a timeout, and they add up to 23s, because they run inside the request that adds the model.
 
 **An id the CLI does not list is refused unless the caller says to add it anyway**
 (`allow_unlisted`). That is a warning, not proof the model is broken. Codex sends an unlisted slug to
-OpenAI and Pi uses it as a custom model id, so the provider accepts or refuses it on the session's
-first turn. Adding a model released after the CLI in the image is exactly that case. The check's
+OpenAI, and Pi uses it as a custom model id when it knows the provider, so the provider accepts or
+refuses it on the session's first turn. A Pi id whose provider Pi does not know almost always stops
+the session before its first turn, and [the session says so](/sessions/spawning/#a-model-pi-does-not-know).
+Adding a model released after the CLI in the image is exactly that case. The check's
 answer is stored on the row (`cli_listed`, `cli_version`, `cli_note`) and shown beside the model on
 Settings → Models, in `manage_models list`, in `get_configs` and in `GET /api/v1/configs`. A CLI
 that is missing or prints something unreadable leaves the model unchecked rather than blocking it.

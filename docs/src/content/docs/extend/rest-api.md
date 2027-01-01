@@ -2157,7 +2157,8 @@ deploy has made the id built-in, and then the row does nothing. `added_via` is `
 A `POST` is refused with 422 in two ways. `error: "Validation failed"` is the id's shape: whitespace,
 a leading `-`, more than 100 characters, a dated snapshot, a Claude version pin under `claude_code`, a Pi id with no provider,
 a duplicate, or an id that is already built in. `error: "Model not listed by CLI"` means the CLI's
-model list does not name the id. That response also carries `cli_listed`, `cli_version` and
+model list does not name the id, or that Pi does not know the provider in it; `cli_note` then gives the
+id to send instead. That response also carries `cli_listed`, `cli_version` and
 `cli_note`, and resending with `allow_unlisted: true` adds it anyway.
 
 A `DELETE` is refused with 422 and `error: "Model in use"` while the Settings page's session default

@@ -48,6 +48,9 @@
 #     - api_error_for_retry?(working_dir:) -> Boolean
 #     - auth_recovery_needed?(working_dir:) -> Boolean
 #     - unclassified_error_text(working_dir:) -> String or nil (optional)
+#     - unknown_model(stderr_log_path:) -> String or nil (optional)
+#   unknown_model names the model id the runtime refused to start on, which fails
+#   the session with that id and no retry or page.
 #   unclassified_error_text supplies the runtime's own unmatched error prose for
 #   the unclassified-failure alert ProcessLifecycleManager raises when none of
 #   the classifiers above matched. It is optional — a strategy that cannot mine

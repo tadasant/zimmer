@@ -637,6 +637,14 @@ not unknown ones. Only a wording nothing recognizes reaches
 there. What is still open is in [Known
 limitations](/limitations/#pi-retries-a-transient-provider-failure-and-parks-a-quota-wall-auth-and-context-length-are-terminal).
 
+**A model Pi cannot resolve is the one failure read from stderr.** Given a model whose provider it does
+not know, Pi exits 1 before it opens the session, with no transcript and the line
+`Error: Model "…" not found. Use --list-models to see available models.`
+`PiRetryStrategy#unknown_model` matches that whole line and returns the id, and
+`ProcessLifecycleManager#handle_unknown_model` fails the session with it. Every other exit 1 with no
+transcript stays unclassified and pages. `unknown_model` is an optional part of the retry-strategy
+contract, for a runtime that refuses a model before its first turn.
+
 **A quota wall parks on a timer.** A 402, and a 429 whose wording matches
 `PiTurnError::PROVIDER_LIMIT_WORDING` — pi-ai's own list of limits it will not
 retry, copied verbatim — is `:quota`. `PiRetryStrategy#api_error_for_retry?`

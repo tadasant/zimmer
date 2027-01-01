@@ -2284,6 +2284,10 @@ class Session < ApplicationRecord
   # a generic system recovery message.
   def failed_before_initial_prompt?
     failure_reason = metadata&.dig("failure_reason")
+    # A model change can bring this one on mid-conversation too, where the original
+    # prompt has already been answered.
+    return !transcript_present? if failure_reason == "unknown_model"
+
     failure_reason.present? && PRE_PROMPT_FAILURE_REASONS.include?(failure_reason)
   end
 
@@ -2418,6 +2422,10 @@ class Session < ApplicationRecord
       # not work.
       "The API rejected a tool name this conversation replays, so the turn did not run. Resuming " \
         "sends the same name again — fork it, or start a new session"
+    when "unknown_model"
+      # ProcessLifecycleManager#handle_unknown_model. exit_status names the model
+      # and the id to use instead.
+      "Pi does not know this session's model, so the turn did not run. The exit status says how to fix it"
     when "compaction_thrashing"
       # ProcessLifecycleManager#handle_compaction_thrashing. exit_status says which
       # limit it hit.
