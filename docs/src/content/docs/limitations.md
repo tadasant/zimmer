@@ -11441,7 +11441,8 @@ is not re-run; its last recorded step says how far it got.
 A list of steps fills `{{param}}` placeholders inside string values only. A tool that wants a number or
 a boolean from the invoker needs a script in TypeScript, which can convert one. `script_runs` rows keep
 each call's arguments, the invoker's values and the event included, until `SweepStrandedScriptRunsJob`
-deletes them after 30 days. A plugin learns only its run's id and status when it invokes, and has no
+deletes them after 30 days. A trigger's last successful TypeScript run is kept for as long as the
+trigger, or until a later one succeeds. A plugin learns only its run's id and status when it invokes, and has no
 call to look the run up afterwards.
 
 ## What a script trigger's TypeScript cannot do
@@ -11451,8 +11452,10 @@ call to look the run up afterwards.
 - **Nothing is checked when it is saved except its shape.** Types are stripped, not checked, and a
   syntax error shows up on the first run. A declared tool's name is not looked up either: a wrong one
   fails when it is called.
-- **Nothing is remembered between runs.** A script that must not act twice on the same thing has to
-  ask a tool.
+- **Only the last successful run's return value is remembered**, at most 16,000 bytes of it
+  ([how](/sessions/script-triggers/#comparing-with-the-last-run)). A run that acts and then fails leaves
+  it unchanged, so the next run can act on the same thing again. A script that must never do that has to
+  ask a tool first.
 - **Two run at once across the deployment**, because each may take half a gigabyte on the worker. A
   third waits `queued`, for as long as it takes, so two scripts at the 300-second limit can hold a
   one-minute check back for minutes, and a burst of events works through slowly.

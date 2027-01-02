@@ -75,7 +75,7 @@ class ScriptRunJob < ApplicationJob
 
   def execute_code(run, script)
     outcome = ScriptRuns::CodeRunner.new(
-      script: script, variables: run.variables, event: run.event, run_id: run.id,
+      script: script, variables: run.variables, event: run.event, previous: run.previous, run_id: run.id,
       on_step: ->(steps) { save_steps(run, steps) }
     ).call
     run.finish!(source: self.class.name, error: outcome.error, steps: outcome.steps, logs: outcome.logs, result: outcome.result)

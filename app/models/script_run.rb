@@ -23,7 +23,8 @@
 #
 # The trigger, condition and plugin foreign keys nullify on delete, and the trigger's
 # and plugin's names are kept beside them, so a run outlives all three and still says
-# what fired it. SweepStrandedScriptRunsJob deletes it after RETENTION.
+# what fired it. SweepStrandedScriptRunsJob deletes it after RETENTION, unless it is its
+# trigger's last success: TypeScript's next run is handed that one's `result` (#previous).
 class ScriptRun < ApplicationRecord
   STATUSES = %w[queued running succeeded failed].freeze
   FINISHED_STATUSES = %w[succeeded failed].freeze
@@ -63,6 +64,14 @@ class ScriptRun < ApplicationRecord
     where(status: "queued", updated_at: LONGEST_QUEUED.ago..).or(where(status: "running", started_at: LONGEST_RUN.ago..))
   }
 
+  # Each trigger's last successful TypeScript run, one per trigger: what its next run is
+  # handed as `previous`. Ordered by when a run started, because that is when it read
+  # what it returned; runs can finish, and be given a slot, out of order.
+  scope :last_successes, -> {
+    where("status = 'succeeded' AND trigger_id IS NOT NULL AND script ? 'code'")
+      .select("DISTINCT ON (trigger_id) script_runs.*").order(:trigger_id, started_at: :desc, id: :desc)
+  }
+
   # A copy Postgres can store: it takes no NUL character in text or jsonb.
   def self.storable(value)
     case value
@@ -94,6 +103,18 @@ class ScriptRun < ApplicationRecord
   # The TypeScript this run ran, or nil for a list of steps.
   def code
     script["code"]
+  end
+
+  # What this run's script is handed as `previous`: what the trigger's last successful run
+  # returned, or nil when there is none. A failed run is never it, so whatever that run
+  # meant to act on still differs from `previous` the next time.
+  #
+  # @return [Hash, nil] `{ "result" => … }`
+  def previous
+    return nil if trigger_id.nil?
+
+    last = self.class.last_successes.find_by(trigger_id: trigger_id)
+    last && { "result" => last.result }
   end
 
   # What fired this run, in a few words.

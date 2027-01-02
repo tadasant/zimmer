@@ -84,7 +84,8 @@
         <%= text_area_tag "trigger[script_code]", @script_form.code, id: "trigger_script_code", rows: 20, spellcheck: false, wrap: "off",
               autocapitalize: "off", autocorrect: "off", data: { action: "keydown->script-kind#indent" }, class: "#{field} font-mono text-xs sm:text-sm" %>
         <p class="mt-1 text-sm text-gray-500">
-          Export a default async function. It gets <%= code_tag.("params") %>, <%= code_tag.("event") %> (what fired it, or null) and
+          Export a default async function. It gets <%= code_tag.("params") %>, <%= code_tag.("event") %> (what fired it, or null),
+          <%= code_tag.("previous") %> (<span class="whitespace-nowrap"><%= code_tag.("{ result }") %>,</span> what its last successful run returned, or null) and
           <%= code_tag.('callTool("server/tool", args)') %>, which answers <%= code_tag.("{ text, data }") %> and throws if the tool fails.
           What it returns and what it prints are kept on the run. It has no network, files or npm packages: the tools below are all it can reach.
           See <%= docs_link %>.

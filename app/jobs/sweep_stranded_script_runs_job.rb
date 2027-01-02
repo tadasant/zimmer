@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 # Ends the script runs an interrupted worker left behind (ScriptRunJob), and deletes
-# the ones past ScriptRun::RETENTION.
+# the ones past ScriptRun::RETENTION, except each trigger's last success: its next run
+# compares against what that one returned (ScriptRun#previous), however long ago it was.
 #
 # A deploy's SIGKILL or an OOM can stop a run mid-step, leaving its row `running`;
 # a job lost before it started (say, picked up during a deploy's overlap window by
@@ -33,7 +34,8 @@ class SweepStrandedScriptRunsJob < ApplicationJob
                   error: run.status == "queued" ? NEVER_STARTED : ERROR)
     end
 
-    expired = ScriptRun.where(status: ScriptRun::FINISHED_STATUSES, created_at: ...(now - ScriptRun::RETENTION)).delete_all
+    expired = ScriptRun.where(status: ScriptRun::FINISHED_STATUSES, created_at: ...(now - ScriptRun::RETENTION))
+      .where.not(id: ScriptRun.from(ScriptRun.last_successes, :script_runs).select(:id)).delete_all
     Rails.logger.info("[SweepStrandedScriptRunsJob] deleted #{expired} script run(s) older than #{ScriptRun::RETENTION.inspect}") if expired.positive?
   end
 end
