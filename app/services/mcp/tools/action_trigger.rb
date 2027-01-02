@@ -222,6 +222,14 @@ module Mcp
           nothing renumbers it. Omit (or send null) to predefine nothing. Like the class, it
           applies to sessions spawned from now on.
 
+        **Model and effort:**
+        - **model** / **effort**: what the sessions this trigger starts run with. Omit (or send null)
+          to say nothing: they take the agent root's model and that model's own effort. Both are
+          checked now against the runtime the agent root uses, and a wrong one is refused with the
+          valid values listed (get_configs has them too). They apply when the trigger STARTS a
+          session: one it re-uses keeps its own, and so does one somebody changes later. Changing
+          agent_root_name re-checks both.
+
         **Schedule configuration:**
         - **Recurring**: `{"interval": 2, "unit": "hours", "timezone": "UTC"}` — fires every N units.
           `unit` is minutes, hours, days or weeks. `days` and `weeks` additionally REQUIRE a `time`
@@ -394,6 +402,16 @@ module Mcp
             type: [ "integer", "null" ],
             description: PrecedenceDocs::ACTION_TRIGGER
           },
+          model: {
+            type: [ "string", "null" ],
+            description: "Model for the sessions this trigger starts, e.g. \"opus\". Must be one the agent root's " \
+                         "runtime offers (Runtime Models in get_configs). Null (default) takes the agent root's model."
+          },
+          effort: {
+            type: [ "string", "null" ],
+            description: "Reasoning effort for the sessions this trigger starts, e.g. \"low\". Must be a level the model " \
+                         "takes (Effort levels in get_configs). Null (default) leaves the model's own default."
+          },
           mcp_servers: {
             type: "array",
             items: { type: "string" },
@@ -523,6 +541,8 @@ module Mcp
           max_sessions_per_minute: max_sessions_per_minute_for(args),
           scheduling_class: args["scheduling_class"].presence,
           precedence: trigger_precedence(args),
+          model: args["model"],
+          effort: args["effort"],
           mcp_servers: validated_mcp_servers!(args["mcp_servers"] || []),
           trigger_conditions_attributes: created_condition_attributes(args)
         }.merge(catalog_list_attributes(args))
@@ -546,6 +566,7 @@ module Mcp
           - **Coalescing Window:** #{coalesce_window_summary(trigger)}
           - **Scheduling Class:** #{scheduling_class_summary(trigger)}
           - **Precedence:** #{precedence_summary(trigger)}
+          - **Model / Effort:** #{trigger.session_model_summary}
           #{agent_root_warning_line(trigger)}
           #{condition_detail(trigger)}
         TEXT
@@ -609,7 +630,7 @@ module Mcp
       SCRIPT_TRIGGER_REFUSED_ARGS = %w[
         prompt_template goal reuse_session enqueue_messages
         resuscitate_archived last_session_id skip_if_pending_session archive_when_done coalesce_window_seconds
-        scheduling_class precedence mcp_servers catalog_skills catalog_hooks catalog_plugins
+        scheduling_class precedence model effort mcp_servers catalog_skills catalog_hooks catalog_plugins
       ].freeze
 
       def condition_args?(args)
@@ -715,6 +736,9 @@ module Mcp
         attributes[:scheduling_class] = args["scheduling_class"].presence if args.key?("scheduling_class")
         # And again for the predefined rank: null clears it, an omitted key leaves it.
         attributes[:precedence] = trigger_precedence(args) if args.key?("precedence")
+        # Null or "" clears either one; the model turns a blank into NULL.
+        attributes[:model] = args["model"] if args.key?("model")
+        attributes[:effort] = args["effort"] if args.key?("effort")
         # Only assign artifact lists the caller actually sent: an omitted key means
         # "no opinion", never "clear the trigger's servers".
         attributes[:mcp_servers] = validated_mcp_servers!(args["mcp_servers"]) if args["mcp_servers"].is_a?(Array)
@@ -753,6 +777,7 @@ module Mcp
           - **Coalescing Window:** #{coalesce_window_summary(trigger)}
           - **Scheduling Class:** #{scheduling_class_summary(trigger)}#{" #{reclassified}" if reclassified}
           - **Precedence:** #{precedence_summary(trigger)}
+          - **Model / Effort:** #{trigger.session_model_summary}
           #{agent_root_warning_line(trigger)}
           #{condition_detail(trigger)}
         TEXT

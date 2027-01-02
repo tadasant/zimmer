@@ -718,6 +718,10 @@ session it spawns, and each id is validated against the catalog exactly as `acti
 the valid ones listed, rather than persisted and left to break the next spawn. A key you do not
 send is left alone.
 
+`model` and `effort` choose the [model and reasoning effort](/sessions/triggers/#model-and-effort) of
+the new sessions a trigger starts, and `null` clears either one. A value the agent root's runtime does
+not take is rejected with the valid ones listed. Both tools print them as one **Model / Effort** line.
+
 **An empty list is not "none".** `Session.create_from_agent_root!` counts only a non-empty list as
 named, so an empty one takes the agent root's defaults, and a fire onto a *re-used* session skips
 the sync entirely (`Trigger#sync_session_artifact!` refuses to let an empty trigger list strip a

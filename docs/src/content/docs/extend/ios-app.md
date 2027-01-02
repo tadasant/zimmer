@@ -437,7 +437,9 @@ the sign-in screen, empty states, the status summary's edge. Every token is in o
   form in the server's words, as the web form lists it, with nothing saved, and the form scrolls
   up to it. *Delete* on the page asks the web page's question first (`DELETE /api/v1/triggers/:id`). *Enqueue messages*
   and *Resuscitate archived* are shown, not switched: they stay on the trigger's web page
-  (#1318), which *Open in browser* gets you to. *More* holds *Token Spend*, *Health* and *CLIs*. *Token Spend* is the
+  (#1318), which *Open in browser* gets you to. A trigger's model and effort are neither shown nor
+  set in the app; they are on the web page too. If a trigger sets a model, moving it to a root on
+  another runtime in the app is refused until you change the model there. *More* holds *Token Spend*, *Health* and *CLIs*. *Token Spend* is the
   web page, section for section, from the whole of `GET /api/v1/costs`: the ledger's coverage
   (backfilled, running with its progress, queued, or not yet, and what the ledger covers since),
   the total with the tokens, API calls and ad hoc share beside it, the unpriced-models warning,

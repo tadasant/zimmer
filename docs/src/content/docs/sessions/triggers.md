@@ -2861,6 +2861,8 @@ are written on every fire that takes the reuse path, including a fire that
 [coalesces](#coalescing-a-repeated-fire) or drops rather than delivering a prompt. What the session
 runs under is not conditional on this particular prompt reaching it.
 
+The [model and effort](#model-and-effort) are not among them: a reused session keeps its own.
+
 **A blank value on the trigger never overwrites the session's.** A trigger that declares no skills
 is saying it has nothing to say about skills, not that the session should have none — and the same
 sentence is what makes the goal safe to sync at all. Every per-session wake is a `reuse_session`
@@ -3152,6 +3154,39 @@ The one thing that differs is the session's [genesis](/sessions/spot-and-priorit
 button stamps `web_ui`, because a human clicked it, and the REST and MCP paths stamp `api`, because
 an agent called them. Neither takes the genesis the trigger's conditions would derive — no condition
 matched.
+
+## Model and effort
+
+A trigger can name the **model** and the **reasoning effort** of the sessions it starts
+(`Trigger#model` and `Trigger#effort`, on the triggers form, the trigger page, the REST API, and the
+`action_trigger` / `search_triggers` MCP tools). Both are optional and independent:
+
+- **No model** leaves the choice to the agent root's default, then the deployment's.
+- **No effort** passes no flag, so the session runs at its model's own default.
+
+What the trigger names is written to the new session's `config` at creation, exactly as if a person
+had picked it on the New Session form. The trigger is not consulted again for that session: change
+the model or effort on the session later and that choice stands.
+
+**They apply to new sessions only.** A fire that [reuses a session](#reusing-a-session) leaves the
+session on the model and effort it already has, even if the trigger's have changed since. Re-applying
+them would undo a choice somebody made on the session. When the reused session is gone and the
+trigger starts a new one, the new one gets them. The session a [burst](#burst-control) opens to
+report itself gets them too.
+
+**Both are checked when the trigger is saved**, against the runtime its agent root uses. A model that
+runtime does not offer is refused with the ones it does, and so is an effort level the model does not
+take. With no model on the trigger, the effort is checked against the agent root's default model.
+Moving the trigger to another agent root checks them again. Two cases cannot be checked at save:
+
+- An agent root [the catalog does not carry](#an-agent-root-the-catalog-does-not-carry-yet) has
+  no known runtime, so the values are stored as given.
+- The catalog can change after the save, moving the root to another runtime or retiring the model.
+
+The check runs again at fire time for both. A value that no longer fits is left off that session,
+which then starts on its defaults, and a `[Trigger]` warning in the log names it. The work still runs.
+
+A [script trigger](/sessions/script-triggers/) starts no session, so it refuses both.
 
 ## Scheduling class
 

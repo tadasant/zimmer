@@ -5007,7 +5007,7 @@ unresolvable-root error. Same root cause as [#67](https://github.com/tadasant/zi
 
 ## Sessions
 
-### Reasoning effort is Claude Code only, and set per session
+### Reasoning effort is Claude Code only, with no global or agent-root default
 
 🟡 A session's `config.effort` reaches Claude Code as `--effort`. Codex has a reasoning-effort setting
 of its own and Pi has thinking levels, but Zimmer passes neither: `ModelCatalog` lists no effort
@@ -5016,7 +5016,8 @@ without it. Models added from Settings → Models get no levels either, since Zi
 they take.
 
 There is no global or agent-root default for it. A session that names no level runs at the model's
-own default, and the only way to change that is per session — at spawn, or with `change_effort`.
+own default. Change that per session, at spawn or with `change_effort`, or per
+[trigger](/sessions/triggers/#model-and-effort), for the new sessions that trigger starts.
 
 The levels and defaults are a copy of the model table in Claude Code CLI 2.1.289, kept in
 `ModelCatalog::MODELS`. The CLI follows Anthropic's stable channel (`bin/install-claude-code`)

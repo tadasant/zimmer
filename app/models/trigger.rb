@@ -7,6 +7,7 @@
 # using its configured session template (agent_root, prompt, MCP servers, etc.).
 class Trigger < ApplicationRecord
   include CatalogArtifactReferences
+  include TriggerSessionModel
 
   # `failed` is Zimmer's to set: a fire raised and the trigger was parked rather
   # than deleted (see ScheduleTriggerJob). The MCP create/update surface does not
@@ -2942,6 +2943,7 @@ class Trigger < ApplicationRecord
       catalog_skills: resolvable_catalog_skills,
       catalog_hooks: resolvable_catalog_hooks,
       catalog_plugins: resolvable_catalog_plugins,
+      config: session_model_config,
       genesis: session_genesis,
       scheduling_class: session_scheduling_class,
       metadata: { trigger_id: id, trigger_name: name, burst_notice: true }
@@ -3034,6 +3036,7 @@ class Trigger < ApplicationRecord
       agent_root_name: agent_root_name,
       prompt: prompt,
       **session_equipment,
+      config: session_model_config,
       genesis: session_genesis,
       scheduling_class: session_scheduling_class,
       precedence: session_precedence,
@@ -3164,6 +3167,9 @@ class Trigger < ApplicationRecord
       errors.add(attribute, "must be empty when the trigger runs a script — the script names the servers it calls")
     end
     errors.add(:goal, "must be blank when the trigger runs a script") if goal.present?
+    %i[model effort].each do |attribute|
+      errors.add(attribute, "must be blank when the trigger runs a script — there is no session") if public_send(attribute).present?
+    end
     return unless parsed.valid? && will_save_change_to_script?
 
     parsed.server_names.each do |name|

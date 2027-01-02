@@ -150,6 +150,9 @@ module Mcp
           "- **MCP Servers:** #{mcp_servers_summary(trigger)}",
           "- **Skills / Hooks / Plugins:** #{catalog_lists_summary(trigger)}"
         ]
+        unless trigger.script_backed?
+          lines << "- **Model / Effort:** #{trigger.session_model_summary}#{' (new sessions only; a re-used one keeps its own)' if trigger.reuse_session}"
+        end
         lines.concat(github_rate_limit_lines([ trigger ]))
         # Only meaningful on a reuse trigger — the model clears both otherwise —
         # and worth reading before changing either, because with enqueue_messages
@@ -246,6 +249,8 @@ module Mcp
                      "**Max Sessions/Minute:** #{burst_limit_summary(trigger)} | " \
                      "**Scheduling Class:** #{scheduling_class_summary(trigger)} | " \
                      "**MCP Servers:** #{mcp_servers_summary(trigger)}"
+            # Only when the trigger sets one: most say nothing, and this view is scanned.
+            lines << "- **Model / Effort:** #{trigger.session_model_summary}" if trigger.model || trigger.effort
             if trigger.missing_fires?
               lines << "- ⚠️ **#{trigger.missed_fire_count} missed fire(s)** — the re-used session is holding " \
                        "a queue it has not consumed."

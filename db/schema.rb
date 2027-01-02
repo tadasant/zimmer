@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_124500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1986,6 +1986,8 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
     t.boolean "archive_when_done", default: false, null: false
     t.datetime "last_dropped_at"
     t.string "last_drop_reason"
+    t.string "model"
+    t.string "effort"
     t.index ["last_session_id"], name: "index_triggers_on_last_session_id"
     t.index ["status"], name: "index_triggers_on_status"
     t.check_constraint "num_nonnulls(prompt_template, workflow_id, script) = 1", name: "triggers_exactly_one_of_template_workflow_script"

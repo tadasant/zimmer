@@ -56,6 +56,8 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
       prompt_template: "Resolve the AIR catalog and warm the cache.",
       status: "enabled",
       agent_root_name: AgentRootsConfig.all.first.name,
+      model: "sonnet",
+      effort: "medium",
       last_dropped_at: 5.minutes.ago,
       last_drop_reason: "enqueue_messages_off"
     )
@@ -1237,6 +1239,10 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
     visit trigger_path(trigger)
     assert_text "Run Now"
     assert_no_horizontal_overflow("trigger detail")
+
+    visit edit_trigger_path(trigger)
+    assert_equal "sonnet", find("select[name='trigger[model]']").value
+    assert_no_horizontal_overflow("edit trigger form")
 
     # The prompt-template help lists every placeholder, with inline <code> tokens
     # like {{text|untrusted}} that do not break.

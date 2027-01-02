@@ -105,6 +105,11 @@ class Api::V1::TriggersController < Api::BaseController
   #     the trigger's current list alone. [] is not "none": an empty list means the
   #     trigger says nothing about that artifact, so a spawned session falls back to
   #     the agent root's defaults and a re-used session keeps what it already has.
+  #   - model / effort: The model and reasoning effort of the sessions this trigger
+  #     starts. Checked against the runtime the agent root uses; a value that runtime
+  #     or model does not take fails the write with 422. null or "" clears one, back
+  #     to the agent root's model or the model's own effort. A re-used session keeps
+  #     the model and effort it has.
   #   - enqueue_messages: Boolean (default false). Requires reuse_session — when the
   #     reused session is still running, queue the fire's prompt instead of dropping
   #     it. Sent without reuse_session it is cleared, and the response payload
@@ -351,7 +356,7 @@ class Api::V1::TriggersController < Api::BaseController
       :prompt_template, :reuse_session, :enqueue_messages, :resuscitate_archived,
       :last_session_id, :max_sessions_per_minute, :skip_if_pending_session,
       :archive_when_done, :coalesce_window_seconds,
-      :scheduling_class, :precedence,
+      :scheduling_class, :precedence, :model, :effort,
       mcp_servers: [],
       catalog_skills: [], catalog_hooks: [], catalog_plugins: [],
       trigger_conditions_attributes: [
@@ -446,6 +451,10 @@ class Api::V1::TriggersController < Api::BaseController
       scheduling_class: trigger.scheduling_class,
       effective_scheduling_class: trigger.effective_scheduling_class,
       precedence: trigger.precedence,
+      # What the sessions this trigger starts run with. null means the trigger sets
+      # none, so they take the agent root's model and that model's own effort.
+      model: trigger.model,
+      effort: trigger.effort,
       mcp_servers: trigger.mcp_servers,
       # What the sessions this trigger spawns are configured with. Reported so a
       # caller can read a trigger's artifact set, not only overwrite it. An empty

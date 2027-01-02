@@ -35,6 +35,48 @@ module TriggersHelper
     ]
   end
 
+  # What the trigger form's model and effort pickers choose from, as
+  # trigger_session_model_controller.js reads it. `choices` is keyed by catalog root
+  # name; a trigger that stores its root's qualified name gets an entry under that too.
+  def trigger_session_model_choices(trigger, choices)
+    name = trigger.agent_root_name
+    return choices if name.blank? || choices[:roots].key?(name)
+
+    root = AgentRootsConfig.find(name)
+    return choices unless root
+
+    choices.merge(roots: choices[:roots].merge(name => { runtime: root.default_runtime, model: root.default_model }))
+  end
+
+  # The model picker's options for the trigger's own root. A stored or submitted model
+  # the root's runtime does not offer is kept and marked, so the form shows what was
+  # refused instead of quietly changing it.
+  def trigger_model_options(trigger, choices)
+    root = choices[:roots][trigger.agent_root_name]
+    offered = root ? choices[:models].fetch(root[:runtime], []) : []
+    options = [ [ root ? "Default (#{root[:model]})" : "Default for the agent root", "" ] ]
+    options.concat(offered.map { |id| [ id, id ] })
+    if trigger.model && offered.exclude?(trigger.model)
+      refused = root && !ModelCatalog.valid_model?(root[:runtime], trigger.model)
+      options << [ refused ? "#{trigger.model} (not available)" : trigger.model, trigger.model ]
+    end
+    options_for_select(options, trigger.model.to_s)
+  end
+
+  # The effort picker's options for the model those sessions run on, or nil when that
+  # model takes no effort setting and the trigger stores none: the field is hidden.
+  def trigger_effort_options(trigger, choices)
+    root = choices[:roots][trigger.agent_root_name]
+    choice = choices[:efforts].dig(root[:runtime], trigger.model || root[:model]) if root
+    return if choice.nil? && trigger.effort.nil?
+
+    levels = choice ? choice[:levels] : []
+    options = [ [ choice ? "Default (#{choice[:default]})" : "Default", "" ] ]
+    options.concat(levels.map { |level| [ level, level ] })
+    options << [ root ? "#{trigger.effort} (not available)" : trigger.effort, trigger.effort ] if trigger.effort && levels.exclude?(trigger.effort)
+    options_for_select(options, trigger.effort.to_s)
+  end
+
   # A short spot/priority badge, used wherever a trigger is listed.
   def scheduling_class_badge_css(klass)
     if klass == SessionGenesis::PRIORITY

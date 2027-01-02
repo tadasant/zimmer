@@ -356,6 +356,15 @@ class TriggersController < ApplicationController
       end
     end
 
+    # The model and effort pickers' choices, which follow the agent root: it decides
+    # the runtime, and so which models exist and what "Default" means.
+    @session_model_choices = {
+      roots: @agent_roots.to_h { |root| [ root.name, { runtime: root.default_runtime, model: root.default_model } ] },
+      models: ModelCatalog.models_by_runtime(@agent_roots.map(&:default_runtime).uniq)
+                          .transform_values { |models| models.map { |model| model[:id] } },
+      efforts: ModelCatalog.effort_options_by_runtime
+    }
+
     # Create a mapping of agent root names to their default goals
     @agent_root_goals = @agent_roots.each_with_object({}) do |agent_root, hash|
       if agent_root.default_goal.present?
@@ -385,6 +394,8 @@ class TriggersController < ApplicationController
       :coalesce_window_seconds,
       :scheduling_class,
       :precedence,
+      :model,
+      :effort,
       mcp_servers: [],
       catalog_skills: [],
       catalog_hooks: [],

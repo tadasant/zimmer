@@ -1419,6 +1419,12 @@ than "nothing moved".
 `precedence` (an integer, or `null`) predefines the rank the trigger's sessions land on in the spot
 queue. Same absolute scale, same "applies to sessions spawned from now on" rule as the class.
 
+`model` and `effort` (strings, or `null`) choose the [model and reasoning
+effort](/sessions/triggers/#model-and-effort) of the **new** sessions the trigger starts; a reused
+session keeps its own. `null`, the default, leaves the model to the agent root and the effort to the
+model. Each is checked against the runtime the trigger's agent root uses, and a value it does not take
+is a 422 naming the valid ones. An omitted key leaves the stored value alone; `null` or `""` clears it.
+
 `catalog_skills`, `catalog_hooks` and `catalog_plugins` (arrays of AIR catalog ids) are the skills,
 hooks and plugins stamped onto every session this trigger spawns, and the payload reports all three
 so a caller can read a trigger's configuration and not only overwrite it. Every id is validated
