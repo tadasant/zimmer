@@ -15,7 +15,7 @@
     "@tiptap/pm": "3.35.3",
     "@tiptap/starter-kit": "3.35.3",
     "esbuild": "^0.28.2",
-    "marked": "18.4.2"
+    "marked": "18.4.4"
   },
   "overrides": {
     "@tiptap/markdown": {
