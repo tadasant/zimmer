@@ -475,4 +475,18 @@ ensure
   ENV.delete("AGENT_SESSION_TMP_DIR")
 end
 
+# What AgentSessionJob asks of a clone before it resumes monitoring. access(2) says no here,
+# which is why the adapter opens the directory instead.
+check("a clone its session keeps at 0700 is readable to the app, though access(2) denies it") do
+  path = clone("resume", FIRST)
+  File.chmod(0o700, path)
+  [ owner(path), File.stat(path).mode & 0o777, File.readable?(path), fs.readable?(path) ] == [ FIRST, 0o700, false, true ]
+end
+
+check("a clone that is gone, or a link that leads nowhere, is not readable") do
+  link = File.join(CLONES, "dangling")
+  File.symlink("/nowhere", link)
+  !fs.readable?(File.join(CLONES, "never-made")) && !fs.readable?(link)
+end
+
 puts "done"

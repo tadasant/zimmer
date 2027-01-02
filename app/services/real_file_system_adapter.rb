@@ -61,8 +61,14 @@ class RealFileSystemAdapter < FileSystemAdapter
     SessionUid::PathGuard.chmod(mode, path)
   end
 
+  # Opens the path rather than asking `File.readable?`. That ends in access(2), which
+  # answers for the real uid with its capabilities dropped, so it says no to a 0700
+  # directory an isolated session owns (SessionUid) that this process can open.
+  # NONBLOCK so a FIFO cannot hang the open.
   def readable?(path)
-    File.readable?(path)
+    File.open(path, File::RDONLY | File::NONBLOCK) { true }
+  rescue SystemCallError
+    false
   end
 
   def cp_r(src, dest, exclude: [])
