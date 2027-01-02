@@ -15,7 +15,7 @@
     "@astrojs/check": "^0.9.12",
     "@astrojs/markdown-remark": "^7.4.0",
     "@astrojs/starlight": "^0.43.4",
-    "@fontsource-variable/ibm-plex-sans": "^5.3.1",
+    "@fontsource-variable/ibm-plex-sans": "^6.0.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "astro": "^7.5.3",
     "mermaid": "^12.4.1",
