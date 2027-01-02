@@ -116,6 +116,24 @@ class AgentSessionJobResumeOwnershipTest < ActiveJob::TestCase
     assert_nil @session.reload.running_job_id
   end
 
+  test "a release the database drops is tried again" do
+    session = Session.find(@session.id)
+    session.update!(running_job_id: @job.job_id)
+    dropped = false
+    session.define_singleton_method(:update!) do |**attributes|
+      next super(**attributes) if dropped
+
+      dropped = true
+      assign_attributes(attributes)
+      raise ActiveRecord::ConnectionFailed, "server closed the connection"
+    end
+
+    @job.send(:release_job_ownership, session)
+
+    assert dropped
+    assert_nil @session.reload.running_job_id
+  end
+
   private
 
   def hand_over_to_successor

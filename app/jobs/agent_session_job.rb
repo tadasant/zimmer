@@ -6974,8 +6974,12 @@ class AgentSessionJob < ApplicationJob
   # a blank `running_job_id` as "not superseded" while the orphan sweep reads it as "no job
   # is running this". Erasing the successor's claim therefore gets its healthy turn
   # recovered as an orphan. Read under the row lock so a claim cannot land in between.
+  #
+  # The reload is for the retry: a write the connection dropped leaves the attribute dirty,
+  # and `with_lock` refuses a dirty record.
   def release_job_ownership(session)
     with_db_retry do
+      session.reload
       session.with_lock do
         session.update!(running_job_id: nil) if session.running_job_id == job_id
       end

@@ -2609,7 +2609,7 @@ with a dead process, holding a full repository clone until a sweep collected it.
 the summary request still runs, because a turn that was never spent has to. See [The fork takes
 exactly one turn](/sessions/status-summary/#the-fork-takes-exactly-one-turn).
 
-A job that is ending gives up only its own claim. An interrupt or a follow-up can put a successor's id
+A job leaving its monitoring loop gives up only its own claim. An interrupt or a follow-up can put a successor's id
 in `running_job_id` while the old turn's exit is still being handled, so on both exits from the
 monitoring loop that lead there — the process exited, or the session was paused —
 `AgentSessionJob#release_job_ownership` clears the column under the row lock and only while it still
