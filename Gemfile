@@ -55,7 +55,7 @@ gem "stimulus-rails"
 gem "bootsnap", require: false
 
 # Encodes Rails.cache entries (lib/signed_cache_coder.rb)
-gem "msgpack", "~> 1.2", require: false
+gem "msgpack", "~> 1.8", require: false
 
 # Deploy this application anywhere as a Docker container [https://kamal-deploy.org]
 gem "kamal", require: false
@@ -73,7 +73,7 @@ gem "thruster", require: false
 gem "administrate"
 
 # Markdown rendering for conversation transcripts
-gem "commonmarker", "~> 3.0"
+gem "commonmarker", "~> 3.1"
 
 # Syntax highlighting for code blocks
 gem "rouge", "~> 5.1"
@@ -90,11 +90,11 @@ gem "web-push", "~> 3.1"
 
 # RS256 verification of the Cloudflare Access assertion the iOS app's edge
 # handoff returns (NativeAccessAssertion). Already in the bundle through web-push.
-gem "jwt", "~> 3.4"
+gem "jwt", "~> 3.5"
 
 # HTTP/2, which Apple's push service requires and Net::HTTP does not speak
 # (ApnsService). Pure Ruby, over the http-2 gem.
-gem "httpx", "~> 1.9"
+gem "httpx", "~> 1.10"
 
 # Slack API client for Triggers feature
 gem "slack-ruby-client"
