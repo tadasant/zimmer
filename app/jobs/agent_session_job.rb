@@ -2462,7 +2462,7 @@ class AgentSessionJob < ApplicationJob
           # simultaneously during
           # the pause + follow-up transition. The running_job_id check at job start (line ~166)
           # relies on this being cleared promptly.
-          session.update!(running_job_id: nil)
+          release_job_ownership(session)
 
           remove_running_loader(session)
           log_buffer.add(
@@ -2932,7 +2932,7 @@ class AgentSessionJob < ApplicationJob
       log_buffer.flush
 
       # Clear running_job_id when this job is no longer supervising a process.
-      with_db_retry { session.update!(running_job_id: nil) }
+      release_job_ownership(session)
 
     # NOTE: GoodJob::InterruptError is NOT caught here. GoodJob's InterruptErrors
     # extension raises it in an around_perform callback BEFORE perform() runs,
@@ -4954,7 +4954,8 @@ class AgentSessionJob < ApplicationJob
       return { valid: false, reason: "clone directory not found at #{clone_path}", lost_clone: true }
     end
 
-    # Verify clone directory is accessible
+    # Verify clone directory is accessible. An isolated session's clone is 0700 and owned
+    # by the session's own uid, which is the normal state and one the app can open.
     unless @file_system.readable?(clone_path)
       return { valid: false, reason: "clone directory not accessible at #{clone_path}" }
     end
@@ -6966,6 +6967,19 @@ class AgentSessionJob < ApplicationJob
   def process_running?(pid)
     return false unless pid
     @process_manager.running?(pid)
+  end
+
+  # Clear `running_job_id` if it still names this job. An interrupt or a follow-up can
+  # hand the session to a successor while this turn is ending, and a monitoring loop reads
+  # a blank `running_job_id` as "not superseded" while the orphan sweep reads it as "no job
+  # is running this". Erasing the successor's claim therefore gets its healthy turn
+  # recovered as an orphan. Read under the row lock so a claim cannot land in between.
+  def release_job_ownership(session)
+    with_db_retry do
+      session.with_lock do
+        session.update!(running_job_id: nil) if session.running_job_id == job_id
+      end
+    end
   end
 
   # Remove a consumed interrupt_terminate_pid request from session metadata.

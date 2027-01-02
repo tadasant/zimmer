@@ -1386,6 +1386,11 @@ in `ZIMMER_SESSION_UID_ROOTS`, or on any root when that is empty. `SessionUid`
   `SessionUid::PathGuard`. It checks the file actually opened: it must be owned by that session's uid,
   or be an app file physically inside that session's own directory. A FIFO or anything else that is
   not a regular file is refused too, so it can't hang the reader. Anything else is `EACCES`.
+- **Whether the app can read a clone** is found out by opening it. A session's clone is `0700` and owned
+  by its uid, which the app opens through `CAP_DAC_OVERRIDE`. `File.readable?` ends in `access(2)`,
+  which the kernel answers without the app's capabilities, so it says no to every isolated clone.
+  `RealFileSystemAdapter#readable?` opens the path instead; the check that lets a job resume monitoring
+  a running agent depends on it.
 - **Writing into what a session owns.** Every write, delete and mode change the app makes there goes
   through `PathGuard` too; `RealFileSystemAdapter` uses it, so most code gets it without asking. It
   opens every component below the session's root with `O_NOFOLLOW`, each relative to the last through
@@ -2603,6 +2608,14 @@ fork to rest, which fires the harvest; standing down with a bare `:aborted` woul
 with a dead process, holding a full repository clone until a sweep collected it. A respawn carrying
 the summary request still runs, because a turn that was never spent has to. See [The fork takes
 exactly one turn](/sessions/status-summary/#the-fork-takes-exactly-one-turn).
+
+A job that is ending gives up only its own claim. An interrupt or a follow-up can put a successor's id
+in `running_job_id` while the old turn's exit is still being handled, so on both exits from the
+monitoring loop that lead there — the process exited, or the session was paused —
+`AgentSessionJob#release_job_ownership` clears the column under the row lock and only while it still
+names this job. Clearing it regardless would leave the successor's turn running with no recorded job:
+its own loop reads a blank as "not superseded" and carries on, and `CleanupOrphanedSessionsJob` reads
+it as "no job is running this" and recovers a healthy turn.
 
 ### The owner that replaces nothing
 

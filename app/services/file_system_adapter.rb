@@ -122,7 +122,7 @@ class FileSystemAdapter
     raise NotImplementedError, "#{self.class}#chmod must be implemented"
   end
 
-  # Check if a file or directory is readable
+  # Check if this process can open a file or directory for reading
   # @param path [String] The path to check
   # @return [Boolean] True if the path is readable
   def readable?(path)

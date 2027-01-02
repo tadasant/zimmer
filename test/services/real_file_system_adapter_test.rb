@@ -227,6 +227,13 @@ class RealFileSystemAdapterTest < ActiveSupport::TestCase
     assert_raises(Errno::ENOENT) { @adapter.chmod(0o755, path) }
   end
 
+  test "readable? is whether the path opens, not what access(2) says" do
+    File.stub(:readable?, false) do
+      assert @adapter.readable?(@temp_dir)
+      refute @adapter.readable?(File.join(@temp_dir, "nonexistent"))
+    end
+  end
+
   # --- cp_r with exclusions -------------------------------------------------
 
   def build_clone_tree(root)
