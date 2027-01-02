@@ -13,6 +13,7 @@ class ScriptRunPreviousTest < ActiveJob::TestCase
     export default async ({ previous, callTool }) => {
       const page = await callTool("zimmer/get_page", { id: "pricing" });
       const version = page.data.version;
+      if (version === undefined) throw new Error("The page has no version");
       const last = previous?.result?.version;
 
       if (last !== undefined && version !== last) {
@@ -45,7 +46,7 @@ class ScriptRunPreviousTest < ActiveJob::TestCase
   # Answers the two tools the script calls.
   FakeServer = Struct.new(:version, :prompts, :refuses_sessions) do
     def call_tool(tool, arguments)
-      return { "content" => [], "structuredContent" => { "version" => version } } if tool == "get_page"
+      return { "content" => [], "structuredContent" => { "version" => version }.compact } if tool == "get_page"
       return { "isError" => true, "content" => [ { "type" => "text", "text" => "no such root" } ] } if refuses_sessions
 
       prompts << arguments["prompt"]
@@ -86,6 +87,18 @@ class ScriptRunPreviousTest < ActiveJob::TestCase
     end
 
     @server.refuses_sessions = false
+    next_slot
+    assert_equal [ "The page went from version 1 to 2." ], @server.prompts
+  end
+
+  test "an answer without the value fails the run and leaves the last value to compare with" do
+    next_slot
+    @server.version = nil
+    run = next_slot
+    assert_equal "failed", run.status
+    assert_match "The page has no version", run.error
+
+    @server.version = 2
     next_slot
     assert_equal [ "The page went from version 1 to 2." ], @server.prompts
   end

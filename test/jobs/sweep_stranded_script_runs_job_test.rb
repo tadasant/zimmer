@@ -60,10 +60,14 @@ class SweepStrandedScriptRunsJobTest < ActiveJob::TestCase
     last_success = add.("succeeded", 40.days, result: { "version" => 2 })
     add.("failed", 35.days)
     recent_failure = add.("failed", 1.day)
+    other = Trigger.create!(name: "Other watch", agent_root_name: "zimmer", script: trigger.script)
+    others_success = ScriptRun.create!(trigger: other, trigger_name: other.name, genesis: "schedule", status: "succeeded",
+                                       script: other.script, started_at: now - 45.days, created_at: now - 45.days)
 
     SweepStrandedScriptRunsJob.perform_now(now: now)
     assert_equal [ last_success.id, recent_failure.id ], trigger.script_runs.ids.sort
     assert_equal({ "result" => { "version" => 2 } }, recent_failure.previous)
+    assert ScriptRun.exists?(others_success.id), "each trigger keeps its own"
 
     add.("succeeded", 1.hour, result: { "version" => 3 })
     SweepStrandedScriptRunsJob.perform_now(now: now)

@@ -371,7 +371,7 @@
     "sweep_stranded_script_runs": {
       "cron": "25 * * * *",
       "class": "SweepStrandedScriptRunsJob",
-      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days. Never re-runs one"
+      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days, except each trigger's last successful TypeScript run. Never re-runs one"
     },
     "cleanup_stale_triggers": {
       "cron": "15 * * * *",
@@ -801,7 +801,7 @@
     "sweep_stranded_script_runs": {
       "cron": "25 * * * *",
       "class": "SweepStrandedScriptRunsJob",
-      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days. Never re-runs one"
+      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days, except each trigger's last successful TypeScript run. Never re-runs one"
     },
     "cleanup_stale_triggers": {
       "cron": "15 * * * *",
@@ -1071,7 +1071,7 @@
     "sweep_stranded_script_runs": {
       "cron": "25 * * * *",
       "class": "SweepStrandedScriptRunsJob",
-      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days. Never re-runs one"
+      "description": "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days, except each trigger's last successful TypeScript run. Never re-runs one"
     },
     "cleanup_stale_triggers": {
       "cron": "15 * * * *",

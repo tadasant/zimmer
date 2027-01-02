@@ -107,14 +107,20 @@ could not be started is tried again at the next run. Catch that error and return
 and the change is lost.
 
 **A change can be acted on twice, not zero times.** If a run starts its session and then fails, by
-timing out for example, the next run sees the same change and starts another.
+timing out for example, the next run sees the same change and starts another. Two runs that overlap,
+such as **Run Now** beside a scheduled one, can both see it too.
 
 - **Return the value on every path**, the nothing-to-do one included. The next run sees only the last
   success, so a bare `return` there leaves it nothing to compare with.
 - **Read it as `previous?.result?.version`**, and decide what nothing means. It is nothing on the first
   run, and after an edit that changes what the script returns.
-- **Compare objects with `isDeepStrictEqual`** from `node:util`. The database does not keep the order
-  of an object's keys, so `JSON.stringify` can differ when nothing changed.
+- **Throw when the value is missing.** A tool can succeed and answer without the field you read. Returned
+  as `undefined`, it is dropped from the result, and the next run takes itself for the first.
+- **Compare objects as JSON, with `isDeepStrictEqual`** from `node:util`:
+  `isDeepStrictEqual(JSON.parse(JSON.stringify(value)), previous?.result)`. What you get back has been
+  through JSON, which drops `undefined` fields and turns a `Date` into a string, so the raw value can
+  differ every time. Comparing two `JSON.stringify` strings does not work either: the database does not
+  keep the order of an object's keys.
 - **Keep it small.** A result over 16,000 bytes fails the run, after its tool calls were made. For a
   long text, return a hash of it.
 
@@ -426,6 +432,7 @@ this code:
 export default async ({ previous, callTool }) => {
   const page = await callTool("wiki/get_page", { id: "pricing" });
   const version = page.data.version;
+  if (version === undefined) throw new Error("The page has no version");
   const last = previous?.result?.version;
 
   if (last !== undefined && version !== last) {
@@ -443,6 +450,7 @@ export default async ({ previous, callTool }) => {
 | The first | Nothing to compare with. It returns the version and starts nothing |
 | Version unchanged | No session |
 | Version changed | One session, then the new version is returned |
+| The page answers without a version | The run fails and is reported. The next run compares with the last version seen |
 | Version changed, but `start_session` failed | The run fails and is reported. The next run still has the old version, so it tries again |
 
 To have the first run start a session too, drop `last !== undefined`.

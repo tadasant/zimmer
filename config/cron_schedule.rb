@@ -635,7 +635,7 @@ module CronSchedule
     sweep_stranded_script_runs: {
       cron: "25 * * * *", # Every hour at minute 25 (offset from other hourly jobs)
       class: "SweepStrandedScriptRunsJob",
-      description: "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days. Never re-runs one",
+      description: "Mark script runs left queued or running by an interrupted worker as failed, outcome unknown, and delete finished ones after 30 days, except each trigger's last successful TypeScript run. Never re-runs one",
       environments: %i[production staging development]
     },
     cleanup_stale_triggers: {
