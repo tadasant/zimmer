@@ -128,6 +128,17 @@ class TriggerSessionModelTest < ActiveSupport::TestCase
     assert_includes @trigger.errors[:effort].sole, "not supported on the codex runtime"
   end
 
+  test "an effort is still checked when the stored model has stopped fitting, against the model the fire would use" do
+    @trigger.update_columns(model: "gone-model")
+
+    refute @trigger.update(effort: "extreme")
+    assert_empty @trigger.errors[:model], "a stored model nobody touched is not refused"
+    assert_includes @trigger.errors[:effort].sole, 'not valid for model "sonnet"'
+
+    assert @trigger.reload.update(effort: "low"), @trigger.errors.full_messages.to_sentence
+    assert_equal [ "sonnet", "low" ], @trigger.create_session!(prompt: "go").config.values_at("model", "effort")
+  end
+
   test "moving to a root on another runtime re-checks a stored model" do
     @trigger.update!(model: "opus")
 

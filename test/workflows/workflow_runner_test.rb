@@ -87,6 +87,14 @@ class WorkflowRunnerTest < ActiveSupport::TestCase
     assert_not_nil trigger.last_triggered_at
   end
 
+  test "a workflow trigger's model and effort reach the session it starts" do
+    trigger = workflow_trigger(model: "fable", effort: "low")
+
+    session = WorkflowRunner.call(trigger: trigger, payload: { "message" => "The build is green." }).session
+
+    assert_equal [ "fable", "low" ], session.config.values_at("model", "effort")
+  end
+
   test "a payload that fails validation creates nothing" do
     trigger = workflow_trigger
 

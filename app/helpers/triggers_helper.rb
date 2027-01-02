@@ -56,7 +56,10 @@ module TriggersHelper
     offered = root ? choices[:models].fetch(root[:runtime], []) : []
     options = [ [ root ? "Default (#{root[:model]})" : "Default for the agent root", "" ] ]
     options.concat(offered.map { |id| [ id, id ] })
-    options << [ root ? "#{trigger.model} (not available)" : trigger.model, trigger.model ] if trigger.model && offered.exclude?(trigger.model)
+    if trigger.model && offered.exclude?(trigger.model)
+      refused = root && !ModelCatalog.valid_model?(root[:runtime], trigger.model)
+      options << [ refused ? "#{trigger.model} (not available)" : trigger.model, trigger.model ]
+    end
     options_for_select(options, trigger.model.to_s)
   end
 

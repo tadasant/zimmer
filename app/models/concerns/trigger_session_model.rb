@@ -92,10 +92,13 @@ module TriggerSessionModel
   def validate_session_effort
     return if effort.blank?
     return unless (root = AgentRootsConfig.find(agent_root_name))
-    # Nothing useful to say about an effort on a model that is itself refused.
-    return if model.present? && session_model_error(root)
+    # Nothing useful to say about an effort on a model this save is refused for.
+    return if errors[:model].any?
 
-    error = ModelCatalog.effort_error(root.default_runtime, model || root.default_model, effort)
+    # A stored model that stopped fitting is not refused, and a fire leaves it out, so
+    # the effort has to suit the model the session gets instead.
+    session_model = model if model.present? && !session_model_error(root)
+    error = ModelCatalog.effort_error(root.default_runtime, session_model || root.default_model, effort)
     errors.add(:effort, "cannot be used: #{error}") if error
   end
 

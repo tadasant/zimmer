@@ -1890,6 +1890,7 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
 
     shown = Mcp::Tools::SearchTriggers.new(context: Mcp::Context.new(tool_groups: "triggers")).call("id" => trigger.id)
     assert_includes shown, "```ts\nexport default async ({ callTool }) => {\n  return 1;\n}\n```"
+    refute_includes shown, "Model / Effort", "a script starts no session to give them to"
   end
 
   test "a restricted connection cannot change when a script runs" do

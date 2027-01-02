@@ -405,12 +405,12 @@ module Mcp
           model: {
             type: [ "string", "null" ],
             description: "Model for the sessions this trigger starts, e.g. \"opus\". Must be one the agent root's " \
-                         "runtime offers (runtime_models in get_configs). Null (default) takes the agent root's model."
+                         "runtime offers (Runtime Models in get_configs). Null (default) takes the agent root's model."
           },
           effort: {
             type: [ "string", "null" ],
             description: "Reasoning effort for the sessions this trigger starts, e.g. \"low\". Must be a level the model " \
-                         "takes (effort_levels in get_configs). Null (default) leaves the model's own default."
+                         "takes (Effort levels in get_configs). Null (default) leaves the model's own default."
           },
           mcp_servers: {
             type: "array",

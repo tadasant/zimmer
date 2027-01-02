@@ -147,10 +147,12 @@ module Mcp
           "- **Archive When Done:** #{trigger.archive_when_done ? "Yes — #{Trigger::ARCHIVE_WHEN_DONE_WARNING}" : 'No'}",
           "- **Max Sessions/Minute:** #{burst_limit_summary(trigger)}",
           "- **Coalescing Window:** #{coalesce_window_summary(trigger)}",
-          "- **Model / Effort:** #{trigger.session_model_summary}#{' (new sessions only; a re-used one keeps its own)' if trigger.reuse_session}",
           "- **MCP Servers:** #{mcp_servers_summary(trigger)}",
           "- **Skills / Hooks / Plugins:** #{catalog_lists_summary(trigger)}"
         ]
+        unless trigger.script_backed?
+          lines << "- **Model / Effort:** #{trigger.session_model_summary}#{' (new sessions only; a re-used one keeps its own)' if trigger.reuse_session}"
+        end
         lines.concat(github_rate_limit_lines([ trigger ]))
         # Only meaningful on a reuse trigger — the model clears both otherwise —
         # and worth reading before changing either, because with enqueue_messages
