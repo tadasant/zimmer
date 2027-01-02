@@ -134,7 +134,7 @@ jobs:
         run: bash .github/scripts/tailnet-authkey.sh "$RUNNER_TEMP/tailnet-authkey"
 
       - name: Tailscale
-        uses: tailscale/github-action@v3
+        uses: tailscale/github-action@v4
         with:
           authkey: file:${{ runner.temp }}/tailnet-authkey
 
