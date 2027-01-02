@@ -147,6 +147,7 @@ module Mcp
           "- **Archive When Done:** #{trigger.archive_when_done ? "Yes — #{Trigger::ARCHIVE_WHEN_DONE_WARNING}" : 'No'}",
           "- **Max Sessions/Minute:** #{burst_limit_summary(trigger)}",
           "- **Coalescing Window:** #{coalesce_window_summary(trigger)}",
+          "- **Model / Effort:** #{trigger.session_model_summary}#{' (new sessions only; a re-used one keeps its own)' if trigger.reuse_session}",
           "- **MCP Servers:** #{mcp_servers_summary(trigger)}",
           "- **Skills / Hooks / Plugins:** #{catalog_lists_summary(trigger)}"
         ]
@@ -246,6 +247,8 @@ module Mcp
                      "**Max Sessions/Minute:** #{burst_limit_summary(trigger)} | " \
                      "**Scheduling Class:** #{scheduling_class_summary(trigger)} | " \
                      "**MCP Servers:** #{mcp_servers_summary(trigger)}"
+            # Only when the trigger sets one: most say nothing, and this view is scanned.
+            lines << "- **Model / Effort:** #{trigger.session_model_summary}" if trigger.model || trigger.effort
             if trigger.missing_fires?
               lines << "- ⚠️ **#{trigger.missed_fire_count} missed fire(s)** — the re-used session is holding " \
                        "a queue it has not consumed."

@@ -440,6 +440,20 @@
               </span>
             </dd>
           </div>
+          <% { "Model" => [ @trigger.model, "agent root's default" ],
+               "Effort" => [ @trigger.effort, "model's default" ] }.each do |label, (value, default)| %>
+            <div>
+              <dt class="text-sm font-medium text-gray-500"><%= label %></dt>
+              <dd class="mt-1 flex flex-wrap items-center gap-2" id="trigger-<%= label.downcase %>">
+                <% if value %>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 break-all"><%= value %></span>
+                  <span class="text-xs text-gray-500">for the sessions this trigger starts<%= "; a re-used session keeps its own" if @trigger.reuse_session %></span>
+                <% else %>
+                  <span class="text-xs text-gray-500"><%= default %></span>
+                <% end %>
+              </dd>
+            </div>
+          <% end %>
           <div>
             <dt class="text-sm font-medium text-gray-500">Precedence</dt>
             <dd class="mt-1 flex flex-wrap items-center gap-2" id="trigger-precedence">

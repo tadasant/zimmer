@@ -85,6 +85,39 @@
       <p class="mt-2 text-sm text-gray-500">The codebase the agent will work with</p>
     </div>
 
+    <%# Model and effort. Both follow the agent root, which decides the runtime: see
+        trigger_session_model_controller.js. The effort field is hidden for a model that
+        takes none, and then submits blank, which clears a stored level. %>
+    <%
+      session_model_choices = trigger_session_model_choices(trigger, @session_model_choices)
+      effort_options = trigger_effort_options(trigger, session_model_choices)
+    %>
+    <%= tag.div class: "mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2", data: {
+          controller: "trigger-session-model",
+          trigger_session_model_root_value: trigger.agent_root_name.to_s,
+          trigger_session_model_choices_value: session_model_choices.to_json
+        } do %>
+      <div class="min-w-0">
+        <%= f.label :model, "Model", class: "block text-sm font-medium text-gray-700 mb-2" %>
+        <div data-controller="option-filter">
+          <%= render "shared/option_filter" %>
+          <%= f.select :model, trigger_model_options(trigger, session_model_choices), {},
+              class: "shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2 pr-8",
+              data: { trigger_session_model_target: "model", option_filter_target: "select", action: "change->trigger-session-model#renderEffort" } %>
+        </div>
+      </div>
+      <div class="min-w-0 <%= "hidden" unless effort_options %>" data-trigger-session-model-target="effortField">
+        <%= f.label :effort, "Reasoning effort", class: "block text-sm font-medium text-gray-700 mb-2" %>
+        <%= f.select :effort, effort_options || options_for_select([ [ "Default", "" ] ]), {},
+            class: "shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md px-3 py-2 pr-8",
+            data: { trigger_session_model_target: "effort" } %>
+      </div>
+      <p class="text-sm text-gray-500 sm:col-span-2">
+        What the sessions this trigger starts run with. Leave them on the default to follow the agent
+        root. A session the trigger re-uses keeps the model and effort it already has.
+      </p>
+    <% end %>
+
     <%# The four catalog multi-selects. One partial, one Stimulus controller,
         four sets of locals (zimmer#456).
 

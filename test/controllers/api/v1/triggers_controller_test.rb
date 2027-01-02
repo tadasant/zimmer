@@ -812,6 +812,34 @@ class Api::V1::TriggersControllerTest < ActionDispatch::IntegrationTest
       "its absence means the class was not touched, not that nothing moved"
   end
 
+  test "model and effort are set on create, read back, left alone when omitted and cleared by null" do
+    post api_v1_triggers_path, params: {
+      name: "Cheap nightly check", agent_root_name: "zimmer", prompt_template: "Check it", model: "sonnet", effort: "low",
+      trigger_conditions_attributes: [ { condition_type: "schedule", configuration: { interval: 1, unit: "hours" } } ]
+    }, headers: @headers, as: :json
+    assert_response :created
+    id = JSON.parse(response.body).dig("trigger", "id")
+
+    patch api_v1_trigger_path(id), params: { name: "Renamed" }, headers: @headers, as: :json
+    get api_v1_trigger_path(id), headers: @headers
+    assert_equal [ "sonnet", "low" ], JSON.parse(response.body)["trigger"].values_at("model", "effort")
+
+    patch api_v1_trigger_path(id), params: { model: nil, effort: nil }, headers: @headers, as: :json
+    assert_response :success
+    assert_equal [ nil, nil ], JSON.parse(response.body)["trigger"].values_at("model", "effort")
+  end
+
+  test "a model or effort the agent root's runtime does not take is rejected" do
+    trigger = triggers(:enabled_schedule_trigger)
+
+    { model: "terra", effort: "extreme" }.each do |attribute, value|
+      patch api_v1_trigger_path(trigger), params: { attribute => value }, headers: @headers
+      assert_response :unprocessable_entity
+      assert_match(/is not valid for/, response.body)
+      assert_nil trigger.reload[attribute]
+    end
+  end
+
   test "an unknown scheduling_class is rejected" do
     trigger = triggers(:enabled_schedule_trigger)
 

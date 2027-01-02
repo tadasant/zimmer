@@ -33,6 +33,11 @@ class TriggerDashboard < Administrate::BaseDashboard
     # decides. Both are read by the spot gate, not by this panel.
     scheduling_class: Field::String,
     precedence: Field::Number,
+    # Stamped onto each new session's config; blank leaves the agent root's model
+    # and that model's own effort. Shown, not editable here: the trigger form knows
+    # which values the root's runtime takes.
+    model: Field::String,
+    effort: Field::String,
     last_triggered_at: Field::DateTime,
     failed_at: Field::DateTime,
     last_error: Field::Text,

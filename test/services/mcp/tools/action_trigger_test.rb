@@ -146,6 +146,38 @@ class Mcp::Tools::ActionTriggerTest < ActiveSupport::TestCase
     assert_nil trigger.reload.scheduling_class, "an explicit null returns it to derived"
   end
 
+  test "create, update and search_triggers carry the model and effort" do
+    search = Mcp::Tools::SearchTriggers.new(context: Mcp::Context.new(tool_groups: "triggers"))
+    output = @tool.call(
+      "action" => "create", "name" => "Cheap Check", "trigger_type" => "schedule", "agent_root_name" => "zimmer",
+      "prompt_template" => "Check it", "model" => "sonnet", "effort" => "low",
+      "configuration" => { "interval" => 1, "unit" => "hours" }
+    )
+    trigger = Trigger.find_by!(name: "Cheap Check")
+    assert_equal [ "sonnet", "low" ], [ trigger.model, trigger.effort ]
+    assert_includes output, "- **Model / Effort:** sonnet / low"
+    assert_includes search.call("id" => trigger.id), "- **Model / Effort:** sonnet / low"
+    assert_includes search.call("per_page" => 100), "- **Model / Effort:** sonnet / low"
+
+    @tool.call("action" => "update", "id" => trigger.id, "name" => "Renamed Check")
+    assert_equal "sonnet", trigger.reload.model, "an omitted key leaves it alone"
+
+    output = @tool.call("action" => "update", "id" => trigger.id, "model" => nil, "effort" => nil)
+    assert_equal [ nil, nil ], [ trigger.reload.model, trigger.effort ]
+    assert_includes output, "- **Model / Effort:** (agent root default) / (model default)"
+  end
+
+  test "a model or effort the agent root's runtime does not take is refused, naming the valid ones" do
+    trigger = triggers(:enabled_schedule_trigger)
+
+    error = assert_raises(StandardError) { @tool.call("action" => "update", "id" => trigger.id, "model" => "terra") }
+    assert_includes error.message, "Valid models: opus, sonnet, haiku, fable"
+    error = assert_raises(StandardError) { @tool.call("action" => "update", "id" => trigger.id, "effort" => "extreme") }
+    assert_includes error.message, "Valid levels: low"
+    assert_nil trigger.reload.model
+    assert_nil trigger.effort
+  end
+
   test "update moves the trigger's already-spawned waiting sessions and reports the count" do
     trigger = triggers(:enabled_schedule_trigger)
     trigger.update!(scheduling_class: SessionGenesis::SPOT)

@@ -83,6 +83,12 @@
                   <%= trigger.scheduling_class.capitalize %>
                 </span>
               <% end %>
+              <% if trigger.model || trigger.effort %>
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-violet-100 text-violet-800 break-all"
+                      title="Model and effort of the sessions this trigger starts">
+                  <%= [ trigger.model, ("#{trigger.effort} effort" if trigger.effort) ].compact.join(" · ") %>
+                </span>
+              <% end %>
               <% if trigger.precedence.present? %>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 tabular-nums"
                       title="Precedence stamped on spawned sessions">

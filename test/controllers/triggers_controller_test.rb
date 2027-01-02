@@ -1670,6 +1670,49 @@ class TriggersControllerTest < ActionDispatch::IntegrationTest
     assert_select "#trigger-precedence", text: /4242/
   end
 
+  test "the form sets and clears the model and effort, and the page shows them" do
+    trigger = triggers(:enabled_schedule_trigger)
+
+    get trigger_path(trigger)
+    assert_select "#trigger-model", text: /agent root's default/
+    assert_select "#trigger-effort", text: /model's default/
+
+    patch trigger_path(trigger), params: { trigger: { name: trigger.name, model: "fable", effort: "low" } }
+    assert_redirected_to trigger_path(trigger)
+    assert_equal [ "fable", "low" ], trigger.reload.values_at(:model, :effort)
+
+    get trigger_path(trigger)
+    assert_select "#trigger-model", text: /fable/
+    assert_select "#trigger-effort", text: /low/
+    get triggers_path
+    assert_select "span", text: "fable · low effort"
+    get edit_trigger_path(trigger)
+    assert_select "select[name='trigger[model]'] option[selected]", text: "fable"
+    assert_select "select[name='trigger[effort]'] option[selected]", text: "low"
+
+    patch trigger_path(trigger), params: { trigger: { name: trigger.name, model: "", effort: "" } }
+    assert_equal [ nil, nil ], trigger.reload.values_at(:model, :effort)
+  end
+
+  test "a refused model re-renders the form with the error and the value that was refused" do
+    trigger = triggers(:enabled_schedule_trigger)
+
+    patch trigger_path(trigger), params: { trigger: { name: trigger.name, model: "terra", effort: "" } }
+
+    assert_response :unprocessable_entity
+    assert_select "li", text: /Model "terra" is not valid for the claude_code runtime/
+    assert_select "select[name='trigger[model]'] option[selected]", text: "terra (not available)"
+    assert_nil trigger.reload.model
+  end
+
+  test "the effort field is hidden for a model that takes none" do
+    trigger = triggers(:enabled_schedule_trigger)
+    trigger.update!(model: "haiku")
+
+    get edit_trigger_path(trigger)
+    assert_select "[data-trigger-session-model-target='effortField'].hidden"
+  end
+
   test "the trigger page shows the effective class and where it came from" do
     trigger = triggers(:enabled_schedule_trigger)
 
