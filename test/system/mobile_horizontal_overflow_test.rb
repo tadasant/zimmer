@@ -1255,6 +1255,11 @@ class MobileHorizontalOverflowTest < ApplicationSystemTestCase
     assert_no_selector "[data-trigger-form-target=conditionTypeSelect] option[value=whatsapp]", visible: :all
     page.execute_script("const s = [...document.querySelectorAll('[data-trigger-form-target=\"conditionTypeSelect\"]')].at(-1); s.size = 8; s.scrollIntoView({ block: 'center' })")
     page.save_screenshot("tmp/screenshots/proof-trigger-form-condition-types-375.png")
+
+    # The script form's help lists what the code is given, as inline <code> tokens too.
+    visit new_trigger_path(type: "script")
+    assert_selector "code", text: "previous"
+    assert_no_horizontal_overflow("new script trigger form")
   end
 
   # An mcp_event condition carries a slug-prefixed event name and JSON with no break opportunity in

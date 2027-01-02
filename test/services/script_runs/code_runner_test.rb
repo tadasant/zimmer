@@ -13,10 +13,10 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
     ENV["CI"] ? flunk(e.message) : skip(e.message)
   end
 
-  def run_code(code, tools: [], variables: {}, event: nil, timeout: 20, run_id: 1, &on_step)
+  def run_code(code, tools: [], variables: {}, event: nil, previous: nil, timeout: 20, run_id: 1, &on_step)
     script = TriggerScript.parse("code" => code, "tools" => tools, "timeout_seconds" => timeout)
     assert script.valid?, script.errors.inspect
-    ScriptRuns::CodeRunner.new(script: script, variables: variables, event: event, run_id: run_id, on_step: on_step).call
+    ScriptRuns::CodeRunner.new(script: script, variables: variables, event: event, previous: previous, run_id: run_id, on_step: on_step).call
   end
 
   def answer(text: "", data: nil)
@@ -39,6 +39,17 @@ class ScriptRuns::CodeRunnerTest < ActiveSupport::TestCase
     assert_equal({ "note" => hostile, "text" => hostile }, outcome.result)
     assert_equal "saw { type: \"slack\" }\n[warn] careful\n", outcome.logs
     assert_empty outcome.steps
+  end
+
+  test "hands the script what the last successful run returned, or null" do
+    code = <<~TS
+      import { isDeepStrictEqual } from "node:util";
+      export default ({ previous }) => previous && [previous.result, isDeepStrictEqual(previous.result, { bb: 1, a: [2] })];
+    TS
+    assert_nil run_code(code).result
+    # jsonb hands an object's keys back in an order of its own.
+    assert_equal [ { "a" => [ 2 ], "bb" => 1 }, true ], run_code(code, previous: { "result" => { "a" => [ 2 ], "bb" => 1 } }).result
+    assert_equal [ nil, false ], run_code(code, previous: { "result" => nil }).result
   end
 
   test "calls a tool, branches on the answer, and calls another" do

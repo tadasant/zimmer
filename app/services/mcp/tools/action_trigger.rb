@@ -320,11 +320,12 @@ module Mcp
           script: {
             type: "object",
             description: "Makes this a script trigger, in one of two forms. TypeScript: {\"tools\": [\"server/tool\"], " \
-                         "\"code\": \"export default async ({ params, event, callTool }) => { const r = await " \
+                         "\"code\": \"export default async ({ params, event, previous, callTool }) => { const r = await " \
                          "callTool(\\\"server/tool\\\", {...}); if (!r.data.length) return \\\"nothing to do\\\"; ... }\", " \
                          "\"params\": [...], \"timeout_seconds\": 60}. `callTool` answers {text, data} (data is the tool's structured " \
                          "or JSON answer) and throws when the tool fails. `event` is what the condition fired on, null for an " \
-                         "invoke. `tools` lists every tool the code may call, by exact name; Zimmer refuses any other. The code " \
+                         "invoke. `previous` is {result}, what the trigger's last successful run returned, or null when there is " \
+                         "none: return a value and compare it next time to act only when it changed. `tools` lists every tool the code may call, by exact name; Zimmer refuses any other. The code " \
                          "has no network, files, environment or npm packages. What it returns and prints is kept on the run. " \
                          "Limits: #{TriggerScript::MAX_TIMEOUT_SECONDS}s, #{ScriptRuns::CodeRunner::MAX_TOOL_CALLS} tool calls. " \
                          "Or a fixed list of calls: {\"params\": [{\"name\": \"guest_name\", \"required\": true}], " \

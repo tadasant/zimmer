@@ -48,4 +48,35 @@ class SweepStrandedScriptRunsJobTest < ActiveJob::TestCase
     assert_not ScriptRun.exists?(old.id)
     assert ScriptRun.exists?(kept.id)
   end
+
+  test "a trigger's last TypeScript success outlives retention, and nothing older or later does" do
+    now = Time.current
+    trigger = Trigger.create!(name: "Watch", agent_root_name: "zimmer", script: { "code" => "export default () => 1" })
+    add = ->(status, age, **attributes) do
+      ScriptRun.create!(trigger: trigger, trigger_name: trigger.name, genesis: "schedule", status: status, script: trigger.script,
+                        started_at: now - age, created_at: now - age, updated_at: now - age, **attributes)
+    end
+    add.("succeeded", 50.days, result: { "version" => 1 })
+    last_success = add.("succeeded", 40.days, result: { "version" => 2 })
+    add.("failed", 35.days)
+    recent_failure = add.("failed", 1.day)
+
+    SweepStrandedScriptRunsJob.perform_now(now: now)
+    assert_equal [ last_success.id, recent_failure.id ], trigger.script_runs.ids.sort
+    assert_equal({ "result" => { "version" => 2 } }, recent_failure.previous)
+
+    add.("succeeded", 1.hour, result: { "version" => 3 })
+    SweepStrandedScriptRunsJob.perform_now(now: now)
+    assert_not ScriptRun.exists?(last_success.id), "a later success replaces it"
+  end
+
+  test "a deleted trigger's last success goes when it expires" do
+    trigger = Trigger.create!(name: "Watch", agent_root_name: "zimmer", script: { "code" => "export default () => 1" })
+    run = ScriptRun.create!(trigger: trigger, trigger_name: trigger.name, genesis: "schedule", status: "succeeded",
+                            script: trigger.script, started_at: 31.days.ago, created_at: 31.days.ago)
+    trigger.destroy!
+
+    SweepStrandedScriptRunsJob.perform_now
+    assert_not ScriptRun.exists?(run.id)
+  end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1507,6 +1507,7 @@ ActiveRecord::Schema[8.1].define(version: 2027_01_01_120000) do
     t.index ["external_app_id"], name: "index_script_runs_on_external_app_id"
     t.index ["status"], name: "index_script_runs_on_status"
     t.index ["trigger_id", "created_at"], name: "index_script_runs_on_trigger_id_and_created_at"
+    t.index ["trigger_id", "started_at", "id"], name: "index_script_runs_on_last_success", where: "((status)::text = 'succeeded'::text)"
   end
 
   create_table "session_conversation_texts", force: :cascade do |t|

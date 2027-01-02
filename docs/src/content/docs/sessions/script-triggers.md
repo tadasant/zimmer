@@ -69,6 +69,7 @@ export default async ({ params, event, callTool }) => {
 | --- | --- |
 | `params` | The [params](#params) this run was given. Every value is a string |
 | `event` | What the condition fired on ([fields](#what-an-event-carries)), or `null` for an invoke |
+| `previous` | `{ result }`, what the trigger's [last successful run](#comparing-with-the-last-run) returned, or `null` when there is none |
 | `callTool("server/tool", args)` | Calls an MCP tool. Answers `{ text, data }`, or throws a `ToolError` |
 | `console.log` and the rest | Kept on the run as its log |
 | the return value | Kept on the run, when it is JSON of at most 16,000 bytes |
@@ -94,6 +95,32 @@ Use **Run Now** after an edit.
 **There are no npm packages**, and no imports of remote modules or files. The language's own library
 is there (`Intl`, `URL`, `crypto`, `structuredClone`), along with the built-in `node:` modules that
 need no permission, such as `node:util`.
+
+### Comparing with the last run
+
+Return a value, and the next run gets it as `previous.result`. That is all a script keeps between
+runs, and it is enough to [act only when something changed](#example-start-a-session-only-when-a-value-changed).
+
+**Only a successful run counts.** A run that fails or is interrupted leaves `previous` as it was. So
+return the new value last, after every `await callTool`, and let an error fail the run: a session that
+could not be started is tried again at the next run. Catch that error and return the new value anyway,
+and the change is lost.
+
+**A change can be acted on twice, not zero times.** If a run starts its session and then fails, by
+timing out for example, the next run sees the same change and starts another.
+
+- **Return the value on every path**, the nothing-to-do one included. The next run sees only the last
+  success, so a bare `return` there leaves it nothing to compare with.
+- **Read it as `previous?.result?.version`**, and decide what nothing means. It is nothing on the first
+  run, and after an edit that changes what the script returns.
+- **Compare objects with `isDeepStrictEqual`** from `node:util`. The database does not keep the order
+  of an object's keys, so `JSON.stringify` can differ when nothing changed.
+- **Keep it small.** A result over 16,000 bytes fails the run, after its tool calls were made. For a
+  long text, return a hash of it.
+
+Every successful TypeScript run of the trigger counts, whatever fired it, **Run Now** included. The
+last one is kept past the 30 days other runs are, so a script that has failed for longer still has it.
+When runs overlap, `previous` comes from the one that started last.
 
 ### Limits
 
@@ -327,7 +354,9 @@ TypeScript also leaves its log and what it returned.
 | MCP | `search_triggers` with `id` → **Recent Script Runs** |
 | Supervisor | `/supervisor/script_runs`, read-only |
 
-A finished run is deleted after 30 days, by the same hourly job.
+A finished run is deleted after 30 days, by the same hourly job. A trigger's last successful
+TypeScript run stays until a later one succeeds or the trigger is deleted, because the next run
+[compares with it](#comparing-with-the-last-run).
 
 A plugin is told only the run's `id` and `status`. The steps, their arguments and the tools' answers
 belong to the trigger's configuration and the deployment's data, the same line the prompt template
@@ -383,9 +412,40 @@ export default async ({ callTool }) => {
 };
 ```
 
-The script keeps nothing between runs. While the issues still carry the label, every run starts
-another session, so have the session take the label off, or have the script look for a session that is
-already on it.
+While the issues still carry the label, every run of this script starts another session. Have the
+session take the label off, have the script look for a session that is already on it, or start one only
+when the list differs from [the last run's](#comparing-with-the-last-run).
+
+## Example: start a session only when a value changed
+
+Every ten minutes, read a page's version and start a session when it is not the one the last run saw.
+The trigger is the one above with `"tools": ["wiki/get_page", "zimmer-sessions/start_session"]` and
+this code:
+
+```ts
+export default async ({ previous, callTool }) => {
+  const page = await callTool("wiki/get_page", { id: "pricing" });
+  const version = page.data.version;
+  const last = previous?.result?.version;
+
+  if (last !== undefined && version !== last) {
+    await callTool("zimmer-sessions/start_session", {
+      agent_root: "<the root that does the work>",
+      prompt: `The pricing page went from version ${last} to ${version}. Update the plan table to match.`,
+    });
+  }
+  return { version };
+};
+```
+
+| Run | What happens |
+| --- | --- |
+| The first | Nothing to compare with. It returns the version and starts nothing |
+| Version unchanged | No session |
+| Version changed | One session, then the new version is returned |
+| Version changed, but `start_session` failed | The run fails and is reported. The next run still has the old version, so it tries again |
+
+To have the first run start a session too, drop `last !== undefined`.
 
 ## Example: a website posts RSVPs to Slack
 

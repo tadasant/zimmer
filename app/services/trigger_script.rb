@@ -13,7 +13,7 @@
 #     "params": [ { "name": "repo", "required": true } ],
 #     "tools": [ "github/list_issues", "zimmer-sessions/start_session" ],
 #     "timeout_seconds": 60,
-#     "code": "export default async ({ params, event, callTool }) => { … }"
+#     "code": "export default async ({ params, event, previous, callTool }) => { … }"
 #   }
 #
 # `tools` is the whole of what the code can reach. The sandbox has no network, disk

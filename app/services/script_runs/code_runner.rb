@@ -24,11 +24,13 @@ module ScriptRuns
     Outcome = Data.define(:steps, :logs, :result, :error)
 
     # @param script [TriggerScript] a `code?` one
+    # @param previous [Hash, nil] see ScriptRun#previous
     # @param on_step [Proc] called with the steps so far after each tool call
-    def initialize(script:, variables:, event:, run_id:, on_step: nil)
+    def initialize(script:, variables:, event:, run_id:, previous: nil, on_step: nil)
       @script = script
       @variables = variables
       @event = event
+      @previous = previous
       @run_id = run_id
       @on_step = on_step
       @steps = []
@@ -44,7 +46,7 @@ module ScriptRuns
     def call
       @deadline = now + @script.timeout_seconds
       @stdin, @stdout, @stderr_io, @process = Sandbox.spawn(timeout: @script.timeout_seconds, run_id: @run_id)
-      write("source" => @script.code, "params" => @variables, "event" => @event)
+      write("source" => @script.code, "params" => @variables, "event" => @event, "previous" => @previous)
       converse
       outcome(nil)
     rescue Stopped, Sandbox::Unavailable => e
